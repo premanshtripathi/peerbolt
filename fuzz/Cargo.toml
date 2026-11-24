@@ -1,0 +1,45 @@
+[package]
+name = "secureshare-fuzz"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+ss-proto = { path = "../core/crates/ss-proto" }
+ss-storage = { path = "../core/crates/ss-storage" }
+tempfile = "3"
+
+[[bin]]
+name = "fuzz_hello_beacon"
+path = "fuzz_targets/fuzz_hello_beacon.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_frame_header"
+path = "fuzz_targets/fuzz_frame_header.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_control_cbor"
+path = "fuzz_targets/fuzz_control_cbor.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_path_sanitizer"
+path = "fuzz_targets/fuzz_path_sanitizer.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_journal_replay"
+path = "fuzz_targets/fuzz_journal_replay.rs"
+test = false
+doc = false
+

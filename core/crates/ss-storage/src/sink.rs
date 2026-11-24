@@ -1,0 +1,531 @@
+//! Storage sinks, preallocation, and positional I/O per `docs/PLAN_V2.md` §7.6, §7.8, §8.2 & Appendix B.1.
+//!
+//! Provides capability-sandboxed filesystem operations rooted in `cap_std::fs::Dir`,
+//! preallocated positional `.part` writers, atomic finalizers with modification time
+//! restoration, and raw file descriptor sinks for Android MediaStore.
+
+use std::fs::File;
+use std::path::{Path, PathBuf};
+
+use ss_proto::messages::FsCaps;
+
+use crate::error::StorageError;
+use crate::sanitize::SafeRelativePath;
+
+/// Durability policy governing disk syncs and directory flushes (§7.6).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DurabilityMode {
+    /// No per-file sync; data remains in OS page cache until session end or OS flush.
+    Fast,
+    /// `sync_data` per completed file/pack, followed by atomic rename and parent dir sync.
+    #[default]
+    Safe,
+    /// Safe mode plus verify-after-write and `F_FULLFSYNC` on macOS.
+    Paranoid,
+}
+
+/// Abstract destination sink for receiving file contents (Appendix B.1).
+pub trait FileSink: Send + Sync {
+    /// Writes `buf` at `offset`, looping until all bytes are written.
+    ///
+    /// Positional writes do not advance a shared file pointer and are thread-safe.
+    ///
+    /// # Errors
+    /// Returns `StorageError::Io` on write failure.
+    fn write_at(&self, offset: u64, buf: &[u8]) -> Result<(), StorageError>;
+
+    /// Reads up to `buf.len()` bytes at `offset` into `buf`.
+    ///
+    /// # Errors
+    /// Returns `StorageError::Io` on read failure.
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<usize, StorageError>;
+
+    /// Flushes unwritten data to durable storage according to `DurabilityMode`.
+    ///
+    /// # Errors
+    /// Returns `StorageError::Io` on sync failure.
+    fn sync_data(&self) -> Result<(), StorageError>;
+
+    /// Finalizes the file: flushes data, atomically renames `.part` to final name,
+    /// restores modification time, and optionally sets Mark-of-the-Web quarantine (§7.8).
+    ///
+    /// # Errors
+    /// Returns `StorageError::Io` on rename or metadata failure.
+    fn finalize(
+        self: Box<Self>,
+        mtime_ns: Option<i64>,
+        untrusted_quarantine: bool,
+    ) -> Result<PathBuf, StorageError>;
+
+    /// Aborts the transfer, removing the `.part` file unless `keep_partial` is true.
+    ///
+    /// # Errors
+    /// Returns `StorageError::Io` on cleanup failure.
+    fn abort(self: Box<Self>, keep_partial: bool) -> Result<(), StorageError>;
+}
+
+/// Positional file sink rooted inside a `cap_std::fs::Dir` capability handle.
+pub struct LocalFileSink {
+    file: File,
+    part_path: PathBuf,
+    final_path: PathBuf,
+    root_dir: cap_std::fs::Dir,
+    root_path: PathBuf,
+    durability: DurabilityMode,
+}
+
+impl FileSink for LocalFileSink {
+    fn write_at(&self, mut offset: u64, mut buf: &[u8]) -> Result<(), StorageError> {
+        while !buf.is_empty() {
+            #[cfg(unix)]
+            let n = {
+                use std::os::unix::fs::FileExt;
+                self.file.write_at(buf, offset)?
+            };
+
+            #[cfg(windows)]
+            let n = {
+                use std::os::windows::fs::FileExt;
+                self.file.seek_write(buf, offset)?
+            };
+
+            #[cfg(not(any(unix, windows)))]
+            let n = {
+                // Fallback for non-Unix, non-Windows targets
+                let mut file_ref = &self.file;
+                use std::io::{Seek, SeekFrom, Write};
+                file_ref.seek(SeekFrom::Start(offset))?;
+                file_ref.write(buf)?
+            };
+
+            if n == 0 {
+                return Err(StorageError::Io(std::io::Error::new(
+                    std::io::ErrorKind::WriteZero,
+                    "zero bytes written in positional write_at",
+                )));
+            }
+            buf = &buf[n..];
+            offset = offset.saturating_add(n as u64);
+        }
+        Ok(())
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<usize, StorageError> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::FileExt;
+            Ok(self.file.read_at(buf, offset)?)
+        }
+
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::FileExt;
+            Ok(self.file.seek_read(buf, offset)?)
+        }
+
+        #[cfg(not(any(unix, windows)))]
+        {
+            let mut file_ref = &self.file;
+            use std::io::{Read, Seek, SeekFrom};
+            file_ref.seek(SeekFrom::Start(offset))?;
+            Ok(file_ref.read(buf)?)
+        }
+    }
+
+    fn sync_data(&self) -> Result<(), StorageError> {
+        match self.durability {
+            DurabilityMode::Fast => Ok(()),
+            DurabilityMode::Safe => {
+                self.file.sync_data()?;
+                Ok(())
+            }
+            DurabilityMode::Paranoid => {
+                self.file.sync_all()?;
+                #[cfg(target_os = "macos")]
+                {
+                    use std::os::unix::io::AsRawFd;
+                    // SAFETY: Calling fcntl with F_FULLFSYNC on an open valid file descriptor is safe.
+                    let _ = unsafe { libc::fcntl(self.file.as_raw_fd(), libc::F_FULLFSYNC) };
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn finalize(
+        self: Box<Self>,
+        mtime_ns: Option<i64>,
+        untrusted_quarantine: bool,
+    ) -> Result<PathBuf, StorageError> {
+        // 1. Sync data per durability mode
+        if self.durability != DurabilityMode::Fast {
+            self.file.sync_data()?;
+        }
+
+        // Close file before renaming to ensure Windows file locking is released
+        drop(self.file);
+
+        // 2. Atomic rename inside capability root: `<name>.part` -> `<name>`
+        self.root_dir
+            .rename(&self.part_path, &self.root_dir, &self.final_path)?;
+
+        let full_final_path = self.root_path.join(&self.final_path);
+
+        // 3. Set modification timestamp
+        if let Some(ns) = mtime_ns {
+            let secs = ns / 1_000_000_000;
+            let nsecs = (ns % 1_000_000_000).unsigned_abs() as u32;
+            let ft = filetime::FileTime::from_unix_time(secs, nsecs);
+            let _ = filetime::set_file_times(&full_final_path, ft, ft);
+        }
+
+        // 4. Mark-of-the-Web quarantine on Windows (§7.8)
+        if untrusted_quarantine {
+            #[cfg(windows)]
+            {
+                let zone_path = format!("{}:Zone.Identifier", full_final_path.display());
+                let _ = std::fs::write(zone_path, b"[ZoneTransfer]\r\nZoneId=3\r\n");
+            }
+        }
+
+        // 5. Parent directory sync on Unix in Safe or Paranoid mode
+        #[cfg(unix)]
+        if self.durability != DurabilityMode::Fast {
+            if let Some(parent) = self.final_path.parent() {
+                if !parent.as_os_str().is_empty() {
+                    if let Ok(dir) = self.root_dir.open_dir(parent) {
+                        use std::os::unix::io::AsRawFd;
+                        // SAFETY: fsync on an open valid directory file descriptor is safe.
+                        unsafe {
+                            let _ = libc::fsync(dir.as_raw_fd());
+                        }
+                    }
+                } else {
+                    use std::os::unix::io::AsRawFd;
+                    // SAFETY: fsync on an open valid directory file descriptor is safe.
+                    unsafe {
+                        let _ = libc::fsync(self.root_dir.as_raw_fd());
+                    }
+                }
+            } else {
+                use std::os::unix::io::AsRawFd;
+                // SAFETY: fsync on an open valid directory file descriptor is safe.
+                unsafe {
+                    let _ = libc::fsync(self.root_dir.as_raw_fd());
+                }
+            }
+        }
+
+        Ok(full_final_path)
+    }
+
+    fn abort(self: Box<Self>, keep_partial: bool) -> Result<(), StorageError> {
+        drop(self.file);
+        if !keep_partial {
+            let _ = self.root_dir.remove_file(&self.part_path);
+        }
+        Ok(())
+    }
+}
+
+/// Raw file descriptor sink for Android `MediaStore` (Appendix B.1, §8.2).
+#[cfg(unix)]
+pub struct RawFdFileSink {
+    file: File,
+    durability: DurabilityMode,
+    finalize_cb: Option<Box<dyn FnOnce() -> Result<PathBuf, StorageError> + Send + Sync>>,
+}
+
+#[cfg(unix)]
+impl RawFdFileSink {
+    /// Creates a sink from an owned raw file descriptor.
+    ///
+    /// # Safety
+    /// The caller must ensure that `fd` is a valid, open file descriptor,
+    /// and grants exclusive ownership to `RawFdFileSink`.
+    pub unsafe fn from_raw_fd(
+        fd: std::os::unix::io::RawFd,
+        durability: DurabilityMode,
+        finalize_cb: Box<dyn FnOnce() -> Result<PathBuf, StorageError> + Send + Sync>,
+    ) -> Self {
+        use std::os::unix::io::FromRawFd;
+        // SAFETY: The caller guarantees exclusive ownership of the valid file descriptor `fd`.
+        let file = unsafe { File::from_raw_fd(fd) };
+        Self {
+            file,
+            durability,
+            finalize_cb: Some(finalize_cb),
+        }
+    }
+}
+
+#[cfg(unix)]
+impl FileSink for RawFdFileSink {
+    fn write_at(&self, mut offset: u64, mut buf: &[u8]) -> Result<(), StorageError> {
+        use std::os::unix::fs::FileExt;
+        while !buf.is_empty() {
+            let n = self.file.write_at(buf, offset)?;
+            if n == 0 {
+                return Err(StorageError::Io(std::io::Error::new(
+                    std::io::ErrorKind::WriteZero,
+                    "zero bytes written in RawFdFileSink write_at",
+                )));
+            }
+            buf = &buf[n..];
+            offset = offset.saturating_add(n as u64);
+        }
+        Ok(())
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<usize, StorageError> {
+        use std::os::unix::fs::FileExt;
+        Ok(self.file.read_at(buf, offset)?)
+    }
+
+    fn sync_data(&self) -> Result<(), StorageError> {
+        if self.durability != DurabilityMode::Fast {
+            self.file.sync_data()?;
+        }
+        Ok(())
+    }
+
+    fn finalize(
+        mut self: Box<Self>,
+        _mtime_ns: Option<i64>,
+        _untrusted_quarantine: bool,
+    ) -> Result<PathBuf, StorageError> {
+        if self.durability != DurabilityMode::Fast {
+            self.file.sync_data()?;
+        }
+        drop(self.file);
+
+        if let Some(cb) = self.finalize_cb.take() {
+            cb()
+        } else {
+            Ok(PathBuf::new())
+        }
+    }
+
+    fn abort(self: Box<Self>, _keep_partial: bool) -> Result<(), StorageError> {
+        drop(self.file);
+        Ok(())
+    }
+}
+
+/// Provider managing file sinks and capability probes inside a destination root directory (§7.6).
+pub struct LocalDirStorageProvider {
+    root_path: PathBuf,
+    root_dir: cap_std::fs::Dir,
+    caps: FsCaps,
+}
+
+impl LocalDirStorageProvider {
+    /// Opens the destination root with ambient authority, probing filesystem capabilities.
+    ///
+    /// # Errors
+    /// Returns `StorageError::Io` if directory cannot be created or opened.
+    pub fn open(root_path: impl AsRef<Path>) -> Result<Self, StorageError> {
+        let root_path = root_path.as_ref().to_path_buf();
+        std::fs::create_dir_all(&root_path)?;
+
+        let root_dir = cap_std::fs::Dir::open_ambient_dir(&root_path, cap_std::ambient_authority())
+            .map_err(StorageError::Io)?;
+
+        let caps = Self::probe_fs_caps(&root_path, &root_dir);
+
+        Ok(Self {
+            root_path,
+            root_dir,
+            caps,
+        })
+    }
+
+    /// Root filesystem path.
+    #[must_use]
+    pub fn root_path(&self) -> &Path {
+        &self.root_path
+    }
+
+    /// Capability handle for the root directory.
+    #[must_use]
+    pub fn root_dir(&self) -> &cap_std::fs::Dir {
+        &self.root_dir
+    }
+
+    /// Destination filesystem capabilities (§7.6).
+    #[must_use]
+    pub fn fs_caps(&self) -> FsCaps {
+        self.caps.clone()
+    }
+
+    /// Returns available free space in bytes at the destination root.
+    ///
+    /// # Errors
+    /// Returns `StorageError::Io` on failure.
+    pub fn free_space(&self) -> Result<u64, StorageError> {
+        fs2::available_space(&self.root_path).map_err(StorageError::Io)
+    }
+
+    /// Creates or re-opens a `.part` sink for `safe_rel_path`, preallocating `size` bytes (§7.6).
+    ///
+    /// # Errors
+    /// Returns `StorageError::Io` on filesystem failure.
+    pub fn create_sink(
+        &self,
+        safe_rel_path: &SafeRelativePath,
+        size: u64,
+        resume: bool,
+        durability: DurabilityMode,
+    ) -> Result<Box<dyn FileSink>, StorageError> {
+        let final_path = safe_rel_path.as_path().to_path_buf();
+
+        // Construct .part path: `<final_path>.part`
+        let mut part_os = final_path.as_os_str().to_os_string();
+        part_os.push(".part");
+        let part_path = PathBuf::from(part_os);
+
+        // Ensure parent directories exist inside root capability
+        if let Some(parent) = part_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                self.root_dir.create_dir_all(parent)?;
+            }
+        }
+
+        // Open or create .part file
+        let mut open_opts = cap_std::fs::OpenOptions::new();
+        open_opts.read(true).write(true).create(true);
+        if !resume {
+            open_opts.truncate(true);
+        }
+
+        let cap_file = self.root_dir.open_with(&part_path, &open_opts)?;
+        let std_file = cap_file.into_std();
+
+        if !resume && size > 0 {
+            // Attempt OS-level preallocation with fallback to set_len (§7.6)
+            if fs2::FileExt::allocate(&std_file, size).is_err() {
+                let _ = std_file.set_len(size);
+            }
+        }
+
+        let sink = LocalFileSink {
+            file: std_file,
+            part_path,
+            final_path,
+            root_dir: self.root_dir.try_clone()?,
+            root_path: self.root_path.clone(),
+            durability,
+        };
+
+        Ok(Box::new(sink))
+    }
+
+    /// Probes destination filesystem capabilities (case sensitivity, normalization, max file size).
+    fn probe_fs_caps(_root_path: &Path, root_dir: &cap_std::fs::Dir) -> FsCaps {
+        let probe_lower = ".ss_probe_case_test";
+        let probe_upper = ".SS_PROBE_CASE_TEST";
+        let mut case_sensitive = true;
+
+        if let Ok(f) = root_dir.create(probe_lower) {
+            drop(f);
+            if root_dir.open(probe_upper).is_ok() {
+                case_sensitive = false;
+            }
+            let _ = root_dir.remove_file(probe_lower);
+        } else {
+            #[cfg(any(windows, target_os = "macos"))]
+            {
+                case_sensitive = false;
+            }
+        }
+
+        #[cfg(target_os = "macos")]
+        let normalization_insensitive = true;
+        #[cfg(not(target_os = "macos"))]
+        let normalization_insensitive = false;
+
+        FsCaps {
+            max_file_size: u64::MAX,
+            case_sensitive,
+            normalization_insensitive,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sanitize::TargetOsProfile;
+
+    #[test]
+    fn test_sink_abort_keep_partial_policy() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let provider = LocalDirStorageProvider::open(temp_dir.path()).unwrap();
+
+        let path1 =
+            SafeRelativePath::from_wire_path("deleted.part", TargetOsProfile::Unix).unwrap();
+        let sink1 = provider
+            .create_sink(&path1, 1024, false, DurabilityMode::Safe)
+            .unwrap();
+        let part_file1 = temp_dir.path().join("deleted.part.part");
+        assert!(part_file1.exists());
+        sink1.abort(false).unwrap();
+        assert!(
+            !part_file1.exists(),
+            "part file must be removed when keep_partial is false"
+        );
+
+        let path2 = SafeRelativePath::from_wire_path("kept.part", TargetOsProfile::Unix).unwrap();
+        let sink2 = provider
+            .create_sink(&path2, 1024, false, DurabilityMode::Safe)
+            .unwrap();
+        let part_file2 = temp_dir.path().join("kept.part.part");
+        assert!(part_file2.exists());
+        sink2.abort(true).unwrap();
+        assert!(
+            part_file2.exists(),
+            "part file must be retained when keep_partial is true"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_raw_fd_file_sink() {
+        use std::os::unix::io::IntoRawFd;
+        let temp_file = tempfile::NamedTempFile::new().unwrap();
+        let file_path = temp_file.path().to_path_buf();
+        let file = temp_file.reopen().unwrap();
+        let raw_fd = file.into_raw_fd();
+
+        let finalized_path = file_path.clone();
+        // SAFETY: `raw_fd` is uniquely owned from `into_raw_fd`.
+        let sink = unsafe {
+            RawFdFileSink::from_raw_fd(
+                raw_fd,
+                DurabilityMode::Safe,
+                Box::new(move || Ok(finalized_path)),
+            )
+        };
+
+        sink.write_at(0, b"AndroidMediaStoreSinkTest").unwrap();
+        let mut read_buf = [0u8; 25];
+        sink.read_at(0, &mut read_buf).unwrap();
+        assert_eq!(&read_buf, b"AndroidMediaStoreSinkTest");
+
+        sink.sync_data().unwrap();
+        let fin = Box::new(sink).finalize(None, false).unwrap();
+        assert_eq!(fin, file_path);
+    }
+
+    #[test]
+    fn test_provider_free_space_and_caps() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let provider = LocalDirStorageProvider::open(temp_dir.path()).unwrap();
+
+        let free = provider.free_space().unwrap();
+        assert!(free > 0, "free space must be > 0");
+
+        let caps = provider.fs_caps();
+        assert_eq!(caps.max_file_size, u64::MAX);
+    }
+}

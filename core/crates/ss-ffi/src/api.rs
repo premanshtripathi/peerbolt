@@ -1,0 +1,904 @@
+//! High-level FFI API, hot-restart-safe engine singleton, and telemetry streams.
+//!
+//! Normative implementation of `docs/PLAN_V2.md` (§9.1, §9.3, §9.4).
+
+use std::collections::{HashMap, VecDeque};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use ss_core::engine::{EngineConfig, SecureShareEngine};
+use ss_core::events::EngineEvent;
+use ss_crypto::identity::PeerId;
+use ss_crypto::qr::{QrPairingPayload, WifiSecurity};
+use ss_crypto::trust::{PeerRecord, TrustLevel};
+use ss_net::discovery::{DiscoveryConfig, DiscoveryEngine};
+use ss_net::race::CandidateAddr;
+use ss_net::scoring::LinkClass;
+use ss_proto::limits::SEGMENT_LEN;
+use ss_proto::messages::CollisionPolicy;
+use ss_storage::journal::{compute_file_key, Journal};
+
+use crate::types::{
+    parse_peer_id, to_hex, FfiCollisionPolicy, FfiCoreError, FfiEngineConfig, FfiEngineEvent,
+    FfiInterfaceInfo, FfiPartialTransfer, FfiPeerInfo, FfiProgressTick, FfiQrInfo, FfiTrustLevel,
+    FfiTrustedPeer, FfiVisibilityMode,
+};
+
+static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+static ENGINE: Mutex<Option<Arc<FfiEngine>>> = Mutex::new(None);
+
+/// Listener callback type for discrete engine events.
+pub type FfiEventListener = Box<dyn Fn(FfiEngineEvent) + Send + Sync + 'static>;
+
+/// Listener callback type for 10 Hz progress ticks.
+pub type FfiProgressListener = Box<dyn Fn(FfiProgressTick) + Send + Sync + 'static>;
+
+type EventListenerList = Arc<Mutex<Vec<FfiEventListener>>>;
+type ProgressListenerList = Arc<Mutex<Vec<FfiProgressListener>>>;
+type SessionPeersMap = Arc<Mutex<HashMap<u32, (PeerId, String)>>>;
+
+/// Returns a reference to the global multi-thread Tokio runtime, initializing it once if needed.
+pub fn get_runtime() -> Result<&'static tokio::runtime::Runtime, FfiCoreError> {
+    if let Some(rt) = RUNTIME.get() {
+        return Ok(rt);
+    }
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_name("ss-worker")
+        .worker_threads(4)
+        .build()
+        .map_err(|e| FfiCoreError {
+            code: "RUNTIME_INIT_FAILED".into(),
+            wire_code: None,
+            retryable: false,
+            message_key: "error.runtime_init".into(),
+            detail: Some(format!("Failed to initialize Tokio runtime: {e}")),
+        })?;
+    let _ = RUNTIME.set(rt);
+    Ok(RUNTIME.get().expect("runtime initialized"))
+}
+
+/// Helper to execute an async future synchronously without panicking if called from within a Tokio context.
+pub fn run_async<F, T>(rt: &tokio::runtime::Runtime, fut: F) -> T
+where
+    F: std::future::Future<Output = T>,
+{
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        tokio::task::block_in_place(|| handle.block_on(fut))
+    } else {
+        rt.block_on(fut)
+    }
+}
+
+/// Active SecureShare engine instance exposed over FFI.
+pub struct FfiEngine {
+    core_engine: SecureShareEngine,
+    config: FfiEngineConfig,
+    runtime: &'static tokio::runtime::Runtime,
+    discovery_engine: Arc<tokio::sync::Mutex<Option<DiscoveryEngine>>>,
+    event_queue: Arc<Mutex<VecDeque<FfiEngineEvent>>>,
+    latest_tick: Arc<RwLock<Option<FfiProgressTick>>>,
+    event_listeners: EventListenerList,
+    progress_listeners: ProgressListenerList,
+    cancel_tx: tokio::sync::watch::Sender<bool>,
+    visibility: Arc<Mutex<FfiVisibilityMode>>,
+    session_peers: SessionPeersMap,
+}
+
+impl FfiEngine {
+    /// Constructs and starts a new `FfiEngine` instance with the designated runtime and configuration.
+    pub fn new(
+        runtime: &'static tokio::runtime::Runtime,
+        config: FfiEngineConfig,
+    ) -> Result<Self, FfiCoreError> {
+        let engine_config = EngineConfig {
+            display_name: config.device_name.clone(),
+            bind_addr: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            listen_port: config.listen_port,
+            default_dest_dir: PathBuf::from(&config.download_dir),
+            default_collision_policy: CollisionPolicy::AutoRename,
+            num_data_connections: 3,
+            durability: ss_storage::sink::DurabilityMode::Safe,
+        };
+
+        let core_engine = run_async(runtime, SecureShareEngine::start(engine_config))
+            .map_err(FfiCoreError::from)?;
+
+        let (cancel_tx, _) = tokio::sync::watch::channel(false);
+        let event_queue = Arc::new(Mutex::new(VecDeque::new()));
+        let latest_tick = Arc::new(RwLock::new(None));
+        let event_listeners: EventListenerList = Arc::new(Mutex::new(Vec::new()));
+        let progress_listeners: ProgressListenerList = Arc::new(Mutex::new(Vec::new()));
+        let visibility = Arc::new(Mutex::new(config.visibility));
+        let session_peers: SessionPeersMap = Arc::new(Mutex::new(HashMap::new()));
+        let discovery_engine = Arc::new(tokio::sync::Mutex::new(None));
+
+        // 1. Subscribe to discrete core engine events
+        let mut event_rx = core_engine.subscribe_events();
+        let mut cancel_evt = cancel_tx.subscribe();
+        let queue_clone = Arc::clone(&event_queue);
+        let listeners_clone = Arc::clone(&event_listeners);
+        let peers_clone = Arc::clone(&session_peers);
+
+        runtime.spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = cancel_evt.changed() => break,
+                    evt_res = event_rx.recv() => {
+                        match evt_res {
+                            Ok(core_evt) => {
+                                match &core_evt {
+                                    EngineEvent::IncomingOffer { session, peer_id, peer_name, .. } => {
+                                        peers_clone.lock().unwrap().insert(*session, (*peer_id, peer_name.clone()));
+                                    }
+                                    EngineEvent::SasReady { session, peer_id, peer_name, .. } => {
+                                        peers_clone.lock().unwrap().insert(*session, (*peer_id, peer_name.clone()));
+                                    }
+                                    _ => {}
+                                }
+
+                                let ffi_evt = FfiEngineEvent::from(core_evt);
+                                {
+                                    let mut q = queue_clone.lock().unwrap();
+                                    if q.len() >= 1000 {
+                                        q.pop_front();
+                                    }
+                                    q.push_back(ffi_evt.clone());
+                                }
+                                let cbs = listeners_clone.lock().unwrap();
+                                for cb in cbs.iter() {
+                                    cb(ffi_evt.clone());
+                                }
+                            }
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                        }
+                    }
+                }
+            }
+        });
+
+        // 2. Subscribe to 10 Hz progress telemetry
+        let mut progress_rx = core_engine.subscribe_progress();
+        let mut cancel_prog = cancel_tx.subscribe();
+        let tick_slot = Arc::clone(&latest_tick);
+        let prog_listeners = Arc::clone(&progress_listeners);
+
+        runtime.spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = cancel_prog.changed() => break,
+                    changed_res = progress_rx.changed() => {
+                        if changed_res.is_err() {
+                            break;
+                        }
+                        let tick_opt = progress_rx.borrow().clone();
+                        if let Some(tick) = tick_opt {
+                            let ffi_tick = FfiProgressTick::from(tick);
+                            {
+                                let mut slot = tick_slot.write().unwrap();
+                                *slot = Some(ffi_tick.clone());
+                            }
+                            let cbs = prog_listeners.lock().unwrap();
+                            for cb in cbs.iter() {
+                                cb(ffi_tick.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        });
+
+        Ok(Self {
+            core_engine,
+            config,
+            runtime,
+            discovery_engine,
+            event_queue,
+            latest_tick,
+            event_listeners,
+            progress_listeners,
+            cancel_tx,
+            visibility,
+            session_peers,
+        })
+    }
+
+    /// Returns the local TCP listener port.
+    pub fn local_port(&self) -> u16 {
+        self.core_engine.local_port()
+    }
+
+    /// Returns the local Peer ID formatted as a Base32 string.
+    pub fn peer_id(&self) -> String {
+        self.core_engine.peer_id().to_string()
+    }
+
+    /// Updates visibility mode and optional expiration timer.
+    pub fn set_visibility(
+        &self,
+        mode: FfiVisibilityMode,
+        duration_secs: Option<u64>,
+    ) -> Result<(), FfiCoreError> {
+        {
+            let mut vis = self.visibility.lock().unwrap();
+            *vis = mode;
+        }
+
+        if let Some(secs) = duration_secs {
+            let vis_arc = Arc::clone(&self.visibility);
+            let mut cancel_timer = self.cancel_tx.subscribe();
+            self.runtime.spawn(async move {
+                tokio::select! {
+                    _ = cancel_timer.changed() => {}
+                    _ = tokio::time::sleep(Duration::from_secs(secs)) => {
+                        let mut v = vis_arc.lock().unwrap();
+                        *v = FfiVisibilityMode::Hidden;
+                    }
+                }
+            });
+        }
+        Ok(())
+    }
+
+    /// Starts local mDNS and UDP broadcast discovery.
+    pub fn start_discovery(&self) -> Result<(), FfiCoreError> {
+        run_async(self.runtime, async {
+            let mut disc_guard = self.discovery_engine.lock().await;
+            if disc_guard.is_some() {
+                return Ok(());
+            }
+
+            let vis = *self.visibility.lock().unwrap();
+            let disc_config = DiscoveryConfig {
+                display_name: self.config.device_name.clone(),
+                tcp_port: self.core_engine.local_port(),
+                token: rand::random(),
+                epoch: 1,
+                cipher_caps: ss_proto::CIPHER_AES_GCM_HW | ss_proto::CIPHER_CHACHA20_POLY1305,
+                feature_bits: ss_proto::FEATURE_MULTIPATH | ss_proto::FEATURE_ZSTD,
+                is_busy: false,
+                contacts_only: vis == FfiVisibilityMode::Contacts,
+                enable_mdns: true,
+                enable_udp_beacon: vis != FfiVisibilityMode::Hidden,
+                enable_sweep_fallback: true,
+                sweep_timeout: Duration::from_secs(8),
+            };
+
+            let disc = DiscoveryEngine::start(disc_config)
+                .await
+                .map_err(FfiCoreError::from)?;
+            let mut rx = disc.subscribe();
+            let mut cancel_disc = self.cancel_tx.subscribe();
+            let queue = Arc::clone(&self.event_queue);
+            let listeners = Arc::clone(&self.event_listeners);
+
+            self.runtime.spawn(async move {
+                loop {
+                    tokio::select! {
+                        _ = cancel_disc.changed() => break,
+                        peer_res = rx.recv() => {
+                            match peer_res {
+                                Ok(peer) => {
+                                    let ffi_peer = FfiPeerInfo::from(peer);
+                                    let evt = FfiEngineEvent::PeerFound(ffi_peer);
+                                    {
+                                        let mut q = queue.lock().unwrap();
+                                        if q.len() >= 1000 {
+                                            q.pop_front();
+                                        }
+                                        q.push_back(evt.clone());
+                                    }
+                                    let cbs = listeners.lock().unwrap();
+                                    for cb in cbs.iter() {
+                                        cb(evt.clone());
+                                    }
+                                }
+                                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                            }
+                        }
+                    }
+                }
+            });
+
+            *disc_guard = Some(disc);
+            Ok(())
+        })
+    }
+
+    /// Stops local discovery services.
+    pub fn stop_discovery(&self) -> Result<(), FfiCoreError> {
+        run_async(self.runtime, async {
+            let mut disc_guard = self.discovery_engine.lock().await;
+            if let Some(mut disc) = disc_guard.take() {
+                disc.shutdown();
+            }
+            Ok(())
+        })
+    }
+
+    /// Initiates file transfer session targeting candidate addresses or a QR URI.
+    pub fn send_to_peer(
+        &self,
+        target_addrs: Vec<String>,
+        source_paths: Vec<String>,
+        qr_uri: Option<String>,
+    ) -> Result<u32, FfiCoreError> {
+        let mut candidates = Vec::new();
+        for addr_str in target_addrs {
+            let remote_addr: SocketAddr = addr_str.parse().map_err(|e| FfiCoreError {
+                code: "INVALID_TARGET_ADDR".into(),
+                wire_code: None,
+                retryable: false,
+                message_key: "error.addr.invalid".into(),
+                detail: Some(format!("Invalid socket address '{addr_str}': {e}")),
+            })?;
+            candidates.push(CandidateAddr {
+                local_if_index: None,
+                local_if_name: None,
+                local_addr: None,
+                remote_addr,
+                link_class: LinkClass::Wifi5or6GHz,
+                est_bps: 100_000_000,
+            });
+        }
+
+        let source_roots: Vec<PathBuf> = source_paths.into_iter().map(PathBuf::from).collect();
+
+        let qr_payload = match qr_uri {
+            Some(uri) => Some(QrPairingPayload::parse_uri(&uri).map_err(|e| FfiCoreError {
+                code: "INVALID_QR_URI".into(),
+                wire_code: None,
+                retryable: false,
+                message_key: "error.qr.invalid".into(),
+                detail: Some(e.to_string()),
+            })?),
+            None => None,
+        };
+
+        let session_handle = run_async(
+            self.runtime,
+            self.core_engine
+                .send_files(candidates, source_roots, qr_payload),
+        )
+        .map_err(FfiCoreError::from)?;
+
+        Ok(session_handle)
+    }
+
+    /// Accepts an incoming file transfer offer.
+    pub fn accept_offer(
+        &self,
+        session: u32,
+        dest_dir: Option<String>,
+        collision_policy: FfiCollisionPolicy,
+    ) -> Result<(), FfiCoreError> {
+        self.core_engine
+            .respond_to_offer(
+                session,
+                true,
+                dest_dir.map(PathBuf::from),
+                collision_policy.into(),
+            )
+            .map_err(FfiCoreError::from)
+    }
+
+    /// Declines an incoming file transfer offer, with optional blocking.
+    pub fn decline_offer(&self, session: u32, block_peer: bool) -> Result<(), FfiCoreError> {
+        if block_peer {
+            let peer_info = self.session_peers.lock().unwrap().get(&session).cloned();
+            if let Some((pid, _name)) = peer_info {
+                let trust_store_arc = self.core_engine.trust_store();
+                let mut store = trust_store_arc.lock().unwrap();
+                if let Some(record) = store.get_mut(&pid) {
+                    record.level = TrustLevel::Blocked;
+                } else {
+                    let now = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap()
+                        .as_secs();
+                    store.insert(PeerRecord {
+                        peer_id: pid,
+                        static_pub: [0u8; 32],
+                        first_seen: now,
+                        last_seen: now,
+                        last_display_name: "Blocked Peer".into(),
+                        level: TrustLevel::Blocked,
+                        auto_accept_policy: None,
+                        pair_secret: None,
+                    });
+                }
+            }
+        }
+        self.core_engine
+            .respond_to_offer(session, false, None, CollisionPolicy::AutoRename)
+            .map_err(FfiCoreError::from)
+    }
+
+    /// Submits SAS confirmation for the designated session.
+    pub fn confirm_sas(&self, session: u32, matches: bool) -> Result<(), FfiCoreError> {
+        self.core_engine
+            .confirm_sas(session, matches)
+            .map_err(FfiCoreError::from)
+    }
+
+    /// Cancels an active transfer session.
+    pub fn cancel_session(&self, session: u32, delete_partial: bool) -> Result<(), FfiCoreError> {
+        self.core_engine
+            .cancel_session(session, delete_partial)
+            .map_err(FfiCoreError::from)
+    }
+
+    /// Generates a single-use QR pairing payload URI string.
+    pub fn generate_qr_uri(
+        &self,
+        ssid: String,
+        psk: String,
+        sec: String,
+        ip: String,
+        ttl_secs: u64,
+    ) -> Result<String, FfiCoreError> {
+        let security: WifiSecurity = sec.parse().map_err(|e| FfiCoreError {
+            code: "INVALID_WIFI_SECURITY".into(),
+            wire_code: None,
+            retryable: false,
+            message_key: "error.qr.security".into(),
+            detail: Some(format!("{e}")),
+        })?;
+        let ip_addr: IpAddr = ip.parse().map_err(|e| FfiCoreError {
+            code: "INVALID_IP_ADDR".into(),
+            wire_code: None,
+            retryable: false,
+            message_key: "error.ip.invalid".into(),
+            detail: Some(format!("Invalid IP address '{ip}': {e}")),
+        })?;
+        let payload = self
+            .core_engine
+            .generate_pairing_qr(&ssid, &psk, security, ip_addr, ttl_secs);
+        Ok(payload.to_uri())
+    }
+
+    /// Returns all trusted peer records.
+    pub fn list_trusted_peers(&self) -> Result<Vec<FfiTrustedPeer>, FfiCoreError> {
+        let store = self.core_engine.trust_store();
+        let store_guard = store.lock().unwrap();
+        let peers = store_guard.all_records();
+        let mut out = Vec::with_capacity(peers.len());
+        for p in peers {
+            out.push(FfiTrustedPeer {
+                peer_id_hex: to_hex(p.peer_id.as_bytes()),
+                display_name: p.last_display_name,
+                trust_level: p.level.into(),
+                last_seen_epoch_ms: p.last_seen.saturating_mul(1000),
+            });
+        }
+        Ok(out)
+    }
+
+    /// Sets or updates trust classification for a peer.
+    pub fn set_peer_trust(
+        &self,
+        peer_id: String,
+        level: FfiTrustLevel,
+    ) -> Result<(), FfiCoreError> {
+        let pid = parse_peer_id(&peer_id)?;
+        let store_arc = self.core_engine.trust_store();
+        let mut store_guard = store_arc.lock().unwrap();
+        if let Some(record) = store_guard.get_mut(&pid) {
+            record.level = level.into();
+        } else {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_secs();
+            store_guard.insert(PeerRecord {
+                peer_id: pid,
+                static_pub: [0u8; 32],
+                first_seen: now,
+                last_seen: now,
+                last_display_name: "Configured Peer".into(),
+                level: level.into(),
+                auto_accept_policy: None,
+                pair_secret: None,
+            });
+        }
+        Ok(())
+    }
+
+    /// Removes a peer from the trust store.
+    pub fn forget_peer(&self, peer_id: String) -> Result<bool, FfiCoreError> {
+        let pid = parse_peer_id(&peer_id)?;
+        let store = self.core_engine.trust_store();
+        let mut store_guard = store.lock().unwrap();
+        Ok(store_guard.remove(&pid).is_some())
+    }
+
+    /// Lists incomplete partial transfers and resume journals in `dest_dir`.
+    pub fn list_partial_transfers(
+        &self,
+        dest_dir: String,
+    ) -> Result<Vec<FfiPartialTransfer>, FfiCoreError> {
+        let dest_path = Path::new(&dest_dir);
+        if !dest_path.exists() || !dest_path.is_dir() {
+            return Ok(Vec::new());
+        }
+
+        let journal_path = dest_path.join(".secureshare.journal");
+        let journal_state = if journal_path.exists() {
+            Journal::replay(&journal_path).ok()
+        } else {
+            None
+        };
+
+        let mut partials = Vec::new();
+        let entries = std::fs::read_dir(dest_path).map_err(FfiCoreError::from)?;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file() {
+                if let Some(file_name) = path.file_name().and_then(|n| n.to_str()) {
+                    if file_name.ends_with(".part") && file_name != ".secureshare.journal" {
+                        let orig_name = &file_name[..file_name.len() - 5];
+                        let meta = entry.metadata().ok();
+                        let bytes_total = meta.map(|m| m.len()).unwrap_or(0);
+                        let total_segments = if bytes_total == 0 {
+                            0
+                        } else {
+                            bytes_total.div_ceil(SEGMENT_LEN) as u32
+                        };
+
+                        let mut completed_segments = 0;
+                        let mut file_key_hex = String::new();
+
+                        if let Some(ref jstate) = journal_state {
+                            if let Some((k, seg_map)) = jstate.completed_segments.iter().next() {
+                                completed_segments = seg_map.len() as u32;
+                                file_key_hex = to_hex(k);
+                            }
+                        }
+
+                        if file_key_hex.is_empty() {
+                            let key = compute_file_key(&[0u8; 16], orig_name, bytes_total, 0);
+                            file_key_hex = to_hex(&key);
+                        }
+
+                        partials.push(FfiPartialTransfer {
+                            file_key_hex,
+                            file_name: orig_name.to_string(),
+                            part_path: path.to_string_lossy().to_string(),
+                            completed_segments,
+                            total_segments,
+                            bytes_total,
+                        });
+                    }
+                }
+            }
+        }
+        Ok(partials)
+    }
+
+    /// Deletes a partial `.part` file in `dest_dir`.
+    pub fn delete_partial_transfer(
+        &self,
+        dest_dir: String,
+        part_file_name: String,
+    ) -> Result<(), FfiCoreError> {
+        let dest_path = Path::new(&dest_dir);
+        let file_name = Path::new(&part_file_name)
+            .file_name()
+            .ok_or_else(|| FfiCoreError {
+                code: "INVALID_PATH".into(),
+                wire_code: None,
+                retryable: false,
+                message_key: "error.path.invalid".into(),
+                detail: Some("Invalid partial file name".into()),
+            })?;
+
+        let mut target_path = dest_path.join(file_name);
+        if !target_path.exists() && !file_name.to_string_lossy().ends_with(".part") {
+            target_path = dest_path.join(format!("{}.part", file_name.to_string_lossy()));
+        }
+
+        if target_path.exists() {
+            std::fs::remove_file(&target_path).map_err(FfiCoreError::from)?;
+        }
+        Ok(())
+    }
+
+    /// Registers a callback for discrete engine events.
+    pub fn register_event_listener(
+        &self,
+        callback: Box<dyn Fn(FfiEngineEvent) + Send + Sync + 'static>,
+    ) {
+        self.event_listeners.lock().unwrap().push(callback);
+    }
+
+    /// Registers a callback for 10 Hz progress updates.
+    pub fn register_progress_listener(
+        &self,
+        callback: Box<dyn Fn(FfiProgressTick) + Send + Sync + 'static>,
+    ) {
+        self.progress_listeners.lock().unwrap().push(callback);
+    }
+
+    /// Non-blocking drain of the next available discrete event.
+    pub fn poll_next_event(&self) -> Option<FfiEngineEvent> {
+        self.event_queue.lock().unwrap().pop_front()
+    }
+
+    /// Non-blocking read of the latest 10 Hz progress tick.
+    pub fn latest_progress_tick(&self) -> Option<FfiProgressTick> {
+        self.latest_tick.read().unwrap().clone()
+    }
+
+    /// Exports recorded diagnostics buffer as formatted JSON.
+    pub fn get_diagnostics_json(&self) -> Result<String, FfiCoreError> {
+        self.core_engine
+            .diagnostics()
+            .export_json()
+            .map_err(|e| FfiCoreError {
+                code: "DIAGNOSTICS_EXPORT_FAILED".into(),
+                wire_code: None,
+                retryable: false,
+                message_key: "error.diagnostics.export".into(),
+                detail: Some(e.to_string()),
+            })
+    }
+
+    /// Shuts down the engine instance, cancelling all sessions and listeners.
+    pub fn dispose(&self) -> Result<(), FfiCoreError> {
+        let _ = self.cancel_tx.send(true);
+        if let Ok(mut disc) = self.discovery_engine.try_lock() {
+            if let Some(mut d) = disc.take() {
+                d.shutdown();
+            }
+        }
+        self.core_engine.shutdown();
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Global Process-Wide Singleton API Functions (§9.1, §9.3)
+// ---------------------------------------------------------------------------
+
+fn get_active_engine() -> Result<Arc<FfiEngine>, FfiCoreError> {
+    let guard = ENGINE.lock().unwrap();
+    guard.clone().ok_or_else(|| FfiCoreError {
+        code: "ENGINE_NOT_INITIALIZED".into(),
+        wire_code: None,
+        retryable: false,
+        message_key: "error.engine.not_initialized".into(),
+        detail: Some("FfiEngine is not initialized; call engine_init first".into()),
+    })
+}
+
+/// Initializes or replaces the process-wide SecureShare engine singleton.
+///
+/// Safe across Flutter hot restart: cleanly disposes any previous engine without
+/// leaking Tokio runtimes or listener sockets (§9.3).
+pub fn engine_init(config: FfiEngineConfig) -> Result<String, FfiCoreError> {
+    let rt = get_runtime()?;
+    let mut guard = ENGINE.lock().unwrap();
+    if let Some(existing) = guard.take() {
+        let _ = existing.dispose();
+    }
+    let engine = Arc::new(FfiEngine::new(rt, config)?);
+    let peer_id = engine.peer_id();
+    *guard = Some(engine);
+    Ok(peer_id)
+}
+
+/// Gracefully disposes the process-wide engine singleton (idempotent).
+pub fn engine_dispose() -> Result<(), FfiCoreError> {
+    let mut guard = ENGINE.lock().unwrap();
+    if let Some(engine) = guard.take() {
+        engine.dispose()?;
+    }
+    Ok(())
+}
+
+/// Returns the local TCP listener port of the process-wide engine.
+pub fn engine_local_port() -> Result<u16, FfiCoreError> {
+    let engine = get_active_engine()?;
+    Ok(engine.local_port())
+}
+
+/// Updates visibility mode and optional expiration timer.
+pub fn set_visibility(
+    mode: FfiVisibilityMode,
+    duration_secs: Option<u64>,
+) -> Result<(), FfiCoreError> {
+    let engine = get_active_engine()?;
+    engine.set_visibility(mode, duration_secs)
+}
+
+/// Starts discovery services.
+pub fn start_discovery() -> Result<(), FfiCoreError> {
+    let engine = get_active_engine()?;
+    engine.start_discovery()
+}
+
+/// Stops discovery services.
+pub fn stop_discovery() -> Result<(), FfiCoreError> {
+    let engine = get_active_engine()?;
+    engine.stop_discovery()
+}
+
+/// Scans local network interfaces and returns their classification and addresses.
+pub fn scan_local_interfaces() -> Result<Vec<FfiInterfaceInfo>, FfiCoreError> {
+    let policy = ss_net::interfaces::InterfaceFilterPolicy::default();
+    let ifaces = ss_net::interfaces::scan_interfaces(&policy);
+    let mut out = Vec::new();
+    for iface in ifaces {
+        let link_class = ss_net::scoring::classify_link(
+            &iface.name,
+            iface.description.as_deref(),
+            &iface.if_type,
+            iface.transmit_speed_bps,
+            None,
+        );
+        let mut addrs = Vec::new();
+        for v4 in &iface.ipv4 {
+            addrs.push(v4.addr.to_string());
+        }
+        for v6 in &iface.ipv6 {
+            addrs.push(v6.addr.to_string());
+        }
+        out.push(FfiInterfaceInfo {
+            name: iface.name,
+            friendly_name: iface.friendly_name,
+            link_class: link_class.into(),
+            addrs,
+            is_up: iface.is_up,
+        });
+    }
+    Ok(out)
+}
+
+/// Starts an outgoing file transfer session.
+pub fn send_to_peer(
+    target_addrs: Vec<String>,
+    source_paths: Vec<String>,
+    qr_uri: Option<String>,
+) -> Result<u32, FfiCoreError> {
+    let engine = get_active_engine()?;
+    engine.send_to_peer(target_addrs, source_paths, qr_uri)
+}
+
+/// Accepts an incoming file transfer offer.
+pub fn accept_offer(
+    session: u32,
+    dest_dir: Option<String>,
+    collision_policy: FfiCollisionPolicy,
+) -> Result<(), FfiCoreError> {
+    let engine = get_active_engine()?;
+    engine.accept_offer(session, dest_dir, collision_policy)
+}
+
+/// Declines an incoming file transfer offer.
+pub fn decline_offer(session: u32, block_peer: bool) -> Result<(), FfiCoreError> {
+    let engine = get_active_engine()?;
+    engine.decline_offer(session, block_peer)
+}
+
+/// Submits user SAS confirmation for the designated session.
+pub fn confirm_sas(session: u32, matches: bool) -> Result<(), FfiCoreError> {
+    let engine = get_active_engine()?;
+    engine.confirm_sas(session, matches)
+}
+
+/// Cancels an active file transfer session.
+pub fn cancel_session(session: u32, delete_partial: bool) -> Result<(), FfiCoreError> {
+    let engine = get_active_engine()?;
+    engine.cancel_session(session, delete_partial)
+}
+
+/// Generates a single-use QR pairing payload URI string.
+pub fn generate_qr_uri(
+    ssid: String,
+    psk: String,
+    sec: String,
+    ip: String,
+    ttl_secs: u64,
+) -> Result<String, FfiCoreError> {
+    let engine = get_active_engine()?;
+    engine.generate_qr_uri(ssid, psk, sec, ip, ttl_secs)
+}
+
+/// Parses an `ss1://j?...` QR pairing URI into structured parameters.
+pub fn parse_qr_uri(uri: String) -> Result<FfiQrInfo, FfiCoreError> {
+    let payload = QrPairingPayload::parse_uri(&uri).map_err(|e| FfiCoreError {
+        code: "INVALID_QR_URI".into(),
+        wire_code: None,
+        retryable: false,
+        message_key: "error.qr.invalid".into(),
+        detail: Some(e.to_string()),
+    })?;
+    Ok(FfiQrInfo {
+        version: payload.version,
+        ssid: Some(payload.ssid),
+        psk: Some(payload.psk),
+        sec: Some(payload.sec.to_string()),
+        ip: payload.ip,
+        port: payload.port,
+        peer_id_hex: to_hex(&payload.host_pub_hash),
+        nonce_hex: to_hex(&payload.pair_nonce),
+    })
+}
+
+/// Lists all trusted peer records.
+pub fn list_trusted_peers() -> Result<Vec<FfiTrustedPeer>, FfiCoreError> {
+    let engine = get_active_engine()?;
+    engine.list_trusted_peers()
+}
+
+/// Sets or updates the trust classification level for a peer.
+pub fn set_peer_trust(peer_id: String, level: FfiTrustLevel) -> Result<(), FfiCoreError> {
+    let engine = get_active_engine()?;
+    engine.set_peer_trust(peer_id, level)
+}
+
+/// Removes a peer from the trust store.
+pub fn forget_peer(peer_id: String) -> Result<bool, FfiCoreError> {
+    let engine = get_active_engine()?;
+    engine.forget_peer(peer_id)
+}
+
+/// Lists incomplete partial transfers in `dest_dir`.
+pub fn list_partial_transfers(dest_dir: String) -> Result<Vec<FfiPartialTransfer>, FfiCoreError> {
+    let engine = get_active_engine()?;
+    engine.list_partial_transfers(dest_dir)
+}
+
+/// Deletes a partial `.part` file in `dest_dir`.
+pub fn delete_partial_transfer(
+    dest_dir: String,
+    part_file_name: String,
+) -> Result<(), FfiCoreError> {
+    let engine = get_active_engine()?;
+    engine.delete_partial_transfer(dest_dir, part_file_name)
+}
+
+/// Registers a callback for discrete engine events.
+pub fn register_event_listener(
+    callback: Box<dyn Fn(FfiEngineEvent) + Send + Sync + 'static>,
+) -> Result<(), FfiCoreError> {
+    let engine = get_active_engine()?;
+    engine.register_event_listener(callback);
+    Ok(())
+}
+
+/// Registers a callback for 10 Hz progress updates.
+pub fn register_progress_listener(
+    callback: Box<dyn Fn(FfiProgressTick) + Send + Sync + 'static>,
+) -> Result<(), FfiCoreError> {
+    let engine = get_active_engine()?;
+    engine.register_progress_listener(callback);
+    Ok(())
+}
+
+/// Non-blocking drain of the next available discrete event.
+pub fn poll_next_event() -> Option<FfiEngineEvent> {
+    let guard = ENGINE.lock().unwrap();
+    guard.as_ref().and_then(|e| e.poll_next_event())
+}
+
+/// Non-blocking read of the latest 10 Hz progress tick.
+pub fn latest_progress_tick() -> Option<FfiProgressTick> {
+    let guard = ENGINE.lock().unwrap();
+    guard.as_ref().and_then(|e| e.latest_progress_tick())
+}
+
+/// Exports recorded diagnostics buffer as formatted JSON.
+pub fn get_diagnostics_json() -> Result<String, FfiCoreError> {
+    let engine = get_active_engine()?;
+    engine.get_diagnostics_json()
+}
+
+/// Toggles global unredacted logging (§9.5).
+pub fn set_unredacted_logging_enabled(enabled: bool) {
+    ss_core::diagnostics::set_unredacted_logging(enabled);
+}

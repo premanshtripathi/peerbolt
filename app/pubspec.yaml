@@ -1,0 +1,29 @@
+name: secureshare
+description: Fast, encrypted, peer-to-peer file transfer over LAN and high-speed local links.
+publish_to: 'none'
+version: 0.2.0+1
+
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+  flutter: '>=3.19.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_riverpod: ^2.5.1
+  ffi: ^2.1.2
+  path_provider: ^2.1.2
+  file_picker: ^8.0.0
+  qr_flutter: ^4.1.0
+  mobile_scanner: ^5.0.0
+  wakelock_plus: ^1.2.0
+  permission_handler: ^11.3.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^3.0.0
+
+flutter:
+  uses-material-design: true
+

@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/ss-proto",
+    "crates/ss-crypto",
+    "crates/ss-storage",
+    "crates/ss-net",
+    "crates/ss-transfer",
+    "crates/ss-core",
+    "crates/ss-testkit",
+    "crates/ss-cli",
+    "crates/ss-ffi",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+authors = ["SecureShare Contributors"]
+license = "GPL-3.0-only"
+

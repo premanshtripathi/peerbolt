@@ -1,0 +1,207 @@
+import 'package:flutter/services.dart';
+
+/// Dart wrapper over native platform method channel (`dev.secureshare/native`)
+/// per §3.6, §8.1, §8.2, §8.3.
+class SecureSharePlatformChannel {
+  static const MethodChannel _channel = MethodChannel('dev.secureshare/native');
+
+  // --- Android Hardware & System Channels (§8.2 & Appendix C.2) ---
+
+  /// Acquires Android WifiManager.MulticastLock to receive UDP beacons and mDNS.
+  static Future<bool> acquireMulticastLock() async {
+    try {
+      final res = await _channel.invokeMethod<bool>('acquireMulticastLock');
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Releases Android WifiManager.MulticastLock when discovery is idle.
+  static Future<bool> releaseMulticastLock() async {
+    try {
+      final res = await _channel.invokeMethod<bool>('releaseMulticastLock');
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Starts the Android foreground transfer service (`dataSync|connectedDevice`).
+  static Future<bool> startForegroundTransferService({
+    String title = 'SecureShare Active',
+    String content = 'Transferring files...',
+  }) async {
+    try {
+      final res = await _channel.invokeMethod<bool>(
+        'startForegroundTransferService',
+        {'title': title, 'content': content},
+      );
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Stops the Android foreground transfer service on session completion.
+  static Future<bool> stopForegroundTransferService() async {
+    try {
+      final res = await _channel.invokeMethod<bool>('stopForegroundTransferService');
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Creates a 5 GHz Wi-Fi Direct group owner on supported devices (API 29+).
+  static Future<Map<String, dynamic>?> createWifiDirect5GhzGroup() async {
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>('createWifiDirect5GhzGroup');
+      return res;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Binds an existing socket descriptor to a designated Android Network handle.
+  static Future<bool> bindSocketToNetwork(int netHandle, int fd) async {
+    try {
+      final res = await _channel.invokeMethod<bool>(
+        'bindSocketToNetwork',
+        {'netHandle': netHandle, 'fd': fd},
+      );
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Creates an IS_PENDING = 1 MediaStore.Downloads entry and detaches raw file descriptor.
+  static Future<Map<String, dynamic>?> openMediaStoreDownloadFd({
+    required String displayName,
+    String subdir = '',
+  }) async {
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'openMediaStoreDownloadFd',
+        {'displayName': displayName, 'subdir': subdir},
+      );
+      return res;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Finalizes MediaStore entry by clearing IS_PENDING flag (setting to 0).
+  static Future<bool> finalizeMediaStorePending(String uri) async {
+    try {
+      final res = await _channel.invokeMethod<bool>(
+        'finalizeMediaStorePending',
+        {'uri': uri},
+      );
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // --- Apple (iOS / macOS) Channels (§8.1 & Appendix C.1) ---
+
+  /// Starts native Bonjour browse & advertise via Network.framework (`NWBrowser` / `NWListener`).
+  static Future<bool> startBonjourDiscovery() async {
+    try {
+      final res = await _channel.invokeMethod<bool>('startBonjourDiscovery');
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Stops native Bonjour discovery.
+  static Future<bool> stopBonjourDiscovery() async {
+    try {
+      final res = await _channel.invokeMethod<bool>('stopBonjourDiscovery');
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Joins a local peer hotspot via `NEHotspotConfiguration` with `joinOnce = true`.
+  static Future<bool> joinQrHotspot(String ssid, String psk) async {
+    try {
+      final res = await _channel.invokeMethod<bool>(
+        'joinQrHotspot',
+        {'ssid': ssid, 'psk': psk},
+      );
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Bridges native Network.framework P2P link (AWDL/Wi-Fi Aware) to the Rust loopback bridge.
+  static Future<bool> openAwdlLoopbackBridge(int rustLoopbackPort, String authTokenHex) async {
+    try {
+      final res = await _channel.invokeMethod<bool>(
+        'openAwdlLoopbackBridge',
+        {'rustLoopbackPort': rustLoopbackPort, 'authTokenHex': authTokenHex},
+      );
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Submits `BGContinuedProcessingTask` request on iOS 26+ to prevent background socket suspension.
+  static Future<bool> beginContinuedProcessingTask() async {
+    try {
+      final res = await _channel.invokeMethod<bool>('beginContinuedProcessingTask');
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // --- Windows Channels (§8.3 & Appendix C.4) ---
+
+  /// Probes and configures Windows Defender Firewall scoped rules.
+  static Future<bool> checkAndFixFirewallRules() async {
+    try {
+      final res = await _channel.invokeMethod<bool>('checkAndFixFirewallRules');
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // --- Hardware KeyWrap Channels (§5.1) ---
+
+  /// Requests native platform (Android Keystore, iOS/macOS Keychain, Windows DPAPI)
+  /// to wrap a 32-byte identity key hex string.
+  static Future<String?> wrapIdentityKey(String rawKeyHex) async {
+    try {
+      final res = await _channel.invokeMethod<String>(
+        'wrapIdentityKey',
+        {'rawKeyHex': rawKeyHex},
+      );
+      return res;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Requests native platform to unwrap an encrypted identity key hex string.
+  static Future<String?> unwrapIdentityKey(String wrappedHex) async {
+    try {
+      final res = await _channel.invokeMethod<String>(
+        'unwrapIdentityKey',
+        {'wrappedHex': wrappedHex},
+      );
+      return res;
+    } catch (_) {
+      return null;
+    }
+  }
+}
+

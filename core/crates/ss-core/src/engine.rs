@@ -1,0 +1,990 @@
+//! Top-level engine facade for SecureShare.
+//!
+//! Defined in `docs/PLAN_V2.md` (§3.5, §9.1, §9.3).
+//! Integrates:
+//! - Local TCP listener with fallback across ports 53330..=53349.
+//! - Pre-Authentication DoS limiter and admission control.
+//! - Background accept loop and 10 Hz telemetry progress ticker.
+//! - Panic containment wrapping all spawned tasks (§3.5).
+//! - Clean async lifecycle and cancellation.
+
+use std::collections::HashMap;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::panic::AssertUnwindSafe;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use futures_util::FutureExt;
+use ss_crypto::identity::{IdentityKeyPair, PeerId};
+use ss_crypto::kdf::data_psk;
+use ss_crypto::noise::{
+    data_prologue, DataListenerHandshake, JoinAckPayload, MAX_HANDSHAKE_MSG_LEN,
+};
+use ss_crypto::qr::{QrNonceRegistry, QrPairingPayload, WifiSecurity};
+use ss_crypto::sas::sas_commit;
+use ss_crypto::trust::TrustStore;
+use ss_net::race::{
+    connect_race_with_options, CandidateAddr, ConnectedLink, LinkMeta, RaceOptions,
+};
+use ss_net::LinkClass;
+use ss_proto::frame::WireErrorCode;
+use ss_proto::hello::{
+    negotiate, Hello, HelloIntent, TransportRole, CIPHER_AES_GCM_HW, CIPHER_CHACHA20_POLY1305,
+    FEATURE_MULTIPATH, FEATURE_ZSTD,
+};
+use ss_proto::messages::CollisionPolicy;
+use ss_transfer::pipeline::OfferDecision;
+use ss_transfer::telemetry::TransferTelemetry;
+use ss_transfer::wire::FramedRecordStream;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{broadcast, oneshot, watch};
+use tokio_util::sync::CancellationToken;
+use tracing::{debug, error, warn};
+
+use crate::diagnostics::{DiagnosticLevel, DiagnosticsBuffer};
+use crate::error::CoreError;
+use crate::events::{EngineEvent, PathStat, ProgressTick, SessionState};
+use crate::limiter::PreAuthLimiter;
+use crate::session::{
+    execute_session, read_handshake_msg, read_hello, write_handshake_msg, write_hello,
+    ActiveSessionRegistry, DataRole, RecentOffersCache, SessionContext, HELLO_TIMEOUT,
+    WHOLE_HANDSHAKE_TIMEOUT,
+};
+
+/// Engine configuration parameters.
+#[derive(Clone, Debug)]
+pub struct EngineConfig {
+    /// Human-readable local device display name.
+    pub display_name: String,
+    /// Preferred TCP listen port (0 to request standard fallback range 53330..=53349).
+    pub listen_port: u16,
+    /// Local address to bind TCP listener.
+    pub bind_addr: IpAddr,
+    /// Default destination directory for received transfers.
+    pub default_dest_dir: PathBuf,
+    /// Default collision resolution policy for received files.
+    pub default_collision_policy: CollisionPolicy,
+    /// Target number of parallel data connections to establish per session (1..=8).
+    pub num_data_connections: usize,
+    /// Disk sync durability policy (default DurabilityMode::Safe).
+    pub durability: ss_storage::sink::DurabilityMode,
+}
+
+impl Default for EngineConfig {
+    fn default() -> Self {
+        Self {
+            display_name: "SecureShare Device".to_string(),
+            listen_port: 0,
+            bind_addr: IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0)),
+            default_dest_dir: std::env::temp_dir().join("SecureShareReceived"),
+            default_collision_policy: CollisionPolicy::AutoRename,
+            num_data_connections: 3,
+            durability: ss_storage::sink::DurabilityMode::Safe,
+        }
+    }
+}
+
+struct EngineInner {
+    identity: Arc<IdentityKeyPair>,
+    trust_store: Arc<Mutex<TrustStore>>,
+    qr_registry: Arc<Mutex<QrNonceRegistry>>,
+    limiter: Arc<PreAuthLimiter>,
+    diagnostics: Arc<DiagnosticsBuffer>,
+    active_registry: Arc<ActiveSessionRegistry>,
+    blocked_keys: Arc<Mutex<HashMap<[u8; 32], Instant>>>,
+    cancel_token: CancellationToken,
+    event_tx: broadcast::Sender<EngineEvent>,
+    progress_tx: watch::Sender<Option<ProgressTick>>,
+    local_port: u16,
+    config: EngineConfig,
+    next_session_id: AtomicU32,
+    active_telemetry: Arc<Mutex<HashMap<u32, Arc<TransferTelemetry>>>>,
+    session_sas_channels: Arc<Mutex<HashMap<u32, oneshot::Sender<bool>>>>,
+    session_offer_channels: Arc<Mutex<HashMap<u32, oneshot::Sender<OfferDecision>>>>,
+    session_cancel_tokens: Arc<Mutex<HashMap<u32, CancellationToken>>>,
+    recent_accepted_offers: RecentOffersCache,
+    session_states: Arc<Mutex<HashMap<u32, Arc<Mutex<SessionState>>>>>,
+}
+
+/// The top-level SecureShare engine facade.
+#[derive(Clone)]
+pub struct SecureShareEngine {
+    inner: Arc<EngineInner>,
+}
+
+impl SecureShareEngine {
+    /// Initializes and starts a new SecureShare engine with the given configuration.
+    ///
+    /// Starts the local TCP listener on `config.listen_port` (falling back across `53330..=53349`),
+    /// begins the background connection accept loop, and spawns the 10 Hz progress ticker.
+    pub async fn start(config: EngineConfig) -> Result<Self, CoreError> {
+        let (listener, local_port) = Self::bind_listener(&config).await?;
+        let identity =
+            Arc::new(IdentityKeyPair::generate().map_err(|e| CoreError::Handshake(e.to_string()))?);
+        let trust_store = Arc::new(Mutex::new(TrustStore::new()));
+        let qr_registry = Arc::new(Mutex::new(QrNonceRegistry::new()));
+        let limiter = Arc::new(PreAuthLimiter::new());
+        let diagnostics = Arc::new(DiagnosticsBuffer::new());
+        let active_registry = Arc::new(ActiveSessionRegistry::new());
+        let blocked_keys = Arc::new(Mutex::new(HashMap::new()));
+        let cancel_token = CancellationToken::new();
+
+        let (event_tx, _) = broadcast::channel(256);
+        let (progress_tx, _) = watch::channel(None);
+
+        diagnostics.record(
+            DiagnosticLevel::Info,
+            None,
+            format!("SecureShare engine initialized on port {}", local_port),
+            None,
+        );
+
+        let inner = Arc::new(EngineInner {
+            identity,
+            trust_store,
+            qr_registry,
+            limiter,
+            diagnostics,
+            active_registry,
+            blocked_keys,
+            cancel_token,
+            event_tx,
+            progress_tx,
+            local_port,
+            config,
+            next_session_id: AtomicU32::new(1),
+            active_telemetry: Arc::new(Mutex::new(HashMap::new())),
+            session_sas_channels: Arc::new(Mutex::new(HashMap::new())),
+            session_offer_channels: Arc::new(Mutex::new(HashMap::new())),
+            session_cancel_tokens: Arc::new(Mutex::new(HashMap::new())),
+            recent_accepted_offers: Arc::new(Mutex::new(HashMap::new())),
+            session_states: Arc::new(Mutex::new(HashMap::new())),
+        });
+
+        // 1. Spawn Accept Loop
+        Self::spawn_accept_loop(Arc::clone(&inner), listener);
+
+        // 2. Spawn 10 Hz Telemetry Ticker (§9.2)
+        Self::spawn_progress_ticker(Arc::clone(&inner));
+
+        Ok(Self { inner })
+    }
+
+    /// Attempts to bind TCP listener on the configured port, falling back across range 53330..=53349.
+    async fn bind_listener(config: &EngineConfig) -> Result<(TcpListener, u16), CoreError> {
+        // If an explicit non-zero port was configured, attempt binding it first
+        if config.listen_port != 0 {
+            let addr = SocketAddr::new(config.bind_addr, config.listen_port);
+            if let Ok(l) = TcpListener::bind(addr).await {
+                let port = l
+                    .local_addr()
+                    .map_err(|e| CoreError::Connection(e.to_string()))?
+                    .port();
+                return Ok((l, port));
+            }
+        }
+
+        // Fallback across normative range 53330..=53349 (Appendix A)
+        for port in 53330..=53349 {
+            let addr = SocketAddr::new(config.bind_addr, port);
+            if let Ok(l) = TcpListener::bind(addr).await {
+                return Ok((l, port));
+            }
+        }
+
+        // Fallback to ephemeral OS port 0 if all standard range ports are in use
+        let addr = SocketAddr::new(config.bind_addr, 0);
+        let l = TcpListener::bind(addr)
+            .await
+            .map_err(|e| CoreError::Connection(format!("Failed to bind TCP listener: {e}")))?;
+        let port = l
+            .local_addr()
+            .map_err(|e| CoreError::Connection(e.to_string()))?
+            .port();
+        Ok((l, port))
+    }
+
+    /// Background TCP accept loop handling incoming control and data connections.
+    fn spawn_accept_loop(inner: Arc<EngineInner>, listener: TcpListener) {
+        let cancel = inner.cancel_token.clone();
+        tokio::spawn(async move {
+            loop {
+                let (stream, remote_addr) = tokio::select! {
+                    _ = cancel.cancelled() => break,
+                    accept_res = listener.accept() => {
+                        match accept_res {
+                            Ok(pair) => pair,
+                            Err(e) => {
+                                warn!("TCP accept error: {e}");
+                                tokio::time::sleep(Duration::from_millis(50)).await;
+                                continue;
+                            }
+                        }
+                    }
+                };
+
+                let inner_clone = Arc::clone(&inner);
+                // Wrap incoming connection task with panic containment (§3.5)
+                tokio::spawn(async move {
+                    let task = AssertUnwindSafe(async move {
+                        inner_clone
+                            .handle_incoming_connection(stream, remote_addr)
+                            .await;
+                    });
+                    if let Err(panic_payload) = task.catch_unwind().await {
+                        error!("Panic caught in accept handler: {:?}", panic_payload);
+                    }
+                });
+            }
+        });
+    }
+
+    /// Spawns the 10 Hz progress ticker task (§9.2).
+    fn spawn_progress_ticker(inner: Arc<EngineInner>) {
+        let cancel = inner.cancel_token.clone();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(Duration::from_millis(100));
+            loop {
+                tokio::select! {
+                    _ = cancel.cancelled() => break,
+                    _ = ticker.tick() => {
+                        let telemetry_map = inner.active_telemetry.lock().unwrap();
+                        let states_map = inner.session_states.lock().unwrap();
+                        if let Some((&session, telem)) = telemetry_map.iter().next() {
+                            let current_state = states_map
+                                .get(&session)
+                                .map(|s| *s.lock().unwrap())
+                                .unwrap_or(SessionState::Streaming);
+                            let t = telem.tick(session, ss_transfer::SessionState::Stream, true);
+                            let tick = ProgressTick {
+                                session,
+                                state: current_state,
+                                bytes_done: t.bytes_done,
+                                bytes_total: t.bytes_total,
+                                total_is_final: t.total_is_final,
+                                files_done: t.files_done,
+                                files_total: t.files_total,
+                                speed_bps: t.speed_bps,
+                                eta_seconds: t.eta_seconds,
+                                paths: vec![PathStat {
+                                    class: LinkClass::WiredEthernet1G,
+                                    speed_bps: t.speed_bps,
+                                    rtt_ms: 1,
+                                    connections: 3,
+                                }],
+                            };
+                            let _ = inner.progress_tx.send(Some(tick));
+                        }
+                    }
+                }
+            }
+        });
+    }
+}
+
+impl EngineInner {
+    /// Dispatches an accepted raw TCP connection (§5.4, §5.7).
+    async fn handle_incoming_connection(
+        self: Arc<Self>,
+        mut stream: TcpStream,
+        remote_addr: SocketAddr,
+    ) {
+        // 1. Acquire PreAuthLimiter guard (rate limits and concurrency caps §5.7)
+        let pre_auth_guard = match self.limiter.acquire_connection(remote_addr.ip()) {
+            Ok(g) => g,
+            Err(e) => {
+                debug!(
+                    "PreAuthLimiter rejected connection from {}: {}",
+                    remote_addr, e
+                );
+                return;
+            }
+        };
+
+        // 2. Read dialer's 64-byte pre-handshake Hello within 5s
+        let dialer_hello = match read_hello(&mut stream, HELLO_TIMEOUT).await {
+            Ok(h) => h,
+            Err(e) => {
+                debug!("Failed to read Hello from {}: {}", remote_addr, e);
+                return;
+            }
+        };
+
+        // 3. Demultiplex connection intent
+        match dialer_hello.intent {
+            HelloIntent::JoinData => {
+                // Secondary data connection joining an existing session (§5.4)
+                let session_id = dialer_hello.hint;
+                let mut registered = self.active_registry.get(&session_id);
+                if registered.is_none() {
+                    for _ in 0..10 {
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                        if let Some(r) = self.active_registry.get(&session_id) {
+                            registered = Some(r);
+                            break;
+                        }
+                    }
+                }
+                let registered = match registered {
+                    Some(r) => r,
+                    None => {
+                        debug!("Unknown session_id in JoinData from {}", remote_addr);
+                        return;
+                    }
+                };
+
+                pre_auth_guard.mark_data_join();
+
+                let listener_hello = Hello {
+                    proto_min: 1,
+                    proto_max: 1,
+                    role: TransportRole::Listener,
+                    cipher_caps: CIPHER_AES_GCM_HW | CIPHER_CHACHA20_POLY1305,
+                    feature_bits: FEATURE_MULTIPATH,
+                    intent: HelloIntent::JoinData,
+                    sas_commit: [0u8; 32],
+                    hint: session_id,
+                };
+
+                if write_hello(&mut stream, &listener_hello).await.is_err() {
+                    return;
+                }
+
+                let msg1_bytes =
+                    match read_handshake_msg(&mut stream, WHOLE_HANDSHAKE_TIMEOUT).await {
+                        Ok(b) => b,
+                        Err(_) => return,
+                    };
+
+                // Try available connection indices 1..=16
+                let dt_prologue = data_prologue(&dialer_hello.encode(), &listener_hello.encode());
+                let mut matched = None;
+
+                for i in 1..=16u8 {
+                    if registered.used_conn_indices.lock().unwrap().contains(&i) {
+                        continue;
+                    }
+                    let psk = data_psk(&registered.handshake_hash, &session_id, i as u32);
+                    if let Ok(mut handshake) =
+                        DataListenerHandshake::new(registered.cipher_suite, &psk, &dt_prologue)
+                    {
+                        if let Ok(join) = handshake.read_msg1(&msg1_bytes) {
+                            if join.conn_index == i {
+                                matched = Some((i, handshake));
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if let Some((conn_idx, handshake)) = matched {
+                    registered
+                        .used_conn_indices
+                        .lock()
+                        .unwrap()
+                        .insert(conn_idx);
+                    let mut msg2_buf = [0u8; MAX_HANDSHAKE_MSG_LEN];
+                    if let Ok((len2, rec_session)) =
+                        handshake.write_msg2(&JoinAckPayload { ok: true }, &mut msg2_buf)
+                    {
+                        if write_handshake_msg(&mut stream, &msg2_buf[..len2])
+                            .await
+                            .is_ok()
+                        {
+                            let framed = FramedRecordStream::new(stream, rec_session);
+                            let _ = registered.data_stream_tx.send(framed).await;
+                            pre_auth_guard.defuse();
+                        }
+                    }
+                } else {
+                    debug!("Rogue data connection or invalid PSK from {}", remote_addr);
+                }
+            }
+            HelloIntent::RejoinControl => {
+                // Control connection rejoin (§5.4, §6.12)
+                let session_id = dialer_hello.hint;
+                let mut registered = self.active_registry.get(&session_id);
+                if registered.is_none() {
+                    for _ in 0..10 {
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                        if let Some(r) = self.active_registry.get(&session_id) {
+                            registered = Some(r);
+                            break;
+                        }
+                    }
+                }
+                let registered = match registered {
+                    Some(r) => r,
+                    None => {
+                        debug!("Unknown session_id in RejoinControl from {}", remote_addr);
+                        return;
+                    }
+                };
+
+                pre_auth_guard.mark_data_join();
+
+                let listener_hello = Hello {
+                    proto_min: 1,
+                    proto_max: 1,
+                    role: TransportRole::Listener,
+                    cipher_caps: CIPHER_AES_GCM_HW | CIPHER_CHACHA20_POLY1305,
+                    feature_bits: FEATURE_MULTIPATH,
+                    intent: HelloIntent::RejoinControl,
+                    sas_commit: [0u8; 32],
+                    hint: session_id,
+                };
+
+                if write_hello(&mut stream, &listener_hello).await.is_err() {
+                    return;
+                }
+
+                let msg1_bytes =
+                    match read_handshake_msg(&mut stream, WHOLE_HANDSHAKE_TIMEOUT).await {
+                        Ok(b) => b,
+                        Err(_) => return,
+                    };
+
+                let dt_prologue = data_prologue(&dialer_hello.encode(), &listener_hello.encode());
+                let mut matched = None;
+
+                for n in 1..=10u32 {
+                    let label = 0x8000_0000 + n;
+                    let psk = data_psk(&registered.handshake_hash, &session_id, label);
+                    if let Ok(mut handshake) =
+                        DataListenerHandshake::new(registered.cipher_suite, &psk, &dt_prologue)
+                    {
+                        if let Ok(join) = handshake.read_msg1(&msg1_bytes) {
+                            matched = Some((n, handshake, join));
+                            break;
+                        }
+                    }
+                }
+
+                if let Some((rejoin_idx, handshake, _join)) = matched {
+                    *registered.rejoin_count.lock().unwrap() = rejoin_idx;
+                    let mut msg2_buf = [0u8; MAX_HANDSHAKE_MSG_LEN];
+                    if let Ok((len2, rec_session)) =
+                        handshake.write_msg2(&JoinAckPayload { ok: true }, &mut msg2_buf)
+                    {
+                        if write_handshake_msg(&mut stream, &msg2_buf[..len2])
+                            .await
+                            .is_ok()
+                        {
+                            let framed = FramedRecordStream::new(stream, rec_session);
+                            let _ = registered.rejoin_control_tx.send(framed).await;
+                            pre_auth_guard.defuse();
+                        }
+                    }
+                } else {
+                    debug!("Invalid PSK for RejoinControl from {}", remote_addr);
+                }
+            }
+            HelloIntent::Normal | HelloIntent::QrPair => {
+                // Primary control connection
+                if self.limiter.check_admission_capacity().is_err() {
+                    debug!(
+                        "Admission limit reached; rejecting incoming session from {}",
+                        remote_addr
+                    );
+                    return;
+                }
+
+                let session_handle = self.next_session_id.fetch_add(1, Ordering::SeqCst);
+                let (sas_tx, sas_rx) = oneshot::channel();
+                let (offer_tx, offer_rx) = oneshot::channel();
+                let session_cancel = self.cancel_token.child_token();
+                let telemetry = Arc::new(TransferTelemetry::new());
+                let session_state = Arc::new(Mutex::new(SessionState::Handshaking));
+
+                self.session_states
+                    .lock()
+                    .unwrap()
+                    .insert(session_handle, Arc::clone(&session_state));
+                self.session_sas_channels
+                    .lock()
+                    .unwrap()
+                    .insert(session_handle, sas_tx);
+                self.session_offer_channels
+                    .lock()
+                    .unwrap()
+                    .insert(session_handle, offer_tx);
+                self.session_cancel_tokens
+                    .lock()
+                    .unwrap()
+                    .insert(session_handle, session_cancel.clone());
+                self.active_telemetry
+                    .lock()
+                    .unwrap()
+                    .insert(session_handle, Arc::clone(&telemetry));
+
+                let dummy_listener_hello = Hello {
+                    proto_min: 1,
+                    proto_max: 1,
+                    role: TransportRole::Listener,
+                    cipher_caps: CIPHER_AES_GCM_HW | CIPHER_CHACHA20_POLY1305,
+                    feature_bits: FEATURE_MULTIPATH | FEATURE_ZSTD,
+                    intent: dialer_hello.intent,
+                    sas_commit: [0u8; 32],
+                    hint: [0u8; 16],
+                };
+
+                if write_hello(&mut stream, &dummy_listener_hello)
+                    .await
+                    .is_err()
+                {
+                    debug!("Failed to write listener hello to {}", remote_addr);
+                    return;
+                }
+
+                let negotiated = match negotiate(&dialer_hello, &dummy_listener_hello) {
+                    Ok(n) => n,
+                    Err(e) => {
+                        debug!("Negotiation failed with {}: {}", remote_addr, e);
+                        return;
+                    }
+                };
+
+                let primary_link = ConnectedLink {
+                    stream,
+                    candidate: CandidateAddr {
+                        local_if_index: None,
+                        local_if_name: None,
+                        local_addr: None,
+                        remote_addr,
+                        link_class: LinkClass::Wifi5or6GHz,
+                        est_bps: 100_000_000,
+                    },
+                    peer_hello: dialer_hello,
+                    negotiated,
+                    rtt: Duration::from_millis(5),
+                    meta: LinkMeta {
+                        class: LinkClass::Wifi5or6GHz,
+                        local_if: None,
+                        speed_bps: Some(100_000_000),
+                        rtt: Duration::from_millis(5),
+                        metered: false,
+                    },
+                };
+
+                let ctx = SessionContext {
+                    session_handle,
+                    session_state,
+                    identity: Arc::clone(&self.identity),
+                    trust_store: Arc::clone(&self.trust_store),
+                    qr_registry: Arc::clone(&self.qr_registry),
+                    active_registry: Arc::clone(&self.active_registry),
+                    diagnostics: Arc::clone(&self.diagnostics),
+                    blocked_keys: Arc::clone(&self.blocked_keys),
+                    event_tx: self.event_tx.clone(),
+                    telemetry,
+                    cancel_token: session_cancel,
+                    sas_rx: Some(sas_rx),
+                    offer_rx: Some(offer_rx),
+                    recent_accepted_offers: Arc::clone(&self.recent_accepted_offers),
+                    durability: self.config.durability,
+                };
+
+                let default_dest = self.config.default_dest_dir.clone();
+                let default_policy = self.config.default_collision_policy;
+                let display_name = self.config.display_name.clone();
+                let num_data = self.config.num_data_connections;
+                let event_tx_clone = self.event_tx.clone();
+                let inner_clone = Arc::clone(&self);
+
+                tokio::spawn(async move {
+                    pre_auth_guard.defuse();
+                    let session_fut = execute_session(
+                        ctx,
+                        TransportRole::Listener,
+                        DataRole::Receiver,
+                        num_data,
+                        primary_link,
+                        dummy_listener_hello,
+                        None,
+                        None,
+                        Vec::new(),
+                        default_dest,
+                        default_policy,
+                        display_name,
+                        None,
+                    );
+
+                    let result = AssertUnwindSafe(session_fut).catch_unwind().await;
+                    inner_clone.finalize_session(session_handle, result, event_tx_clone);
+                });
+            }
+        }
+    }
+
+    fn finalize_session(
+        &self,
+        session_handle: u32,
+        result: Result<Result<(), CoreError>, Box<dyn std::any::Any + Send>>,
+        event_tx: broadcast::Sender<EngineEvent>,
+    ) {
+        self.active_telemetry
+            .lock()
+            .unwrap()
+            .remove(&session_handle);
+        self.session_states
+            .lock()
+            .unwrap()
+            .remove(&session_handle);
+        self.session_sas_channels
+            .lock()
+            .unwrap()
+            .remove(&session_handle);
+        self.session_offer_channels
+            .lock()
+            .unwrap()
+            .remove(&session_handle);
+        self.session_cancel_tokens
+            .lock()
+            .unwrap()
+            .remove(&session_handle);
+
+        match result {
+            Ok(Ok(())) => {
+                debug!("Session {} completed cleanly", session_handle);
+            }
+            Ok(Err(err)) => {
+                error!("Session {} error: {}", session_handle, err);
+                let _ = event_tx.send(EngineEvent::Error {
+                    session: Some(session_handle),
+                    code: match &err {
+                        CoreError::Wire { code, .. } => *code,
+                        _ => WireErrorCode::Protocol,
+                    },
+                    retryable: false,
+                    message: err.to_string(),
+                });
+                let _ = event_tx.send(EngineEvent::SessionStateChanged {
+                    session: session_handle,
+                    state: SessionState::Failed,
+                    detail: Some(err.to_string()),
+                });
+            }
+            Err(panic_payload) => {
+                let msg = if let Some(s) = panic_payload.downcast_ref::<&str>() {
+                    (*s).to_string()
+                } else if let Some(s) = panic_payload.downcast_ref::<String>() {
+                    s.clone()
+                } else {
+                    "Unknown panic".to_string()
+                };
+                error!("Session {} caught panic: {}", session_handle, msg);
+                let _ = event_tx.send(EngineEvent::Error {
+                    session: Some(session_handle),
+                    code: WireErrorCode::Protocol,
+                    retryable: false,
+                    message: format!("Session panicked: {}", msg),
+                });
+                let _ = event_tx.send(EngineEvent::SessionStateChanged {
+                    session: session_handle,
+                    state: SessionState::Failed,
+                    detail: Some(format!("Panicked: {}", msg)),
+                });
+            }
+        }
+    }
+}
+
+impl SecureShareEngine {
+    /// Returns the local TCP listener port.
+    pub fn local_port(&self) -> u16 {
+        self.inner.local_port
+    }
+
+    /// Returns the derived 16-byte Peer ID of this device.
+    pub fn peer_id(&self) -> PeerId {
+        PeerId::from_public_key(&self.inner.identity.static_pub)
+    }
+
+    /// Subscribes to discrete engine events.
+    pub fn subscribe_events(&self) -> broadcast::Receiver<EngineEvent> {
+        self.inner.event_tx.subscribe()
+    }
+
+    /// Subscribes to the 10 Hz progress stream.
+    pub fn subscribe_progress(&self) -> watch::Receiver<Option<ProgressTick>> {
+        self.inner.progress_tx.subscribe()
+    }
+
+    /// Returns a reference to the trust store.
+    pub fn trust_store(&self) -> Arc<Mutex<TrustStore>> {
+        Arc::clone(&self.inner.trust_store)
+    }
+
+    /// Returns a reference to the diagnostics buffer.
+    pub fn diagnostics(&self) -> Arc<DiagnosticsBuffer> {
+        Arc::clone(&self.inner.diagnostics)
+    }
+
+    /// Returns a reference to the pre-auth limiter.
+    pub fn limiter(&self) -> Arc<PreAuthLimiter> {
+        Arc::clone(&self.inner.limiter)
+    }
+
+    /// Generates a single-use QR pairing payload for wireless hotspot or direct pairing (§4.8, §5.5).
+    pub fn generate_pairing_qr(
+        &self,
+        ssid: &str,
+        psk: &str,
+        security: WifiSecurity,
+        ip: IpAddr,
+        ttl_secs: u64,
+    ) -> QrPairingPayload {
+        let pair_nonce: [u8; 16] = rand::random();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let exp = now + ttl_secs;
+
+        self.inner
+            .qr_registry
+            .lock()
+            .unwrap()
+            .register(pair_nonce, exp);
+        let host_pub_hash: [u8; 32] = *blake3::hash(&self.inner.identity.static_pub).as_bytes();
+
+        QrPairingPayload {
+            version: 1,
+            ssid: ssid.to_string(),
+            psk: psk.to_string(),
+            sec: security,
+            ip: ip.to_string(),
+            port: self.local_port(),
+            host_pub_hash,
+            pair_nonce,
+            exp,
+        }
+    }
+
+    /// Starts an asynchronous sender session targeting the specified peer candidate addresses (§9.1).
+    pub async fn send_files(
+        &self,
+        candidates: Vec<CandidateAddr>,
+        source_roots: Vec<PathBuf>,
+        qr_payload: Option<QrPairingPayload>,
+    ) -> Result<u32, CoreError> {
+        self.send_files_with_offer_id(candidates, source_roots, qr_payload, None)
+            .await
+    }
+
+    /// Automatically resumes a dropped transfer by re-dialing with the specified `offer_id` (§6.12).
+    pub async fn resume_transfer(
+        &self,
+        candidates: Vec<CandidateAddr>,
+        source_roots: Vec<PathBuf>,
+        offer_id: [u8; 16],
+    ) -> Result<u32, CoreError> {
+        let _ = self.inner.event_tx.send(EngineEvent::SessionStateChanged {
+            session: 0,
+            state: SessionState::Reconnecting,
+            detail: Some("Auto-resuming session with existing offer_id".into()),
+        });
+        self.send_files_with_offer_id(candidates, source_roots, None, Some(offer_id))
+            .await
+    }
+
+    /// Starts an asynchronous sender session with an optional explicit offer ID for reconnect-as-resume (§6.12).
+    pub async fn send_files_with_offer_id(
+        &self,
+        mut candidates: Vec<CandidateAddr>,
+        source_roots: Vec<PathBuf>,
+        qr_payload: Option<QrPairingPayload>,
+        offer_id: Option<[u8; 16]>,
+    ) -> Result<u32, CoreError> {
+        if source_roots.is_empty() {
+            return Err(CoreError::Other("Source roots cannot be empty".into()));
+        }
+
+        if candidates.is_empty() {
+            if let Some(ref qr) = qr_payload {
+                let remote_addr: SocketAddr = format!("{}:{}", qr.ip, qr.port)
+                    .parse()
+                    .map_err(|e| CoreError::Connection(format!("Invalid QR IP/port: {e}")))?;
+                candidates.push(CandidateAddr {
+                    local_if_index: None,
+                    local_if_name: None,
+                    local_addr: None,
+                    remote_addr,
+                    link_class: LinkClass::Wifi5or6GHz,
+                    est_bps: 100_000_000,
+                });
+            } else {
+                return Err(CoreError::Connection(
+                    "No candidate addresses or QR provided".into(),
+                ));
+            }
+        }
+
+        let session_handle = self.inner.next_session_id.fetch_add(1, Ordering::SeqCst);
+        let _ = self.inner.event_tx.send(EngineEvent::SessionStateChanged {
+            session: session_handle,
+            state: SessionState::Connecting,
+            detail: None,
+        });
+
+        let nonce_i: [u8; 16] = rand::random();
+        let commit = sas_commit(&self.inner.identity.static_pub, &nonce_i);
+
+        let dialer_hello = Hello {
+            proto_min: 1,
+            proto_max: 1,
+            role: TransportRole::Dialer,
+            cipher_caps: CIPHER_AES_GCM_HW | CIPHER_CHACHA20_POLY1305,
+            feature_bits: FEATURE_MULTIPATH | FEATURE_ZSTD,
+            intent: if qr_payload.is_some() {
+                HelloIntent::QrPair
+            } else {
+                HelloIntent::Normal
+            },
+            sas_commit: commit,
+            hint: [0u8; 16],
+        };
+
+        let race_options = RaceOptions {
+            dialer_hello: Some(dialer_hello),
+            hello_timeout: HELLO_TIMEOUT,
+            stagger_interval: Duration::from_millis(50),
+            max_stagger: Duration::from_millis(400),
+        };
+
+        let connected_link =
+            connect_race_with_options(&candidates, Duration::from_secs(10), race_options).await?;
+
+        let (sas_tx, sas_rx) = oneshot::channel();
+        let session_cancel = self.inner.cancel_token.child_token();
+        let telemetry = Arc::new(TransferTelemetry::new());
+        let session_state = Arc::new(Mutex::new(SessionState::Connecting));
+
+        self.inner
+            .session_states
+            .lock()
+            .unwrap()
+            .insert(session_handle, Arc::clone(&session_state));
+        self.inner
+            .session_sas_channels
+            .lock()
+            .unwrap()
+            .insert(session_handle, sas_tx);
+        self.inner
+            .session_cancel_tokens
+            .lock()
+            .unwrap()
+            .insert(session_handle, session_cancel.clone());
+        self.inner
+            .active_telemetry
+            .lock()
+            .unwrap()
+            .insert(session_handle, Arc::clone(&telemetry));
+
+        let ctx = SessionContext {
+            session_handle,
+            session_state,
+            identity: Arc::clone(&self.inner.identity),
+            trust_store: Arc::clone(&self.inner.trust_store),
+            qr_registry: Arc::clone(&self.inner.qr_registry),
+            active_registry: Arc::clone(&self.inner.active_registry),
+            diagnostics: Arc::clone(&self.inner.diagnostics),
+            blocked_keys: Arc::clone(&self.inner.blocked_keys),
+            event_tx: self.inner.event_tx.clone(),
+            telemetry,
+            cancel_token: session_cancel,
+            sas_rx: Some(sas_rx),
+            offer_rx: None,
+            recent_accepted_offers: Arc::clone(&self.inner.recent_accepted_offers),
+            durability: self.inner.config.durability,
+        };
+
+        let display_name = self.inner.config.display_name.clone();
+        let num_data = self.inner.config.num_data_connections;
+        let event_tx_clone = self.inner.event_tx.clone();
+        let inner_clone = Arc::clone(&self.inner);
+
+        tokio::spawn(async move {
+            let session_fut = execute_session(
+                ctx,
+                TransportRole::Dialer,
+                DataRole::Sender,
+                num_data,
+                connected_link,
+                dialer_hello,
+                Some(nonce_i),
+                qr_payload,
+                source_roots,
+                PathBuf::new(),
+                CollisionPolicy::AutoRename,
+                display_name,
+                offer_id,
+            );
+
+            let result = AssertUnwindSafe(session_fut).catch_unwind().await;
+            inner_clone.finalize_session(session_handle, result, event_tx_clone);
+        });
+
+        Ok(session_handle)
+    }
+
+    /// Submits user SAS confirmation for the designated session (§9.1).
+    pub fn confirm_sas(&self, session_handle: u32, matches: bool) -> Result<(), CoreError> {
+        let mut channels = self.inner.session_sas_channels.lock().unwrap();
+        if let Some(tx) = channels.remove(&session_handle) {
+            let _ = tx.send(matches);
+            Ok(())
+        } else {
+            Err(CoreError::SessionNotFound(session_handle))
+        }
+    }
+
+    /// Submits user decision on an incoming file transfer offer (§9.1).
+    pub fn respond_to_offer(
+        &self,
+        session_handle: u32,
+        accept: bool,
+        dest_dir: Option<PathBuf>,
+        collision_policy: CollisionPolicy,
+    ) -> Result<(), CoreError> {
+        let mut channels = self.inner.session_offer_channels.lock().unwrap();
+        if let Some(tx) = channels.remove(&session_handle) {
+            let _ = tx.send(OfferDecision {
+                accept,
+                dest_dir,
+                collision_policy,
+            });
+            Ok(())
+        } else {
+            Err(CoreError::SessionNotFound(session_handle))
+        }
+    }
+
+    /// Cancels an active session by local session handle (§9.1, §9.3).
+    pub fn cancel_session(
+        &self,
+        session_handle: u32,
+        delete_partial: bool,
+    ) -> Result<(), CoreError> {
+        let _ = delete_partial;
+        let tokens = self.inner.session_cancel_tokens.lock().unwrap();
+        if let Some(token) = tokens.get(&session_handle) {
+            token.cancel();
+            let _ = self.inner.event_tx.send(EngineEvent::SessionStateChanged {
+                session: session_handle,
+                state: SessionState::Cancelled,
+                detail: Some("User cancelled session".into()),
+            });
+            Ok(())
+        } else {
+            Err(CoreError::SessionNotFound(session_handle))
+        }
+    }
+
+    /// Gracefully shuts down the engine, stopping the listener and all running sessions.
+    pub fn shutdown(&self) {
+        self.inner.cancel_token.cancel();
+    }
+}

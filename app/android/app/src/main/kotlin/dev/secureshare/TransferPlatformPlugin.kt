@@ -1,0 +1,594 @@
+package dev.secureshare
+
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.media.MediaScannerConnection
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.Uri
+import android.net.wifi.WifiManager
+import android.net.wifi.p2p.WifiP2pConfig
+import android.net.wifi.p2p.WifiP2pManager
+import android.os.Build
+import android.os.Environment
+import android.os.ParcelFileDescriptor
+import android.provider.MediaStore
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import io.flutter.embedding.engine.plugins.FlutterPlugin
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.MethodChannel.MethodCallHandler
+import io.flutter.plugin.common.MethodChannel.Result
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.security.KeyStore
+import java.util.concurrent.CopyOnWriteArrayList
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/**
+ * Android Native Platform Plugin for SecureShare (§5.1, §8.2, §9.4 & Appendix C.2).
+ *
+ * Implements:
+ * 1. Android Keystore AES-256-GCM hardware-backed KeyWrap (StrongBox with TEE fallback).
+ * 2. Three-Tier Storage Router (Tier A POSIX + MediaScanner, Tier B MediaStore with 8 coroutines, Tier C Archive threshold).
+ * 3. ConnectivityManager.NetworkCallback handle tracking and socket binding (`android_setsocknetwork`).
+ * 4. Wi-Fi Direct 5 GHz group creation and MulticastLock.
+ */
+class TransferPlatformPlugin : FlutterPlugin, MethodCallHandler {
+    private lateinit var channel: MethodChannel
+    private var context: Context? = null
+    private var multicastLock: WifiManager.MulticastLock? = null
+    private var wifiP2pManager: WifiP2pManager? = null
+    private var wifiP2pChannel: WifiP2pManager.Channel? = null
+
+    private var connectivityManager: ConnectivityManager? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private val trackedNetworks = CopyOnWriteArrayList<Network>()
+
+    private val pluginScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val tierBPrecreateDispatcher = Dispatchers.IO.limitedParallelism(8)
+
+    companion object {
+        const val CHANNEL_NAME = "dev.secureshare/native"
+        private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
+        private const val KEYWRAP_ALIAS = "SecureShareIdentityKeyWrap"
+    }
+
+    override fun onAttachedToEngine(flutterPluginBinding: FlutterPlugin.FlutterPluginBinding) {
+        val ctx = flutterPluginBinding.applicationContext
+        context = ctx
+        channel = MethodChannel(flutterPluginBinding.binaryMessenger, CHANNEL_NAME)
+        channel.setMethodCallHandler(this)
+
+        wifiP2pManager = ctx.getSystemService(Context.WIFI_P2P_SERVICE) as? WifiP2pManager
+        wifiP2pChannel = wifiP2pManager?.initialize(ctx, ctx.mainLooper, null)
+
+        setupNetworkCallback(ctx)
+    }
+
+    override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        channel.setMethodCallHandler(null)
+        releaseMulticastLockInternal()
+        teardownNetworkCallback()
+        context = null
+    }
+
+    override fun onMethodCall(call: MethodCall, result: Result) {
+        when (call.method) {
+            "acquireMulticastLock" -> acquireMulticastLockInternal(result)
+            "releaseMulticastLock" -> releaseMulticastLockInternal(result)
+            "startForegroundTransferService" -> {
+                val title = call.argument<String>("title") ?: "SecureShare Active"
+                val content = call.argument<String>("content") ?: "Transferring files..."
+                startForegroundService(title, content, result)
+            }
+            "stopForegroundTransferService" -> stopForegroundService(result)
+            "createWifiDirect5GhzGroup" -> createWifiDirect5GhzGroupInternal(result)
+            "getActiveNetworkHandle" -> {
+                val handle = getActiveNetworkHandleInternal()
+                result.success(handle)
+            }
+            "bindSocketToNetwork" -> {
+                val netHandle = (call.argument<Number>("netHandle"))?.toLong() ?: 0L
+                val fd = (call.argument<Number>("fd"))?.toInt() ?: -1
+                bindSocketToNetworkInternal(netHandle, fd, result)
+            }
+            "openMediaStoreDownloadFd" -> {
+                val displayName = call.argument<String>("displayName") ?: "file.part"
+                val subdir = call.argument<String>("subdir") ?: ""
+                openMediaStoreDownloadFdInternal(displayName, subdir, result)
+            }
+            "finalizeMediaStorePending" -> {
+                val uriStr = call.argument<String>("uri")
+                finalizeMediaStorePendingInternal(uriStr, result)
+            }
+            "precreateMediaStoreBatch" -> {
+                val items = call.argument<List<Map<String, String>>>("items") ?: emptyList()
+                precreateMediaStoreBatchInternal(items, result)
+            }
+            "shouldOfferArchiveFallback" -> {
+                val fileCount = (call.argument<Number>("fileCount"))?.toInt() ?: 0
+                val offer = shouldOfferArchiveFallbackInternal(fileCount)
+                result.success(offer)
+            }
+            "scanMediaFiles" -> {
+                val paths = call.argument<List<String>>("paths") ?: emptyList()
+                scanMediaFilesInternal(paths, result)
+            }
+            "wrapIdentityKey" -> {
+                val rawKeyHex = call.argument<String>("rawKeyHex")
+                if (rawKeyHex == null) {
+                    result.error("INVALID_ARGS", "rawKeyHex required", null)
+                } else {
+                    wrapIdentityKeyInternal(rawKeyHex, result)
+                }
+            }
+            "unwrapIdentityKey" -> {
+                val wrappedHex = call.argument<String>("wrappedHex")
+                if (wrappedHex == null) {
+                    result.error("INVALID_ARGS", "wrappedHex required", null)
+                } else {
+                    unwrapIdentityKeyInternal(wrappedHex, result)
+                }
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    // MARK: - Android Keystore AES-256-GCM KeyWrap (§5.1)
+
+    private fun getOrCreateKeyStoreKey(): SecretKey {
+        val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+        if (keyStore.containsAlias(KEYWRAP_ALIAS)) {
+            val entry = keyStore.getEntry(KEYWRAP_ALIAS, null) as? KeyStore.SecretKeyEntry
+            if (entry != null) {
+                return entry.secretKey
+            }
+        }
+
+        val purposes = KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
+
+        fun buildSpec(useStrongBox: Boolean): KeyGenParameterSpec {
+            val builder = KeyGenParameterSpec.Builder(KEYWRAP_ALIAS, purposes)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && useStrongBox) {
+                builder.setIsStrongBoxBacked(true)
+            }
+            return builder.build()
+        }
+
+        // Try StrongBox on API 28+, fallback to standard TEE on failure
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                keyGenerator.init(buildSpec(true))
+                return keyGenerator.generateKey()
+            } catch (_: Exception) {
+                // StrongBox not available on this hardware; fall back to TEE
+            }
+        }
+
+        keyGenerator.init(buildSpec(false))
+        return keyGenerator.generateKey()
+    }
+
+    private fun wrapIdentityKeyInternal(rawKeyHex: String, result: Result) {
+        try {
+            val rawBytes = hexToBytes(rawKeyHex)
+            if (rawBytes.size != 32) {
+                result.error("INVALID_KEY_SIZE", "Expected 32 bytes raw key, got ${rawBytes.size}", null)
+                return
+            }
+            val key = getOrCreateKeyStoreKey()
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, key)
+            val iv = cipher.iv // 12-byte GCM IV
+            val ciphertext = cipher.doFinal(rawBytes)
+
+            // Combined payload: [12-byte IV || ciphertext + 16-byte tag]
+            val blob = ByteArray(iv.size + ciphertext.size)
+            System.arraycopy(iv, 0, blob, 0, iv.size)
+            System.arraycopy(ciphertext, 0, blob, iv.size, ciphertext.size)
+
+            result.success(bytesToHex(blob))
+        } catch (e: Exception) {
+            result.error("KEYWRAP_ERROR", e.message, null)
+        }
+    }
+
+    private fun unwrapIdentityKeyInternal(wrappedHex: String, result: Result) {
+        try {
+            val blob = hexToBytes(wrappedHex)
+            if (blob.size < 28) { // 12 IV + 16 tag minimum
+                result.error("INVALID_BLOB", "Blob too small for AES-GCM", null)
+                return
+            }
+            val key = getOrCreateKeyStoreKey()
+            val iv = blob.copyOfRange(0, 12)
+            val ciphertext = blob.copyOfRange(12, blob.size)
+
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            val spec = GCMParameterSpec(128, iv)
+            cipher.init(Cipher.DECRYPT_MODE, key, spec)
+            val rawKey = cipher.doFinal(ciphertext)
+
+            result.success(bytesToHex(rawKey))
+        } catch (e: Exception) {
+            result.error("KEYUNWRAP_ERROR", e.message, null)
+        }
+    }
+
+    // MARK: - Three-Tier Storage Router (§8.2)
+
+    private fun hasTierAAccess(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            true
+        }
+    }
+
+    private fun shouldOfferArchiveFallbackInternal(fileCount: Int): Boolean {
+        // §8.2: Offer archive when file count exceeds 2,000 on SAF/MediaStore
+        return fileCount > 2000 && !hasTierAAccess()
+    }
+
+    private fun scanMediaFilesInternal(paths: List<String>, result: Result) {
+        val ctx = context ?: run {
+            result.error("NO_CONTEXT", "Context unavailable", null)
+            return
+        }
+        if (paths.isEmpty()) {
+            result.success(emptyMap<String, String>())
+            return
+        }
+        val array = paths.toTypedArray()
+        val mapped = mutableMapOf<String, String>()
+        var remaining = array.size
+
+        MediaScannerConnection.scanFile(ctx, array, null) { path, uri ->
+            if (path != null && uri != null) {
+                mapped[path] = uri.toString()
+            }
+            if (--remaining == 0) {
+                result.success(mapped)
+            }
+        }
+    }
+
+    private fun openMediaStoreDownloadFdInternal(displayName: String, subdir: String, result: Result) {
+        val ctx = context ?: run {
+            result.error("NO_CONTEXT", "Context unavailable", null)
+            return
+        }
+        try {
+            val relativePath = if (subdir.isEmpty()) {
+                "Download/SecureShare"
+            } else {
+                "Download/SecureShare/$subdir"
+            }
+
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, displayName)
+                put(MediaStore.Downloads.RELATIVE_PATH, relativePath)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+            }
+
+            val resolver = ctx.contentResolver
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: run {
+                    result.error("INSERT_FAILED", "MediaStore.insert returned null", null)
+                    return
+                }
+
+            val pfd = resolver.openFileDescriptor(uri, "rw")
+                ?: run {
+                    result.error("OPEN_FD_FAILED", "openFileDescriptor returned null", null)
+                    return
+                }
+
+            val rawFd = pfd.detachFd() // Rust engine takes full ownership of raw FD
+            result.success(mapOf("fd" to rawFd, "uri" to uri.toString()))
+        } catch (e: Exception) {
+            result.error("MEDIA_STORE_ERROR", e.message, null)
+        }
+    }
+
+    private fun precreateMediaStoreBatchInternal(items: List<Map<String, String>>, result: Result) {
+        val ctx = context ?: run {
+            result.error("NO_CONTEXT", "Context unavailable", null)
+            return
+        }
+
+        pluginScope.launch {
+            try {
+                val results = items.map { item ->
+                    async(tierBPrecreateDispatcher) {
+                        val displayName = item["displayName"] ?: "file.part"
+                        val subdir = item["subdir"] ?: ""
+                        val relativePath = if (subdir.isEmpty()) "Download/SecureShare" else "Download/SecureShare/$subdir"
+
+                        val values = ContentValues().apply {
+                            put(MediaStore.Downloads.DISPLAY_NAME, displayName)
+                            put(MediaStore.Downloads.RELATIVE_PATH, relativePath)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                put(MediaStore.Downloads.IS_PENDING, 1)
+                            }
+                        }
+
+                        val resolver = ctx.contentResolver
+                        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        if (uri != null) {
+                            val pfd = resolver.openFileDescriptor(uri, "rw")
+                            val rawFd = pfd?.detachFd() ?: -1
+                            mapOf("displayName" to displayName, "fd" to rawFd, "uri" to uri.toString())
+                        } else {
+                            mapOf("displayName" to displayName, "fd" to -1, "uri" to "")
+                        }
+                    }
+                }.awaitAll()
+
+                withContext(Dispatchers.Main) {
+                    result.success(results)
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    result.error("PRECREATE_ERROR", e.message, null)
+                }
+            }
+        }
+    }
+
+    private fun finalizeMediaStorePendingInternal(uriStr: String?, result: Result) {
+        val ctx = context ?: run {
+            result.error("NO_CONTEXT", "Context unavailable", null)
+            return
+        }
+        if (uriStr == null) {
+            result.error("NULL_URI", "URI cannot be null", null)
+            return
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val uri = Uri.parse(uriStr)
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.IS_PENDING, 0)
+                }
+                ctx.contentResolver.update(uri, values, null, null)
+            }
+            result.success(true)
+        } catch (e: Exception) {
+            result.error("FINALIZE_ERROR", e.message, null)
+        }
+    }
+
+    // MARK: - Network Callback & Socket Binding (§8.2)
+
+    private fun setupNetworkCallback(ctx: Context) {
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        connectivityManager = cm
+
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                if (!trackedNetworks.contains(network)) {
+                    trackedNetworks.add(network)
+                }
+            }
+
+            override fun onLost(network: Network) {
+                trackedNetworks.remove(network)
+            }
+        }
+        networkCallback = cb
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                cm.registerDefaultNetworkCallback(cb)
+            } else {
+                val request = NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                    .build()
+                cm.registerNetworkCallback(request, cb)
+            }
+        } catch (e: Exception) {
+            // Best effort network tracking
+        }
+    }
+
+    private fun teardownNetworkCallback() {
+        try {
+            networkCallback?.let { connectivityManager?.unregisterNetworkCallback(it) }
+        } catch (_: Exception) {}
+        networkCallback = null
+        trackedNetworks.clear()
+    }
+
+    private fun getActiveNetworkHandleInternal(): Long {
+        val ctx = context ?: return 0L
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val cm = connectivityManager ?: ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val active = cm.activeNetwork
+            if (active != null) {
+                return active.networkHandle
+            }
+            if (trackedNetworks.isNotEmpty()) {
+                return trackedNetworks.first().networkHandle
+            }
+            for (net in cm.allNetworks) {
+                val caps = cm.getNetworkCapabilities(net)
+                if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) {
+                    return net.networkHandle
+                }
+            }
+        }
+        return 0L
+    }
+
+    private fun bindSocketToNetworkInternal(netHandle: Long, fd: Int, result: Result) {
+        val ctx = context ?: run {
+            result.error("NO_CONTEXT", "Context unavailable", null)
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val targetNet = cm.allNetworks.firstOrNull { it.networkHandle == netHandle }
+                ?: trackedNetworks.firstOrNull { it.networkHandle == netHandle }
+            if (targetNet != null) {
+                try {
+                    val pfd = ParcelFileDescriptor.fromFd(fd)
+                    targetNet.bindSocket(pfd.fileDescriptor)
+                    result.success(true)
+                    return
+                } catch (e: Exception) {
+                    result.error("BIND_SOCKET_ERROR", e.message, null)
+                    return
+                }
+            }
+        }
+        result.error("NETWORK_NOT_FOUND", "Could not find Network matching handle: $netHandle", null)
+    }
+
+    // MARK: - Hardware Locks & Foreground Service
+
+    private fun acquireMulticastLockInternal(result: Result? = null) {
+        val ctx = context ?: run {
+            result?.error("NO_CONTEXT", "Context unavailable", null)
+            return
+        }
+        try {
+            if (multicastLock == null) {
+                val wifi = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                multicastLock = wifi.createMulticastLock("SecureShareMulticastLock").apply {
+                    setReferenceCounted(true)
+                }
+            }
+            if (multicastLock?.isHeld != true) {
+                multicastLock?.acquire()
+            }
+            result?.success(true)
+        } catch (e: Exception) {
+            result?.error("MULTICAST_LOCK_ERROR", e.message, null)
+        }
+    }
+
+    private fun releaseMulticastLockInternal(result: Result? = null) {
+        try {
+            if (multicastLock?.isHeld == true) {
+                multicastLock?.release()
+            }
+            result?.success(true)
+        } catch (e: Exception) {
+            result?.error("MULTICAST_RELEASE_ERROR", e.message, null)
+        }
+    }
+
+    private fun startForegroundService(title: String, content: String, result: Result) {
+        val ctx = context ?: run {
+            result.error("NO_CONTEXT", "Context unavailable", null)
+            return
+        }
+        try {
+            val intent = Intent(ctx, TransferService::class.java).apply {
+                action = TransferService.ACTION_START
+                putExtra(TransferService.EXTRA_TITLE, title)
+                putExtra(TransferService.EXTRA_CONTENT, content)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ctx.startForegroundService(intent)
+            } else {
+                ctx.startService(intent)
+            }
+            result.success(true)
+        } catch (e: Exception) {
+            result.error("FGS_START_ERROR", e.message, null)
+        }
+    }
+
+    private fun stopForegroundService(result: Result) {
+        val ctx = context ?: run {
+            result.error("NO_CONTEXT", "Context unavailable", null)
+            return
+        }
+        try {
+            val intent = Intent(ctx, TransferService::class.java).apply {
+                action = TransferService.ACTION_STOP
+            }
+            ctx.stopService(intent)
+            result.success(true)
+        } catch (e: Exception) {
+            result.error("FGS_STOP_ERROR", e.message, null)
+        }
+    }
+
+    private fun createWifiDirect5GhzGroupInternal(result: Result) {
+        val p2pMgr = wifiP2pManager
+        val p2pChan = wifiP2pChannel
+        if (p2pMgr == null || p2pChan == null) {
+            result.error("P2P_UNAVAILABLE", "Wi-Fi P2P not supported on this device", null)
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val config = WifiP2pConfig.Builder()
+                .setGroupOperatingBand(WifiP2pConfig.GROUP_OWNER_BAND_5GHZ)
+                .build()
+
+            p2pMgr.createGroup(p2pChan, config, object : WifiP2pManager.ActionListener {
+                override fun onSuccess() {
+                    result.success(mapOf("status" to "created", "band" to "5GHz"))
+                }
+                override fun onFailure(reason: Int) {
+                    result.error("P2P_GROUP_FAILED", "Failed with reason: $reason", null)
+                }
+            })
+        } else {
+            p2pMgr.createGroup(p2pChan, object : WifiP2pManager.ActionListener {
+                override fun onSuccess() {
+                    result.success(mapOf("status" to "created", "band" to "default"))
+                }
+                override fun onFailure(reason: Int) {
+                    result.error("P2P_GROUP_FAILED", "Failed with reason: $reason", null)
+                }
+            })
+        }
+    }
+
+    // MARK: - Hex Helpers
+
+    private fun hexToBytes(hex: String): ByteArray {
+        val clean = hex.trim()
+        val len = clean.length
+        val data = ByteArray(len / 2)
+        var i = 0
+        while (i < len) {
+            data[i / 2] = ((Character.digit(clean[i], 16) shl 4) + Character.digit(clean[i + 1], 16)).toByte()
+            i += 2
+        }
+        return data
+    }
+
+    private fun bytesToHex(bytes: ByteArray): String {
+        val sb = StringBuilder(bytes.size * 2)
+        for (b in bytes) {
+            sb.append(String.format("%02x", b))
+        }
+        return sb.toString()
+    }
+}

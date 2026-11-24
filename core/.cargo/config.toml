@@ -1,0 +1,15 @@
+# SecureShare Cargo Configuration per docs/PLAN_V2.md §8.2, §13.2 & F-40
+# Enforces 16 KB (0x4000) ELF LOAD segment page-alignment for shared libraries
+
+[target.aarch64-linux-android]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]
+
+[target.x86_64-linux-android]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]
+
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]
+
+[target.aarch64-unknown-linux-gnu]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]
+

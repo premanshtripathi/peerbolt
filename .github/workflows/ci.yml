@@ -1,0 +1,87 @@
+name: SecureShare Continuous Integration
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-D warnings"
+
+jobs:
+  lint-and-audit:
+    name: Lint & Supply-Chain Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@cargo-deny
+
+      - name: Check Code Formatting
+        run: cargo fmt --check --manifest-path core/Cargo.toml
+
+      - name: Clippy Workspace Lint
+        run: cargo clippy --manifest-path core/Cargo.toml --workspace --all-targets -- -D warnings
+
+      - name: Supply-Chain Policy Check (cargo-deny)
+        run: cargo deny check --config core/deny.toml
+
+  test-and-fuzz-smoke:
+    name: Test Suite & Fuzz Smoke
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run Workspace Tests & Fuzz Smoke
+        run: cargo test --manifest-path core/Cargo.toml --workspace
+
+  alignment-and-release-build:
+    name: 16 KB Alignment & Release Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build Release FFI and CLI
+        run: cargo build --release --manifest-path core/Cargo.toml -p ss-ffi -p ss-cli
+
+      - name: Verify Android 16 KB ELF Page-Alignment
+        run: bash tools/check_16kb_alignment.sh core/target/release/libss_ffi.so
+
+  cross-platform-matrix:
+    name: Cross-Platform Matrix (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Test Core Protocol & Transfer Engine
+        run: cargo test --manifest-path core/Cargo.toml -p ss-proto -p ss-crypto -p ss-storage -p ss-transfer
+

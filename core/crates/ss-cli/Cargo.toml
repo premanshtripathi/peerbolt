@@ -1,0 +1,28 @@
+[package]
+name = "ss-cli"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Command-line interface and benchmark harness for SecureShare"
+
+[[bin]]
+name = "secureshare"
+path = "src/main.rs"
+
+[dependencies]
+ss-proto = { path = "../ss-proto" }
+ss-crypto = { path = "../ss-crypto" }
+ss-storage = { path = "../ss-storage" }
+ss-net = { path = "../ss-net" }
+ss-transfer = { path = "../ss-transfer" }
+ss-core = { path = "../ss-core" }
+ss-testkit = { path = "../ss-testkit" }
+tokio = { version = "1", features = ["full"] }
+clap = { version = "4", features = ["derive"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tempfile = "3"
+data-encoding = "2.11"
+blake3 = "1"
+

@@ -1,0 +1,1569 @@
+//! Multi-stream transfer session engine (Sender and Receiver pipelines).
+//!
+//! Defined in `docs/PLAN_V2.md` (§6.5–§6.12, §7.1, §7.2, §7.6).
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use ss_crypto::hash::reference_or_folded_root;
+use ss_proto::limits::SEGMENT_LEN;
+use ss_proto::messages::{
+    CollisionPolicy, DestinationInfo, Entry, EntryDisposition, EntryKind, ManifestAckPayload,
+    ManifestEndPayload, Offer, OfferFeatures, OfferLimits, OfferReply, OfferReplyFeatures,
+    PackDesc, PerEntryDisposition, SessionEndPayload,
+};
+use ss_proto::{FrameFlags, FrameHeader, FrameType, WireErrorCode};
+use ss_storage::journal::{
+    compute_file_key, compute_pack_key, is_segment_complete, Journal, JournalRecord,
+    JournalRecordType,
+};
+use ss_storage::sanitize::{CollisionResolver, SafeRelativePath, TargetOsProfile};
+use ss_storage::sink::{DurabilityMode, FileSink, LocalDirStorageProvider};
+use ss_storage::source::{SourceReader, SourceScanResult};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::Mutex;
+
+use crate::compress::{decompress_bounded, maybe_compress_unit};
+use crate::error::TransferError;
+use crate::scheduler::{WorkQueue, WorkUnit, WorkUnitKey};
+use crate::telemetry::{SessionState, TransferTelemetry};
+use crate::wire::FramedRecordStream;
+
+/// Configuration parameters for a Sender session.
+#[derive(Clone, Debug)]
+pub struct SenderConfig {
+    /// Maximum payload chunk size per L3 frame (default 512 KiB).
+    pub chunk_size: usize,
+    /// Estimated link speed in bytes per second for compression gating.
+    pub link_speed_bps: u64,
+    /// Zstandard compression level (1..=3).
+    pub compression_level: i32,
+    /// Whether to attempt compression.
+    pub enable_compression: bool,
+    /// Fault injection test hook: `(file_id, seg_index)` to corrupt once on first send.
+    pub corrupt_segment_once: Option<(u32, u32)>,
+    /// Optional explicit offer ID for reconnect-as-resume (§6.12).
+    pub offer_id: Option<[u8; 16]>,
+}
+
+impl Default for SenderConfig {
+    fn default() -> Self {
+        Self {
+            chunk_size: 512 * 1024,
+            link_speed_bps: 100_000_000,
+            compression_level: 3,
+            enable_compression: true,
+            corrupt_segment_once: None,
+            offer_id: None,
+        }
+    }
+}
+
+/// Final summary outcome of a sender transfer session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SenderOutcome {
+    /// Count of files successfully transferred.
+    pub files_transferred: u64,
+    /// Total bytes successfully transferred.
+    pub bytes_transferred: u64,
+    /// Count of failed files.
+    pub failures: u64,
+}
+
+/// Decision returned by an offer gate callback.
+#[derive(Clone, Debug)]
+pub struct OfferDecision {
+    /// Whether to accept the incoming offer.
+    pub accept: bool,
+    /// Optional destination directory override.
+    pub dest_dir: Option<PathBuf>,
+    /// Naming collision policy to apply.
+    pub collision_policy: CollisionPolicy,
+}
+
+/// Type alias for the async offer callback hook.
+pub type OfferGateCallback = Arc<
+    dyn Fn(Offer) -> futures_util::future::BoxFuture<'static, Result<OfferDecision, WireErrorCode>>
+        + Send
+        + Sync,
+>;
+
+/// Configuration parameters for a Receiver session.
+#[derive(Clone)]
+pub struct ReceiverConfig {
+    /// Naming collision policy.
+    pub collision_policy: CollisionPolicy,
+    /// Minimum required free space reserve in bytes (default 256 MiB).
+    pub reserve_bytes: u64,
+    /// Disk sync durability policy.
+    pub durability: DurabilityMode,
+    /// Test hook: abort immediately after N segments are committed.
+    pub abort_after_committed_segments: Option<usize>,
+    /// Optional offer authorization hook called when an OFFER frame arrives.
+    pub offer_gate: Option<OfferGateCallback>,
+}
+
+impl std::fmt::Debug for ReceiverConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReceiverConfig")
+            .field("collision_policy", &self.collision_policy)
+            .field("reserve_bytes", &self.reserve_bytes)
+            .field("durability", &self.durability)
+            .field(
+                "abort_after_committed_segments",
+                &self.abort_after_committed_segments,
+            )
+            .field("offer_gate", &self.offer_gate.as_ref().map(|_| "<gate>"))
+            .finish()
+    }
+}
+
+impl Default for ReceiverConfig {
+    fn default() -> Self {
+        Self {
+            collision_policy: CollisionPolicy::AutoRename,
+            reserve_bytes: 256 * 1024 * 1024,
+            durability: DurabilityMode::Safe,
+            abort_after_committed_segments: None,
+            offer_gate: None,
+        }
+    }
+}
+
+/// Final summary outcome of a receiver transfer session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReceiverOutcome {
+    /// Count of files successfully verified and stored.
+    pub files_transferred: u64,
+    /// Total bytes successfully stored.
+    pub bytes_transferred: u64,
+    /// Count of failed files.
+    pub failures: u64,
+}
+
+enum ReadUnitData {
+    Segment {
+        cv: [u8; 32],
+        bytes: Vec<u8>,
+    },
+    Pack {
+        outcome: ss_storage::source::PackReadOutcome,
+        bytes: Vec<u8>,
+    },
+}
+
+fn read_work_unit(reader: &SourceReader, unit: &WorkUnit) -> Result<ReadUnitData, TransferError> {
+    match unit {
+        WorkUnit::Segment {
+            file_id, seg_index, ..
+        } => {
+            let mut buf = Vec::new();
+            let cv = reader.read_segment(*file_id, *seg_index as u64, &mut buf)?;
+            Ok(ReadUnitData::Segment { cv, bytes: buf })
+        }
+        WorkUnit::Pack { pack_id, .. } => {
+            let mut buf = Vec::new();
+            let outcome = reader.read_pack(*pack_id, &mut buf)?;
+            Ok(ReadUnitData::Pack {
+                outcome,
+                bytes: buf,
+            })
+        }
+    }
+}
+
+async fn recv_frame_with_liveness<S: AsyncRead + AsyncWrite + Unpin + Send>(
+    stream: &mut FramedRecordStream<S>,
+) -> Result<(FrameHeader, Vec<u8>), TransferError> {
+    loop {
+        let (hdr, payload) =
+            match tokio::time::timeout(Duration::from_secs(10), stream.recv_frame()).await {
+                Ok(Ok(Some(pair))) => pair,
+                Ok(Ok(None)) => return Err(TransferError::SessionEnded),
+                Ok(Err(e)) => return Err(e),
+                Err(_) => return Err(TransferError::Wire(WireErrorCode::Timeout)),
+            };
+
+        match hdr.ty {
+            FrameType::Ping => {
+                let pong_hdr = FrameHeader {
+                    ty: FrameType::Pong,
+                    flags: FrameFlags::empty(),
+                    unit_id: hdr.unit_id,
+                    offset: hdr.offset,
+                    len: payload.len() as u32,
+                };
+                stream.send_frame(&pong_hdr, &payload).await?;
+            }
+            FrameType::Pong => {
+                continue;
+            }
+            _ => return Ok((hdr, payload.to_vec())),
+        }
+    }
+}
+
+struct SenderSharedState {
+    corrupted_once: HashSet<(u32, u32)>,
+    completed_segments: HashMap<u32, BTreeMap<u32, [u8; 32]>>,
+}
+
+/// Runs a sender session driver over control and data streams (§6.5–§6.12, §7.1).
+///
+/// Communicates `OFFER` -> `MANIFEST` -> parallel chunk streaming -> `FILE_END` -> `SESSION_END`.
+pub async fn run_sender_session<S>(
+    mut control_stream: FramedRecordStream<S>,
+    data_streams: Vec<FramedRecordStream<S>>,
+    scan_result: SourceScanResult,
+    source_reader: Arc<SourceReader>,
+    sender_peer_id: [u8; 16],
+    telemetry: Arc<TransferTelemetry>,
+    config: SenderConfig,
+) -> Result<SenderOutcome, TransferError>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let _ = sender_peer_id;
+    let num_data = data_streams.len().max(1);
+    let work_queue = WorkQueue::new(num_data);
+
+    // 1. Send OFFER on control stream (§6.7)
+    telemetry.set_state(SessionState::Offer);
+    let offer = Offer {
+        offer_id: config.offer_id.unwrap_or([42u8; 16]),
+        summary: scan_result.summary.clone(),
+        features: OfferFeatures {
+            zstd: config.enable_compression,
+            packs: true,
+        },
+    };
+    control_stream
+        .send_cbor(FrameType::Offer, 0, 0, &offer)
+        .await?;
+
+    // 2. Await OFFER_REPLY (§6.7) with up to 120s timeout for interactive human approval
+    let (reply_hdr, reply) = match tokio::time::timeout(
+        Duration::from_secs(120),
+        control_stream.recv_cbor::<OfferReply>(),
+    )
+    .await
+    {
+        Ok(Ok(Some(pair))) => pair,
+        Ok(Ok(None)) => return Err(TransferError::SessionEnded),
+        Ok(Err(e)) => return Err(e),
+        Err(_) => return Err(TransferError::Wire(WireErrorCode::Timeout)),
+    };
+
+    if reply_hdr.ty != FrameType::OfferReply {
+        return Err(TransferError::Wire(WireErrorCode::Protocol));
+    }
+
+    if !reply.accept {
+        return Err(TransferError::OfferRejected(reply.reject_reason));
+    }
+
+    let zstd_agreed = reply.features.zstd && config.enable_compression;
+    telemetry.set_files_total(scan_result.entries.len() as u32);
+    telemetry.set_bytes_total(scan_result.summary.bytes_est);
+
+    // 3. Shared state and manifest exchange
+    telemetry.set_state(SessionState::Manifest);
+    let shared_state = Arc::new(Mutex::new(SenderSharedState {
+        corrupted_once: HashSet::new(),
+        completed_segments: HashMap::new(),
+    }));
+
+    let mut entries_by_id = HashMap::new();
+    for e in &scan_result.entries {
+        entries_by_id.insert(e.id, e.clone());
+    }
+    let entries_by_id = Arc::new(entries_by_id);
+
+    let total_pages = scan_result.manifest_pages.len() as u32;
+    let total_entries = scan_result.entries.len() as u64;
+
+    for page in &scan_result.manifest_pages {
+        control_stream
+            .send_cbor(FrameType::ManifestPage, page.page_no, 0, page)
+            .await?;
+
+        let (ack_hdr, ack) = control_stream
+            .recv_cbor::<ManifestAckPayload>()
+            .await?
+            .ok_or(TransferError::SessionEnded)?;
+
+        if ack_hdr.ty != FrameType::ManifestAck || ack.page_no != page.page_no {
+            return Err(TransferError::Wire(WireErrorCode::Protocol));
+        }
+
+        // If resuming segments, pre-calculate their CVs for root calculation
+        for disp in &ack.dispositions {
+            if let EntryDisposition::Resume { ref bitmap } = disp.disposition {
+                if let Some(entry) = entries_by_id.get(&disp.entry_id) {
+                    let total_segments = if entry.size == 0 {
+                        0
+                    } else {
+                        entry.size.div_ceil(SEGMENT_LEN) as u32
+                    };
+                    for seg_idx in 0..total_segments {
+                        if ss_storage::is_segment_complete(bitmap, seg_idx) {
+                            let reader = source_reader.clone();
+                            let fid = entry.id;
+                            let (cv, _) = tokio::task::spawn_blocking(move || {
+                                let mut buf = Vec::new();
+                                let h = reader.read_segment(fid, seg_idx as u64, &mut buf)?;
+                                Ok::<_, TransferError>((h, buf))
+                            })
+                            .await
+                            .map_err(|e| TransferError::Protocol(e.to_string()))??;
+
+                            shared_state
+                                .lock()
+                                .await
+                                .completed_segments
+                                .entry(entry.id)
+                                .or_default()
+                                .insert(seg_idx, cv);
+                        }
+                    }
+                }
+            }
+        }
+
+        work_queue
+            .enqueue_page(&page.entries, &page.packs, &ack)
+            .await;
+    }
+
+    // Send MANIFEST_END (§6.4, §6.8)
+    let manifest_end = ManifestEndPayload {
+        total_pages,
+        total_entries,
+    };
+    control_stream
+        .send_cbor(
+            FrameType::ManifestEnd,
+            total_pages,
+            total_entries,
+            &manifest_end,
+        )
+        .await?;
+    work_queue.mark_manifest_finished().await;
+
+    telemetry.set_state(SessionState::Stream);
+
+    let mut worker_handles = Vec::new();
+    let active_workers = Arc::new(AtomicUsize::new(data_streams.len().max(1)));
+
+    for (conn_id, mut data_stream) in data_streams.into_iter().enumerate() {
+        let q = work_queue.clone();
+        let reader = source_reader.clone();
+        let cfg = config.clone();
+        let telem = telemetry.clone();
+        let shared = shared_state.clone();
+        let entries = entries_by_id.clone();
+        let active_workers = active_workers.clone();
+
+        let handle = tokio::spawn(async move {
+            let worker_res: Result<(), TransferError> = async {
+                let mut current_unit = match q.next_unit(conn_id).await? {
+                    Some(u) => u,
+                    None => return Ok(()),
+                };
+
+                let r_clone = reader.clone();
+                let u_clone = current_unit.clone();
+                let mut current_read = tokio::task::spawn_blocking(move || read_work_unit(&r_clone, &u_clone))
+                    .await
+                    .map_err(|e| TransferError::Protocol(e.to_string()))??;
+
+                loop {
+                    // Pre-fetch next unit non-blocking while sending current_unit in parallel
+                    let next_unit_opt = q.try_next_unit(conn_id).await;
+                    let next_read_handle = if let Some(ref next_u) = next_unit_opt {
+                        let r_clone = reader.clone();
+                        let u_clone = next_u.clone();
+                        Some(tokio::task::spawn_blocking(move || read_work_unit(&r_clone, &u_clone)))
+                    } else {
+                        None
+                    };
+
+                    match current_unit {
+                        WorkUnit::Segment {
+                            file_id,
+                            seg_index,
+                            offset,
+                            len: _,
+                            is_last_segment: _,
+                            total_segments,
+                        } => {
+                            let (cv, seg_bytes) = match current_read {
+                                ReadUnitData::Segment { cv, bytes } => (cv, bytes),
+                                _ => unreachable!(),
+                            };
+
+                            let mut bytes_to_send = seg_bytes;
+                            if let Some((corrupt_fid, corrupt_sidx)) = cfg.corrupt_segment_once {
+                                if corrupt_fid == file_id && corrupt_sidx == seg_index {
+                                    let mut s = shared.lock().await;
+                                    if !s.corrupted_once.contains(&(file_id, seg_index)) {
+                                        s.corrupted_once.insert((file_id, seg_index));
+                                        if !bytes_to_send.is_empty() {
+                                            bytes_to_send[0] ^= 0xFF;
+                                        }
+                                    }
+                                }
+                            }
+
+                            let chunk_size = cfg.chunk_size.max(4096);
+                            let mut chunk_offset = offset;
+                            let mut sent_in_seg = 0;
+
+                            while sent_in_seg < bytes_to_send.len() {
+                                let cur_chunk_len =
+                                    std::cmp::min(chunk_size, bytes_to_send.len() - sent_in_seg);
+                                let raw_chunk = &bytes_to_send[sent_in_seg..sent_in_seg + cur_chunk_len];
+
+                                let (payload_to_send, is_comp) = if zstd_agreed {
+                                    maybe_compress_unit(
+                                        raw_chunk,
+                                        false,
+                                        cfg.link_speed_bps,
+                                        cfg.compression_level,
+                                    )
+                                } else {
+                                    (raw_chunk.to_vec(), false)
+                                };
+
+                                let flags = if is_comp {
+                                    FrameFlags(FrameFlags::ZSTD)
+                                } else {
+                                    FrameFlags::empty()
+                                };
+
+                                let chunk_hdr = FrameHeader {
+                                    ty: FrameType::FileChunk,
+                                    flags,
+                                    unit_id: file_id,
+                                    offset: chunk_offset,
+                                    len: payload_to_send.len() as u32,
+                                };
+
+                                data_stream
+                                    .send_frame(&chunk_hdr, &payload_to_send)
+                                    .await?;
+                                telem.add_bytes(conn_id, cur_chunk_len as u64);
+
+                                chunk_offset += cur_chunk_len as u64;
+                                sent_in_seg += cur_chunk_len;
+                            }
+
+                            let seg_end_hdr = FrameHeader {
+                                ty: FrameType::SegmentEnd,
+                                flags: FrameFlags::empty(),
+                                unit_id: file_id,
+                                offset,
+                                len: 32,
+                            };
+                            data_stream.send_frame(&seg_end_hdr, &cv).await?;
+
+                            let (resp_hdr, _) = recv_frame_with_liveness(&mut data_stream).await?;
+                            let should_send_file_end = match resp_hdr.ty {
+                                FrameType::SegmentNack => {
+                                    q.requeue_unit_on_nack(&WorkUnitKey::Segment {
+                                        file_id,
+                                        seg_index,
+                                    })
+                                    .await
+                                    .map_err(TransferError::Wire)?;
+                                    false
+                                }
+                                FrameType::UnitCommit => {
+                                    q.mark_completed(&WorkUnitKey::Segment {
+                                        file_id,
+                                        seg_index,
+                                    })
+                                    .await;
+                                    let mut s = shared.lock().await;
+                                    let map = s.completed_segments.entry(file_id).or_default();
+                                    map.insert(seg_index, cv);
+                                    map.len() as u32 == total_segments
+                                }
+                                other => {
+                                    return Err(TransferError::Protocol(format!(
+                                        "Unexpected frame after SEGMENT_END: {other:?}"
+                                    )));
+                                }
+                            };
+
+                            if should_send_file_end {
+                                let entry = entries.get(&file_id).unwrap();
+                                let s = shared.lock().await;
+                                let map = s.completed_segments.get(&file_id).unwrap();
+                                let cvs: Vec<[u8; 32]> = map.values().copied().collect();
+
+                                let root = if total_segments <= 1 {
+                                    cv
+                                } else {
+                                    reference_or_folded_root(entry.size, None, &cvs)?
+                                };
+
+                                let file_end_hdr = FrameHeader {
+                                    ty: FrameType::FileEnd,
+                                    flags: FrameFlags::empty(),
+                                    unit_id: file_id,
+                                    offset: entry.size,
+                                    len: 32,
+                                };
+                                data_stream.send_frame(&file_end_hdr, &root).await?;
+
+                                let (ver_hdr, ver_pay) = recv_frame_with_liveness(&mut data_stream).await?;
+                                if ver_hdr.ty != FrameType::FileVerified || ver_pay.is_empty() {
+                                    return Err(TransferError::Wire(WireErrorCode::Protocol));
+                                }
+                                if ver_pay[0] != 0 {
+                                    return Err(TransferError::Wire(WireErrorCode::HashMismatch));
+                                }
+                                telem.inc_files_done();
+                            }
+                        }
+                        WorkUnit::Pack {
+                            pack_id,
+                            total_bytes,
+                            members,
+                        } => {
+                            let (outcome, pack_bytes) = match current_read {
+                                ReadUnitData::Pack { outcome, bytes } => (outcome, bytes),
+                                _ => unreachable!(),
+                            };
+
+                            if !outcome.changed_entries.is_empty() {
+                                return Err(TransferError::SourceChanged(outcome.changed_entries[0]));
+                            }
+
+                            let chunk_size = cfg.chunk_size.max(4096);
+                            let mut block_offset = 0u64;
+                            let mut sent_in_pack = 0;
+
+                            while sent_in_pack < pack_bytes.len() {
+                                let cur_len =
+                                    std::cmp::min(chunk_size, pack_bytes.len() - sent_in_pack);
+                                let raw_block = &pack_bytes[sent_in_pack..sent_in_pack + cur_len];
+
+                                let (payload_to_send, is_comp) = if zstd_agreed {
+                                    maybe_compress_unit(
+                                        raw_block,
+                                        false,
+                                        cfg.link_speed_bps,
+                                        cfg.compression_level,
+                                    )
+                                } else {
+                                    (raw_block.to_vec(), false)
+                                };
+
+                                let flags = if is_comp {
+                                    FrameFlags(FrameFlags::ZSTD)
+                                } else {
+                                    FrameFlags::empty()
+                                };
+
+                                let block_hdr = FrameHeader {
+                                    ty: FrameType::PackBlock,
+                                    flags,
+                                    unit_id: pack_id,
+                                    offset: block_offset,
+                                    len: payload_to_send.len() as u32,
+                                };
+
+                                data_stream
+                                    .send_frame(&block_hdr, &payload_to_send)
+                                    .await?;
+                                telem.add_bytes(conn_id, cur_len as u64);
+
+                                block_offset += cur_len as u64;
+                                sent_in_pack += cur_len;
+                            }
+
+                            let pack_end_hdr = FrameHeader {
+                                ty: FrameType::PackEnd,
+                                flags: FrameFlags::empty(),
+                                unit_id: pack_id,
+                                offset: total_bytes,
+                                len: 32,
+                            };
+                            data_stream
+                                .send_frame(&pack_end_hdr, &outcome.pack_hash)
+                                .await?;
+
+                            let (resp_hdr, _) = recv_frame_with_liveness(&mut data_stream).await?;
+                            if resp_hdr.ty != FrameType::UnitCommit {
+                                return Err(TransferError::Protocol(format!(
+                                    "Unexpected frame after PACK_END: {resp_hdr:?}"
+                                )));
+                            }
+
+                            q.mark_completed(&WorkUnitKey::Pack { pack_id }).await;
+                            for _ in &members {
+                                telem.inc_files_done();
+                            }
+                        }
+                    }
+
+                    if let Some(next_u) = next_unit_opt {
+                        current_unit = next_u;
+                        current_read = next_read_handle
+                            .unwrap()
+                            .await
+                            .map_err(|e| TransferError::Protocol(e.to_string()))??;
+                    } else {
+                        let next_u = loop {
+                            tokio::select! {
+                                res = q.next_unit(conn_id) => break res?,
+                                _ = tokio::time::sleep(Duration::from_secs(1)) => {
+                                    let now_ts = std::time::SystemTime::now()
+                                        .duration_since(std::time::UNIX_EPOCH)
+                                        .unwrap_or_default()
+                                        .as_nanos() as u64;
+                                    let ping_hdr = FrameHeader {
+                                        ty: FrameType::Ping,
+                                        flags: FrameFlags::empty(),
+                                        unit_id: 0,
+                                        offset: now_ts,
+                                        len: 8,
+                                    };
+                                    let _ = data_stream.send_frame(&ping_hdr, &now_ts.to_be_bytes()).await;
+                                }
+                            }
+                        };
+
+                        match next_u {
+                            Some(u) => {
+                                let r_clone = reader.clone();
+                                let u_clone = u.clone();
+                                current_unit = u;
+                                current_read = tokio::task::spawn_blocking(move || read_work_unit(&r_clone, &u_clone))
+                                    .await
+                                    .map_err(|e| TransferError::Protocol(e.to_string()))??;
+                            }
+                            None => break,
+                        }
+                    }
+                }
+                Ok::<_, TransferError>(())
+            }.await;
+
+            if let Err(e) = worker_res {
+                q.requeue_in_flight(conn_id).await;
+                let rem = active_workers
+                    .fetch_sub(1, Ordering::SeqCst)
+                    .saturating_sub(1);
+                if rem > 0 {
+                    // Surviving connection(s) will finish the remaining work seamlessly (§6.12)
+                    Ok(())
+                } else {
+                    Err(e)
+                }
+            } else {
+                let _ = active_workers.fetch_sub(1, Ordering::SeqCst);
+                Ok(())
+            }
+        });
+
+        worker_handles.push(handle);
+    }
+
+    // Wait for all workers to finish their units
+    for h in worker_handles {
+        h.await
+            .map_err(|e| TransferError::Protocol(e.to_string()))??;
+    }
+
+    telemetry.set_state(SessionState::Verify);
+
+    // 5. Clean session termination via SESSION_END (§6.4)
+    let total_done_bytes = telemetry.bytes_done();
+    let total_done_files = telemetry.files_done() as u64;
+
+    let session_end = SessionEndPayload {
+        files_transferred: total_done_files,
+        bytes_transferred: total_done_bytes,
+        failures: 0,
+    };
+    control_stream
+        .send_cbor(FrameType::SessionEnd, 0, 0, &session_end)
+        .await?;
+
+    let (recv_end_hdr, recv_end) = control_stream
+        .recv_cbor::<SessionEndPayload>()
+        .await?
+        .ok_or(TransferError::SessionEnded)?;
+
+    if recv_end_hdr.ty != FrameType::SessionEnd {
+        return Err(TransferError::Wire(WireErrorCode::Protocol));
+    }
+
+    telemetry.set_state(SessionState::Finish);
+
+    Ok(SenderOutcome {
+        files_transferred: total_done_files,
+        bytes_transferred: total_done_bytes,
+        failures: recv_end.failures,
+    })
+}
+
+type SharedSink = Arc<Mutex<Option<Box<dyn FileSink>>>>;
+
+struct ReceiverSharedState {
+    entries: HashMap<u32, Entry>,
+    packs: HashMap<u32, PackDesc>,
+    safe_paths: HashMap<u32, SafeRelativePath>,
+    sinks: HashMap<u32, SharedSink>,
+    file_keys: HashMap<u32, [u8; 16]>,
+    received_cvs: HashMap<u32, BTreeMap<u32, [u8; 32]>>,
+    completed_segments_count: usize,
+    committed_files: HashSet<u32>,
+    committed_packs: HashSet<u32>,
+    unflushed_bytes: usize,
+    last_flush: Instant,
+    pending_records: Vec<JournalRecord>,
+    touched_sinks: HashSet<u32>,
+}
+
+async fn flush_group_commit_if_needed(
+    shared: &Arc<Mutex<ReceiverSharedState>>,
+    journal: &Arc<tokio::sync::Mutex<Journal>>,
+    durability: DurabilityMode,
+    force: bool,
+) -> Result<bool, TransferError> {
+    let (should_flush, touched_sink_arcs, records) = {
+        let mut s = shared.lock().await;
+        let needs_flush = force
+            || s.unflushed_bytes >= 64 * 1024 * 1024
+            || s.last_flush.elapsed() >= Duration::from_secs(1);
+
+        if !needs_flush || (s.unflushed_bytes == 0 && s.pending_records.is_empty()) {
+            return Ok(false);
+        }
+
+        let touched_sink_arcs: Vec<SharedSink> = s
+            .touched_sinks
+            .iter()
+            .filter_map(|id| s.sinks.get(id).cloned())
+            .collect();
+        let records = std::mem::take(&mut s.pending_records);
+        s.touched_sinks.clear();
+        s.unflushed_bytes = 0;
+        s.last_flush = Instant::now();
+
+        (true, touched_sink_arcs, records)
+    };
+
+    if !should_flush {
+        return Ok(false);
+    }
+
+    let j_arc = journal.clone();
+    tokio::task::spawn_blocking(move || {
+        if durability != DurabilityMode::Fast {
+            for sink_arc in touched_sink_arcs {
+                let guard = sink_arc.blocking_lock();
+                if let Some(ref sink) = *guard {
+                    sink.sync_data()?;
+                }
+            }
+        }
+
+        if !records.is_empty() {
+            let mut j = j_arc.blocking_lock();
+            let sync_journal = durability != DurabilityMode::Fast;
+            j.append_batch(&records, sync_journal)?;
+        }
+
+        Ok::<_, TransferError>(())
+    })
+    .await
+    .map_err(|e| TransferError::Protocol(e.to_string()))??;
+
+    Ok(true)
+}
+
+/// Runs a receiver session driver over control and data streams (§6.5–§6.12, §7.2, §7.6).
+///
+/// Preflights space, handles streaming manifest pages, dispatches positional writes
+/// to writer pools via `tokio::task::spawn_blocking`, commits to journal, and replies `SESSION_END`.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_receiver_session<S>(
+    mut control_stream: FramedRecordStream<S>,
+    data_streams: Vec<FramedRecordStream<S>>,
+    storage_provider: Arc<LocalDirStorageProvider>,
+    journal: Arc<Mutex<Journal>>,
+    destination_root: PathBuf,
+    sender_peer_id: [u8; 16],
+    telemetry: Arc<TransferTelemetry>,
+    mut config: ReceiverConfig,
+) -> Result<ReceiverOutcome, TransferError>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    // 1. Receive OFFER on control stream (§6.7) with up to 120s timeout for interactive human approval
+    telemetry.set_state(SessionState::Offer);
+    let (offer_hdr, offer) = match tokio::time::timeout(
+        Duration::from_secs(120),
+        control_stream.recv_cbor::<Offer>(),
+    )
+    .await
+    {
+        Ok(Ok(Some(pair))) => pair,
+        Ok(Ok(None)) => return Err(TransferError::SessionEnded),
+        Ok(Err(e)) => return Err(e),
+        Err(_) => return Err(TransferError::Wire(WireErrorCode::Timeout)),
+    };
+
+    if offer_hdr.ty != FrameType::Offer {
+        return Err(TransferError::Wire(WireErrorCode::Protocol));
+    }
+
+    let mut storage_provider = storage_provider;
+    let mut destination_root = destination_root;
+
+    if let Some(ref gate) = config.offer_gate {
+        let decision = gate(offer.clone()).await.map_err(TransferError::Wire)?;
+        if !decision.accept {
+            let reply = OfferReply {
+                accept: false,
+                reject_reason: Some(WireErrorCode::Rejected),
+                dest: None,
+                limits: None,
+                features: OfferReplyFeatures { zstd: false },
+            };
+            control_stream
+                .send_cbor(FrameType::OfferReply, 0, 0, &reply)
+                .await?;
+            return Err(TransferError::OfferRejected(Some(WireErrorCode::Rejected)));
+        }
+        if let Some(new_dest) = decision.dest_dir {
+            storage_provider = Arc::new(
+                LocalDirStorageProvider::open(&new_dest)
+                    .map_err(|e| TransferError::Protocol(e.to_string()))?,
+            );
+            destination_root = new_dest;
+        }
+        config.collision_policy = decision.collision_policy;
+    }
+
+    // Space preflight: check available space
+    let prov = storage_provider.clone();
+    let free_space = tokio::task::spawn_blocking(move || prov.free_space())
+        .await
+        .map_err(|e| TransferError::Protocol(e.to_string()))??;
+
+    let required = offer.summary.bytes_est;
+    if free_space < required {
+        let reply = OfferReply {
+            accept: false,
+            reject_reason: Some(WireErrorCode::NoSpace),
+            dest: None,
+            limits: None,
+            features: OfferReplyFeatures { zstd: false },
+        };
+        control_stream
+            .send_cbor(FrameType::OfferReply, 0, 0, &reply)
+            .await?;
+        return Err(TransferError::NoSpace {
+            required,
+            free: free_space,
+        });
+    }
+
+    // Send positive OFFER_REPLY
+    let reply = OfferReply {
+        accept: true,
+        reject_reason: None,
+        dest: Some(DestinationInfo {
+            collision_policy: config.collision_policy,
+            free_bytes: free_space,
+            fs: storage_provider.fs_caps(),
+        }),
+        limits: Some(OfferLimits {
+            max_entries: 20_000_000,
+            max_depth: 128,
+        }),
+        features: OfferReplyFeatures {
+            zstd: offer.features.zstd,
+        },
+    };
+    control_stream
+        .send_cbor(FrameType::OfferReply, 0, 0, &reply)
+        .await?;
+
+    telemetry.set_state(SessionState::Manifest);
+
+    // 2. Process MANIFEST_PAGEs until MANIFEST_END (§6.8)
+    let shared = Arc::new(Mutex::new(ReceiverSharedState {
+        entries: HashMap::new(),
+        packs: HashMap::new(),
+        safe_paths: HashMap::new(),
+        sinks: HashMap::new(),
+        file_keys: HashMap::new(),
+        received_cvs: HashMap::new(),
+        completed_segments_count: 0,
+        committed_files: HashSet::new(),
+        committed_packs: HashSet::new(),
+        unflushed_bytes: 0,
+        last_flush: Instant::now(),
+        pending_records: Vec::new(),
+        touched_sinks: HashSet::new(),
+    }));
+
+    let fs_caps = storage_provider.fs_caps();
+    let mut resolver =
+        CollisionResolver::new(fs_caps.case_sensitive, fs_caps.normalization_insensitive);
+    let mut _total_session_entries = 0u64;
+
+    loop {
+        let (hdr, payload) = control_stream
+            .recv_frame()
+            .await?
+            .ok_or(TransferError::SessionEnded)?;
+
+        if hdr.ty == FrameType::ManifestEnd {
+            let end_payload: ManifestEndPayload = ss_proto::decode_cbor(&payload)?;
+            _total_session_entries = end_payload.total_entries;
+            break;
+        }
+
+        if hdr.ty != FrameType::ManifestPage {
+            return Err(TransferError::Wire(WireErrorCode::Protocol));
+        }
+
+        let page: ss_proto::messages::ManifestPagePayload = ss_proto::decode_cbor(&payload)?;
+        let mut dispositions = Vec::with_capacity(page.entries.len());
+
+        for entry in &page.entries {
+            // Validate wire path
+            let safe_path =
+                match SafeRelativePath::from_wire_path(&entry.path, TargetOsProfile::native()) {
+                    Ok(p) => p,
+                    Err(_) => {
+                        dispositions.push(PerEntryDisposition {
+                            entry_id: entry.id,
+                            disposition: EntryDisposition::Reject(WireErrorCode::PathInvalid),
+                        });
+                        continue;
+                    }
+                };
+
+            // Check destination filesystem max file size capability (§6.7, §7.6, §11.2 Corpus C9)
+            if entry.kind == EntryKind::File && entry.size > fs_caps.max_file_size {
+                dispositions.push(PerEntryDisposition {
+                    entry_id: entry.id,
+                    disposition: EntryDisposition::Reject(WireErrorCode::Unsupported),
+                });
+                continue;
+            }
+
+            let resolved_path = match resolver.resolve_path(&safe_path, config.collision_policy) {
+                Ok(p) => p,
+                Err(e) => return Err(TransferError::Storage(e)),
+            };
+
+            if entry.kind == EntryKind::Dir {
+                let prov = storage_provider.clone();
+                let dir_path = resolved_path.as_path().to_path_buf();
+                tokio::task::spawn_blocking(move || {
+                    let root_dir = prov.root_dir();
+                    root_dir.create_dir_all(&dir_path)?;
+                    Ok::<_, TransferError>(())
+                })
+                .await
+                .map_err(|e| TransferError::Protocol(e.to_string()))??;
+
+                dispositions.push(PerEntryDisposition {
+                    entry_id: entry.id,
+                    disposition: EntryDisposition::New,
+                });
+                continue;
+            }
+
+            let file_key =
+                compute_file_key(&sender_peer_id, &entry.path, entry.size, entry.mtime_ns);
+
+            let mut is_resumed = false;
+            let mut resume_bitmap = None;
+
+            // Check if .part file exists for resume (§6.11)
+            let part_rel = format!("{}.part", resolved_path.as_path().display());
+            let part_full = destination_root.join(&part_rel);
+
+            if part_full.exists() {
+                let journal_lock = journal.lock().await;
+                if let Ok(part_file) = std::fs::File::open(&part_full) {
+                    if let Ok(Some(bitmap)) =
+                        journal_lock.verify_resume_bitmap(&file_key, &part_file, entry.size)
+                    {
+                        is_resumed = true;
+                        resume_bitmap = Some(bitmap.clone());
+
+                        // Populate existing completed segment CVs
+                        if let Some(map) = journal_lock.state().completed_segments.get(&file_key) {
+                            let mut s = shared.lock().await;
+                            for (&idx, &hash) in map {
+                                if is_segment_complete(&bitmap, idx) {
+                                    s.received_cvs
+                                        .entry(entry.id)
+                                        .or_default()
+                                        .insert(idx, hash);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Create or open preallocated sink inside spawn_blocking
+            let prov = storage_provider.clone();
+            let safe_p = resolved_path.clone();
+            let entry_size = entry.size;
+            let durability = config.durability;
+
+            let sink = tokio::task::spawn_blocking(move || {
+                prov.create_sink(&safe_p, entry_size, is_resumed, durability)
+                    .map_err(TransferError::Storage)
+            })
+            .await
+            .map_err(|e| TransferError::Protocol(e.to_string()))??;
+
+            {
+                let mut s = shared.lock().await;
+                s.entries.insert(entry.id, entry.clone());
+                s.safe_paths.insert(entry.id, resolved_path);
+                s.file_keys.insert(entry.id, file_key);
+                s.sinks.insert(entry.id, Arc::new(Mutex::new(Some(sink))));
+            }
+
+            if let Some(bitmap) = resume_bitmap {
+                dispositions.push(PerEntryDisposition {
+                    entry_id: entry.id,
+                    disposition: EntryDisposition::Resume { bitmap },
+                });
+            } else {
+                dispositions.push(PerEntryDisposition {
+                    entry_id: entry.id,
+                    disposition: EntryDisposition::New,
+                });
+            }
+        }
+
+        // Store packs from this page
+        {
+            let mut s = shared.lock().await;
+            for pack in &page.packs {
+                s.packs.insert(pack.pack_id, pack.clone());
+            }
+        }
+
+        let ack = ManifestAckPayload {
+            page_no: page.page_no,
+            dispositions,
+        };
+        control_stream
+            .send_cbor(FrameType::ManifestAck, page.page_no, 0, &ack)
+            .await?;
+    }
+
+    telemetry.set_state(SessionState::Stream);
+
+    // 3. Multi-stream data workers
+    let mut worker_handles = Vec::new();
+    let (err_tx, mut err_rx) = tokio::sync::mpsc::channel::<TransferError>(1);
+    let durability = config.durability;
+    let num_data = data_streams.len().max(1);
+    let active_workers = Arc::new(AtomicUsize::new(num_data));
+
+    for (conn_id, mut data_stream) in data_streams.into_iter().enumerate() {
+        let shared = shared.clone();
+        let journal = journal.clone();
+        let prov = storage_provider.clone();
+        let telem = telemetry.clone();
+        let abort_cap = config.abort_after_committed_segments;
+        let worker_err_tx = err_tx.clone();
+        let active_workers = active_workers.clone();
+
+        let handle = tokio::spawn(async move {
+            let res: Result<(), TransferError> = async {
+                let mut segment_buffers: HashMap<(u32, u64), Vec<u8>> = HashMap::new();
+                let mut pack_buffers: HashMap<u32, Vec<u8>> = HashMap::new();
+
+                loop {
+                    let frame_res = match tokio::time::timeout(
+                        Duration::from_secs(10),
+                        data_stream.recv_frame(),
+                    )
+                    .await
+                    {
+                        Ok(Ok(res)) => res,
+                        Ok(Err(e)) => return Err(e),
+                        Err(_) => return Err(TransferError::Wire(WireErrorCode::Timeout)),
+                    };
+
+                    let (hdr, payload) = match frame_res {
+                        Some(pair) => pair,
+                        None => break, // Connection closed cleanly
+                    };
+
+                    match hdr.ty {
+                        FrameType::Ping => {
+                            let pong_hdr = FrameHeader {
+                                ty: FrameType::Pong,
+                                flags: FrameFlags::empty(),
+                                unit_id: hdr.unit_id,
+                                offset: hdr.offset,
+                                len: payload.len() as u32,
+                            };
+                            data_stream.send_frame(&pong_hdr, &payload).await?;
+                        }
+                        FrameType::Pong => {
+                            // Keepalive pong received
+                        }
+                        FrameType::FileChunk => {
+                            let uncomp_bytes = if hdr.flags.is_zstd() {
+                                decompress_bounded(&payload, 4 * 1024 * 1024)?
+                            } else {
+                                payload.to_vec()
+                            };
+
+                            let seg_offset = (hdr.offset / SEGMENT_LEN) * SEGMENT_LEN;
+                            segment_buffers
+                                .entry((hdr.unit_id, seg_offset))
+                                .or_default()
+                                .extend_from_slice(&uncomp_bytes);
+                            telem.add_bytes(conn_id, uncomp_bytes.len() as u64);
+                        }
+                        FrameType::SegmentEnd => {
+                            let seg_offset = hdr.offset;
+                            let expected_cv: [u8; 32] = payload
+                                .as_ref()
+                                .try_into()
+                                .map_err(|_| TransferError::Wire(WireErrorCode::Protocol))?;
+
+                            let seg_bytes = segment_buffers
+                                .remove(&(hdr.unit_id, seg_offset))
+                                .unwrap_or_default();
+
+                            let seg_index = (seg_offset / SEGMENT_LEN) as u32;
+
+                            let (_entry_size, total_segments) = {
+                                let s = shared.lock().await;
+                                let entry = s.entries.get(&hdr.unit_id).unwrap();
+                                (
+                                    entry.size,
+                                    if entry.size == 0 {
+                                        0
+                                    } else {
+                                        entry.size.div_ceil(SEGMENT_LEN) as u32
+                                    },
+                                )
+                            };
+
+                            let computed_cv = if total_segments <= 1 {
+                                *blake3::hash(&seg_bytes).as_bytes()
+                            } else {
+                                ss_crypto::hash::segment_cv(seg_index as u64, &seg_bytes)
+                            };
+
+                            if computed_cv != expected_cv {
+                                let nack_hdr = FrameHeader {
+                                    ty: FrameType::SegmentNack,
+                                    flags: FrameFlags::empty(),
+                                    unit_id: hdr.unit_id,
+                                    offset: seg_offset,
+                                    len: 1,
+                                };
+                                data_stream
+                                    .send_frame(&nack_hdr, &[WireErrorCode::HashMismatch as u8])
+                                    .await?;
+                                continue;
+                            }
+
+                            // Write to disk in spawn_blocking without fsync bottleneck
+                            let sink_arc = {
+                                let s = shared.lock().await;
+                                s.sinks.get(&hdr.unit_id).unwrap().clone()
+                            };
+                            let file_key = {
+                                let s = shared.lock().await;
+                                *s.file_keys.get(&hdr.unit_id).unwrap()
+                            };
+
+                            let seg_bytes_clone = seg_bytes.clone();
+                            tokio::task::spawn_blocking(move || {
+                                let guard = sink_arc.blocking_lock();
+                                let sink = guard.as_ref().unwrap();
+                                sink.write_at(seg_offset, &seg_bytes_clone)?;
+                                Ok::<_, TransferError>(())
+                            })
+                            .await
+                            .map_err(|e| TransferError::Protocol(e.to_string()))??;
+
+                            let (count, force_flush) = {
+                                let mut s = shared.lock().await;
+                                s.received_cvs
+                                    .entry(hdr.unit_id)
+                                    .or_default()
+                                    .insert(seg_index, computed_cv);
+                                s.completed_segments_count += 1;
+                                s.unflushed_bytes += seg_bytes.len();
+                                s.touched_sinks.insert(hdr.unit_id);
+                                s.pending_records.push(JournalRecord {
+                                    record_type: JournalRecordType::SegDone,
+                                    key: file_key,
+                                    seg_index,
+                                    hash: computed_cv,
+                                });
+
+                                let force = if let Some(abort_limit) = abort_cap {
+                                    s.completed_segments_count >= abort_limit
+                                } else {
+                                    false
+                                };
+                                (s.completed_segments_count, force)
+                            };
+
+                            // Group Commit Invariant J1: Flush every 64 MiB, 1s, or abort trigger
+                            flush_group_commit_if_needed(
+                                &shared,
+                                &journal,
+                                durability,
+                                force_flush,
+                            )
+                            .await?;
+
+                            // Send UNIT_COMMIT
+                            let commit_hdr = FrameHeader {
+                                ty: FrameType::UnitCommit,
+                                flags: FrameFlags::empty(),
+                                unit_id: 0,
+                                offset: seg_offset,
+                                len: 0,
+                            };
+                            data_stream.send_frame(&commit_hdr, &[]).await?;
+
+                            // Check test hook for mid-transfer abort after commit is sent
+                            if let Some(abort_limit) = abort_cap {
+                                if count >= abort_limit {
+                                    return Err(TransferError::Cancelled);
+                                }
+                            }
+                        }
+                        FrameType::FileEnd => {
+                            let expected_root: [u8; 32] = payload
+                                .as_ref()
+                                .try_into()
+                                .map_err(|_| TransferError::Wire(WireErrorCode::Protocol))?;
+
+                            // Flush pending segment commits before finalizing file
+                            flush_group_commit_if_needed(&shared, &journal, durability, true)
+                                .await?;
+
+                            let (entry, file_key, cvs, sink_arc) = {
+                                let s = shared.lock().await;
+                                let entry = s.entries.get(&hdr.unit_id).unwrap().clone();
+                                let file_key = *s.file_keys.get(&hdr.unit_id).unwrap();
+                                let cv_map = s
+                                    .received_cvs
+                                    .get(&hdr.unit_id)
+                                    .cloned()
+                                    .unwrap_or_default();
+                                let cvs: Vec<[u8; 32]> = cv_map.values().copied().collect();
+                                let sink_arc = s.sinks.get(&hdr.unit_id).unwrap().clone();
+                                (entry, file_key, cvs, sink_arc)
+                            };
+
+                            let computed_root = if cvs.len() <= 1 {
+                                *cvs.first().unwrap_or(&[0u8; 32])
+                            } else {
+                                reference_or_folded_root(entry.size, None, &cvs)?
+                            };
+
+                            if computed_root != expected_root {
+                                let ver_hdr = FrameHeader {
+                                    ty: FrameType::FileVerified,
+                                    flags: FrameFlags::empty(),
+                                    unit_id: hdr.unit_id,
+                                    offset: 0,
+                                    len: 1,
+                                };
+                                data_stream.send_frame(&ver_hdr, &[1]).await?;
+                                return Err(TransferError::HashMismatch {
+                                    expected: hex::encode(expected_root),
+                                    actual: hex::encode(computed_root),
+                                });
+                            }
+
+                            // Finalize sink in spawn_blocking with durability fsync
+                            let j_arc = journal.clone();
+                            tokio::task::spawn_blocking(move || {
+                                let mut guard = sink_arc.blocking_lock();
+                                let sink = guard.take().unwrap();
+                                sink.finalize(Some(entry.mtime_ns), false)?;
+
+                                let mut j = j_arc.blocking_lock();
+                                let sync_journal = durability != DurabilityMode::Fast;
+                                j.append_batch(
+                                    &[JournalRecord {
+                                        record_type: JournalRecordType::FileDone,
+                                        key: file_key,
+                                        seg_index: 0,
+                                        hash: computed_root,
+                                    }],
+                                    sync_journal,
+                                )?;
+                                Ok::<_, TransferError>(())
+                            })
+                            .await
+                            .map_err(|e| TransferError::Protocol(e.to_string()))??;
+
+                            let ver_hdr = FrameHeader {
+                                ty: FrameType::FileVerified,
+                                flags: FrameFlags::empty(),
+                                unit_id: hdr.unit_id,
+                                offset: 0,
+                                len: 1,
+                            };
+                            data_stream.send_frame(&ver_hdr, &[0]).await?;
+
+                            {
+                                let mut s = shared.lock().await;
+                                s.committed_files.insert(hdr.unit_id);
+                            }
+                            telem.inc_files_done();
+                        }
+                        FrameType::PackBlock => {
+                            let uncomp_bytes = if hdr.flags.is_zstd() {
+                                decompress_bounded(&payload, 12 * 1024 * 1024)?
+                            } else {
+                                payload.to_vec()
+                            };
+
+                            pack_buffers
+                                .entry(hdr.unit_id)
+                                .or_default()
+                                .extend_from_slice(&uncomp_bytes);
+                            telem.add_bytes(conn_id, uncomp_bytes.len() as u64);
+                        }
+                        FrameType::PackEnd => {
+                            let expected_hash: [u8; 32] = payload
+                                .as_ref()
+                                .try_into()
+                                .map_err(|_| TransferError::Wire(WireErrorCode::Protocol))?;
+
+                            let pack_bytes = pack_buffers.remove(&hdr.unit_id).unwrap_or_default();
+                            let computed_hash = *blake3::hash(&pack_bytes).as_bytes();
+
+                            if computed_hash != expected_hash {
+                                return Err(TransferError::HashMismatch {
+                                    expected: hex::encode(expected_hash),
+                                    actual: hex::encode(computed_hash),
+                                });
+                            }
+
+                            // Flush pending segment commits before pack finalization
+                            flush_group_commit_if_needed(&shared, &journal, durability, true)
+                                .await?;
+
+                            let pack_desc = {
+                                let s = shared.lock().await;
+                                s.packs.get(&hdr.unit_id).unwrap().clone()
+                            };
+
+                            let (entries_map, paths_map, keys_map) = {
+                                let s = shared.lock().await;
+                                (s.entries.clone(), s.safe_paths.clone(), s.file_keys.clone())
+                            };
+
+                            let prov_clone = prov.clone();
+                            let j_arc = journal.clone();
+                            let pack_members = pack_desc.members.clone();
+
+                            tokio::task::spawn_blocking(move || {
+                                let mut offset = 0;
+                                let mut records = Vec::new();
+
+                                for &mid in &pack_members {
+                                    let m_entry = entries_map.get(&mid).unwrap();
+                                    let m_path = paths_map.get(&mid).unwrap();
+                                    let m_key = keys_map.get(&mid).unwrap();
+
+                                    let m_bytes =
+                                        &pack_bytes[offset..offset + m_entry.size as usize];
+                                    offset += m_entry.size as usize;
+
+                                    let sink = prov_clone.create_sink(
+                                        m_path,
+                                        m_entry.size,
+                                        false,
+                                        durability,
+                                    )?;
+                                    sink.write_at(0, m_bytes)?;
+                                    sink.finalize(Some(m_entry.mtime_ns), false)?;
+
+                                    records.push(JournalRecord {
+                                        record_type: JournalRecordType::FileDone,
+                                        key: *m_key,
+                                        seg_index: 0,
+                                        hash: *blake3::hash(m_bytes).as_bytes(),
+                                    });
+                                }
+
+                                let member_keys: Vec<[u8; 16]> = pack_members
+                                    .iter()
+                                    .map(|id| *keys_map.get(id).unwrap())
+                                    .collect();
+                                let pack_key = compute_pack_key(&member_keys);
+                                records.push(JournalRecord {
+                                    record_type: JournalRecordType::PackDone,
+                                    key: pack_key,
+                                    seg_index: 0,
+                                    hash: computed_hash,
+                                });
+
+                                let mut j = j_arc.blocking_lock();
+                                let sync_journal = durability != DurabilityMode::Fast;
+                                j.append_batch(&records, sync_journal)?;
+                                Ok::<_, TransferError>(())
+                            })
+                            .await
+                            .map_err(|e| TransferError::Protocol(e.to_string()))??;
+
+                            let commit_hdr = FrameHeader {
+                                ty: FrameType::UnitCommit,
+                                flags: FrameFlags::empty(),
+                                unit_id: 0,
+                                offset: 0,
+                                len: 0,
+                            };
+                            data_stream.send_frame(&commit_hdr, &[]).await?;
+
+                            {
+                                let mut s = shared.lock().await;
+                                s.committed_packs.insert(hdr.unit_id);
+                                for &m in &pack_desc.members {
+                                    s.committed_files.insert(m);
+                                    telem.inc_files_done();
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Ok::<_, TransferError>(())
+            }
+            .await;
+            if let Err(e) = res {
+                let rem = active_workers
+                    .fetch_sub(1, Ordering::SeqCst)
+                    .saturating_sub(1);
+                if rem == 0 {
+                    let _ = worker_err_tx.send(e).await;
+                } else {
+                    tracing::warn!(
+                        "Receiver data stream {} dropped; {} active data streams remaining",
+                        conn_id,
+                        rem
+                    );
+                }
+            } else {
+                let _ = active_workers.fetch_sub(1, Ordering::SeqCst);
+            }
+        });
+
+        worker_handles.push(handle);
+    }
+    drop(err_tx);
+
+    // 4. Await SESSION_END on control stream or worker failure
+    let (end_hdr, _end_pay) = tokio::select! {
+        biased;
+        Some(worker_err) = err_rx.recv() => {
+            for h in worker_handles {
+                h.abort();
+            }
+            return Err(worker_err);
+        }
+        ctrl_res = control_stream.recv_cbor::<SessionEndPayload>() => {
+            ctrl_res?.ok_or(TransferError::SessionEnded)?
+        }
+    };
+
+    if end_hdr.ty != FrameType::SessionEnd {
+        return Err(TransferError::Wire(WireErrorCode::Protocol));
+    }
+
+    // Stop workers
+    for h in worker_handles {
+        h.abort();
+    }
+
+    let final_files = telemetry.files_done() as u64;
+    let final_bytes = telemetry.bytes_done();
+
+    // Ensure all remaining journal records and touched sinks are flushed before replying SESSION_END
+    telemetry.set_state(SessionState::Verify);
+    flush_group_commit_if_needed(&shared, &journal, config.durability, true).await?;
+
+    let my_end = SessionEndPayload {
+        files_transferred: final_files,
+        bytes_transferred: final_bytes,
+        failures: 0,
+    };
+    control_stream
+        .send_cbor(FrameType::SessionEnd, 0, 0, &my_end)
+        .await?;
+
+    telemetry.set_state(SessionState::Finish);
+
+    Ok(ReceiverOutcome {
+        files_transferred: final_files,
+        bytes_transferred: final_bytes,
+        failures: 0,
+    })
+}
+
+/// Evaluates an individual manifest entry against destination filesystem capabilities
+/// and wire path security rules (§6.8, §7.6, §11.2 Corpus C8/C9).
+pub fn evaluate_manifest_entry(
+    entry: &Entry,
+    fs_caps: &ss_proto::messages::FsCaps,
+    profile: TargetOsProfile,
+) -> PerEntryDisposition {
+    if SafeRelativePath::from_wire_path(&entry.path, profile).is_err() {
+        return PerEntryDisposition {
+            entry_id: entry.id,
+            disposition: EntryDisposition::Reject(WireErrorCode::PathInvalid),
+        };
+    }
+    if entry.kind == EntryKind::File && entry.size > fs_caps.max_file_size {
+        return PerEntryDisposition {
+            entry_id: entry.id,
+            disposition: EntryDisposition::Reject(WireErrorCode::Unsupported),
+        };
+    }
+    PerEntryDisposition {
+        entry_id: entry.id,
+        disposition: EntryDisposition::New,
+    }
+}
+
+mod hex {
+    pub fn encode(data: impl AsRef<[u8]>) -> String {
+        let mut s = String::new();
+        for b in data.as_ref() {
+            use std::fmt::Write;
+            let _ = write!(s, "{:02x}", b);
+        }
+        s
+    }
+}

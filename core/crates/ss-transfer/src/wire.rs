@@ -1,0 +1,374 @@
+//! L2 Record & L3 Frame encrypted transport stream.
+//!
+//! Defined in `docs/PLAN_V2.md` (§6.1, §6.2, §6.3, Appendix B.2).
+
+use bytes::{Buf, Bytes, BytesMut};
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use ss_crypto::noise::RecordSession;
+use ss_proto::limits::{
+    AEAD_TAG_LEN, FRAME_HEADER_LEN, MAX_FRAME_PAYLOAD, MAX_RECORD_CIPHERTEXT, MAX_RECORD_PLAINTEXT,
+};
+use ss_proto::{FrameHeader, FrameType, WireErrorCode};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+
+use crate::error::TransferError;
+
+/// Encrypted stream wrapper handling L2 Noise record encryption and L3 framing.
+pub struct FramedRecordStream<S> {
+    stream: S,
+    session: RecordSession,
+    plaintext_buf: BytesMut,
+    ct_buf: Vec<u8>,
+    pt_scratch: Vec<u8>,
+    tx_buf: Vec<u8>,
+}
+
+impl<S> FramedRecordStream<S>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
+    /// Wraps an underlying `AsyncRead + AsyncWrite` stream and an authenticated `RecordSession`.
+    pub fn new(stream: S, session: RecordSession) -> Self {
+        Self {
+            stream,
+            session,
+            plaintext_buf: BytesMut::with_capacity(65_536),
+            ct_buf: Vec::with_capacity(MAX_RECORD_CIPHERTEXT),
+            pt_scratch: Vec::with_capacity(MAX_RECORD_PLAINTEXT),
+            tx_buf: Vec::with_capacity(MAX_RECORD_CIPHERTEXT + 2),
+        }
+    }
+
+    /// Access the underlying `RecordSession`.
+    #[must_use]
+    pub fn session(&self) -> &RecordSession {
+        &self.session
+    }
+
+    /// Access the underlying `RecordSession` mutably.
+    pub fn session_mut(&mut self) -> &mut RecordSession {
+        &mut self.session
+    }
+
+    /// Access the inner stream reference.
+    #[must_use]
+    pub fn get_ref(&self) -> &S {
+        &self.stream
+    }
+
+    /// Access the inner stream mutable reference.
+    pub fn get_mut(&mut self) -> &mut S {
+        &mut self.stream
+    }
+
+    /// Consumes this wrapper and returns the stream and record session.
+    pub fn into_inner(self) -> (S, RecordSession) {
+        (self.stream, self.session)
+    }
+
+    /// Sends a single L3 frame, slicing into L2 records of at most `MAX_RECORD_PLAINTEXT` (65,519 bytes).
+    ///
+    /// # Errors
+    /// Returns `TransferError::Protocol` if payload length does not match header length,
+    /// `TransferError::Wire(WireErrorCode::Protocol)` if header len exceeds `MAX_FRAME_PAYLOAD`,
+    /// or `TransferError::Crypto` / `TransferError::Io` on transport failure.
+    pub async fn send_frame(
+        &mut self,
+        header: &FrameHeader,
+        payload: &[u8],
+    ) -> Result<(), TransferError> {
+        if payload.len() as u32 != header.len {
+            return Err(TransferError::Protocol(format!(
+                "Payload len mismatch: declared {}, actual {}",
+                header.len,
+                payload.len()
+            )));
+        }
+
+        if header.len > MAX_FRAME_PAYLOAD {
+            return Err(TransferError::Wire(WireErrorCode::Protocol));
+        }
+
+        let hdr_bytes = header.encode();
+        let total_pt_len = FRAME_HEADER_LEN + payload.len();
+
+        let num_records = total_pt_len.div_ceil(MAX_RECORD_PLAINTEXT);
+        self.tx_buf.clear();
+        self.tx_buf
+            .reserve(total_pt_len + num_records * (2 + AEAD_TAG_LEN));
+
+        let mut offset = 0;
+        let mut chunk_scratch = Vec::with_capacity(MAX_RECORD_PLAINTEXT);
+
+        while offset < total_pt_len {
+            let chunk_len = std::cmp::min(MAX_RECORD_PLAINTEXT, total_pt_len - offset);
+            chunk_scratch.clear();
+
+            // Fill chunk_scratch from header and/or payload
+            if offset < FRAME_HEADER_LEN {
+                let hdr_avail = FRAME_HEADER_LEN - offset;
+                let hdr_take = std::cmp::min(chunk_len, hdr_avail);
+                chunk_scratch.extend_from_slice(&hdr_bytes[offset..offset + hdr_take]);
+
+                if chunk_take_remaining(chunk_len, hdr_take) > 0 {
+                    let pay_take = chunk_len - hdr_take;
+                    chunk_scratch.extend_from_slice(&payload[..pay_take]);
+                }
+            } else {
+                let pay_offset = offset - FRAME_HEADER_LEN;
+                chunk_scratch.extend_from_slice(&payload[pay_offset..pay_offset + chunk_len]);
+            }
+
+            self.session.seal_record(&chunk_scratch, &mut self.tx_buf)?;
+
+            offset += chunk_len;
+        }
+
+        self.stream.write_all(&self.tx_buf).await?;
+        self.stream.flush().await?;
+        Ok(())
+    }
+
+    /// Encodes a value as CBOR and sends it as an L3 frame.
+    pub async fn send_cbor<T: Serialize>(
+        &mut self,
+        ty: FrameType,
+        unit_id: u32,
+        offset: u64,
+        val: &T,
+    ) -> Result<(), TransferError> {
+        let cbor_bytes = ss_proto::encode_cbor(val)?;
+        let header = FrameHeader {
+            ty,
+            flags: ss_proto::FrameFlags::empty(),
+            unit_id,
+            offset,
+            len: cbor_bytes.len() as u32,
+        };
+        self.send_frame(&header, &cbor_bytes).await
+    }
+
+    /// Receives a single L3 frame, accumulating decrypted L2 Noise records until `header.len` payload bytes arrive.
+    ///
+    /// Returns `Ok(None)` cleanly on EOF before any frame header bytes arrive.
+    /// Rejects malformed headers, reserved non-zero fields, or unexpected EOF mid-frame with `WireErrorCode::Protocol`.
+    pub async fn recv_frame(&mut self) -> Result<Option<(FrameHeader, Bytes)>, TransferError> {
+        loop {
+            // Check if we have at least the 20-byte FrameHeader
+            if self.plaintext_buf.len() >= FRAME_HEADER_LEN {
+                let hdr_slice: [u8; FRAME_HEADER_LEN] =
+                    self.plaintext_buf[..FRAME_HEADER_LEN].try_into().unwrap();
+
+                let header = match FrameHeader::decode(&hdr_slice) {
+                    Ok(h) => h,
+                    Err(_) => {
+                        return Err(TransferError::Wire(WireErrorCode::Protocol));
+                    }
+                };
+
+                if header.len > MAX_FRAME_PAYLOAD {
+                    return Err(TransferError::Wire(WireErrorCode::Protocol));
+                }
+
+                let total_frame_len = FRAME_HEADER_LEN + header.len as usize;
+                if self.plaintext_buf.len() >= total_frame_len {
+                    // We have the entire frame assembled
+                    self.plaintext_buf.advance(FRAME_HEADER_LEN);
+                    let payload = self.plaintext_buf.split_to(header.len as usize).freeze();
+                    return Ok(Some((header, payload)));
+                }
+            }
+
+            // Need more plaintext: read an L2 Noise record from the stream
+            let mut len_prefix = [0u8; 2];
+            match self.stream.read_exact(&mut len_prefix).await {
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                    if self.plaintext_buf.is_empty() {
+                        return Ok(None);
+                    }
+                    return Err(TransferError::Wire(WireErrorCode::Protocol));
+                }
+                Err(e) => return Err(TransferError::Io(e)),
+            }
+
+            let ct_len = u16::from_be_bytes(len_prefix) as usize;
+            if !(AEAD_TAG_LEN..=MAX_RECORD_CIPHERTEXT).contains(&ct_len) {
+                return Err(TransferError::Wire(WireErrorCode::Protocol));
+            }
+
+            self.ct_buf.resize(ct_len, 0);
+            if let Err(e) = self.stream.read_exact(&mut self.ct_buf).await {
+                if e.kind() == std::io::ErrorKind::UnexpectedEof {
+                    return Err(TransferError::Wire(WireErrorCode::Protocol));
+                }
+                return Err(TransferError::Io(e));
+            }
+
+            self.pt_scratch.clear();
+            self.session
+                .open_record(&self.ct_buf, &mut self.pt_scratch)?;
+
+            self.plaintext_buf.extend_from_slice(&self.pt_scratch);
+        }
+    }
+
+    /// Receives an L3 frame and decodes its payload from CBOR.
+    pub async fn recv_cbor<T: DeserializeOwned>(
+        &mut self,
+    ) -> Result<Option<(FrameHeader, T)>, TransferError> {
+        match self.recv_frame().await? {
+            Some((header, payload)) => {
+                let val = ss_proto::decode_cbor(&payload)?;
+                Ok(Some((header, val)))
+            }
+            None => Ok(None),
+        }
+    }
+}
+
+#[inline]
+fn chunk_take_remaining(chunk_len: usize, hdr_take: usize) -> usize {
+    chunk_len.saturating_sub(hdr_take)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ss_crypto::identity::IdentityKeyPair;
+    use ss_crypto::noise::{
+        control_prologue, ControlDialerHandshake, ControlListenerHandshake, HandshakeMsg2Payload,
+        HandshakeMsg3Payload,
+    };
+    use ss_crypto::sas::sas_commit;
+    use ss_proto::hello::CipherSuite;
+    use ss_proto::FrameFlags;
+    use tokio::io::duplex;
+
+    async fn create_test_session_pair() -> (RecordSession, RecordSession) {
+        let dialer_id = IdentityKeyPair::generate().unwrap();
+        let listener_id = IdentityKeyPair::generate().unwrap();
+
+        let hello_d = [1u8; 64];
+        let hello_l = [2u8; 64];
+        let prologue = control_prologue(&hello_d, &hello_l);
+
+        let nonce_i = [10u8; 16];
+        let dialer_commit = sas_commit(dialer_id.public_key(), &nonce_i);
+
+        let mut dialer = ControlDialerHandshake::new(
+            dialer_id.secret_key(),
+            CipherSuite::ChaCha20Poly1305,
+            &prologue,
+        )
+        .unwrap();
+
+        let mut listener = ControlListenerHandshake::new(
+            listener_id.secret_key(),
+            CipherSuite::ChaCha20Poly1305,
+            &prologue,
+            dialer_commit,
+        )
+        .unwrap();
+
+        let mut msg1_buf = [0u8; 2048];
+        let len1 = dialer.write_msg1(&mut msg1_buf).unwrap();
+        listener.read_msg1(&msg1_buf[..len1]).unwrap();
+
+        let msg2_payload = HandshakeMsg2Payload {
+            nonce_r: [20u8; 16],
+            session_id: [30u8; 16],
+            app_ver: "1.0.0".into(),
+            device_class: "desktop".into(),
+        };
+
+        let mut msg2_buf = [0u8; 2048];
+        let len2 = listener.write_msg2(&msg2_payload, &mut msg2_buf).unwrap();
+        let _ = dialer.read_msg2(&msg2_buf[..len2]).unwrap();
+
+        let msg3_payload = HandshakeMsg3Payload {
+            nonce_i,
+            pair_nonce: None,
+            app_ver: "1.0.0".into(),
+            device_class: "desktop".into(),
+            display_name: "test".into(),
+        };
+
+        let mut msg3_buf = [0u8; 2048];
+        let (len3, dialer_outcome) = dialer.write_msg3(&msg3_payload, &mut msg3_buf).unwrap();
+        let listener_outcome = listener.read_msg3(&msg3_buf[..len3]).unwrap();
+
+        (
+            dialer_outcome.record_session,
+            listener_outcome.record_session,
+        )
+    }
+
+    #[tokio::test]
+    async fn test_framed_stream_small_frame_roundtrip() {
+        let (rec_d, rec_l) = create_test_session_pair().await;
+        let (s1, s2) = duplex(1024 * 1024);
+
+        let mut client = FramedRecordStream::new(s1, rec_d);
+        let mut server = FramedRecordStream::new(s2, rec_l);
+
+        let header = FrameHeader {
+            ty: FrameType::Offer,
+            flags: FrameFlags::empty(),
+            unit_id: 1,
+            offset: 42,
+            len: 12,
+        };
+        let payload = b"hello secure";
+
+        client.send_frame(&header, payload).await.unwrap();
+
+        let (recv_header, recv_payload) = server.recv_frame().await.unwrap().unwrap();
+        assert_eq!(recv_header, header);
+        assert_eq!(&recv_payload[..], payload);
+    }
+
+    #[tokio::test]
+    async fn test_framed_stream_multi_record_frame_roundtrip() {
+        let (rec_d, rec_l) = create_test_session_pair().await;
+        let (s1, s2) = duplex(1024 * 1024);
+
+        let mut client = FramedRecordStream::new(s1, rec_d);
+        let mut server = FramedRecordStream::new(s2, rec_l);
+
+        // Frame larger than 65,519 bytes: 150 KiB
+        let payload = vec![0xABu8; 150 * 1024];
+        let header = FrameHeader {
+            ty: FrameType::FileChunk,
+            flags: FrameFlags::empty(),
+            unit_id: 99,
+            offset: 0,
+            len: payload.len() as u32,
+        };
+
+        let client_task = tokio::spawn(async move {
+            client.send_frame(&header, &payload).await.unwrap();
+        });
+
+        let (recv_header, recv_payload) = server.recv_frame().await.unwrap().unwrap();
+        client_task.await.unwrap();
+
+        assert_eq!(recv_header, header);
+        assert_eq!(recv_payload.len(), 150 * 1024);
+        assert_eq!(&recv_payload[..], &vec![0xABu8; 150 * 1024][..]);
+    }
+
+    #[tokio::test]
+    async fn test_clean_eof() {
+        let (rec_d, rec_l) = create_test_session_pair().await;
+        let (s1, s2) = duplex(1024);
+
+        let client = FramedRecordStream::new(s1, rec_d);
+        let mut server = FramedRecordStream::new(s2, rec_l);
+
+        drop(client);
+        let res = server.recv_frame().await.unwrap();
+        assert!(res.is_none());
+    }
+}

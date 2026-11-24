@@ -1,0 +1,584 @@
+//! Comprehensive integration tests for `ss-transfer`.
+//!
+//! Tests:
+//! 1. End-to-end multi-connection transfer (1 control + 3 data streams) with mixed files.
+//! 2. Corrupted segment NACK and retry test.
+//! 3. Mid-transfer crash and journal resume test.
+//! 4. Zstd compression and decompression bomb defense test.
+
+use std::fs::File;
+use std::io::Write;
+use std::path::Path;
+use std::sync::Arc;
+
+use ss_crypto::identity::IdentityKeyPair;
+use ss_crypto::noise::{
+    control_prologue, ControlDialerHandshake, ControlListenerHandshake, HandshakeMsg2Payload,
+    HandshakeMsg3Payload, RecordSession,
+};
+use ss_crypto::sas::sas_commit;
+use ss_proto::hello::CipherSuite;
+use ss_proto::{CollisionPolicy, WireErrorCode};
+use ss_storage::journal::Journal;
+use ss_storage::sink::{DurabilityMode, LocalDirStorageProvider};
+use ss_storage::source::{SourceReader, SourceScanner};
+use ss_transfer::compress::{decompress_bounded, maybe_compress_unit};
+use ss_transfer::error::TransferError;
+use ss_transfer::pipeline::{
+    run_receiver_session, run_sender_session, ReceiverConfig, SenderConfig,
+};
+use ss_transfer::telemetry::TransferTelemetry;
+use ss_transfer::wire::FramedRecordStream;
+use tempfile::TempDir;
+use tokio::io::{duplex, DuplexStream};
+use tokio::sync::Mutex;
+
+/// Creates an authenticated pair of Noise `RecordSession`s for test streams.
+fn create_record_session_pair() -> (RecordSession, RecordSession) {
+    let dialer_id = IdentityKeyPair::generate().unwrap();
+    let listener_id = IdentityKeyPair::generate().unwrap();
+
+    let hello_d = [1u8; 64];
+    let hello_l = [2u8; 64];
+    let prologue = control_prologue(&hello_d, &hello_l);
+
+    let nonce_i = [10u8; 16];
+    let dialer_commit = sas_commit(dialer_id.public_key(), &nonce_i);
+
+    let mut dialer = ControlDialerHandshake::new(
+        dialer_id.secret_key(),
+        CipherSuite::ChaCha20Poly1305,
+        &prologue,
+    )
+    .unwrap();
+
+    let mut listener = ControlListenerHandshake::new(
+        listener_id.secret_key(),
+        CipherSuite::ChaCha20Poly1305,
+        &prologue,
+        dialer_commit,
+    )
+    .unwrap();
+
+    let mut msg1_buf = [0u8; 2048];
+    let len1 = dialer.write_msg1(&mut msg1_buf).unwrap();
+    listener.read_msg1(&msg1_buf[..len1]).unwrap();
+
+    let msg2_payload = HandshakeMsg2Payload {
+        nonce_r: [20u8; 16],
+        session_id: [30u8; 16],
+        app_ver: "1.0.0".into(),
+        device_class: "desktop".into(),
+    };
+
+    let mut msg2_buf = [0u8; 2048];
+    let len2 = listener.write_msg2(&msg2_payload, &mut msg2_buf).unwrap();
+    let _ = dialer.read_msg2(&msg2_buf[..len2]).unwrap();
+
+    let msg3_payload = HandshakeMsg3Payload {
+        nonce_i,
+        pair_nonce: None,
+        app_ver: "1.0.0".into(),
+        device_class: "desktop".into(),
+        display_name: "test".into(),
+    };
+
+    let mut msg3_buf = [0u8; 2048];
+    let (len3, dialer_outcome) = dialer.write_msg3(&msg3_payload, &mut msg3_buf).unwrap();
+    let listener_outcome = listener.read_msg3(&msg3_buf[..len3]).unwrap();
+
+    (
+        dialer_outcome.record_session,
+        listener_outcome.record_session,
+    )
+}
+
+fn create_stream_pair(
+    buf_size: usize,
+) -> (
+    FramedRecordStream<DuplexStream>,
+    FramedRecordStream<DuplexStream>,
+) {
+    let (s1, s2) = duplex(buf_size);
+    let (rec1, rec2) = create_record_session_pair();
+    (
+        FramedRecordStream::new(s1, rec1),
+        FramedRecordStream::new(s2, rec2),
+    )
+}
+
+/// Helper to recursively compare two directory trees byte-for-byte and verify mtime preservation.
+fn verify_directories_match(src_root: &Path, dst_root: &Path) {
+    fn walk_compare(src_current: &Path, src_root: &Path, dst_root: &Path) {
+        for entry in std::fs::read_dir(src_current).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            let rel_path = path.strip_prefix(src_root).unwrap();
+            let dst_path = dst_root.join(rel_path);
+
+            if path.is_dir() {
+                assert!(
+                    dst_path.is_dir(),
+                    "Expected directory at {}",
+                    dst_path.display()
+                );
+                walk_compare(&path, src_root, dst_root);
+            } else if path.is_file() {
+                assert!(
+                    dst_path.is_file(),
+                    "Expected regular file at {}",
+                    dst_path.display()
+                );
+
+                let src_meta = entry.metadata().unwrap();
+                let dst_meta = std::fs::metadata(&dst_path).unwrap();
+
+                assert_eq!(
+                    src_meta.len(),
+                    dst_meta.len(),
+                    "Length mismatch for {}",
+                    rel_path.display()
+                );
+
+                let src_bytes = std::fs::read(&path).unwrap();
+                let dst_bytes = std::fs::read(&dst_path).unwrap();
+                assert_eq!(
+                    src_bytes,
+                    dst_bytes,
+                    "Content mismatch for {}",
+                    rel_path.display()
+                );
+
+                // Verify mtime within 2s resolution
+                let src_mtime = src_meta.modified().unwrap();
+                let dst_mtime = dst_meta.modified().unwrap();
+                let diff = if src_mtime > dst_mtime {
+                    src_mtime.duration_since(dst_mtime).unwrap()
+                } else {
+                    dst_mtime.duration_since(src_mtime).unwrap()
+                };
+                assert!(
+                    diff.as_secs() <= 2,
+                    "Mtime mismatch for {}: diff {:?}",
+                    rel_path.display(),
+                    diff
+                );
+            }
+        }
+    }
+
+    walk_compare(src_root, src_root, dst_root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn test_end_to_end_multi_connection_transfer() {
+    let src_temp = TempDir::new().unwrap();
+    let dst_temp = TempDir::new().unwrap();
+    let journal_temp = TempDir::new().unwrap();
+
+    let src_dir = src_temp.path();
+    let dst_dir = dst_temp.path();
+
+    // 1. Create source directory structure
+    // Empty files
+    File::create(src_dir.join("empty1.txt")).unwrap();
+    std::fs::create_dir_all(src_dir.join("nested/dir/level")).unwrap();
+    File::create(src_dir.join("nested/dir/level/empty2.txt")).unwrap();
+
+    // 50 small files (< 1 MiB): 25 compressible text, 25 incompressible binary
+    for i in 0..25 {
+        let mut text = String::new();
+        for j in 0..50 {
+            text.push_str(&format!(
+                "File {i} paragraph {j}: SecureShare distributed transfers deliver high goodput over LAN, Wi-Fi, and USB links with end-to-end BLAKE3 verification and crash consistency.\n"
+            ));
+        }
+        let path = src_dir.join(format!("text_{i}.txt"));
+        std::fs::write(&path, text.as_bytes()).unwrap();
+    }
+
+    for i in 0..25 {
+        let mut bin = vec![0u8; 16 * 1024 + i * 512];
+        let mut rng = 0x9E3779B9u64.wrapping_add((i as u64) << 32);
+        for b in bin.iter_mut() {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            *b = (rng & 0xFF) as u8;
+        }
+        let path = src_dir.join(format!("nested/binary_{i}.bin"));
+        std::fs::write(&path, &bin).unwrap();
+    }
+
+    // 20 MiB multi-segment file (3 segments: 8 MiB + 8 MiB + 4 MiB)
+    let mut large_file = File::create(src_dir.join("large_20mb.dat")).unwrap();
+    let mut chunk = vec![0u8; 1024 * 1024];
+    let mut rng = 0x12345678u64;
+    for _ in 0..20 {
+        for b in chunk.iter_mut() {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            *b = (rng & 0xFF) as u8;
+        }
+        large_file.write_all(&chunk).unwrap();
+    }
+    large_file.flush().unwrap();
+    drop(large_file);
+
+    // 2. Scan source directory
+    let scan_result = SourceScanner::scan(&[src_dir.to_path_buf()]).unwrap();
+    let source_reader = Arc::new(SourceReader::new(&scan_result));
+
+    // 3. Setup receiver storage & journal
+    let storage_provider = Arc::new(LocalDirStorageProvider::open(dst_dir).unwrap());
+    let journal_path = journal_temp.path().join("receiver.journal");
+    let journal = Arc::new(Mutex::new(Journal::open_or_create(&journal_path).unwrap()));
+
+    let sender_peer_id = [42u8; 16];
+
+    // 4. Create 1 control duplex stream + 3 parallel data duplex streams
+    let (c_send, c_recv) = create_stream_pair(1024 * 1024);
+    let (d_send0, d_recv0) = create_stream_pair(2 * 1024 * 1024);
+    let (d_send1, d_recv1) = create_stream_pair(2 * 1024 * 1024);
+    let (d_send2, d_recv2) = create_stream_pair(2 * 1024 * 1024);
+
+    let sender_data_streams = vec![d_send0, d_send1, d_send2];
+    let receiver_data_streams = vec![d_recv0, d_recv1, d_recv2];
+
+    let sender_telemetry = Arc::new(TransferTelemetry::new());
+    let receiver_telemetry = Arc::new(TransferTelemetry::new());
+
+    let sender_cfg = SenderConfig {
+        chunk_size: 512 * 1024,
+        link_speed_bps: 100_000_000,
+        compression_level: 1,
+        enable_compression: true,
+        corrupt_segment_once: None,
+        offer_id: None,
+    };
+
+    let receiver_cfg = ReceiverConfig {
+        collision_policy: CollisionPolicy::AutoRename,
+        reserve_bytes: 10 * 1024 * 1024,
+        durability: DurabilityMode::Safe,
+        abort_after_committed_segments: None,
+        offer_gate: None,
+    };
+
+    let receiver_task = tokio::spawn(run_receiver_session(
+        c_recv,
+        receiver_data_streams,
+        storage_provider,
+        journal,
+        dst_dir.to_path_buf(),
+        sender_peer_id,
+        receiver_telemetry.clone(),
+        receiver_cfg,
+    ));
+
+    let sender_task = tokio::spawn(run_sender_session(
+        c_send,
+        sender_data_streams,
+        scan_result,
+        source_reader,
+        sender_peer_id,
+        sender_telemetry.clone(),
+        sender_cfg,
+    ));
+
+    let (sender_res, receiver_res) = tokio::join!(sender_task, receiver_task);
+    let sender_outcome = sender_res.unwrap().unwrap();
+    let receiver_outcome = receiver_res.unwrap().unwrap();
+
+    assert_eq!(sender_outcome.failures, 0);
+    assert_eq!(receiver_outcome.failures, 0);
+    assert!(sender_outcome.files_transferred >= 52); // empty1, empty2, 25 text, 25 bin, 1 20mb
+    assert!(receiver_outcome.files_transferred >= 52);
+
+    // 5. Verify every received file matches source byte-for-byte and mtime is preserved
+    let received_root = dst_dir.join(src_dir.file_name().unwrap());
+    verify_directories_match(src_dir, &received_root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn test_corrupted_segment_nack_and_retry() {
+    let src_temp = TempDir::new().unwrap();
+    let dst_temp = TempDir::new().unwrap();
+    let journal_temp = TempDir::new().unwrap();
+
+    let src_dir = src_temp.path();
+    let dst_dir = dst_temp.path();
+
+    // 20 MiB file (3 segments: 8 MiB + 8 MiB + 4 MiB)
+    let large_path = src_dir.join("large_20mb.dat");
+    let mut large_file = File::create(&large_path).unwrap();
+    let chunk = vec![0xA5; 1024 * 1024];
+    for _ in 0..20 {
+        large_file.write_all(&chunk).unwrap();
+    }
+    large_file.flush().unwrap();
+    drop(large_file);
+
+    let scan_result = SourceScanner::scan(&[src_dir.to_path_buf()]).unwrap();
+    let source_reader = Arc::new(SourceReader::new(&scan_result));
+
+    let large_file_id = scan_result
+        .entries
+        .iter()
+        .find(|e| e.path.contains("large_20mb.dat"))
+        .unwrap()
+        .id;
+
+    let storage_provider = Arc::new(LocalDirStorageProvider::open(dst_dir).unwrap());
+    let journal_path = journal_temp.path().join("receiver.journal");
+    let journal = Arc::new(Mutex::new(Journal::open_or_create(&journal_path).unwrap()));
+
+    let sender_peer_id = [99u8; 16];
+
+    let (c_send, c_recv) = create_stream_pair(1024 * 1024);
+    let (d_send0, d_recv0) = create_stream_pair(2 * 1024 * 1024);
+    let (d_send1, d_recv1) = create_stream_pair(2 * 1024 * 1024);
+
+    let sender_data_streams = vec![d_send0, d_send1];
+    let receiver_data_streams = vec![d_recv0, d_recv1];
+
+    // Corrupt segment 1 on first transmission!
+    let sender_cfg = SenderConfig {
+        chunk_size: 512 * 1024,
+        link_speed_bps: 100_000_000,
+        compression_level: 1,
+        enable_compression: false,
+        corrupt_segment_once: Some((large_file_id, 1)),
+        offer_id: None,
+    };
+
+    let receiver_cfg = ReceiverConfig {
+        collision_policy: CollisionPolicy::AutoRename,
+        reserve_bytes: 10 * 1024 * 1024,
+        durability: DurabilityMode::Safe,
+        abort_after_committed_segments: None,
+        offer_gate: None,
+    };
+
+    let receiver_task = tokio::spawn(run_receiver_session(
+        c_recv,
+        receiver_data_streams,
+        storage_provider,
+        journal,
+        dst_dir.to_path_buf(),
+        sender_peer_id,
+        Arc::new(TransferTelemetry::new()),
+        receiver_cfg,
+    ));
+
+    let sender_task = tokio::spawn(run_sender_session(
+        c_send,
+        sender_data_streams,
+        scan_result,
+        source_reader,
+        sender_peer_id,
+        Arc::new(TransferTelemetry::new()),
+        sender_cfg,
+    ));
+
+    let (sender_res, receiver_res) = tokio::join!(sender_task, receiver_task);
+    assert!(sender_res.unwrap().is_ok());
+    assert!(receiver_res.unwrap().is_ok());
+
+    // File must be verified and 100% identical on disk
+    let received_root = dst_dir.join(src_dir.file_name().unwrap());
+    verify_directories_match(src_dir, &received_root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn test_mid_transfer_crash_and_journal_resume() {
+    let src_temp = TempDir::new().unwrap();
+    let dst_temp = TempDir::new().unwrap();
+    let journal_temp = TempDir::new().unwrap();
+
+    let src_dir = src_temp.path();
+    let dst_dir = dst_temp.path();
+
+    // 20 MiB file (3 segments: 8 MiB + 8 MiB + 4 MiB)
+    let large_path = src_dir.join("large_20mb.dat");
+    let mut large_file = File::create(&large_path).unwrap();
+    let chunk = vec![0x3C; 1024 * 1024];
+    for _ in 0..20 {
+        large_file.write_all(&chunk).unwrap();
+    }
+    large_file.flush().unwrap();
+    drop(large_file);
+
+    let scan_result = SourceScanner::scan(&[src_dir.to_path_buf()]).unwrap();
+    let source_reader = Arc::new(SourceReader::new(&scan_result));
+    let journal_path = journal_temp.path().join("resume.journal");
+    let sender_peer_id = [123u8; 16];
+
+    // ==========================================
+    // SESSION 1: Abort after 2 segments committed
+    // ==========================================
+    {
+        let storage_provider = Arc::new(LocalDirStorageProvider::open(dst_dir).unwrap());
+        let journal = Arc::new(Mutex::new(Journal::open_or_create(&journal_path).unwrap()));
+
+        let (c_send, c_recv) = create_stream_pair(1024 * 1024);
+        let (d_send, d_recv) = create_stream_pair(2 * 1024 * 1024);
+
+        let receiver_cfg = ReceiverConfig {
+            collision_policy: CollisionPolicy::AutoRename,
+            reserve_bytes: 10 * 1024 * 1024,
+            durability: DurabilityMode::Safe,
+            abort_after_committed_segments: Some(2), // Abort after 2 segments!
+            offer_gate: None,
+        };
+
+        let sender_cfg = SenderConfig {
+            chunk_size: 512 * 1024,
+            link_speed_bps: 100_000_000,
+            compression_level: 1,
+            enable_compression: false,
+            corrupt_segment_once: None,
+            offer_id: None,
+        };
+
+        let receiver_task = tokio::spawn(run_receiver_session(
+            c_recv,
+            vec![d_recv],
+            storage_provider,
+            journal,
+            dst_dir.to_path_buf(),
+            sender_peer_id,
+            Arc::new(TransferTelemetry::new()),
+            receiver_cfg,
+        ));
+
+        let sender_task = tokio::spawn(run_sender_session(
+            c_send,
+            vec![d_send],
+            scan_result.clone(),
+            source_reader.clone(),
+            sender_peer_id,
+            Arc::new(TransferTelemetry::new()),
+            sender_cfg,
+        ));
+
+        let (s_res, r_res) = tokio::join!(sender_task, receiver_task);
+        // Receiver should have aborted with Cancelled
+        let r_out = r_res.unwrap();
+        assert!(matches!(r_out, Err(TransferError::Cancelled)));
+        let _ = s_res;
+    }
+
+    // Verify .part file exists on disk
+    let received_root = dst_dir.join(src_dir.file_name().unwrap());
+    let part_path = received_root.join("large_20mb.dat.part");
+    assert!(part_path.exists());
+    assert_eq!(
+        std::fs::metadata(&part_path).unwrap().len(),
+        20 * 1024 * 1024
+    );
+
+    // ==========================================
+    // SESSION 2: Resume transfer from journal
+    // ==========================================
+    {
+        let storage_provider = Arc::new(LocalDirStorageProvider::open(dst_dir).unwrap());
+        // Re-open existing journal
+        let journal = Arc::new(Mutex::new(Journal::open_or_create(&journal_path).unwrap()));
+
+        let (c_send, c_recv) = create_stream_pair(1024 * 1024);
+        let (d_send, d_recv) = create_stream_pair(2 * 1024 * 1024);
+
+        let receiver_cfg = ReceiverConfig {
+            collision_policy: CollisionPolicy::AutoRename,
+            reserve_bytes: 10 * 1024 * 1024,
+            durability: DurabilityMode::Safe,
+            abort_after_committed_segments: None, // Complete normally
+            offer_gate: None,
+        };
+
+        let sender_cfg = SenderConfig {
+            chunk_size: 512 * 1024,
+            link_speed_bps: 100_000_000,
+            compression_level: 1,
+            enable_compression: false,
+            corrupt_segment_once: None,
+            offer_id: None,
+        };
+
+        let receiver_task = tokio::spawn(run_receiver_session(
+            c_recv,
+            vec![d_recv],
+            storage_provider,
+            journal,
+            dst_dir.to_path_buf(),
+            sender_peer_id,
+            Arc::new(TransferTelemetry::new()),
+            receiver_cfg,
+        ));
+
+        let sender_task = tokio::spawn(run_sender_session(
+            c_send,
+            vec![d_send],
+            scan_result,
+            source_reader,
+            sender_peer_id,
+            Arc::new(TransferTelemetry::new()),
+            sender_cfg,
+        ));
+
+        let (s_res, r_res) = tokio::join!(sender_task, receiver_task);
+        assert!(s_res.unwrap().is_ok());
+        assert!(r_res.unwrap().is_ok());
+    }
+
+    // Final file must be 100% verified and match source byte-for-byte
+    verify_directories_match(src_dir, &received_root);
+}
+
+#[test]
+fn test_zstd_compression_and_bomb_rejection() {
+    // 1. Compressible pack compression under 300 MB/s
+    let pattern = b"SecureShare high-performance chunked block data pattern.\n";
+    let compressible_data = pattern.repeat(1000); // ~57 KiB
+
+    let (comp_bytes, is_compressed) =
+        maybe_compress_unit(&compressible_data, false, 150_000_000, 3);
+    assert!(is_compressed);
+    assert!(comp_bytes.len() < compressible_data.len());
+
+    let decompressed = decompress_bounded(&comp_bytes, compressible_data.len()).unwrap();
+    assert_eq!(decompressed, compressible_data);
+
+    // 2. High-speed bypass (>= 300 MB/s)
+    let (_, high_speed_comp) = maybe_compress_unit(&compressible_data, false, 350_000_000, 3);
+    assert!(!high_speed_comp);
+
+    // 3. Decompression bomb rejection: payload exceeding max expected length
+    let bomb_payload = vec![0u8; 1024 * 1024]; // 1 MiB zeroes
+    let bomb_compressed = zstd::encode_all(&bomb_payload[..], 3).unwrap();
+
+    // Limit to 10 KiB expected length
+    let res_exceed = decompress_bounded(&bomb_compressed, 10 * 1024);
+    assert!(matches!(
+        res_exceed,
+        Err(TransferError::DecompressionBomb { .. })
+    ));
+    if let Err(e) = res_exceed {
+        assert_eq!(e.to_wire_code(), WireErrorCode::Limit);
+    }
+
+    // 4. Decompression bomb rejection: 1,000:1 ratio cap
+    // 100 bytes compressed expanding to 2 MiB (> 20,000:1 ratio)
+    let big_bomb = vec![0u8; 2 * 1024 * 1024];
+    let big_comp = zstd::encode_all(&big_bomb[..], 3).unwrap();
+    let res_ratio = decompress_bounded(&big_comp, 10 * 1024 * 1024);
+    assert!(matches!(
+        res_ratio,
+        Err(TransferError::DecompressionBomb { .. })
+    ));
+    if let Err(e) = res_ratio {
+        assert_eq!(e.to_wire_code(), WireErrorCode::Limit);
+    }
+}

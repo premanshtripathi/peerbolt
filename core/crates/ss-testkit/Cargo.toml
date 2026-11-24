@@ -1,0 +1,22 @@
+[package]
+name = "ss-testkit"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Test harness, fault injection streams, and corpus generators for SecureShare"
+
+[dependencies]
+ss-proto = { path = "../ss-proto" }
+ss-crypto = { path = "../ss-crypto" }
+ss-storage = { path = "../ss-storage" }
+ss-net = { path = "../ss-net" }
+ss-transfer = { path = "../ss-transfer" }
+ss-core = { path = "../ss-core" }
+tokio = { version = "1", features = ["io-util", "time", "sync", "net", "rt-multi-thread", "macros"] }
+rand = "=0.10.3"
+tempfile = "3"
+thiserror = "2.0"
+blake3 = "1"
+bytes = "1"
+data-encoding = "2.11"

@@ -1,0 +1,373 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../bridge_generated/models.dart';
+import '../../core/engine_controller.dart';
+
+/// Shows the SAS Pairing Modal (§5.5, §10.2, §10.5).
+void showSasPairingModal(
+  BuildContext context,
+  WidgetRef ref,
+  SasReadyEvent sasEvent,
+) {
+  showModalBottomSheet(
+    context: context,
+    isDismissible: false,
+    enableDrag: false,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+    ),
+    builder: (ctx) {
+      final engine = ref.read(engineServiceProvider);
+      // Format 6-digit PIN with spacing for visual readability
+      final formattedPin = sasEvent.digits.length == 6
+          ? '${sasEvent.digits.substring(0, 3)} ${sasEvent.digits.substring(3)}'
+          : sasEvent.digits;
+
+      // Accessible digit-by-digit semantic readout (§10.5)
+      final semanticPin = sasEvent.digits.split('').join(' ');
+
+      return Padding(
+        padding: const EdgeInsets.all(24.0),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Prominent Red Banner if identity changed (§5.5, §10.4)
+            if (sasEvent.keyChanged)
+              Container(
+                padding: const EdgeInsets.all(12),
+                margin: const EdgeInsets.only(bottom: 16),
+                decoration: BoxDecoration(
+                  color: Colors.red.shade100,
+                  border: Border.all(color: Colors.red.shade700, width: 2),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.warning_amber_rounded, color: Colors.red.shade900, size: 28),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        "This device's identity changed! Re-verify carefully before confirming.",
+                        style: TextStyle(
+                          color: Colors.red.shade900,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+            Text(
+              'Verify Connection Security',
+              style: Theme.of(ctx).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Compare the security code on both screens to defeat network interception:',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.grey, fontSize: 13),
+            ),
+            const SizedBox(height: 16),
+
+            // 6-digit PIN with screen-reader accessibility
+            Semantics(
+              label: 'Pairing security code: $semanticPin',
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                decoration: BoxDecoration(
+                  color: Theme.of(ctx).colorScheme.primaryContainer.withOpacity(0.5),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  formattedPin,
+                  style: const TextStyle(
+                    fontSize: 32,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 4.0,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            ),
+
+            const SizedBox(height: 12),
+
+            // 4-word high-assurance passphrase (§5.5)
+            if (sasEvent.words.isNotEmpty)
+              Semantics(
+                label: 'High assurance security words: ${sasEvent.words.join(' ')}',
+                child: Text(
+                  sasEvent.words.join('  •  '),
+                  style: const TextStyle(
+                    fontStyle: FontStyle.italic,
+                    fontSize: 13,
+                    color: Colors.blueGrey,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ),
+
+            const SizedBox(height: 24),
+
+            // Action Buttons
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.red,
+                      side: const BorderSide(color: Colors.red),
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                    ),
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      engine.confirmSas(sasEvent.session, false);
+                    },
+                    child: const Text("Doesn't Match (Block 10m)"),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.green,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                    ),
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      engine.confirmSas(sasEvent.session, true);
+                    },
+                    child: const Text('Codes Match (Verify)'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    },
+  );
+}
+
+/// Shows the Incoming Offer Sheet (§6.7, §10.2, §10.3).
+void showIncomingOfferSheet(
+  BuildContext context,
+  WidgetRef ref,
+  IncomingOfferEvent offer,
+) {
+  FfiCollisionPolicy selectedPolicy = FfiCollisionPolicy.autoRename;
+
+  showModalBottomSheet(
+    context: context,
+    isDismissible: false,
+    enableDrag: false,
+    isScrollControlled: true,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+    ),
+    builder: (ctx) {
+      final engine = ref.read(engineServiceProvider);
+
+      return StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final totalMB = (offer.totalBytes / (1024 * 1024)).toStringAsFixed(1);
+
+          return Padding(
+            padding: const EdgeInsets.all(24.0),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Executable Warning Banner (§6.7, §10.3)
+                if (offer.hasExecutables)
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    margin: const EdgeInsets.only(bottom: 16),
+                    decoration: BoxDecoration(
+                      color: Colors.amber.shade100,
+                      border: Border.all(color: Colors.amber.shade800),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.shield_outlined, color: Colors.amber.shade900),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            'Warning: incoming transfer contains executable files or scripts. Exercise caution.',
+                            style: TextStyle(
+                              color: Colors.amber.shade900,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                Row(
+                  children: [
+                    CircleAvatar(
+                      backgroundColor: Theme.of(ctx).colorScheme.primary,
+                      child: const Icon(Icons.download, color: Colors.white),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Incoming Transfer',
+                            style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                          ),
+                          Text(
+                            'From: ${offer.senderName}',
+                            style: const TextStyle(color: Colors.grey, fontSize: 13),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+
+                const SizedBox(height: 16),
+
+                // Manifest Summary
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Theme.of(ctx).colorScheme.surfaceVariant.withOpacity(0.5),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text('Total Size:'),
+                          Row(
+                            children: [
+                              Text('$totalMB MB', style: const TextStyle(fontWeight: FontWeight.bold)),
+                              if (!offer.isFinal)
+                                Container(
+                                  margin: const EdgeInsets.only(left: 6),
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: Colors.orange.shade100,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: const Text('estimating…', style: TextStyle(fontSize: 10, color: Colors.orange)),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text('Files / Folders:'),
+                          Text('${offer.totalFiles}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                        ],
+                      ),
+                      const Divider(height: 16),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          'Items: ${offer.roots.join(', ')}',
+                          style: const TextStyle(fontSize: 12, color: Colors.blueGrey),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                const SizedBox(height: 16),
+
+                // Collision Policy Selector (§6.8, §10.3)
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('If file exists:'),
+                    DropdownButton<FfiCollisionPolicy>(
+                      value: selectedPolicy,
+                      onChanged: (p) {
+                        if (p != null) setSheetState(() => selectedPolicy = p);
+                      },
+                      items: const [
+                        DropdownMenuItem(
+                          value: FfiCollisionPolicy.autoRename,
+                          child: Text('Auto Rename (name (1))'),
+                        ),
+                        DropdownMenuItem(
+                          value: FfiCollisionPolicy.overwrite,
+                          child: Text('Overwrite'),
+                        ),
+                        DropdownMenuItem(
+                          value: FfiCollisionPolicy.skip,
+                          child: Text('Skip Existing'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+
+                const SizedBox(height: 20),
+
+                // Accept / Decline Buttons
+                Row(
+                  children: [
+                    OutlinedButton(
+                      style: OutlinedButton.styleFrom(foregroundColor: Colors.red),
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        engine.declineOffer(offer.session, blockPeer: true);
+                      },
+                      child: const Text('Block'),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          engine.declineOffer(offer.session, blockPeer: false);
+                        },
+                        child: const Text('Decline'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.green,
+                          foregroundColor: Colors.white,
+                        ),
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          engine.acceptOffer(
+                            session: offer.session,
+                            collisionPolicy: selectedPolicy,
+                          );
+                        },
+                        child: const Text('Accept'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        },
+      );
+    },
+  );
+}
+

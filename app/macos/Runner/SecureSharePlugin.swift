@@ -1,0 +1,399 @@
+//
+//  SecureSharePlugin.swift (macOS)
+//  SecureShare Native Platform Plugin for macOS (§4.2, §5.1, §8.1, §8.4).
+//
+
+import FlutterMacOS
+import AppKit
+import Network
+import CryptoKit
+import Security
+
+public class SecureSharePlugin: NSObject, FlutterPlugin {
+    private var channel: FlutterMethodChannel?
+    private var nwBrowser: NWBrowser?
+    private var nwListener: NWListener?
+    private var activeBridge: SwiftLoopbackBridge?
+    private var transferActivity: NSObjectProtocol?
+
+    private static let keyWrapService = "dev.secureshare.keywrap"
+    private static let keyWrapAccount = "identity_master_key"
+
+    public static func register(with registrar: FlutterPluginRegistrar) {
+        let channel = FlutterMethodChannel(name: "dev.secureshare/native", binaryMessenger: registrar.messenger)
+        let instance = SecureSharePlugin()
+        instance.channel = channel
+        registrar.addMethodCallDelegate(instance, channel: channel)
+    }
+
+    public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+        switch call.method {
+        case "startBonjourDiscovery":
+            let args = call.arguments as? [String: Any]
+            let serviceName = args?["serviceName"] as? String ?? ""
+            let port = (args?["port"] as? UInt16) ?? 53330
+            startBonjourDiscoveryInternal(serviceName: serviceName, port: port, result: result)
+
+        case "stopBonjourDiscovery":
+            stopBonjourDiscoveryInternal(result: result)
+
+        case "openAwdlLoopbackBridge":
+            guard let args = call.arguments as? [String: Any],
+                  let port = args["rustLoopbackPort"] as? Int,
+                  let tokenHex = args["authTokenHex"] as? String else {
+                result(FlutterError(code: "INVALID_ARGS", message: "rustLoopbackPort and authTokenHex required", details: nil))
+                return
+            }
+            openAwdlLoopbackBridgeInternal(port: UInt16(port), tokenHex: tokenHex, result: result)
+
+        case "beginContinuedProcessingTask":
+            // On macOS, prevent App Nap and idle sleep via ProcessInfo.beginActivity (§8.4)
+            beginPowerActivityInternal(result: result)
+
+        case "wrapIdentityKey":
+            guard let args = call.arguments as? [String: Any],
+                  let rawKeyHex = args["rawKeyHex"] as? String else {
+                result(FlutterError(code: "INVALID_ARGS", message: "rawKeyHex required", details: nil))
+                return
+            }
+            wrapIdentityKeyInternal(rawKeyHex: rawKeyHex, result: result)
+
+        case "unwrapIdentityKey":
+            guard let args = call.arguments as? [String: Any],
+                  let wrappedHex = args["wrappedHex"] as? String else {
+                result(FlutterError(code: "INVALID_ARGS", message: "wrappedHex required", details: nil))
+                return
+            }
+            unwrapIdentityKeyInternal(wrappedHex: wrappedHex, result: result)
+
+        default:
+            result(FlutterMethodNotImplemented)
+        }
+    }
+
+    // MARK: - Bonjour Discovery (NWBrowser & NWListener §4.2, §4.3, §8.4)
+
+    private func startBonjourDiscoveryInternal(serviceName: String, port: UInt16, result: @escaping FlutterResult) {
+        stopBonjourDiscoveryInternal(result: nil)
+
+        let parameters = NWParameters.tcp
+        parameters.includePeerToPeer = true
+
+        // 1. Advertise via NWListener
+        do {
+            let listener = try NWListener(using: parameters, on: NWEndpoint.Port(integerLiteral: port))
+            var txtRecord = NWTXTRecord()
+            txtRecord["v"] = "1"
+            txtRecord["n"] = serviceName.isEmpty ? "macOS Peer" : serviceName
+            txtRecord["c"] = "03" // AES-GCM + ChaCha20-Poly1305
+            txtRecord["f"] = "0007"
+            txtRecord["m"] = "0"
+
+            listener.service = NWListener.Service(
+                name: serviceName.isEmpty ? nil : serviceName,
+                type: "_secureshare._tcp",
+                domain: "local.",
+                txtRecord: txtRecord
+            )
+            listener.start(queue: .main)
+            self.nwListener = listener
+        } catch {
+            result(FlutterError(code: "LISTENER_ERROR", message: error.localizedDescription, details: nil))
+            return
+        }
+
+        // 2. Browse via NWBrowser
+        let descriptor = NWBrowser.Descriptor.bonjour(type: "_secureshare._tcp", domain: "local.")
+        let browser = NWBrowser(for: descriptor, using: parameters)
+        browser.browseResultsChangedHandler = { [weak self] results, changes in
+            guard let self = self else { return }
+            var peers: [[String: Any]] = []
+
+            for res in results {
+                var peerDict: [String: Any] = [:]
+                switch res.endpoint {
+                case .service(let name, let type, let domain, let interface):
+                    peerDict["service_name"] = name
+                    peerDict["service_type"] = type
+                    peerDict["domain"] = domain
+                    if let iface = interface {
+                        peerDict["interface_name"] = iface.name
+                        peerDict["interface_index"] = iface.index
+                        let scopeId = if_nametoindex(iface.name)
+                        peerDict["sin6_scope_id"] = scopeId
+                    }
+                default:
+                    break
+                }
+
+                if case let .bonjour(record) = res.metadata {
+                    peerDict["v"] = record.dictionary["v"] ?? "1"
+                    peerDict["t"] = record.dictionary["t"] ?? ""
+                    peerDict["n"] = record.dictionary["n"] ?? ""
+                    peerDict["c"] = record.dictionary["c"] ?? ""
+                    peerDict["f"] = record.dictionary["f"] ?? ""
+                    peerDict["m"] = record.dictionary["m"] ?? "0"
+                }
+
+                peers.append(peerDict)
+            }
+
+            self.channel?.invokeMethod("onPeersDiscovered", ["peers": peers])
+        }
+
+        browser.start(queue: .main)
+        self.nwBrowser = browser
+        result(true)
+    }
+
+    private func stopBonjourDiscoveryInternal(result: FlutterResult?) {
+        nwBrowser?.cancel()
+        nwBrowser = nil
+        nwListener?.cancel()
+        nwListener = nil
+        if let activity = transferActivity {
+            ProcessInfo.processInfo.endActivity(activity)
+            transferActivity = nil
+        }
+        result?(true)
+    }
+
+    // MARK: - AWDL Loopback Bridge (§8.1, §8.4)
+
+    private func openAwdlLoopbackBridgeInternal(port: UInt16, tokenHex: String, result: @escaping FlutterResult) {
+        guard let tokenData = Data(hexString: tokenHex), tokenData.count == 16 else {
+            result(FlutterError(code: "INVALID_TOKEN", message: "16-byte token hex required", details: nil))
+            return
+        }
+
+        activeBridge?.teardown()
+
+        let bridge = SwiftLoopbackBridge(rustPort: port, authToken: tokenData)
+        activeBridge = bridge
+        bridge.start { success, errorMsg in
+            if success {
+                result(true)
+            } else {
+                result(FlutterError(code: "BRIDGE_ERROR", message: errorMsg ?? "Loopback bridge failed", details: nil))
+            }
+        }
+    }
+
+    // MARK: - macOS Power Activity (App Nap & Sleep Prevention §8.4)
+
+    private func beginPowerActivityInternal(result: @escaping FlutterResult) {
+        if let existing = transferActivity {
+            ProcessInfo.processInfo.endActivity(existing)
+        }
+
+        transferActivity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiated, .idleSystemSleepDisabled],
+            reason: "SecureShare Transfer"
+        )
+        result(true)
+    }
+
+    // MARK: - Data Protection Keychain KeyWrap (§5.1, §8.4)
+
+    private func getOrCreateWrappingKey() throws -> SymmetricKey {
+        var query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: SecureSharePlugin.keyWrapService,
+            kSecAttrAccount as String: SecureSharePlugin.keyWrapAccount,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+            kSecUseDataProtectionKeychain as String: true
+        ]
+
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        if status == errSecSuccess, let keyData = item as? Data {
+            return SymmetricKey(data: keyData)
+        }
+
+        let newKey = SymmetricKey(size: .bits256)
+        let keyData = newKey.withUnsafeBytes { Data($0) }
+
+        var addQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: SecureSharePlugin.keyWrapService,
+            kSecAttrAccount as String: SecureSharePlugin.keyWrapAccount,
+            kSecValueData as String: keyData,
+            kSecUseDataProtectionKeychain as String: true,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        ]
+
+        let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
+        guard addStatus == errSecSuccess || addStatus == errSecDuplicateItem else {
+            throw NSError(domain: "SecureShareKeychainMac", code: Int(addStatus), userInfo: [NSLocalizedDescriptionKey: "SecItemAdd failed: \(addStatus)"])
+        }
+
+        return newKey
+    }
+
+    private func wrapIdentityKeyInternal(rawKeyHex: String, result: @escaping FlutterResult) {
+        guard let rawData = Data(hexString: rawKeyHex), rawData.count == 32 else {
+            result(FlutterError(code: "INVALID_KEY", message: "Raw key must be 32 bytes hex", details: nil))
+            return
+        }
+
+        do {
+            let key = try getOrCreateWrappingKey()
+            let sealed = try AES.GCM.seal(rawData, using: key)
+            guard let combined = sealed.combined else {
+                result(FlutterError(code: "SEAL_FAILED", message: "Failed to combine ciphertext", details: nil))
+                return
+            }
+            result(combined.hexString)
+        } catch {
+            result(FlutterError(code: "WRAP_FAILED", message: error.localizedDescription, details: nil))
+        }
+    }
+
+    private func unwrapIdentityKeyInternal(wrappedHex: String, result: @escaping FlutterResult) {
+        guard let combinedData = Data(hexString: wrappedHex) else {
+            result(FlutterError(code: "INVALID_WRAPPED_DATA", message: "Invalid hex string", details: nil))
+            return
+        }
+
+        do {
+            let key = try getOrCreateWrappingKey()
+            let box = try AES.GCM.SealedBox(combined: combinedData)
+            let decrypted = try AES.GCM.open(box, using: key)
+            result(decrypted.hexString)
+        } catch {
+            result(FlutterError(code: "UNWRAP_FAILED", message: error.localizedDescription, details: nil))
+        }
+    }
+}
+
+// MARK: - Swift Loopback Bridge (macOS §8.1, §8.4)
+
+public class SwiftLoopbackBridge {
+    private let rustPort: UInt16
+    private let authToken: Data
+    private var loopbackConn: NWConnection?
+    private var p2pConn: NWConnection?
+    private let queue = DispatchQueue(label: "dev.secureshare.loopback.mac", qos: .userInteractive)
+    private var isTerminated = false
+
+    public init(rustPort: UInt16, authToken: Data) {
+        self.rustPort = rustPort
+        self.authToken = authToken
+    }
+
+    public func start(completion: @escaping (Bool, String?) -> Void) {
+        let params = NWParameters.tcp
+        let host = NWEndpoint.Host("127.0.0.1")
+        let port = NWEndpoint.Port(integerLiteral: rustPort)
+
+        let conn = NWConnection(host: host, port: port, using: params)
+        self.loopbackConn = conn
+
+        conn.stateUpdateHandler = { [weak self] state in
+            guard let self = self else { return }
+            switch state {
+            case .ready:
+                conn.send(content: self.authToken, completion: .contentProcessed { [weak self] error in
+                    guard let self = self else { return }
+                    if let error = error {
+                        completion(false, "Failed to send auth token: \(error)")
+                        self.teardown()
+                    } else {
+                        completion(true, nil)
+                        self.startPumping()
+                    }
+                })
+            case .failed(let err):
+                completion(false, "Loopback connection failed: \(err)")
+                self.teardown()
+            default:
+                break
+            }
+        }
+
+        conn.start(queue: queue)
+    }
+
+    public func attachP2PConnection(_ p2p: NWConnection) {
+        self.p2pConn = p2p
+        p2p.start(queue: queue)
+        startPumping()
+    }
+
+    private func startPumping() {
+        pumpLoopbackToP2P()
+        pumpP2PToLoopback()
+    }
+
+    private func pumpLoopbackToP2P() {
+        guard !isTerminated, let loopback = loopbackConn, let p2p = p2pConn else { return }
+
+        loopback.receive(minimumIncompleteLength: 1, maximumLength: 65535) { [weak self] content, context, isComplete, error in
+            guard let self = self, !self.isTerminated else { return }
+            if let data = content, !data.isEmpty {
+                p2p.send(content: data, completion: .contentProcessed { [weak self] sendErr in
+                    if sendErr == nil {
+                        self?.pumpLoopbackToP2P()
+                    } else {
+                        self?.teardown()
+                    }
+                })
+            } else if isComplete || error != nil {
+                self.teardown()
+            }
+        }
+    }
+
+    private func pumpP2PToLoopback() {
+        guard !isTerminated, let loopback = loopbackConn, let p2p = p2pConn else { return }
+
+        p2p.receive(minimumIncompleteLength: 1, maximumLength: 65535) { [weak self] content, context, isComplete, error in
+            guard let self = self, !self.isTerminated else { return }
+            if let data = content, !data.isEmpty {
+                loopback.send(content: data, completion: .contentProcessed { [weak self] sendErr in
+                    if sendErr == nil {
+                        self?.pumpP2PToLoopback()
+                    } else {
+                        self?.teardown()
+                    }
+                })
+            } else if isComplete || error != nil {
+                self.teardown()
+            }
+        }
+    }
+
+    public func teardown() {
+        guard !isTerminated else { return }
+        isTerminated = true
+        loopbackConn?.cancel()
+        loopbackConn = nil
+        p2pConn?.cancel()
+        p2pConn = nil
+    }
+}
+
+// MARK: - Hex Helpers
+
+extension Data {
+    public init?(hexString: String) {
+        let cleanHex = hexString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard cleanHex.count % 2 == 0 else { return nil }
+        var data = Data(capacity: cleanHex.count / 2)
+        var index = cleanHex.startIndex
+        while index < cleanHex.endIndex {
+            let nextIndex = cleanHex.index(index, offsetBy: 2)
+            let byteString = cleanHex[index..<nextIndex]
+            guard let byte = UInt8(byteString, radix: 16) else { return nil }
+            data.append(byte)
+            index = nextIndex
+        }
+        self = data
+    }
+
+    public var hexString: String {
+        return map { String(format: "%02x", $0) }.joined()
+    }
+}
+

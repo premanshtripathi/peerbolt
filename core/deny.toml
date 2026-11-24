@@ -1,0 +1,43 @@
+# SecureShare Supply-Chain Security Policy
+# Normative specification: docs/PLAN_V2.md (§13.4, ADR-02, ADR-04, F-01, TM-17)
+
+[advisories]
+vulnerability = "deny"
+unmaintained = "warn"
+unsound = "deny"
+yanked = "warn"
+notice = "warn"
+ignore = []
+
+[licenses]
+unlicensed = "deny"
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "CC0-1.0",
+]
+confidence-threshold = 0.8
+
+[bans]
+multiple-versions = "warn"
+wildcards = "allow"
+highlight = "all"
+deny = [
+    # Explicitly banned vulnerable/abandoned tar archives (ADR-04, F-01)
+    { name = "async-tar" },
+    { name = "tokio-tar" },
+    # Explicitly banned OpenSSL C-dependencies in favor of pure Rust Crypto / ring (ADR-02, ADR-05)
+    { name = "openssl" },
+    { name = "openssl-sys" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "warn"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+

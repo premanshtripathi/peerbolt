@@ -1,0 +1,443 @@
+import 'dart:async';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../bridge_generated/models.dart';
+import '../bridge_generated/ss_ffi_bindings.dart';
+
+/// User actionable remedy mapping from §10.4 Error Catalog.
+class UserRemedy {
+  final String title;
+  final String shortExplanation;
+  final String actionLabel;
+  final String? secondaryActionLabel;
+
+  const UserRemedy({
+    required this.title,
+    required this.shortExplanation,
+    required this.actionLabel,
+    this.secondaryActionLabel,
+  });
+}
+
+/// Localized Error Catalog mapper per §10.4.
+UserRemedy mapWireErrorToUserRemedy(FfiCoreError error) {
+  // First check protocol wire codes 0x01..0x0E
+  if (error.wireCode != null) {
+    switch (error.wireCode) {
+      case 0x01:
+        return const UserRemedy(
+          title: 'Device Busy',
+          shortExplanation: 'The remote device is currently processing another transfer.',
+          actionLabel: 'Try Again Later',
+        );
+      case 0x02:
+        return const UserRemedy(
+          title: 'Not Enough Storage',
+          shortExplanation: 'The receiving drive does not have enough free space.',
+          actionLabel: 'Choose Another Folder',
+        );
+      case 0x03:
+        return const UserRemedy(
+          title: 'File Too Large',
+          shortExplanation: 'A file is larger than 4 GB, which this drive format cannot store.',
+          actionLabel: 'Choose Another Drive',
+        );
+      case 0x04:
+        return const UserRemedy(
+          title: 'Security Violation',
+          shortExplanation: 'An adversarial or invalid file path was rejected.',
+          actionLabel: 'Review Files',
+        );
+      case 0x05:
+        return const UserRemedy(
+          title: 'Integrity Verification Failed',
+          shortExplanation: 'Data was damaged in transit or corrupted.',
+          actionLabel: 'Retry Transfer',
+        );
+      case 0x06:
+        return const UserRemedy(
+          title: 'Protocol Violation',
+          shortExplanation: 'A malformed or unsupported frame was received.',
+          actionLabel: 'Restart Transfer',
+        );
+      case 0x07:
+        return const UserRemedy(
+          title: 'Pairing Timed Out',
+          shortExplanation: 'The pairing confirmation code was not confirmed in time.',
+          actionLabel: 'Pair Again',
+        );
+      case 0x08:
+        return const UserRemedy(
+          title: 'Transfer Declined',
+          shortExplanation: 'The recipient declined the incoming transfer offer.',
+          actionLabel: 'Dismiss',
+        );
+      case 0x09:
+        return const UserRemedy(
+          title: 'Device Blocked',
+          shortExplanation: 'Transfers with this device are currently blocked.',
+          actionLabel: 'Unblock in Settings',
+        );
+      case 0x0A:
+        return const UserRemedy(
+          title: 'Suspicious File Blocked',
+          shortExplanation: 'A potential decompression bomb was detected and blocked.',
+          actionLabel: 'Cancel Transfer',
+        );
+      case 0x0B:
+        return const UserRemedy(
+          title: 'Source File Modified',
+          shortExplanation: 'A source file was modified while it was being sent.',
+          actionLabel: 'Send Again',
+        );
+      case 0x0C:
+        return const UserRemedy(
+          title: 'Reconnection Timed Out',
+          shortExplanation: 'The lost link could not be re-established within 2 minutes.',
+          actionLabel: 'Resume from Partials',
+        );
+      case 0x0D:
+        return const UserRemedy(
+          title: 'Resume Journal Corrupted',
+          shortExplanation: 'The partial download journal failed integrity validation.',
+          actionLabel: 'Start Fresh',
+        );
+      case 0x0E:
+        return const UserRemedy(
+          title: 'Storage I/O Error',
+          shortExplanation: 'A disk read/write error occurred on the filesystem.',
+          actionLabel: 'Check Storage Permissions',
+        );
+    }
+  }
+
+  // Next check high-level error codes
+  final code = error.code.toUpperCase();
+  if (code.contains('NO_DEVICES') || code.contains('DISCOVERY_TIMEOUT')) {
+    return const UserRemedy(
+      title: 'No Devices Found',
+      shortExplanation: 'Check that both devices are on the same Wi-Fi, or connect with a cable.',
+      actionLabel: 'Show QR Code',
+      secondaryActionLabel: 'Enter Address',
+    );
+  } else if (code.contains('CONNECT_FAILED') || code.contains('HOST_UNREACHABLE')) {
+    return const UserRemedy(
+      title: "Can't Connect to Device",
+      shortExplanation: 'Check firewall settings and guest-network isolation.',
+      actionLabel: 'Fix Firewall',
+      secondaryActionLabel: 'Pair via QR',
+    );
+  } else if (code.contains('LOCAL_NETWORK_PERMISSION') || code.contains('PERMISSION_DENIED')) {
+    return const UserRemedy(
+      title: 'Local Network Access is Off',
+      shortExplanation: 'SecureShare requires Local Network permissions to find peers.',
+      actionLabel: 'Open Settings',
+    );
+  } else if (code.contains('CODE_MISMATCH') || code.contains('SAS_MISMATCH')) {
+    return const UserRemedy(
+      title: "Codes Don't Match",
+      shortExplanation: "Stopped for your safety: pairing codes didn't match.",
+      actionLabel: 'Pair with QR Code',
+    );
+  } else if (code.contains('KEY_CHANGED')) {
+    return const UserRemedy(
+      title: "Device Identity Changed",
+      shortExplanation: "This device's cryptographic identity has changed. Re-verify to proceed.",
+      actionLabel: 'Verify Again',
+    );
+  } else if (code.contains('ENOSPC')) {
+    return const UserRemedy(
+      title: 'Not Enough Disk Space',
+      shortExplanation: 'The destination drive does not have enough space to finish writing.',
+      actionLabel: 'Choose Another Folder',
+    );
+  } else if (code.contains('LINK_LOST') || code.contains('DISCONNECTED')) {
+    return const UserRemedy(
+      title: 'Connection Lost',
+      shortExplanation: 'Link lost — attempting to reconnect for up to 2 minutes.',
+      actionLabel: 'Cancel',
+    );
+  } else if (code.contains('ANDROID_LIMIT') || code.contains('FGS_TIMEOUT')) {
+    return const UserRemedy(
+      title: 'Background Limit Reached',
+      shortExplanation: 'Android paused the background transfer. Open the app to resume.',
+      actionLabel: 'Resume Transfer',
+    );
+  } else if (code.contains('BACKGROUNDED') || code.contains('IOS_SUSPENDED')) {
+    return const UserRemedy(
+      title: 'Transfer Paused',
+      shortExplanation: 'Paused because SecureShare left the screen. Return to continue.',
+      actionLabel: 'Resume',
+    );
+  }
+
+  return UserRemedy(
+    title: 'Transfer Error',
+    shortExplanation: error.detail ?? error.messageKey,
+    actionLabel: 'Dismiss',
+  );
+}
+
+/// Primary Flutter Engine Service wrapping C-ABI FFI bindings (§9.1, §9.2, §9.3).
+class SecureShareEngineService {
+  final SsFfiBindings _bindings;
+  Timer? _tickerTimer;
+  bool _initialized = false;
+
+  final _progressTickController = StreamController<FfiProgressTick>.broadcast();
+  final _engineEventsController = StreamController<FfiEngineEvent>.broadcast();
+
+  SecureShareEngineService([SsFfiBindings? bindings])
+      : _bindings = bindings ?? SsFfiBindings();
+
+  Stream<FfiProgressTick> get progressStream => _progressTickController.stream;
+  Stream<FfiEngineEvent> get eventsStream => _engineEventsController.stream;
+
+  bool get isInitialized => _initialized;
+
+  /// Idempotent engine initialization safe across Dart hot restart (§9.1, §9.3).
+  String init({FfiEngineConfig? config}) {
+    if (_initialized) {
+      final port = _bindings.engineLocalPort();
+      if (port > 0) return 'already_initialized';
+    }
+
+    final cfg = config ?? const FfiEngineConfig();
+    final peerId = _bindings.engineInit(cfg);
+    _initialized = true;
+
+    // Start 100 ms (10 Hz) decoupled ticker and event drain (§9.2)
+    _tickerTimer?.cancel();
+    _tickerTimer = Timer.periodic(const Duration(milliseconds: 100), (_) {
+      _pollEngineEvents();
+      _pollProgressTick();
+    });
+
+    return peerId;
+  }
+
+  /// Graceful idempotent engine disposal (§9.3).
+  void dispose() {
+    _tickerTimer?.cancel();
+    _tickerTimer = null;
+    if (_initialized) {
+      _bindings.engineDispose();
+      _initialized = false;
+    }
+  }
+
+  void _pollEngineEvents() {
+    while (true) {
+      final event = _bindings.pollNextEvent();
+      if (event == null) break;
+      _engineEventsController.add(event);
+    }
+  }
+
+  void _pollProgressTick() {
+    final tick = _bindings.latestProgressTick();
+    if (tick != null) {
+      _progressTickController.add(tick);
+    }
+  }
+
+  // --- API Proxy Calls ---
+
+  void startDiscovery() => _bindings.startDiscovery();
+  void stopDiscovery() => _bindings.stopDiscovery();
+  void setVisibility(FfiVisibilityMode mode, {int durationSecs = 0}) =>
+      _bindings.setVisibility(mode, durationSecs: durationSecs);
+
+  List<FfiInterfaceInfo> scanInterfaces() => _bindings.scanInterfaces();
+
+  int sendFiles({
+    required List<String> targetAddrs,
+    required List<String> paths,
+    String? qrUri,
+  }) {
+    return _bindings.sendToPeer(
+      targetAddrs: targetAddrs,
+      sourcePaths: paths,
+      qrUri: qrUri,
+    );
+  }
+
+  void acceptOffer({
+    required int session,
+    String? destDir,
+    FfiCollisionPolicy policy = FfiCollisionPolicy.autoRename,
+  }) {
+    _bindings.acceptOffer(
+      session: session,
+      destDir: destDir,
+      collisionPolicy: policy,
+    );
+  }
+
+  void declineOffer(int session, {bool blockPeer = false}) =>
+      _bindings.declineOffer(session, blockPeer: blockPeer);
+
+  void confirmSas(int session, bool matches) =>
+      _bindings.confirmSas(session, matches);
+
+  void cancelSession(int session, {bool deletePartial = false}) =>
+      _bindings.cancelSession(session, deletePartial: deletePartial);
+
+  String generateQrUri({
+    required String ssid,
+    required String psk,
+    required String sec,
+    required String ip,
+    required int ttlSecs,
+  }) {
+    return _bindings.generateQrUri(
+      ssid: ssid,
+      psk: psk,
+      sec: sec,
+      ip: ip,
+      ttlSecs: ttlSecs,
+    );
+  }
+
+  FfiQrInfo parseQrUri(String uri) => _bindings.parseQrUri(uri);
+
+  List<FfiTrustedPeer> listTrustedPeers() => _bindings.listTrustedPeers();
+  void setPeerTrust(String peerId, FfiTrustLevel level) =>
+      _bindings.setPeerTrust(peerId, level);
+  bool forgetPeer(String peerId) => _bindings.forgetPeer(peerId);
+
+  List<FfiPartialTransfer> listPartialTransfers(String destDir) =>
+      _bindings.listPartialTransfers(destDir);
+  void deletePartialTransfer(String destDir, String partFileName) =>
+      _bindings.deletePartialTransfer(destDir, partFileName);
+
+  LoopbackBindResult loopbackBridgeBind() => _bindings.loopbackBridgeBind();
+  dynamic getDiagnostics() => _bindings.getDiagnostics();
+}
+
+// ==========================================
+// Riverpod Providers (§9.1, §9.2)
+// ==========================================
+
+/// Engine singleton service provider.
+final engineServiceProvider = Provider<SecureShareEngineService>((ref) {
+  final service = SecureShareEngineService();
+  ref.onDispose(() => service.dispose());
+  return service;
+});
+
+/// Decoupled 10 Hz progress stream provider.
+final progressTickProvider = StreamProvider.autoDispose<FfiProgressTick>((ref) {
+  final engine = ref.watch(engineServiceProvider);
+  return engine.progressStream;
+});
+
+/// Discrete low-frequency events stream provider.
+final engineEventsProvider = StreamProvider.autoDispose<FfiEngineEvent>((ref) {
+  final engine = ref.watch(engineServiceProvider);
+  return engine.eventsStream;
+});
+
+/// Discovered LAN peers provider.
+final peersProvider = StateNotifierProvider<PeersNotifier, List<FfiPeerInfo>>((ref) {
+  final engine = ref.watch(engineServiceProvider);
+  return PeersNotifier(engine);
+});
+
+class PeersNotifier extends StateNotifier<List<FfiPeerInfo>> {
+  final SecureShareEngineService _engine;
+  StreamSubscription<FfiEngineEvent>? _sub;
+
+  PeersNotifier(this._engine) : super([]) {
+    _sub = _engine.eventsStream.listen((event) {
+      if (event is PeerFoundEvent) {
+        state = [
+          ...state.where((p) => p.peerIdHex != event.peer.peerIdHex),
+          event.peer,
+        ];
+      } else if (event is PeerUpdatedEvent) {
+        state = [
+          for (final p in state)
+            if (p.peerIdHex == event.peer.peerIdHex) event.peer else p
+        ];
+      } else if (event is PeerLostEvent) {
+        state = state.where((p) => p.peerIdHex != event.peerIdHex).toList();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    super.dispose();
+  }
+}
+
+/// Trusted peer records provider.
+final trustedPeersProvider =
+    StateNotifierProvider<TrustedPeersNotifier, List<FfiTrustedPeer>>((ref) {
+  final engine = ref.watch(engineServiceProvider);
+  return TrustedPeersNotifier(engine);
+});
+
+class TrustedPeersNotifier extends StateNotifier<List<FfiTrustedPeer>> {
+  final SecureShareEngineService _engine;
+
+  TrustedPeersNotifier(this._engine) : super([]) {
+    refresh();
+  }
+
+  void refresh() {
+    try {
+      state = _engine.listTrustedPeers();
+    } catch (_) {
+      state = [];
+    }
+  }
+
+  void setTrust(String peerId, FfiTrustLevel level) {
+    _engine.setPeerTrust(peerId, level);
+    refresh();
+  }
+
+  void forget(String peerId) {
+    _engine.forgetPeer(peerId);
+    refresh();
+  }
+}
+
+/// Partial downloads provider.
+final partialTransfersProvider =
+    StateNotifierProvider<PartialTransfersNotifier, List<FfiPartialTransfer>>((ref) {
+  final engine = ref.watch(engineServiceProvider);
+  return PartialTransfersNotifier(engine);
+});
+
+class PartialTransfersNotifier extends StateNotifier<List<FfiPartialTransfer>> {
+  final SecureShareEngineService _engine;
+  String _currentDir = '';
+
+  PartialTransfersNotifier(this._engine) : super([]);
+
+  void loadForDir(String destDir) {
+    _currentDir = destDir;
+    try {
+      state = _engine.listPartialTransfers(destDir);
+    } catch (_) {
+      state = [];
+    }
+  }
+
+  void deletePartial(String partFileName) {
+    if (_currentDir.isNotEmpty) {
+      _engine.deletePartialTransfer(_currentDir, partFileName);
+      loadForDir(_currentDir);
+    }
+  }
+}
+
+/// Diagnostics provider.
+final diagnosticsProvider = FutureProvider.autoDispose<dynamic>((ref) async {
+  final engine = ref.watch(engineServiceProvider);
+  return engine.getDiagnostics();
+});
+

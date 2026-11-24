@@ -1,0 +1,880 @@
+//! Multi-connection session coordinator and authentication gate.
+//!
+//! Defined in `docs/PLAN_V2.md` (§5.3–§5.7, §6.6, §6.12).
+//! Manages:
+//! - Decoupled Transport Role (Dialer/Listener) vs Data Role (Sender/Receiver).
+//! - Control handshake with Hello negotiation, Noise XX, and SAS commit-reveal.
+//! - QR pairing verification and trust store policy enforcement.
+//! - Auxiliary data connection multiplexing over `Noise_NNpsk0` using derived per-connection PSKs.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use futures_util::future::BoxFuture;
+use ss_crypto::identity::{IdentityKeyPair, PeerId};
+use ss_crypto::kdf::data_psk;
+use ss_crypto::noise::{
+    control_prologue, data_prologue, ControlDialerHandshake, ControlHandshakeOutcome,
+    ControlListenerHandshake, DataDialerHandshake, HandshakeMsg2Payload, HandshakeMsg3Payload,
+    JoinPayload, MAX_HANDSHAKE_MSG_LEN,
+};
+use ss_crypto::qr::{QrNonceRegistry, QrPairingPayload};
+use ss_crypto::trust::{PeerRecord, PeerVerificationResult, TrustLevel, TrustStore};
+use ss_net::race::ConnectedLink;
+use ss_proto::frame::WireErrorCode;
+use ss_proto::hello::{
+    negotiate, CipherSuite, Hello, HelloIntent, TransportRole, CIPHER_AES_GCM_HW,
+    CIPHER_CHACHA20_POLY1305, FEATURE_MULTIPATH,
+};
+use ss_proto::limits::HELLO_LEN;
+use ss_proto::messages::{CollisionPolicy, Offer};
+use ss_storage::journal::Journal;
+use ss_storage::sink::LocalDirStorageProvider;
+use ss_storage::source::{SourceReader, SourceScanner};
+use ss_transfer::pipeline::{
+    run_receiver_session, run_sender_session, OfferDecision, ReceiverConfig, ReceiverOutcome,
+    SenderConfig, SenderOutcome,
+};
+use ss_transfer::telemetry::TransferTelemetry;
+use ss_transfer::wire::FramedRecordStream;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio::sync::{broadcast, oneshot};
+use tokio_util::sync::CancellationToken;
+
+use crate::diagnostics::{DiagnosticLevel, DiagnosticsBuffer};
+use crate::error::CoreError;
+use crate::events::{EngineEvent, SessionState};
+
+/// Timeout for reading the 64-byte pre-handshake Hello packet (§5.7).
+pub const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Timeout for completing the entire Noise handshake (§5.7).
+pub const WHOLE_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Data role representing either Sender or Receiver (§6.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DataRole {
+    /// Sender: pushes `OFFER`, manifests, and streaming chunks.
+    Sender,
+    /// Receiver: evaluates offers, allocates `.part` sinks, and verifies files.
+    Receiver,
+}
+
+/// Active data channel registry entry for multiplexing secondary data connections (§5.4).
+#[derive(Clone)]
+pub struct RegisteredSession {
+    /// Primary control connection handshake hash (`h`).
+    pub handshake_hash: [u8; 32],
+    /// Negotiated symmetric cipher suite.
+    pub cipher_suite: CipherSuite,
+    /// Channel for forwarding authenticated secondary data streams to parent session.
+    pub data_stream_tx: tokio::sync::mpsc::Sender<FramedRecordStream<TcpStream>>,
+    /// Set of connection indices (`1..=16`) already used by this session.
+    pub used_conn_indices: Arc<Mutex<HashSet<u8>>>,
+    /// Number of control rejoins performed.
+    pub rejoin_count: Arc<Mutex<u32>>,
+    /// Channel for forwarding reconnected control stream (§6.12).
+    pub rejoin_control_tx: tokio::sync::mpsc::Sender<FramedRecordStream<TcpStream>>,
+}
+
+/// Thread-safe registry mapping `session_id` to active sessions waiting for data connections.
+#[derive(Clone, Default)]
+pub struct ActiveSessionRegistry {
+    sessions: Arc<Mutex<HashMap<[u8; 16], RegisteredSession>>>,
+}
+
+impl ActiveSessionRegistry {
+    /// Creates a new empty registry.
+    pub fn new() -> Self {
+        Self {
+            sessions: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    /// Registers a session under its 16-byte session ID.
+    pub fn register(&self, session_id: [u8; 16], session: RegisteredSession) {
+        self.sessions.lock().unwrap().insert(session_id, session);
+    }
+
+    /// Looks up a session by its 16-byte session ID.
+    pub fn get(&self, session_id: &[u8; 16]) -> Option<RegisteredSession> {
+        self.sessions.lock().unwrap().get(session_id).cloned()
+    }
+
+    /// Derives PSK for the n-th control rejoin: label = 0x8000_0000 + n (§5.4, §6.12).
+    pub fn control_rejoin_psk(
+        &self,
+        session_id: &[u8; 16],
+        n: u32,
+    ) -> Option<([u8; 32], CipherSuite)> {
+        let guard = self.sessions.lock().unwrap();
+        guard.get(session_id).map(|s| {
+            let psk = data_psk(&s.handshake_hash, session_id, 0x8000_0000 + n);
+            (*psk, s.cipher_suite)
+        })
+    }
+
+    /// Unregisters a session.
+    pub fn remove(&self, session_id: &[u8; 16]) {
+        self.sessions.lock().unwrap().remove(session_id);
+    }
+}
+
+/// Reads a length-prefixed Noise handshake message (u16 BE prefix, <= 2 KiB).
+pub async fn read_handshake_msg<S: AsyncRead + Unpin>(
+    stream: &mut S,
+    timeout_duration: Duration,
+) -> Result<Vec<u8>, CoreError> {
+    tokio::time::timeout(timeout_duration, async {
+        let len = stream.read_u16().await.map_err(|e| {
+            CoreError::Handshake(format!("Failed to read handshake length prefix: {e}"))
+        })? as usize;
+        if len > MAX_HANDSHAKE_MSG_LEN {
+            return Err(CoreError::Handshake(format!(
+                "Handshake message exceeds maximum size: {} > {}",
+                len, MAX_HANDSHAKE_MSG_LEN
+            )));
+        }
+        let mut buf = vec![0u8; len];
+        stream
+            .read_exact(&mut buf)
+            .await
+            .map_err(|e| CoreError::Handshake(format!("Failed to read handshake payload: {e}")))?;
+        Ok(buf)
+    })
+    .await
+    .map_err(|_| CoreError::Handshake("Handshake message timed out".into()))?
+}
+
+/// Writes a length-prefixed Noise handshake message (u16 BE prefix, <= 2 KiB).
+pub async fn write_handshake_msg<S: AsyncWrite + Unpin>(
+    stream: &mut S,
+    msg: &[u8],
+) -> Result<(), CoreError> {
+    if msg.len() > MAX_HANDSHAKE_MSG_LEN {
+        return Err(CoreError::Handshake(format!(
+            "Handshake message exceeds limit: {} > {}",
+            msg.len(),
+            MAX_HANDSHAKE_MSG_LEN
+        )));
+    }
+    stream
+        .write_u16(msg.len() as u16)
+        .await
+        .map_err(|e| CoreError::Handshake(format!("Failed to write handshake length: {e}")))?;
+    stream
+        .write_all(msg)
+        .await
+        .map_err(|e| CoreError::Handshake(format!("Failed to write handshake payload: {e}")))?;
+    stream
+        .flush()
+        .await
+        .map_err(|e| CoreError::Handshake(format!("Failed to flush handshake payload: {e}")))?;
+    Ok(())
+}
+
+/// Reads a fixed 64-byte pre-handshake `Hello` packet with timeout.
+pub async fn read_hello<S: AsyncRead + Unpin>(
+    stream: &mut S,
+    timeout_duration: Duration,
+) -> Result<Hello, CoreError> {
+    tokio::time::timeout(timeout_duration, async {
+        let mut buf = [0u8; HELLO_LEN];
+        stream
+            .read_exact(&mut buf)
+            .await
+            .map_err(|e| CoreError::Handshake(format!("Failed to read Hello: {e}")))?;
+        Hello::decode(&buf).map_err(|e| CoreError::Wire {
+            code: WireErrorCode::Protocol,
+            message: format!("Invalid Hello packet: {e}"),
+            retryable: false,
+        })
+    })
+    .await
+    .map_err(|_| CoreError::Handshake("Hello packet timed out".into()))?
+}
+
+/// Writes a fixed 64-byte pre-handshake `Hello` packet.
+pub async fn write_hello<S: AsyncWrite + Unpin>(
+    stream: &mut S,
+    hello: &Hello,
+) -> Result<(), CoreError> {
+    let bytes = hello.encode();
+    stream
+        .write_all(&bytes)
+        .await
+        .map_err(|e| CoreError::Handshake(format!("Failed to write Hello: {e}")))?;
+    stream
+        .flush()
+        .await
+        .map_err(|e| CoreError::Handshake(format!("Failed to flush Hello: {e}")))?;
+    Ok(())
+}
+
+/// Performs the initiator (dialer) side of the Noise XX control handshake (§5.3).
+pub async fn run_dialer_control_handshake<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: &mut S,
+    identity: &IdentityKeyPair,
+    dialer_hello: &Hello,
+    listener_hello: &Hello,
+    display_name: &str,
+    nonce_i: [u8; 16],
+    pair_nonce: Option<[u8; 16]>,
+) -> Result<ControlHandshakeOutcome, CoreError> {
+    let negotiated = negotiate(dialer_hello, listener_hello)?;
+    let prologue = control_prologue(&dialer_hello.encode(), &listener_hello.encode());
+    let mut handshake =
+        ControlDialerHandshake::new(&identity.static_sk, negotiated.cipher_suite, &prologue)?;
+
+    // Msg1: e ->
+    let mut msg1_buf = [0u8; MAX_HANDSHAKE_MSG_LEN];
+    let len1 = handshake.write_msg1(&mut msg1_buf)?;
+    write_handshake_msg(stream, &msg1_buf[..len1]).await?;
+
+    // Msg2: <- e, ee, s, es + payload
+    let msg2_bytes = read_handshake_msg(stream, WHOLE_HANDSHAKE_TIMEOUT).await?;
+    let (_msg2_payload, _remote_static_pub) = handshake.read_msg2(&msg2_bytes)?;
+
+    // Msg3: s, se + payload ->
+    let msg3_payload = HandshakeMsg3Payload {
+        nonce_i,
+        pair_nonce,
+        app_ver: "1.0.0".to_string(),
+        device_class: "desktop".to_string(),
+        display_name: display_name.to_string(),
+    };
+    let mut msg3_buf = [0u8; MAX_HANDSHAKE_MSG_LEN];
+    let (len3, outcome) = handshake.write_msg3(&msg3_payload, &mut msg3_buf)?;
+    write_handshake_msg(stream, &msg3_buf[..len3]).await?;
+
+    Ok(outcome)
+}
+
+/// Performs the responder (listener) side of the Noise XX control handshake (§5.3).
+pub async fn run_listener_control_handshake<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: &mut S,
+    identity: &IdentityKeyPair,
+    dialer_hello: &Hello,
+    listener_hello: &Hello,
+) -> Result<ControlHandshakeOutcome, CoreError> {
+    let negotiated = negotiate(dialer_hello, listener_hello)?;
+    let prologue = control_prologue(&dialer_hello.encode(), &listener_hello.encode());
+    let mut handshake = ControlListenerHandshake::new(
+        &identity.static_sk,
+        negotiated.cipher_suite,
+        &prologue,
+        dialer_hello.sas_commit,
+    )?;
+
+    // Msg1: <- e
+    let msg1_bytes = read_handshake_msg(stream, WHOLE_HANDSHAKE_TIMEOUT).await?;
+    handshake.read_msg1(&msg1_bytes)?;
+
+    // Msg2: e, ee, s, es + payload ->
+    let nonce_r: [u8; 16] = rand::random();
+    let session_id: [u8; 16] = rand::random();
+    let msg2_payload = HandshakeMsg2Payload {
+        nonce_r,
+        session_id,
+        app_ver: "1.0.0".to_string(),
+        device_class: "desktop".to_string(),
+    };
+    let mut msg2_buf = [0u8; MAX_HANDSHAKE_MSG_LEN];
+    let len2 = handshake.write_msg2(&msg2_payload, &mut msg2_buf)?;
+    write_handshake_msg(stream, &msg2_buf[..len2]).await?;
+
+    // Msg3: <- s, se + payload
+    let msg3_bytes = read_handshake_msg(stream, WHOLE_HANDSHAKE_TIMEOUT).await?;
+    let outcome = handshake.read_msg3(&msg3_bytes)?;
+
+    Ok(outcome)
+}
+
+/// Cache of recently accepted offers for auto-resume without re-prompting (§6.12).
+pub type RecentOffersCache = Arc<Mutex<HashMap<(PeerId, [u8; 16]), Instant>>>;
+
+/// Context passed to session executor containing engine shared components.
+pub struct SessionContext {
+    /// Local session identifier.
+    pub session_handle: u32,
+    /// Shared current session lifecycle state.
+    pub session_state: Arc<Mutex<SessionState>>,
+    /// Local device identity.
+    pub identity: Arc<IdentityKeyPair>,
+    /// Persistent trust store.
+    pub trust_store: Arc<Mutex<TrustStore>>,
+    /// Single-use QR nonce registry.
+    pub qr_registry: Arc<Mutex<QrNonceRegistry>>,
+    /// Active session registry for data connection binding.
+    pub active_registry: Arc<ActiveSessionRegistry>,
+    /// In-memory diagnostic ring buffer.
+    pub diagnostics: Arc<DiagnosticsBuffer>,
+    /// Global blocked public keys (10-minute SAS rejection penalty §5.5).
+    pub blocked_keys: Arc<Mutex<HashMap<[u8; 32], Instant>>>,
+    /// Event broadcast channel.
+    pub event_tx: broadcast::Sender<EngineEvent>,
+    /// Telemetry counter instance.
+    pub telemetry: Arc<TransferTelemetry>,
+    /// Session cancellation token.
+    pub cancel_token: CancellationToken,
+    /// Channel for caller SAS confirmation response.
+    pub sas_rx: Option<oneshot::Receiver<bool>>,
+    /// Channel for caller Offer response.
+    pub offer_rx: Option<oneshot::Receiver<OfferDecision>>,
+    /// Cache of recently accepted offers for auto-resume without re-prompting (§6.12).
+    pub recent_accepted_offers: RecentOffersCache,
+    /// Disk sync durability policy.
+    pub durability: ss_storage::sink::DurabilityMode,
+}
+
+impl SessionContext {
+    /// Updates the session lifecycle state in the shared handle and sends a `SessionStateChanged` event.
+    pub fn set_state(&self, state: SessionState, detail: Option<String>) {
+        *self.session_state.lock().unwrap() = state;
+        let _ = self.event_tx.send(EngineEvent::SessionStateChanged {
+            session: self.session_handle,
+            state,
+            detail,
+        });
+    }
+}
+
+/// Coordinates and executes a full transfer session with decoupled transport and data roles (§6.6).
+#[allow(clippy::too_many_arguments)]
+pub async fn execute_session(
+    mut ctx: SessionContext,
+    transport_role: TransportRole,
+    data_role: DataRole,
+    num_data_conns: usize,
+    mut primary_link: ConnectedLink,
+    local_hello: Hello,
+    nonce_i: Option<[u8; 16]>,
+    qr_payload: Option<QrPairingPayload>,
+    source_roots: Vec<PathBuf>,
+    default_dest_dir: PathBuf,
+    default_collision_policy: CollisionPolicy,
+    display_name: String,
+    explicit_offer_id: Option<[u8; 16]>,
+) -> Result<(), CoreError> {
+    let session_handle = ctx.session_handle;
+
+    // Wire up telemetry callback so transfer pipeline state transitions automatically update core SessionState
+    let ctx_state = Arc::clone(&ctx.session_state);
+    let event_tx = ctx.event_tx.clone();
+    ctx.telemetry.set_state_callback(Arc::new(move |transfer_state: ss_transfer::SessionState| {
+        let core_state = match transfer_state {
+            ss_transfer::SessionState::Connect => SessionState::Connecting,
+            ss_transfer::SessionState::Handshake => SessionState::Handshaking,
+            ss_transfer::SessionState::Offer => SessionState::WaitingForAccept,
+            ss_transfer::SessionState::Manifest => SessionState::Manifest,
+            ss_transfer::SessionState::Stream => SessionState::Streaming,
+            ss_transfer::SessionState::Verify => SessionState::Verifying,
+            ss_transfer::SessionState::Finish => SessionState::Completed,
+            ss_transfer::SessionState::Reconnecting => SessionState::Reconnecting,
+            ss_transfer::SessionState::Paused => SessionState::Paused,
+            ss_transfer::SessionState::Cancelled => SessionState::Cancelled,
+            ss_transfer::SessionState::Failed => SessionState::Failed,
+            _ => return,
+        };
+        *ctx_state.lock().unwrap() = core_state;
+        let _ = event_tx.send(EngineEvent::SessionStateChanged {
+            session: session_handle,
+            state: core_state,
+            detail: None,
+        });
+    }));
+
+    ctx.set_state(
+        SessionState::Handshaking,
+        Some(format!(
+            "Handshaking as {:?}/{:?}",
+            transport_role, data_role
+        )),
+    );
+    ctx.diagnostics.record(
+        DiagnosticLevel::Info,
+        Some(session_handle),
+        format!(
+            "Session starting: transport={:?}, data={:?}",
+            transport_role, data_role
+        ),
+        None,
+    );
+
+    // 1. Run Noise XX Control Handshake
+    let outcome = match transport_role {
+        TransportRole::Dialer => {
+            let n_i = nonce_i.unwrap_or_else(rand::random);
+            let pair_nonce = qr_payload.as_ref().map(|q| q.pair_nonce);
+            run_dialer_control_handshake(
+                &mut primary_link.stream,
+                &ctx.identity,
+                &local_hello,
+                &primary_link.peer_hello,
+                &display_name,
+                n_i,
+                pair_nonce,
+            )
+            .await?
+        }
+        TransportRole::Listener => {
+            let dialer_hello = primary_link.peer_hello;
+            run_listener_control_handshake(
+                &mut primary_link.stream,
+                &ctx.identity,
+                &dialer_hello,
+                &local_hello,
+            )
+            .await?
+        }
+    };
+
+    let remote_static_pub = outcome.remote_static_pub;
+    let remote_peer_id = PeerId::from_public_key(&remote_static_pub);
+    let session_id = outcome.session_id;
+    let peer_name = outcome.msg3.display_name.clone();
+    let negotiated_suite = primary_link.negotiated.cipher_suite;
+    let handshake_hash = outcome.handshake_hash;
+    let target_data_conns = num_data_conns.clamp(1, 8);
+
+    // Pre-register active session for Listener so data connections can join without race (§5.4)
+    let (data_tx, mut data_rx) =
+        tokio::sync::mpsc::channel::<FramedRecordStream<TcpStream>>(target_data_conns);
+    let (rejoin_tx, _rejoin_rx) = tokio::sync::mpsc::channel::<FramedRecordStream<TcpStream>>(2);
+    let used_indices = Arc::new(Mutex::new(HashSet::new()));
+    let rejoin_count = Arc::new(Mutex::new(0));
+
+    if transport_role == TransportRole::Listener {
+        ctx.active_registry.register(
+            session_id,
+            RegisteredSession {
+                handshake_hash,
+                cipher_suite: negotiated_suite,
+                data_stream_tx: data_tx,
+                used_conn_indices: used_indices,
+                rejoin_count,
+                rejoin_control_tx: rejoin_tx,
+            },
+        );
+    }
+
+    // 2. Check blocked keys (10-minute penalty §5.5)
+    {
+        let mut blocked = ctx.blocked_keys.lock().unwrap();
+        if let Some(&expires) = blocked.get(&remote_static_pub) {
+            if Instant::now() < expires {
+                let _ = ctx.event_tx.send(EngineEvent::Error {
+                    session: Some(session_handle),
+                    code: WireErrorCode::Auth,
+                    retryable: false,
+                    message: "Remote peer static key is blocked".to_string(),
+                });
+                return Err(CoreError::Auth(
+                    "Peer static key is blocked for 10 minutes".into(),
+                ));
+            } else {
+                blocked.remove(&remote_static_pub);
+            }
+        }
+    }
+
+    // 3. Authentication Gate (§5.5, §5.6)
+    let mut skip_sas = false;
+
+    // Case A: QR pairing
+    if let Some(ref qr) = qr_payload {
+        if qr.verify_responder_key(&remote_static_pub) {
+            skip_sas = true;
+            let mut store = ctx.trust_store.lock().unwrap();
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_secs();
+            store.insert(PeerRecord {
+                peer_id: remote_peer_id,
+                static_pub: remote_static_pub,
+                first_seen: now,
+                last_seen: now,
+                last_display_name: peer_name.clone(),
+                level: TrustLevel::Verified,
+                auto_accept_policy: None,
+                pair_secret: None,
+            });
+        } else {
+            return Err(CoreError::Auth("QR host key hash mismatch".into()));
+        }
+    } else if let (TransportRole::Listener, Some(pair_nonce)) =
+        (transport_role, outcome.msg3.pair_nonce)
+    {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        if ctx
+            .qr_registry
+            .lock()
+            .unwrap()
+            .verify_and_consume(&pair_nonce, now)
+            .is_ok()
+        {
+            skip_sas = true;
+            let mut store = ctx.trust_store.lock().unwrap();
+            store.insert(PeerRecord {
+                peer_id: remote_peer_id,
+                static_pub: remote_static_pub,
+                first_seen: now,
+                last_seen: now,
+                last_display_name: peer_name.clone(),
+                level: TrustLevel::Verified,
+                auto_accept_policy: None,
+                pair_secret: None,
+            });
+        }
+    }
+
+    // Case B: Existing TrustStore evaluation
+    let verification = ctx.trust_store.lock().unwrap().check_peer(
+        &remote_peer_id,
+        &remote_static_pub,
+        Some(&peer_name),
+    );
+
+    let key_changed_warning = match verification {
+        PeerVerificationResult::Known(level) => {
+            if level == TrustLevel::Verified || level == TrustLevel::Trusted {
+                skip_sas = true;
+            }
+            false
+        }
+        PeerVerificationResult::KeyChanged { .. } => true,
+        PeerVerificationResult::Unknown => false,
+    };
+
+    // Case C: Manual SAS comparison required
+    if !skip_sas {
+        ctx.set_state(SessionState::WaitingForSas, None);
+        let _ = ctx.event_tx.send(EngineEvent::SasReady {
+            session: session_handle,
+            peer_id: remote_peer_id,
+            peer_name: peer_name.clone(),
+            digits: outcome.sas.digits_str(),
+            words: outcome.sas.words().join(" "),
+            key_changed_warning,
+        });
+
+        let rx = ctx
+            .sas_rx
+            .take()
+            .ok_or_else(|| CoreError::InvalidState("Missing SAS receiver channel".into()))?;
+
+        match tokio::time::timeout(Duration::from_secs(120), rx).await {
+            Ok(Ok(true)) => {
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs();
+                let mut store = ctx.trust_store.lock().unwrap();
+                store.insert(PeerRecord {
+                    peer_id: remote_peer_id,
+                    static_pub: remote_static_pub,
+                    first_seen: now,
+                    last_seen: now,
+                    last_display_name: peer_name.clone(),
+                    level: TrustLevel::Verified,
+                    auto_accept_policy: None,
+                    pair_secret: None,
+                });
+            }
+            _ => {
+                // Rejected, timed out, or channel dropped: block key for 10 minutes (§5.5)
+                ctx.blocked_keys
+                    .lock()
+                    .unwrap()
+                    .insert(remote_static_pub, Instant::now() + Duration::from_secs(600));
+                let _ = ctx.event_tx.send(EngineEvent::Error {
+                    session: Some(session_handle),
+                    code: WireErrorCode::Auth,
+                    retryable: false,
+                    message: "User rejected or timed out SAS verification".into(),
+                });
+                ctx.set_state(SessionState::Failed, Some("SAS rejected or timed out".into()));
+                return Err(CoreError::Wire {
+                    code: WireErrorCode::Auth,
+                    message: "User rejected or timed out SAS verification".into(),
+                    retryable: false,
+                });
+            }
+        }
+    }
+
+    let control_stream = FramedRecordStream::new(primary_link.stream, outcome.record_session);
+
+    // 4. Data Connection Binding (NNpsk0 Multiplexer §5.4)
+    let negotiated_suite = primary_link.negotiated.cipher_suite;
+    let handshake_hash = outcome.handshake_hash;
+    let target_data_conns = num_data_conns.clamp(1, 8);
+
+    let data_streams: Vec<FramedRecordStream<TcpStream>> = match transport_role {
+        TransportRole::Dialer => {
+            // Dialer initiates auxiliary TCP connections to listener
+            let remote_addr = primary_link.candidate.remote_addr;
+            let mut conns = Vec::with_capacity(target_data_conns);
+
+            for conn_index in 1..=(target_data_conns as u8) {
+                let mut d_stream = None;
+                let start_conn = Instant::now();
+                while start_conn.elapsed() < Duration::from_secs(120) {
+                    match TcpStream::connect(remote_addr).await {
+                        Ok(s) => {
+                            d_stream = Some(s);
+                            break;
+                        }
+                        Err(_) => {
+                            tokio::time::sleep(Duration::from_millis(50)).await;
+                        }
+                    }
+                }
+                let mut d_stream = d_stream.ok_or_else(|| {
+                    CoreError::Connection(format!("Failed to connect data stream {conn_index}"))
+                })?;
+
+                let dialer_h = Hello {
+                    proto_min: 1,
+                    proto_max: 1,
+                    role: TransportRole::Dialer,
+                    cipher_caps: CIPHER_AES_GCM_HW | CIPHER_CHACHA20_POLY1305,
+                    feature_bits: FEATURE_MULTIPATH,
+                    intent: HelloIntent::JoinData,
+                    sas_commit: [0u8; 32],
+                    hint: session_id,
+                };
+                write_hello(&mut d_stream, &dialer_h).await?;
+                let listener_h = read_hello(&mut d_stream, HELLO_TIMEOUT).await?;
+                if listener_h.intent != HelloIntent::JoinData || listener_h.hint != session_id {
+                    return Err(CoreError::Handshake("Invalid data listener Hello".into()));
+                }
+
+                let dt_prologue = data_prologue(&dialer_h.encode(), &listener_h.encode());
+                let psk = data_psk(&handshake_hash, &session_id, conn_index as u32);
+                let mut d_handshake =
+                    DataDialerHandshake::new(negotiated_suite, &psk, &dt_prologue)?;
+
+                let join = JoinPayload {
+                    conn_index,
+                    path_hint: "tcp".to_string(),
+                };
+                let mut msg1_buf = [0u8; MAX_HANDSHAKE_MSG_LEN];
+                let len1 = d_handshake.write_msg1(&join, &mut msg1_buf)?;
+                write_handshake_msg(&mut d_stream, &msg1_buf[..len1]).await?;
+
+                let msg2_bytes = read_handshake_msg(&mut d_stream, WHOLE_HANDSHAKE_TIMEOUT).await?;
+                let (ack, rec_session) = d_handshake.read_msg2(&msg2_bytes)?;
+                if !ack.ok {
+                    return Err(CoreError::Handshake(
+                        "Data join rejected by listener".into(),
+                    ));
+                }
+
+                conns.push(FramedRecordStream::new(d_stream, rec_session));
+            }
+            conns
+        }
+        TransportRole::Listener => {
+            // Listener collects incoming data streams from pre-registered channel
+            let mut conns = Vec::with_capacity(target_data_conns);
+            let timeout = Duration::from_secs(120);
+            let start = Instant::now();
+            while conns.len() < target_data_conns && start.elapsed() < timeout {
+                if let Ok(Some(stream)) =
+                    tokio::time::timeout(Duration::from_millis(500), data_rx.recv()).await
+                {
+                    conns.push(stream);
+                }
+            }
+            ctx.active_registry.remove(&session_id);
+
+            if conns.is_empty() {
+                return Err(CoreError::Handshake(
+                    "No data connections joined listener within timeout".into(),
+                ));
+            }
+            conns
+        }
+    };
+
+    // 5. Run Transfer Pipeline (Sender or Receiver §6.6)
+    match data_role {
+        DataRole::Sender => {
+            let scan_result = SourceScanner::scan(&source_roots)?;
+            let source_reader = Arc::new(SourceReader::new(&scan_result));
+
+            let sender_config = SenderConfig {
+                chunk_size: 512 * 1024,
+                link_speed_bps: 100_000_000,
+                compression_level: 3,
+                enable_compression: true,
+                corrupt_segment_once: None,
+                offer_id: explicit_offer_id,
+            };
+
+            let outcome_res = run_sender_session(
+                control_stream,
+                data_streams,
+                scan_result,
+                source_reader,
+                PeerId::from_public_key(&ctx.identity.static_pub).0,
+                ctx.telemetry.clone(),
+                sender_config,
+            )
+            .await;
+
+            let outcome: SenderOutcome = match outcome_res {
+                Ok(o) => o,
+                Err(e) => {
+                    ctx.set_state(
+                        SessionState::Reconnecting,
+                        Some(format!("Transfer dropped: {e}")),
+                    );
+                    return Err(e.into());
+                }
+            };
+
+            let _ = ctx.event_tx.send(EngineEvent::SessionCompleted {
+                session: session_handle,
+                files: outcome.files_transferred,
+                bytes: outcome.bytes_transferred,
+            });
+            ctx.set_state(SessionState::Completed, None);
+        }
+        DataRole::Receiver => {
+            ctx.set_state(SessionState::WaitingForAccept, None);
+
+            // Set up offer gate
+            let event_tx_clone = ctx.event_tx.clone();
+            let trust_store_clone = ctx.trust_store.clone();
+            let offer_rx_cell = Arc::new(Mutex::new(ctx.offer_rx.take()));
+            let peer_name_arc = Arc::new(peer_name.clone());
+            let recent_offers = ctx.recent_accepted_offers.clone();
+
+            let offer_gate = Arc::new(
+                move |offer: Offer| -> BoxFuture<'static, Result<OfferDecision, WireErrorCode>> {
+                    let event_tx = event_tx_clone.clone();
+                    let trust_store = trust_store_clone.clone();
+                    let offer_rx = offer_rx_cell.lock().unwrap().take();
+                    let p_name = peer_name_arc.clone();
+                    let recent_offers = recent_offers.clone();
+
+                    Box::pin(async move {
+                        // Check if this offer was recently accepted (Reconnect-as-Resume §6.12)
+                        {
+                            let mut recent = recent_offers.lock().unwrap();
+                            let now = Instant::now();
+                            recent.retain(|_, &mut exp| exp > now);
+                            if recent.contains_key(&(remote_peer_id, offer.offer_id)) {
+                                return Ok(OfferDecision {
+                                    accept: true,
+                                    dest_dir: None,
+                                    collision_policy: default_collision_policy,
+                                });
+                            }
+                        }
+
+                        // Check if peer is Trusted and auto-accept applies
+                        let trust_info = {
+                            let store = trust_store.lock().unwrap();
+                            store
+                                .get(&remote_peer_id)
+                                .map(|p| (p.level, p.auto_accept_policy.clone()))
+                        };
+
+                        let (trust_level, auto_accept_policy) =
+                            trust_info.unwrap_or((TrustLevel::Unknown, None));
+
+                        if trust_level == TrustLevel::Trusted {
+                            if let Some(ref policy) = auto_accept_policy {
+                                if policy.check_offer(offer.summary.bytes_est, &[]) {
+                                    recent_offers.lock().unwrap().insert(
+                                        (remote_peer_id, offer.offer_id),
+                                        Instant::now() + Duration::from_secs(120),
+                                    );
+                                    return Ok(OfferDecision {
+                                        accept: true,
+                                        dest_dir: None,
+                                        collision_policy: default_collision_policy,
+                                    });
+                                }
+                            }
+                        }
+
+                        // Otherwise emit IncomingOffer and wait for user decision
+                        let _ = event_tx.send(EngineEvent::IncomingOffer {
+                            session: session_handle,
+                            peer_id: remote_peer_id,
+                            peer_name: (*p_name).clone(),
+                            trust_level,
+                            summary: offer.summary.clone(),
+                        });
+
+                        let rx = offer_rx.ok_or(WireErrorCode::Busy)?;
+                        match tokio::time::timeout(Duration::from_secs(120), rx).await {
+                            Ok(Ok(decision)) => {
+                                if decision.accept {
+                                    recent_offers.lock().unwrap().insert(
+                                        (remote_peer_id, offer.offer_id),
+                                        Instant::now() + Duration::from_secs(120),
+                                    );
+                                }
+                                Ok(decision)
+                            }
+                            _ => Err(WireErrorCode::Rejected),
+                        }
+                    })
+                },
+            );
+
+            let dest_dir = default_dest_dir.clone();
+            std::fs::create_dir_all(&dest_dir).map_err(|e| CoreError::Storage(e.to_string()))?;
+            let storage_provider = Arc::new(
+                LocalDirStorageProvider::open(&dest_dir)
+                    .map_err(|e| CoreError::Storage(e.to_string()))?,
+            );
+            let journal_path = dest_dir.join(".secureshare.journal");
+            let journal = Arc::new(tokio::sync::Mutex::new(
+                Journal::open_or_create(&journal_path)
+                    .map_err(|e| CoreError::Storage(e.to_string()))?,
+            ));
+
+            let receiver_config = ReceiverConfig {
+                collision_policy: default_collision_policy,
+                reserve_bytes: 50 * 1024 * 1024,
+                durability: ctx.durability,
+                abort_after_committed_segments: None,
+                offer_gate: Some(offer_gate),
+            };
+
+            let outcome: ReceiverOutcome = run_receiver_session(
+                control_stream,
+                data_streams,
+                storage_provider,
+                journal,
+                dest_dir,
+                remote_peer_id.0,
+                ctx.telemetry.clone(),
+                receiver_config,
+            )
+            .await?;
+
+            let _ = ctx.event_tx.send(EngineEvent::SessionCompleted {
+                session: session_handle,
+                files: outcome.files_transferred,
+                bytes: outcome.bytes_transferred,
+            });
+            ctx.set_state(SessionState::Completed, None);
+        }
+    }
+
+    Ok(())
+}

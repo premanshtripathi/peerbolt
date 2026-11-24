@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<service>
+  <short>SecureShare</short>
+  <description>Direct device-to-device file transfer.</description>
+  <port protocol="tcp" port="53330"/>
+  <port protocol="udp" port="53318"/>
+</service>
+

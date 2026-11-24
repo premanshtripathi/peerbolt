@@ -214,7 +214,7 @@ async fn cmd_send(
         bind_addr: std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
         default_dest_dir: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
         default_collision_policy: CollisionPolicy::AutoRename,
-        num_data_connections: 4,
+        num_data_connections: 3,
         durability: ss_core::DurabilityMode::Safe,
     };
 
@@ -357,7 +357,7 @@ async fn cmd_recv(
         bind_addr: std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
         default_dest_dir: dest_dir.clone(),
         default_collision_policy: CollisionPolicy::AutoRename,
-        num_data_connections: 4,
+        num_data_connections: 3,
         durability: ss_core::DurabilityMode::Safe,
     };
 

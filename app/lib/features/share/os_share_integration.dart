@@ -98,7 +98,7 @@ class OsShareAndDropController extends StateNotifier<OsShareState> {
       final qrInfo = _bindings.parseQrUri(trimmed);
       state = state.copyWith(pendingPairing: qrInfo, errorMessage: null);
       if (kDebugMode) {
-        print('[OsShareAndDrop] Parsed deep-link pairing URI for peer ${qrInfo.peerId}');
+        print('[OsShareAndDrop] Parsed deep-link pairing URI for peer ${qrInfo.peerIdHex}');
       }
     } catch (e) {
       state = state.copyWith(errorMessage: 'Failed to parse pairing URI: $e');

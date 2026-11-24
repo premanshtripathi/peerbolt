@@ -624,23 +624,6 @@ pub async fn execute_session(
             let mut conns = Vec::with_capacity(target_data_conns);
 
             for conn_index in 1..=(target_data_conns as u8) {
-                let mut d_stream = None;
-                let start_conn = Instant::now();
-                while start_conn.elapsed() < Duration::from_secs(120) {
-                    match TcpStream::connect(remote_addr).await {
-                        Ok(s) => {
-                            d_stream = Some(s);
-                            break;
-                        }
-                        Err(_) => {
-                            tokio::time::sleep(Duration::from_millis(50)).await;
-                        }
-                    }
-                }
-                let mut d_stream = d_stream.ok_or_else(|| {
-                    CoreError::Connection(format!("Failed to connect data stream {conn_index}"))
-                })?;
-
                 let dialer_h = Hello {
                     proto_min: 1,
                     proto_max: 1,
@@ -651,8 +634,53 @@ pub async fn execute_session(
                     sas_commit: [0u8; 32],
                     hint: session_id,
                 };
-                write_hello(&mut d_stream, &dialer_h).await?;
-                let listener_h = read_hello(&mut d_stream, HELLO_TIMEOUT).await?;
+                let mut joined = None;
+                let mut last_err = None;
+                let max_attempts: u32 = if conns.is_empty() { 8 } else { 3 };
+                for attempt in 0..max_attempts {
+                    if attempt > 0 {
+                        tokio::time::sleep(Duration::from_millis(250)).await;
+                    }
+                    let mut s = match tokio::time::timeout(
+                        Duration::from_secs(5),
+                        TcpStream::connect(remote_addr),
+                    )
+                    .await
+                    {
+                        Ok(Ok(s)) => s,
+                        Ok(Err(e)) => {
+                            last_err = Some(CoreError::Connection(e.to_string()));
+                            continue;
+                        }
+                        Err(_) => {
+                            last_err = Some(CoreError::Connection("JoinData connect timeout".into()));
+                            continue;
+                        }
+                    };
+                    if let Err(e) = write_hello(&mut s, &dialer_h).await {
+                        last_err = Some(e.into());
+                        continue;
+                    }
+                    match read_hello(&mut s, HELLO_TIMEOUT).await {
+                        Ok(lh) => {
+                            joined = Some((s, lh));
+                            break;
+                        }
+                        Err(e) => {
+                            last_err = Some(e.into());
+                            continue;
+                        }
+                    }
+                }
+                let (mut d_stream, listener_h) = match joined {
+                    Some(pair) => pair,
+                    None if !conns.is_empty() => break,
+                    None => {
+                        return Err(last_err.unwrap_or_else(|| {
+                            CoreError::Connection(format!("Failed to join data stream {conn_index}"))
+                        }));
+                    }
+                };
                 if listener_h.intent != HelloIntent::JoinData || listener_h.hint != session_id {
                     return Err(CoreError::Handshake("Invalid data listener Hello".into()));
                 }
@@ -687,14 +715,27 @@ pub async fn execute_session(
             let mut conns = Vec::with_capacity(target_data_conns);
             let timeout = Duration::from_secs(120);
             let start = Instant::now();
+            let mut first_joined_at: Option<Instant> = None;
             while conns.len() < target_data_conns && start.elapsed() < timeout {
+                if let Some(t) = first_joined_at {
+                    if t.elapsed() >= Duration::from_secs(3) {
+                        break;
+                    }
+                }
                 if let Ok(Some(stream)) =
-                    tokio::time::timeout(Duration::from_millis(500), data_rx.recv()).await
+                    tokio::time::timeout(Duration::from_millis(250), data_rx.recv()).await
                 {
+                    if first_joined_at.is_none() {
+                        first_joined_at = Some(Instant::now());
+                    }
                     conns.push(stream);
                 }
             }
             ctx.active_registry.remove(&session_id);
+            while let Ok(extra) = data_rx.try_recv() {
+                conns.push(extra);
+            }
+            drop(data_rx);
 
             if conns.is_empty() {
                 return Err(CoreError::Handshake(

@@ -17,7 +17,7 @@ class NearbyScreen extends ConsumerStatefulWidget {
 }
 
 class _NearbyScreenState extends ConsumerState<NearbyScreen> {
-  FfiVisibilityMode _visibility = FfiVisibilityMode.contacts;
+  FfiVisibilityMode _visibility = FfiVisibilityMode.everyone;
   Timer? _visibilityRevertTimer;
   int _visibilitySecondsRemaining = 0;
 
@@ -25,7 +25,8 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(engineServiceProvider).startDiscovery();
+      final eng = ref.read(engineServiceProvider);
+      if (eng.isInitialized) eng.startDiscovery();
     });
   }
 

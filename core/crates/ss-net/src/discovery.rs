@@ -255,6 +255,7 @@ impl DiscoveryEngine {
                         &properties[..],
                     ) {
                         Ok(svc_info) => {
+                            let svc_info = svc_info.enable_addr_auto();
                             if let Err(e) = daemon.register(svc_info) {
                                 warn!("Failed to register mDNS service: {}", e);
                             } else {
@@ -305,7 +306,18 @@ impl DiscoveryEngine {
 
                                         let mut addrs = Vec::new();
                                         for ip in info.get_addresses() {
+                                            if ip.is_loopback() {
+                                                continue;
+                                            }
+                                            if let IpAddr::V6(v6) = ip {
+                                                if (v6.segments()[0] & 0xffc0) == 0xfe80 {
+                                                    continue;
+                                                }
+                                            }
                                             addrs.push(SocketAddr::new(*ip, info.get_port()));
+                                        }
+                                        if addrs.is_empty() {
+                                            continue;
                                         }
 
                                         let peer = DiscoveredPeer {

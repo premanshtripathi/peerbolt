@@ -380,7 +380,7 @@ class FfiEngineConfig {
     this.deviceClass = 'desktop',
     this.downloadDir = '',
     this.tempDir = '',
-    this.visibility = FfiVisibilityMode.contacts,
+    this.visibility = FfiVisibilityMode.everyone,
   });
 
   Map<String, dynamic> toJson() => {
@@ -428,7 +428,7 @@ class FfiPeerInfo {
       displayName: json['display_name'] as String? ?? 'Unknown Peer',
       deviceClass: json['device_class'] as String? ?? 'desktop',
       addresses: (json['addresses'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? const [],
-      linkClass: FfiLinkClass.fromJson(json['link_class']),
+      linkClass: FfiLinkClass.fromJson(json['best_link_class'] ?? json['link_class']),
       lastSeenEpochMs: (json['last_seen_epoch_ms'] as num?)?.toInt() ?? 0,
     );
   }
@@ -444,25 +444,38 @@ abstract class FfiEngineEvent {
     } else if (json.containsKey('PeerUpdated')) {
       return PeerUpdatedEvent(FfiPeerInfo.fromJson(json['PeerUpdated'] as Map<String, dynamic>));
     } else if (json.containsKey('PeerLost')) {
-      return PeerLostEvent(json['PeerLost'] as String);
+      final raw = json['PeerLost'];
+      final id = raw is Map<String, dynamic>
+          ? (raw['peer_id_hex'] as String? ?? '')
+          : raw.toString();
+      return PeerLostEvent(id);
     } else if (json.containsKey('IncomingOffer')) {
       final o = json['IncomingOffer'] as Map<String, dynamic>;
+      final rawRoots = (o['root_names'] ?? o['roots']) as List<dynamic>?;
       return IncomingOfferEvent(
         session: (o['session'] as num).toInt(),
-        senderName: o['sender_name'] as String? ?? 'Unknown',
-        roots: (o['roots'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? const [],
-        totalBytes: (o['total_bytes'] as num?)?.toInt() ?? 0,
-        totalFiles: (o['total_files'] as num?)?.toInt() ?? 0,
+        senderName: (o['peer_name'] ?? o['sender_name']) as String? ?? 'Unknown',
+        roots: rawRoots?.map((e) => e.toString()).toList() ?? const [],
+        totalBytes: ((o['bytes_est'] ?? o['total_bytes']) as num?)?.toInt() ?? 0,
+        totalFiles: ((o['files_est'] ?? o['total_files']) as num?)?.toInt() ?? 0,
         isFinal: o['is_final'] as bool? ?? true,
-        hasExecutables: o['has_executables'] as bool? ?? false,
+        hasExecutables:
+            (o['has_executables_hint'] ?? o['has_executables']) as bool? ?? false,
       );
     } else if (json.containsKey('SasReady')) {
       final s = json['SasReady'] as Map<String, dynamic>;
+      final rawWords = s['words'];
+      final wordsList = rawWords is List
+          ? rawWords.map((e) => e.toString()).toList()
+          : rawWords is String
+              ? rawWords.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList()
+              : const <String>[];
       return SasReadyEvent(
         session: (s['session'] as num).toInt(),
         digits: s['digits'] as String? ?? '',
-        words: (s['words'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? const [],
-        keyChanged: s['key_changed'] as bool? ?? false,
+        words: wordsList,
+        keyChanged:
+            (s['key_changed_warning'] ?? s['key_changed']) as bool? ?? false,
       );
     } else if (json.containsKey('SessionState')) {
       final st = json['SessionState'] as Map<String, dynamic>;
@@ -475,8 +488,8 @@ abstract class FfiEngineEvent {
       return SessionCompletedEvent(
         session: (c['session'] as num).toInt(),
         success: c['success'] as bool? ?? true,
-        bytesTransferred: (c['bytes_transferred'] as num?)?.toInt() ?? 0,
-        filesTransferred: (c['files_transferred'] as num?)?.toInt() ?? 0,
+        bytesTransferred: ((c['bytes'] ?? c['bytes_transferred']) as num?)?.toInt() ?? 0,
+        filesTransferred: ((c['files'] ?? c['files_transferred']) as num?)?.toInt() ?? 0,
         durationMs: (c['duration_ms'] as num?)?.toInt() ?? 0,
       );
     } else if (json.containsKey('Warning')) {

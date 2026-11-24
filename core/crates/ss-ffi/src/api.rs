@@ -85,14 +85,35 @@ pub struct FfiEngine {
     cancel_tx: tokio::sync::watch::Sender<bool>,
     visibility: Arc<Mutex<FfiVisibilityMode>>,
     session_peers: SessionPeersMap,
+    data_dir: PathBuf,
+    trust_mac_key: [u8; 32],
 }
 
 impl FfiEngine {
     /// Constructs and starts a new `FfiEngine` instance with the designated runtime and configuration.
     pub fn new(
         runtime: &'static tokio::runtime::Runtime,
-        config: FfiEngineConfig,
+        mut config: FfiEngineConfig,
     ) -> Result<Self, FfiCoreError> {
+        if config.download_dir.trim().is_empty() || config.download_dir == "./Downloads" {
+            let fallback_dl = std::env::var("HOME")
+                .map(|h| PathBuf::from(h).join("Downloads").join("SecureShare"))
+                .unwrap_or_else(|_| std::env::temp_dir().join("SecureShareReceived"));
+            config.download_dir = fallback_dl.to_string_lossy().into_owned();
+        }
+        let data_dir = if config.temp_dir.trim().is_empty() || config.temp_dir == "./tmp" {
+            std::env::var("HOME")
+                .map(|h| PathBuf::from(h).join(".local").join("share").join("secureshare"))
+                .unwrap_or_else(|_| std::env::temp_dir().join("SecureShareData"))
+        } else {
+            PathBuf::from(&config.temp_dir)
+        };
+        config.temp_dir = data_dir.to_string_lossy().into_owned();
+
+        let (identity, trust_store, trust_mac_key) =
+            SecureShareEngine::load_or_create_persistent_state(&data_dir)
+                .map_err(FfiCoreError::from)?;
+
         let engine_config = EngineConfig {
             display_name: config.device_name.clone(),
             bind_addr: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
@@ -103,8 +124,11 @@ impl FfiEngine {
             durability: ss_storage::sink::DurabilityMode::Safe,
         };
 
-        let core_engine = run_async(runtime, SecureShareEngine::start(engine_config))
-            .map_err(FfiCoreError::from)?;
+        let core_engine = run_async(
+            runtime,
+            SecureShareEngine::start_with_state(engine_config, identity, trust_store),
+        )
+        .map_err(FfiCoreError::from)?;
 
         let (cancel_tx, _) = tokio::sync::watch::channel(false);
         let event_queue = Arc::new(Mutex::new(VecDeque::new()));
@@ -121,6 +145,8 @@ impl FfiEngine {
         let queue_clone = Arc::clone(&event_queue);
         let listeners_clone = Arc::clone(&event_listeners);
         let peers_clone = Arc::clone(&session_peers);
+        let trust_clone = core_engine.trust_store();
+        let data_dir_evt = data_dir.clone();
 
         runtime.spawn(async move {
             loop {
@@ -135,6 +161,10 @@ impl FfiEngine {
                                     }
                                     EngineEvent::SasReady { session, peer_id, peer_name, .. } => {
                                         peers_clone.lock().unwrap().insert(*session, (*peer_id, peer_name.clone()));
+                                    }
+                                    EngineEvent::SessionCompleted { .. } => {
+                                        let store = trust_clone.lock().unwrap();
+                                        SecureShareEngine::save_trust_store(&data_dir_evt, &trust_mac_key, &store);
                                     }
                                     _ => {}
                                 }
@@ -203,6 +233,8 @@ impl FfiEngine {
             cancel_tx,
             visibility,
             session_peers,
+            data_dir,
+            trust_mac_key,
         })
     }
 
@@ -225,6 +257,20 @@ impl FfiEngine {
         {
             let mut vis = self.visibility.lock().unwrap();
             *vis = mode;
+        }
+
+        // Restart DiscoveryEngine live if running so contacts_only/beacon updates immediately
+        let was_running = run_async(self.runtime, async {
+            let mut guard = self.discovery_engine.lock().await;
+            if let Some(mut disc) = guard.take() {
+                disc.shutdown();
+                true
+            } else {
+                false
+            }
+        });
+        if was_running && mode != FfiVisibilityMode::Hidden {
+            let _ = self.start_discovery();
         }
 
         if let Some(secs) = duration_secs {
@@ -276,13 +322,39 @@ impl FfiEngine {
             let listeners = Arc::clone(&self.event_listeners);
 
             self.runtime.spawn(async move {
+                let mut seen_peers: HashMap<String, std::time::Instant> = HashMap::new();
+                let mut prune_tick = tokio::time::interval(Duration::from_secs(5));
                 loop {
                     tokio::select! {
                         _ = cancel_disc.changed() => break,
+                        _ = prune_tick.tick() => {
+                            let now = std::time::Instant::now();
+                            let stale: Vec<String> = seen_peers
+                                .iter()
+                                .filter(|(_, t)| now.duration_since(**t) > Duration::from_secs(20))
+                                .map(|(k, _)| k.clone())
+                                .collect();
+                            for id in stale {
+                                seen_peers.remove(&id);
+                                let evt = FfiEngineEvent::PeerLost { peer_id_hex: id };
+                                {
+                                    let mut q = queue.lock().unwrap();
+                                    if q.len() >= 1000 {
+                                        q.pop_front();
+                                    }
+                                    q.push_back(evt.clone());
+                                }
+                                let cbs = listeners.lock().unwrap();
+                                for cb in cbs.iter() {
+                                    cb(evt.clone());
+                                }
+                            }
+                        }
                         peer_res = rx.recv() => {
                             match peer_res {
                                 Ok(peer) => {
                                     let ffi_peer = FfiPeerInfo::from(peer);
+                                    seen_peers.insert(ffi_peer.peer_id_hex.clone(), std::time::Instant::now());
                                     let evt = FfiEngineEvent::PeerFound(ffi_peer);
                                     {
                                         let mut q = queue.lock().unwrap();
@@ -329,20 +401,29 @@ impl FfiEngine {
     ) -> Result<u32, FfiCoreError> {
         let mut candidates = Vec::new();
         for addr_str in target_addrs {
-            let remote_addr: SocketAddr = addr_str.parse().map_err(|e| FfiCoreError {
+            if let Ok(remote_addr) = addr_str.parse::<SocketAddr>() {
+                if let IpAddr::V6(v6) = remote_addr.ip() {
+                    if (v6.segments()[0] & 0xffc0) == 0xfe80 {
+                        continue;
+                    }
+                }
+                candidates.push(CandidateAddr {
+                    local_if_index: None,
+                    local_if_name: None,
+                    local_addr: None,
+                    remote_addr,
+                    link_class: LinkClass::Wifi5or6GHz,
+                    est_bps: 100_000_000,
+                });
+            }
+        }
+        if candidates.is_empty() && qr_uri.is_none() {
+            return Err(FfiCoreError {
                 code: "INVALID_TARGET_ADDR".into(),
                 wire_code: None,
                 retryable: false,
                 message_key: "error.addr.invalid".into(),
-                detail: Some(format!("Invalid socket address '{addr_str}': {e}")),
-            })?;
-            candidates.push(CandidateAddr {
-                local_if_index: None,
-                local_if_name: None,
-                local_addr: None,
-                remote_addr,
-                link_class: LinkClass::Wifi5or6GHz,
-                est_bps: 100_000_000,
+                detail: Some("No valid target socket addresses provided".into()),
             });
         }
 
@@ -420,9 +501,21 @@ impl FfiEngine {
 
     /// Submits SAS confirmation for the designated session.
     pub fn confirm_sas(&self, session: u32, matches: bool) -> Result<(), FfiCoreError> {
-        self.core_engine
+        let res = self
+            .core_engine
             .confirm_sas(session, matches)
-            .map_err(FfiCoreError::from)
+            .map_err(FfiCoreError::from);
+        if res.is_ok() && matches {
+            let ts = self.core_engine.trust_store();
+            let data_dir = self.data_dir.clone();
+            let mac_key = self.trust_mac_key;
+            self.runtime.spawn(async move {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                let store = ts.lock().unwrap();
+                SecureShareEngine::save_trust_store(&data_dir, &mac_key, &store);
+            });
+        }
+        res
     }
 
     /// Cancels an active transfer session.

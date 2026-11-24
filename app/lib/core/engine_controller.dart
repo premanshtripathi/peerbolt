@@ -1,7 +1,11 @@
 import 'dart:async';
+import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
 import '../bridge_generated/models.dart';
 import '../bridge_generated/ss_ffi_bindings.dart';
+import '../native_channels/platform_channels.dart';
 
 /// User actionable remedy mapping from §10.4 Error Catalog.
 class UserRemedy {
@@ -25,87 +29,87 @@ UserRemedy mapWireErrorToUserRemedy(FfiCoreError error) {
     switch (error.wireCode) {
       case 0x01:
         return const UserRemedy(
-          title: 'Device Busy',
-          shortExplanation: 'The remote device is currently processing another transfer.',
-          actionLabel: 'Try Again Later',
-        );
-      case 0x02:
-        return const UserRemedy(
-          title: 'Not Enough Storage',
-          shortExplanation: 'The receiving drive does not have enough free space.',
-          actionLabel: 'Choose Another Folder',
-        );
-      case 0x03:
-        return const UserRemedy(
-          title: 'File Too Large',
-          shortExplanation: 'A file is larger than 4 GB, which this drive format cannot store.',
-          actionLabel: 'Choose Another Drive',
-        );
-      case 0x04:
-        return const UserRemedy(
-          title: 'Security Violation',
-          shortExplanation: 'An adversarial or invalid file path was rejected.',
-          actionLabel: 'Review Files',
-        );
-      case 0x05:
-        return const UserRemedy(
-          title: 'Integrity Verification Failed',
-          shortExplanation: 'Data was damaged in transit or corrupted.',
-          actionLabel: 'Retry Transfer',
-        );
-      case 0x06:
-        return const UserRemedy(
           title: 'Protocol Violation',
           shortExplanation: 'A malformed or unsupported frame was received.',
           actionLabel: 'Restart Transfer',
         );
-      case 0x07:
+      case 0x02:
         return const UserRemedy(
-          title: 'Pairing Timed Out',
-          shortExplanation: 'The pairing confirmation code was not confirmed in time.',
+          title: 'Incompatible Version',
+          shortExplanation: 'The two devices do not share a compatible protocol version.',
+          actionLabel: 'Update App',
+        );
+      case 0x03:
+        return const UserRemedy(
+          title: 'Authentication Failed',
+          shortExplanation: 'Handshake, QR pairing, or verification code check failed.',
           actionLabel: 'Pair Again',
         );
-      case 0x08:
+      case 0x04:
         return const UserRemedy(
           title: 'Transfer Declined',
           shortExplanation: 'The recipient declined the incoming transfer offer.',
           actionLabel: 'Dismiss',
         );
-      case 0x09:
+      case 0x05:
         return const UserRemedy(
-          title: 'Device Blocked',
-          shortExplanation: 'Transfers with this device are currently blocked.',
-          actionLabel: 'Unblock in Settings',
+          title: 'Device Busy',
+          shortExplanation: 'The remote device is currently processing another transfer.',
+          actionLabel: 'Try Again Later',
         );
-      case 0x0A:
+      case 0x06:
         return const UserRemedy(
-          title: 'Suspicious File Blocked',
-          shortExplanation: 'A potential decompression bomb was detected and blocked.',
+          title: 'Not Enough Storage',
+          shortExplanation: 'The receiving drive does not have enough free space.',
+          actionLabel: 'Choose Another Folder',
+        );
+      case 0x07:
+        return const UserRemedy(
+          title: 'Invalid File Path',
+          shortExplanation: 'An unsafe or invalid file path was rejected.',
+          actionLabel: 'Review Files',
+        );
+      case 0x08:
+        return const UserRemedy(
+          title: 'Limit Exceeded',
+          shortExplanation: 'A protocol size, entry count, or decompression limit was exceeded.',
           actionLabel: 'Cancel Transfer',
         );
-      case 0x0B:
+      case 0x09:
         return const UserRemedy(
-          title: 'Source File Modified',
-          shortExplanation: 'A source file was modified while it was being sent.',
-          actionLabel: 'Send Again',
+          title: 'Integrity Verification Failed',
+          shortExplanation: 'Data was damaged in transit and failed BLAKE3 verification.',
+          actionLabel: 'Retry Transfer',
         );
-      case 0x0C:
-        return const UserRemedy(
-          title: 'Reconnection Timed Out',
-          shortExplanation: 'The lost link could not be re-established within 2 minutes.',
-          actionLabel: 'Resume from Partials',
-        );
-      case 0x0D:
-        return const UserRemedy(
-          title: 'Resume Journal Corrupted',
-          shortExplanation: 'The partial download journal failed integrity validation.',
-          actionLabel: 'Start Fresh',
-        );
-      case 0x0E:
+      case 0x0A:
         return const UserRemedy(
           title: 'Storage I/O Error',
           shortExplanation: 'A disk read/write error occurred on the filesystem.',
           actionLabel: 'Check Storage Permissions',
+        );
+      case 0x0B:
+        return const UserRemedy(
+          title: 'Transfer Cancelled',
+          shortExplanation: 'The remote peer cancelled the transfer.',
+          actionLabel: 'Dismiss',
+        );
+      case 0x0C:
+        return const UserRemedy(
+          title: 'Connection Timed Out',
+          shortExplanation: 'The network link timed out before completion.',
+          actionLabel: 'Resume from Partials',
+        );
+      case 0x0D:
+        return const UserRemedy(
+          title: 'Source File Modified',
+          shortExplanation: 'A source file changed while it was being sent.',
+          actionLabel: 'Send Again',
+        );
+      case 0x0E:
+        return const UserRemedy(
+          title: 'Unsupported by Filesystem',
+          shortExplanation: 'A file exceeds destination filesystem limits (e.g. 4 GB on FAT32).',
+          actionLabel: 'Choose Another Drive',
         );
     }
   }
@@ -192,6 +196,7 @@ class SecureShareEngineService {
   Stream<FfiProgressTick> get progressStream => _progressTickController.stream;
   Stream<FfiEngineEvent> get eventsStream => _engineEventsController.stream;
 
+  SsFfiBindings get bindings => _bindings;
   bool get isInitialized => _initialized;
 
   /// Idempotent engine initialization safe across Dart hot restart (§9.1, §9.3).
@@ -225,18 +230,89 @@ class SecureShareEngineService {
     }
   }
 
+  /// Resolves real OS Downloads & app-data paths, acquires Android multicast lock,
+  /// initializes the Rust engine, and starts LAN discovery in sequence.
+  Future<String> initWithDefaults() async {
+    if (_initialized) return 'already_initialized';
+
+    String downloadDir;
+    String dataDir;
+    try {
+      final support = await getApplicationSupportDirectory();
+      dataDir = support.path;
+    } catch (_) {
+      dataDir = Directory.systemTemp.path;
+    }
+
+    try {
+      if (Platform.isAndroid) {
+        final ext = await getExternalStorageDirectory();
+        final base = ext ?? await getApplicationDocumentsDirectory();
+        downloadDir = '${base.path}/SecureShare';
+      } else {
+        final dl = await getDownloadsDirectory();
+        final base = dl ?? await getApplicationDocumentsDirectory();
+        downloadDir = '${base.path}/SecureShare';
+      }
+      await Directory(downloadDir).create(recursive: true);
+    } catch (_) {
+      downloadDir = '${Directory.systemTemp.path}/SecureShareReceived';
+      await Directory(downloadDir).create(recursive: true);
+    }
+
+    if (Platform.isAndroid) {
+      await SecureSharePlatformChannel.acquireMulticastLock();
+    }
+
+    String deviceName = 'SecureShare Device';
+    try {
+      final host = Platform.localHostname.trim();
+      if (host.isNotEmpty && host != 'localhost') {
+        deviceName = host;
+      } else if (Platform.isAndroid) {
+        deviceName = 'Android Phone';
+      }
+    } catch (_) {}
+
+    final cfg = FfiEngineConfig(
+      listenPort: 0,
+      deviceName: deviceName,
+      deviceClass: (Platform.isAndroid || Platform.isIOS) ? 'phone' : 'desktop',
+      downloadDir: downloadDir,
+      tempDir: dataDir,
+      visibility: FfiVisibilityMode.everyone,
+    );
+
+    final peerId = init(config: cfg);
+    try {
+      startDiscovery();
+    } catch (e) {
+      debugPrint('startDiscovery error: $e');
+    }
+    return peerId;
+  }
+
   void _pollEngineEvents() {
     while (true) {
-      final event = _bindings.pollNextEvent();
-      if (event == null) break;
-      _engineEventsController.add(event);
+      try {
+        final event = _bindings.pollNextEvent();
+        if (event == null) break;
+        _engineEventsController.add(event);
+      } catch (e, st) {
+        debugPrint('Error polling engine event: $e\n$st');
+        break;
+      }
     }
   }
 
   void _pollProgressTick() {
-    final tick = _bindings.latestProgressTick();
-    if (tick != null) {
-      _progressTickController.add(tick);
+    try {
+      final tick = _bindings.latestProgressTick();
+      if (tick != null) {
+        _progressTickController.add(tick);
+      }
+    } catch (e) {
+      debugPrint('Error polling progress tick: $e');
     }
   }
 
@@ -356,8 +432,8 @@ class PeersNotifier extends StateNotifier<List<FfiPeerInfo>> {
         ];
       } else if (event is PeerUpdatedEvent) {
         state = [
-          for (final p in state)
-            if (p.peerIdHex == event.peer.peerIdHex) event.peer else p
+          ...state.where((p) => p.peerIdHex != event.peer.peerIdHex),
+          event.peer,
         ];
       } else if (event is PeerLostEvent) {
         state = state.where((p) => p.peerIdHex != event.peerIdHex).toList();

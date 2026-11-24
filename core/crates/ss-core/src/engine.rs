@@ -119,11 +119,82 @@ impl SecureShareEngine {
     ///
     /// Starts the local TCP listener on `config.listen_port` (falling back across `53330..=53349`),
     /// begins the background connection accept loop, and spawns the 10 Hz progress ticker.
+    /// Loads persisted identity keypair and MAC-protected trust store from `data_dir`,
+    /// creating them on first launch so device Peer ID and verified peers survive restarts.
+    pub fn load_or_create_persistent_state(
+        data_dir: &std::path::Path,
+    ) -> Result<(IdentityKeyPair, TrustStore, [u8; 32]), CoreError> {
+        std::fs::create_dir_all(data_dir).map_err(|e| CoreError::Storage(e.to_string()))?;
+        let key_path = data_dir.join("identity.key");
+        let identity = if key_path.exists() {
+            let bytes = std::fs::read(&key_path).map_err(|e| CoreError::Storage(e.to_string()))?;
+            if bytes.len() == 32 {
+                let mut arr = [0u8; 32];
+                arr.copy_from_slice(&bytes);
+                IdentityKeyPair::from_secret_bytes(arr)
+                    .map_err(|e| CoreError::Handshake(e.to_string()))?
+            } else {
+                IdentityKeyPair::generate().map_err(|e| CoreError::Handshake(e.to_string()))?
+            }
+        } else {
+            let id = IdentityKeyPair::generate().map_err(|e| CoreError::Handshake(e.to_string()))?;
+            std::fs::write(&key_path, id.secret_key().as_slice())
+                .map_err(|e| CoreError::Storage(e.to_string()))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600));
+            }
+            id
+        };
+
+        let mac_key = blake3::derive_key(
+            "SecureShare 2026-10-20 trust-store-mac",
+            identity.secret_key().as_slice(),
+        );
+        let trust_path = data_dir.join("trust.bin");
+        let trust_store = if trust_path.exists() {
+            match std::fs::read(&trust_path)
+                .ok()
+                .and_then(|b| TrustStore::load_from_bytes(&b, &mac_key).ok())
+            {
+                Some(ts) => ts,
+                None => TrustStore::new(),
+            }
+        } else {
+            TrustStore::new()
+        };
+        Ok((identity, trust_store, mac_key))
+    }
+
+    /// Persists the MAC-protected trust store atomically to `data_dir/trust.bin`.
+    pub fn save_trust_store(data_dir: &std::path::Path, mac_key: &[u8; 32], store: &TrustStore) {
+        if let Ok(bytes) = store.save_to_bytes(mac_key) {
+            let _ = std::fs::create_dir_all(data_dir);
+            let tmp = data_dir.join("trust.bin.tmp");
+            let dst = data_dir.join("trust.bin");
+            if std::fs::write(&tmp, bytes).is_ok() {
+                let _ = std::fs::rename(&tmp, &dst);
+            }
+        }
+    }
+
+    /// Initializes and starts a new SecureShare engine with an ephemeral identity.
     pub async fn start(config: EngineConfig) -> Result<Self, CoreError> {
-        let (listener, local_port) = Self::bind_listener(&config).await?;
         let identity =
-            Arc::new(IdentityKeyPair::generate().map_err(|e| CoreError::Handshake(e.to_string()))?);
-        let trust_store = Arc::new(Mutex::new(TrustStore::new()));
+            IdentityKeyPair::generate().map_err(|e| CoreError::Handshake(e.to_string()))?;
+        Self::start_with_state(config, identity, TrustStore::new()).await
+    }
+
+    /// Starts the engine with a caller-provided (persisted) identity and trust store.
+    pub async fn start_with_state(
+        config: EngineConfig,
+        identity: IdentityKeyPair,
+        trust_store: TrustStore,
+    ) -> Result<Self, CoreError> {
+        let (listener, local_port) = Self::bind_listener(&config).await?;
+        let identity = Arc::new(identity);
+        let trust_store = Arc::new(Mutex::new(trust_store));
         let qr_registry = Arc::new(Mutex::new(QrNonceRegistry::new()));
         let limiter = Arc::new(PreAuthLimiter::new());
         let diagnostics = Arc::new(DiagnosticsBuffer::new());
@@ -336,6 +407,7 @@ impl EngineInner {
                 };
 
                 pre_auth_guard.mark_data_join();
+                pre_auth_guard.defuse();
 
                 let listener_hello = Hello {
                     proto_min: 1,
@@ -395,7 +467,6 @@ impl EngineInner {
                         {
                             let framed = FramedRecordStream::new(stream, rec_session);
                             let _ = registered.data_stream_tx.send(framed).await;
-                            pre_auth_guard.defuse();
                         }
                     }
                 } else {
@@ -424,6 +495,7 @@ impl EngineInner {
                 };
 
                 pre_auth_guard.mark_data_join();
+                pre_auth_guard.defuse();
 
                 let listener_hello = Hello {
                     proto_min: 1,
@@ -474,7 +546,6 @@ impl EngineInner {
                         {
                             let framed = FramedRecordStream::new(stream, rec_session);
                             let _ = registered.rejoin_control_tx.send(framed).await;
-                            pre_auth_guard.defuse();
                         }
                     }
                 } else {

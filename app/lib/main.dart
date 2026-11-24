@@ -29,7 +29,7 @@ class _SecureShareAppState extends ConsumerState<SecureShareApp> {
     super.initState();
     // Initialize the hot-restart-safe engine singleton (§9.1, §9.3)
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(engineServiceProvider).init();
+      ref.read(engineServiceProvider).initWithDefaults();
     });
   }
 

@@ -354,7 +354,7 @@ void showIncomingOfferSheet(
                           Navigator.pop(ctx);
                           engine.acceptOffer(
                             session: offer.session,
-                            collisionPolicy: selectedPolicy,
+                            policy: selectedPolicy,
                           );
                         },
                         child: const Text('Accept'),

@@ -62,6 +62,7 @@ import javax.crypto.spec.GCMParameterSpec
 class TransferPlatformPlugin : FlutterPlugin, MethodCallHandler, ActivityAware, PluginRegistry.ActivityResultListener {
     private var activityBinding: ActivityPluginBinding? = null
     private var pendingPickResult: Result? = null
+    private var pendingDirPickResult: Result? = null
     private var activity: Activity? = null
     private lateinit var channel: MethodChannel
     private var context: Context? = null
@@ -108,6 +109,8 @@ class TransferPlatformPlugin : FlutterPlugin, MethodCallHandler, ActivityAware, 
             "requestStoragePermission" -> requestStoragePermissionInternal(result)
             "getPublicDownloadsDir" -> result.success(getPublicDownloadsDirInternal())
             "pickFilesZeroCopy" -> pickFilesZeroCopyInternal(result)
+            "pickDirectoryZeroCopy" -> pickDirectoryZeroCopyInternal(result)
+            "getDeviceName" -> result.success(getDeviceNameInternal())
             "releaseMulticastLock" -> releaseMulticastLockInternal(result)
             "startForegroundTransferService" -> {
                 val title = call.argument<String>("title") ?: "SecureShare Active"
@@ -654,7 +657,100 @@ class TransferPlatformPlugin : FlutterPlugin, MethodCallHandler, ActivityAware, 
         act.startActivityForResult(intent, 9002)
     }
 
+    private fun getDeviceNameInternal(): String {
+        val ctx = context
+        if (ctx != null) {
+            try {
+                val globalName = Settings.Global.getString(ctx.contentResolver, "device_name")
+                if (!globalName.isNullOrBlank()) return globalName.trim()
+            } catch (_: Exception) {}
+            try {
+                val btName = Settings.Secure.getString(ctx.contentResolver, "bluetooth_name")
+                if (!btName.isNullOrBlank()) return btName.trim()
+            } catch (_: Exception) {}
+        }
+        val manufacturer = (Build.MANUFACTURER ?: "").trim()
+        val model = (Build.MODEL ?: "").trim()
+        if (model.isNotEmpty()) {
+            if (manufacturer.isNotEmpty() && !model.startsWith(manufacturer, ignoreCase = true)) {
+                val cap = manufacturer.replaceFirstChar { it.uppercase() }
+                return "$cap $model"
+            }
+            return model
+        }
+        return "Android Device"
+    }
+
+    private fun pickDirectoryZeroCopyInternal(result: Result) {
+        val act = activity
+        if (act == null) {
+            result.error("NO_ACTIVITY", "Activity is not attached", null)
+            return
+        }
+        pendingDirPickResult?.success(null)
+        pendingDirPickResult = result
+
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }
+        act.startActivityForResult(intent, 9003)
+    }
+
+    private fun resolveTreeUriToPath(uri: Uri): String? {
+        android.util.Log.d("SecureSharePicker", "Tree URI selected: $uri (authority=${uri.authority})")
+        val docId = try {
+            DocumentsContract.getTreeDocumentId(uri)
+        } catch (_: Exception) {
+            null
+        }
+        android.util.Log.d("SecureSharePicker", "Tree docId: $docId")
+
+        if ("com.android.providers.downloads.documents" == uri.authority) {
+            if (docId != null && docId.startsWith("raw:")) {
+                val rawDir = File(docId.removePrefix("raw:"))
+                if (rawDir.exists() || rawDir.mkdirs()) return rawDir.absolutePath
+            }
+            val dl = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            if (dl.exists() || dl.mkdirs()) return dl.absolutePath
+        }
+
+        if (docId == null) return null
+
+        if (docId.startsWith("raw:")) {
+            val rawDir = File(docId.removePrefix("raw:"))
+            if (rawDir.exists() || rawDir.mkdirs()) return rawDir.absolutePath
+        }
+
+        val parts = docId.split(":", limit = 2)
+        val vol = parts[0]
+        val rel = if (parts.size > 1) parts[1] else ""
+        val base = when {
+            "primary".equals(vol, ignoreCase = true) ->
+                Environment.getExternalStorageDirectory().absolutePath
+            "home".equals(vol, ignoreCase = true) ->
+                File(Environment.getExternalStorageDirectory(), Environment.DIRECTORY_DOCUMENTS).absolutePath
+            else -> "/storage/$vol"
+        }
+        val dir = if (rel.isEmpty()) File(base) else File(base, rel)
+        if (!dir.exists()) {
+            dir.mkdirs()
+        }
+        val resolved = if (dir.exists() && dir.isDirectory) dir.absolutePath else null
+        android.util.Log.d("SecureSharePicker", "Resolved tree path: $resolved")
+        return resolved
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        if (requestCode == 9003) {
+            val res = pendingDirPickResult ?: return true
+            pendingDirPickResult = null
+            if (resultCode != Activity.RESULT_OK || data?.data == null) {
+                res.success(null)
+                return true
+            }
+            res.success(resolveTreeUriToPath(data.data!!))
+            return true
+        }
         if (requestCode != 9002) return false
         val res = pendingPickResult ?: return true
         pendingPickResult = null

@@ -48,6 +48,25 @@ class SecureSharePlatformChannel {
     }
   }
 
+  /// Opens Android's native folder picker and resolves the real filesystem path.
+  static Future<String?> pickDirectoryZeroCopy() async {
+    try {
+      return await _channel.invokeMethod<String>('pickDirectoryZeroCopy');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Reads the real user-configured device name or manufacturer/model on Android.
+  static Future<String?> getDeviceName() async {
+    try {
+      final name = await _channel.invokeMethod<String>('getDeviceName');
+      return (name != null && name.trim().isNotEmpty) ? name.trim() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Returns Android's public Downloads/SecureShare path (e.g. /storage/emulated/0/Download/SecureShare).
   static Future<String?> getPublicDownloadsDir() async {
     try {

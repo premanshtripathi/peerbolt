@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -233,68 +234,123 @@ class SecureShareEngineService {
     }
   }
 
-  /// Resolves real OS Downloads & app-data paths, acquires Android multicast lock,
-  /// initializes the Rust engine, and starts LAN discovery in sequence.
-  Future<String> initWithDefaults() async {
-    if (_initialized) return 'already_initialized';
+  String _dataDir = '';
+  String _defaultDownloadDir = '';
+  String _activeDownloadDir = '';
+  String _activeDeviceName = 'SecureShare Device';
+  String _linkPreference = 'all';
+  bool _unredactedLogging = false;
+  FfiCoreError? _lastError;
+  final Set<int> _declinedSessions = <int>{};
+  final Map<int, bool> _userCancelledSessions = <int, bool>{};
+  final Set<int> _receiveSessions = <int>{};
 
-    String downloadDir;
-    String dataDir;
+  String get activeDownloadDir => _activeDownloadDir;
+  String get defaultDownloadDir => _defaultDownloadDir;
+  String get activeDeviceName => _activeDeviceName;
+  String get linkPreference => _linkPreference;
+  bool get unredactedLogging => _unredactedLogging;
+  FfiCoreError? get lastError => _lastError;
+  bool get hasActiveTransfers => _activeTransferSessions.isNotEmpty;
+
+  bool consumeDeclinedSession(int session) => _declinedSessions.remove(session);
+  bool? consumeUserCancelledSession(int session) => _userCancelledSessions.remove(session);
+  bool isReceiveSession(int session) => _receiveSessions.contains(session);
+
+  AppSettings get currentSettings => AppSettings(
+        deviceName: _activeDeviceName,
+        downloadDir: _activeDownloadDir,
+        defaultDownloadDir: _defaultDownloadDir,
+        linkPreference: _linkPreference,
+        unredactedLogging: _unredactedLogging,
+      );
+
+  File get _settingsFile => File('$_dataDir/settings.json');
+
+  Future<Map<String, dynamic>> _readPersistedSettings() async {
     try {
-      final support = await getApplicationSupportDirectory();
-      dataDir = support.path;
-    } catch (_) {
-      dataDir = Directory.systemTemp.path;
+      if (_dataDir.isNotEmpty && await _settingsFile.exists()) {
+        final raw = await _settingsFile.readAsString();
+        final decoded = jsonDecode(raw);
+        if (decoded is Map<String, dynamic>) return decoded;
+      }
+    } catch (e) {
+      debugPrint('Failed reading settings.json: $e');
     }
+    return const <String, dynamic>{};
+  }
 
+  Future<void> _writePersistedSettings() async {
+    if (_dataDir.isEmpty) return;
     try {
+      await Directory(_dataDir).create(recursive: true);
+      final payload = jsonEncode({
+        'deviceName': _activeDeviceName,
+        'downloadDir': _activeDownloadDir,
+        'linkPreference': _linkPreference,
+        'unredactedLogging': _unredactedLogging,
+      });
+      await _settingsFile.writeAsString(payload, flush: true);
+    } catch (e) {
+      debugPrint('Failed writing settings.json: $e');
+    }
+  }
+
+  Future<String> _resolveDefaultDownloadDir() async {
+    try {
+      String dir;
       if (Platform.isAndroid) {
         final hasPerm = await SecureSharePlatformChannel.hasStoragePermission();
         final publicDir = await SecureSharePlatformChannel.getPublicDownloadsDir();
         if (hasPerm && publicDir != null && publicDir.isNotEmpty) {
-          downloadDir = publicDir;
+          dir = publicDir;
         } else {
           if (!hasPerm) {
             unawaited(SecureSharePlatformChannel.requestStoragePermission());
           }
           final ext = await getExternalStorageDirectory();
           final base = ext ?? await getApplicationDocumentsDirectory();
-          downloadDir = '${base.path}/SecureShare';
+          dir = '${base.path}/SecureShare';
         }
       } else {
         final dl = await getDownloadsDirectory();
         final base = dl ?? await getApplicationDocumentsDirectory();
-        downloadDir = '${base.path}/SecureShare';
+        dir = '${base.path}/SecureShare';
       }
-      await Directory(downloadDir).create(recursive: true);
+      await Directory(dir).create(recursive: true);
+      return dir;
     } catch (_) {
-      downloadDir = '${Directory.systemTemp.path}/SecureShareReceived';
-      await Directory(downloadDir).create(recursive: true);
+      final fallback = '${Directory.systemTemp.path}/SecureShareReceived';
+      await Directory(fallback).create(recursive: true);
+      return fallback;
     }
+  }
 
+  Future<String> _resolveDefaultDeviceName() async {
     if (Platform.isAndroid) {
-      await SecureSharePlatformChannel.acquireMulticastLock();
+      final nativeName = await SecureSharePlatformChannel.getDeviceName();
+      if (nativeName != null && nativeName.isNotEmpty) {
+        return nativeName;
+      }
     }
-
-    String deviceName = 'SecureShare Device';
     try {
       final host = Platform.localHostname.trim();
-      if (host.isNotEmpty && host != 'localhost') {
-        deviceName = host;
-      } else if (Platform.isAndroid) {
-        deviceName = 'Android Phone';
+      if (host.isNotEmpty && host.toLowerCase() != 'localhost') {
+        return host;
       }
     } catch (_) {}
+    return Platform.isAndroid ? 'Android Device' : 'SecureShare Device';
+  }
 
+  String _bootEngineWithCurrentConfig() {
     final cfg = FfiEngineConfig(
       listenPort: 0,
-      deviceName: deviceName,
+      deviceName: _activeDeviceName,
       deviceClass: (Platform.isAndroid || Platform.isIOS) ? 'phone' : 'desktop',
-      downloadDir: downloadDir,
-      tempDir: dataDir,
+      downloadDir: _activeDownloadDir,
+      tempDir: _dataDir,
       visibility: FfiVisibilityMode.everyone,
     );
-
     final peerId = init(config: cfg);
     try {
       startDiscovery();
@@ -304,11 +360,113 @@ class SecureShareEngineService {
     return peerId;
   }
 
+  /// Resolves OS paths, loads persisted settings.json, detects real device name,
+  /// acquires Android multicast lock, initializes the Rust engine, and starts discovery.
+  Future<String> initWithDefaults() async {
+    if (_initialized) return 'already_initialized';
+
+    try {
+      final support = await getApplicationSupportDirectory();
+      _dataDir = support.path;
+    } catch (_) {
+      _dataDir = Directory.systemTemp.path;
+    }
+
+    _defaultDownloadDir = await _resolveDefaultDownloadDir();
+    final saved = await _readPersistedSettings();
+
+    final savedDir = (saved['downloadDir'] as String?)?.trim();
+    final isStaleAndroidPrivate = Platform.isAndroid &&
+        savedDir != null &&
+        savedDir.contains('/Android/data/dev.secureshare/') &&
+        !_defaultDownloadDir.contains('/Android/data/dev.secureshare/');
+
+    if (savedDir != null && savedDir.isNotEmpty && !isStaleAndroidPrivate) {
+      try {
+        await Directory(savedDir).create(recursive: true);
+        _activeDownloadDir = savedDir;
+      } catch (_) {
+        _activeDownloadDir = _defaultDownloadDir;
+      }
+    } else {
+      _activeDownloadDir = _defaultDownloadDir;
+    }
+
+    final savedName = (saved['deviceName'] as String?)?.trim();
+    if (savedName != null && savedName.isNotEmpty && savedName != 'Android Phone') {
+      _activeDeviceName = savedName;
+    } else {
+      _activeDeviceName = await _resolveDefaultDeviceName();
+    }
+
+    _linkPreference = (saved['linkPreference'] as String?) ?? 'all';
+    _unredactedLogging = (saved['unredactedLogging'] as bool?) ?? false;
+
+    if (Platform.isAndroid) {
+      await SecureSharePlatformChannel.acquireMulticastLock();
+    }
+
+    await _writePersistedSettings();
+    return _bootEngineWithCurrentConfig();
+  }
+
+  /// Persists updated settings and hot-restarts the engine when idle so device
+  /// name and default receive directory take effect immediately.
+  Future<bool> updateSettings({
+    String? deviceName,
+    String? downloadDir,
+    String? linkPreference,
+    bool? unredactedLogging,
+  }) async {
+    bool needsEngineRestart = false;
+
+    if (deviceName != null && deviceName.trim().isNotEmpty) {
+      final clean = deviceName.trim();
+      if (clean != _activeDeviceName) {
+        _activeDeviceName = clean;
+        needsEngineRestart = true;
+      }
+    }
+
+    if (downloadDir != null && downloadDir.trim().isNotEmpty) {
+      final cleanDir = downloadDir.trim();
+      await Directory(cleanDir).create(recursive: true);
+      if (cleanDir != _activeDownloadDir) {
+        _activeDownloadDir = cleanDir;
+        needsEngineRestart = true;
+      }
+    }
+
+    if (linkPreference != null) {
+      _linkPreference = linkPreference;
+    }
+    if (unredactedLogging != null) {
+      _unredactedLogging = unredactedLogging;
+    }
+
+    await _writePersistedSettings();
+
+    if (needsEngineRestart && _initialized && _activeTransferSessions.isEmpty) {
+      try {
+        _initialized = false;
+        _bootEngineWithCurrentConfig();
+      } catch (e) {
+        debugPrint('Engine re-init after settings change warning: $e');
+      }
+      return true;
+    }
+    return !needsEngineRestart;
+  }
+
   final Set<int> _activeTransferSessions = <int>{};
   bool _transferKeepAliveActive = false;
 
   void _handleTransferLifecycle(FfiEngineEvent event) {
-    if (event is SessionStateEvent) {
+    if (event is ErrorEvent) {
+      _lastError = event.error;
+    } else if (event is IncomingOfferEvent) {
+      _receiveSessions.add(event.session);
+    } else if (event is SessionStateEvent) {
       switch (event.state) {
         case FfiSessionState.manifest:
         case FfiSessionState.streaming:
@@ -403,17 +561,25 @@ class SecureShareEngineService {
 
   final Set<int> _storagePromptedSessions = <int>{};
 
-  /// Ensures public Downloads/SecureShare permission on Android before accepting.
-  /// Returns `(proceed, destDir)`. On the first tap without permission, prompts once
-  /// and returns `(false, null)`; on a second tap if still denied, uses app storage.
+  /// Ensures receive folder exists and storage permission is granted on Android.
+  /// Respects a custom receive folder configured in Settings.
   Future<(bool, String?)> prepareReceiveDir(int session) async {
-    if (!Platform.isAndroid) return (true, null);
+    _receiveSessions.add(session);
+    if (!Platform.isAndroid) {
+      final dir = _activeDownloadDir.isNotEmpty ? _activeDownloadDir : null;
+      if (dir != null) {
+        await Directory(dir).create(recursive: true);
+      }
+      return (true, dir);
+    }
     if (await SecureSharePlatformChannel.hasStoragePermission()) {
-      final publicDir = await SecureSharePlatformChannel.getPublicDownloadsDir();
-      if (publicDir != null && publicDir.isNotEmpty) {
+      String? targetDir = _activeDownloadDir.isNotEmpty
+          ? _activeDownloadDir
+          : await SecureSharePlatformChannel.getPublicDownloadsDir();
+      if (targetDir != null && targetDir.isNotEmpty) {
         try {
-          await Directory(publicDir).create(recursive: true);
-          return (true, publicDir);
+          await Directory(targetDir).create(recursive: true);
+          return (true, targetDir);
         } catch (_) {}
       }
       return (true, null);
@@ -422,7 +588,7 @@ class SecureShareEngineService {
       await SecureSharePlatformChannel.requestStoragePermission();
       return (false, null);
     }
-    return (true, null);
+    return (true, _activeDownloadDir.isNotEmpty ? _activeDownloadDir : null);
   }
 
   void acceptOffer({
@@ -443,8 +609,10 @@ class SecureShareEngineService {
   void confirmSas(int session, bool matches) =>
       _bindings.confirmSas(session, matches);
 
-  void cancelSession(int session, {bool deletePartial = false}) =>
-      _bindings.cancelSession(session, deletePartial: deletePartial);
+  void cancelSession(int session, {bool deletePartial = false}) {
+    _userCancelledSessions[session] = deletePartial;
+    _bindings.cancelSession(session, deletePartial: deletePartial);
+  }
 
   String generateQrUri({
     required String ssid,
@@ -597,6 +765,8 @@ class SessionOutcomesNotifier extends StateNotifier<Map<int, SessionOutcome>> {
   SessionOutcomesNotifier(this._engine) : super(const {}) {
     _sub = _engine.eventsStream.listen((event) {
       if (event is SessionCompletedEvent) {
+        final existing = state[event.session];
+        if (existing?.state == FfiSessionState.cancelled) return;
         state = {
           ...state,
           event.session: SessionOutcome(
@@ -675,13 +845,81 @@ final partialTransfersProvider =
   return PartialTransfersNotifier(engine);
 });
 
+class AppSettings {
+  final String deviceName;
+  final String downloadDir;
+  final String defaultDownloadDir;
+  final String linkPreference;
+  final bool unredactedLogging;
+
+  const AppSettings({
+    required this.deviceName,
+    required this.downloadDir,
+    required this.defaultDownloadDir,
+    this.linkPreference = 'all',
+    this.unredactedLogging = false,
+  });
+}
+
+final appSettingsProvider =
+    StateNotifierProvider<AppSettingsNotifier, AppSettings>((ref) {
+  final engine = ref.watch(engineServiceProvider);
+  return AppSettingsNotifier(engine);
+});
+
+class AppSettingsNotifier extends StateNotifier<AppSettings> {
+  final SecureShareEngineService _engine;
+
+  AppSettingsNotifier(this._engine) : super(_engine.currentSettings);
+
+  void syncFromEngine() {
+    state = _engine.currentSettings;
+  }
+
+  Future<bool> update({
+    String? deviceName,
+    String? downloadDir,
+    String? linkPreference,
+    bool? unredactedLogging,
+  }) async {
+    final appliedImmediately = await _engine.updateSettings(
+      deviceName: deviceName,
+      downloadDir: downloadDir,
+      linkPreference: linkPreference,
+      unredactedLogging: unredactedLogging,
+    );
+    state = _engine.currentSettings;
+    return appliedImmediately;
+  }
+
+  Future<bool> resetDownloadDir() async {
+    final def = _engine.defaultDownloadDir;
+    if (def.isEmpty) return true;
+    return update(downloadDir: def);
+  }
+}
+
 class PartialTransfersNotifier extends StateNotifier<List<FfiPartialTransfer>> {
   final SecureShareEngineService _engine;
   String _currentDir = '';
 
   PartialTransfersNotifier(this._engine) : super([]);
 
+  String get currentDir =>
+      _currentDir.isNotEmpty ? _currentDir : _engine.activeDownloadDir;
+
+  int get totalAllocatedBytes =>
+      state.fold<int>(0, (sum, item) => sum + item.bytesTotal);
+
+  void loadActiveDir() {
+    final target = _engine.activeDownloadDir;
+    if (target.isNotEmpty) {
+      loadForDir(target);
+    }
+  }
+
   void loadForDir(String destDir) {
+    if (destDir.isEmpty) return;
     _currentDir = destDir;
     try {
       state = _engine.listPartialTransfers(destDir);
@@ -691,10 +929,26 @@ class PartialTransfersNotifier extends StateNotifier<List<FfiPartialTransfer>> {
   }
 
   void deletePartial(String partFileName) {
-    if (_currentDir.isNotEmpty) {
-      _engine.deletePartialTransfer(_currentDir, partFileName);
-      loadForDir(_currentDir);
+    final dir = currentDir;
+    if (dir.isNotEmpty) {
+      _engine.deletePartialTransfer(dir, partFileName);
+      loadForDir(dir);
     }
+  }
+
+  int deleteAllPartials() {
+    final dir = currentDir;
+    if (dir.isEmpty || state.isEmpty) return 0;
+    int freed = 0;
+    final items = List<FfiPartialTransfer>.from(state);
+    for (final item in items) {
+      try {
+        _engine.deletePartialTransfer(dir, item.partPath);
+        freed += item.bytesTotal;
+      } catch (_) {}
+    }
+    loadForDir(dir);
+    return freed;
   }
 }
 

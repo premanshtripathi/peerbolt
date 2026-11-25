@@ -697,6 +697,23 @@ impl FfiEngine {
         if target_path.exists() {
             std::fs::remove_file(&target_path).map_err(FfiCoreError::from)?;
         }
+        // Clean up sidecar journal when no .part files remain in this directory
+        let has_other_parts = std::fs::read_dir(dest_path)
+            .ok()
+            .map(|rd| {
+                rd.flatten().any(|e| {
+                    e.file_name()
+                        .to_str()
+                        .is_some_and(|n| n.ends_with(".part") && n != ".secureshare.journal")
+                })
+            })
+            .unwrap_or(true);
+        if !has_other_parts {
+            let journal_path = dest_path.join(".secureshare.journal");
+            if journal_path.exists() {
+                let _ = std::fs::remove_file(&journal_path);
+            }
+        }
         Ok(())
     }
 

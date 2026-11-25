@@ -104,6 +104,8 @@ struct EngineInner {
     session_sas_channels: Arc<Mutex<HashMap<u32, oneshot::Sender<bool>>>>,
     session_offer_channels: Arc<Mutex<HashMap<u32, oneshot::Sender<OfferDecision>>>>,
     session_cancel_tokens: Arc<Mutex<HashMap<u32, CancellationToken>>>,
+    session_delete_partial: Arc<Mutex<HashMap<u32, bool>>>,
+    session_dest_dirs: Arc<Mutex<HashMap<u32, (PathBuf, std::time::SystemTime)>>>,
     recent_accepted_offers: RecentOffersCache,
     session_states: Arc<Mutex<HashMap<u32, Arc<Mutex<SessionState>>>>>,
 }
@@ -230,6 +232,8 @@ impl SecureShareEngine {
             session_sas_channels: Arc::new(Mutex::new(HashMap::new())),
             session_offer_channels: Arc::new(Mutex::new(HashMap::new())),
             session_cancel_tokens: Arc::new(Mutex::new(HashMap::new())),
+            session_delete_partial: Arc::new(Mutex::new(HashMap::new())),
+            session_dest_dirs: Arc::new(Mutex::new(HashMap::new())),
             recent_accepted_offers: Arc::new(Mutex::new(HashMap::new())),
             session_states: Arc::new(Mutex::new(HashMap::new())),
         });
@@ -650,7 +654,7 @@ impl EngineInner {
                     blocked_keys: Arc::clone(&self.blocked_keys),
                     event_tx: self.event_tx.clone(),
                     telemetry,
-                    cancel_token: session_cancel,
+                    cancel_token: session_cancel.clone(),
                     sas_rx: Some(sas_rx),
                     offer_rx: Some(offer_rx),
                     recent_accepted_offers: Arc::clone(&self.recent_accepted_offers),
@@ -658,6 +662,10 @@ impl EngineInner {
                 };
 
                 let default_dest = self.config.default_dest_dir.clone();
+                self.session_dest_dirs
+                    .lock()
+                    .unwrap()
+                    .insert(session_handle, (default_dest.clone(), std::time::SystemTime::now()));
                 let default_policy = self.config.default_collision_policy;
                 let display_name = self.config.display_name.clone();
                 let num_data = self.config.num_data_connections;
@@ -666,25 +674,80 @@ impl EngineInner {
 
                 tokio::spawn(async move {
                     pre_auth_guard.defuse();
-                    let session_fut = execute_session(
-                        ctx,
-                        TransportRole::Listener,
-                        DataRole::Receiver,
-                        num_data,
-                        primary_link,
-                        dummy_listener_hello,
-                        None,
-                        None,
-                        Vec::new(),
-                        default_dest,
-                        default_policy,
-                        display_name,
-                        None,
+                    let result = {
+                        let session_fut = execute_session(
+                            ctx,
+                            TransportRole::Listener,
+                            DataRole::Receiver,
+                            num_data,
+                            primary_link,
+                            dummy_listener_hello,
+                            None,
+                            None,
+                            Vec::new(),
+                            default_dest,
+                            default_policy,
+                            display_name,
+                            None,
+                        );
+                        tokio::select! {
+                            biased;
+                            _ = session_cancel.cancelled() => None,
+                            res = AssertUnwindSafe(session_fut).catch_unwind() => Some(res),
+                        }
+                    };
+                    if result.is_none() {
+                        tokio::task::yield_now().await;
+                    }
+                    inner_clone.finalize_session(
+                        session_handle,
+                        result,
+                        session_cancel.is_cancelled(),
+                        event_tx_clone,
                     );
-
-                    let result = AssertUnwindSafe(session_fut).catch_unwind().await;
-                    inner_clone.finalize_session(session_handle, result, event_tx_clone);
                 });
+            }
+        }
+    }
+
+    fn cleanup_session_partials(dest_dir: &std::path::Path, started_at: std::time::SystemTime) {
+        let cutoff = started_at
+            .checked_sub(Duration::from_secs(2))
+            .unwrap_or(std::time::UNIX_EPOCH);
+        if let Ok(entries) = std::fs::read_dir(dest_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_file() {
+                    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                        if name.ends_with(".part") && name != ".secureshare.journal" {
+                            let is_recent = entry
+                                .metadata()
+                                .ok()
+                                .and_then(|m| m.modified().ok())
+                                .map(|m| m >= cutoff)
+                                .unwrap_or(true);
+                            if is_recent {
+                                let _ = std::fs::remove_file(&path);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let has_other_parts = std::fs::read_dir(dest_dir)
+            .ok()
+            .map(|rd| {
+                rd.flatten().any(|e| {
+                    e.file_name()
+                        .to_str()
+                        .is_some_and(|n| n.ends_with(".part") && n != ".secureshare.journal")
+                })
+            })
+            .unwrap_or(true);
+        if !has_other_parts {
+            let journal_path = dest_dir.join(".secureshare.journal");
+            if journal_path.exists() {
+                let _ = std::fs::remove_file(&journal_path);
             }
         }
     }
@@ -692,7 +755,8 @@ impl EngineInner {
     fn finalize_session(
         &self,
         session_handle: u32,
-        result: Result<Result<(), CoreError>, Box<dyn std::any::Any + Send>>,
+        result: Option<Result<Result<(), CoreError>, Box<dyn std::any::Any + Send>>>,
+        was_cancelled: bool,
         event_tx: broadcast::Sender<EngineEvent>,
     ) {
         self.active_telemetry
@@ -715,6 +779,33 @@ impl EngineInner {
             .lock()
             .unwrap()
             .remove(&session_handle);
+        let delete_partial = self
+            .session_delete_partial
+            .lock()
+            .unwrap()
+            .remove(&session_handle)
+            .unwrap_or(false);
+        let dest_info = self
+            .session_dest_dirs
+            .lock()
+            .unwrap()
+            .remove(&session_handle);
+
+        if was_cancelled && delete_partial {
+            if let Some((dest_dir, started_at)) = dest_info {
+                Self::cleanup_session_partials(&dest_dir, started_at);
+            }
+        }
+
+        let Some(result) = result else {
+            debug!("Session {} aborted cleanly via cancellation", session_handle);
+            return;
+        };
+
+        if was_cancelled {
+            debug!("Session {} ended after cancellation", session_handle);
+            return;
+        }
 
         match result {
             Ok(Ok(())) => {
@@ -965,7 +1056,7 @@ impl SecureShareEngine {
             blocked_keys: Arc::clone(&self.inner.blocked_keys),
             event_tx: self.inner.event_tx.clone(),
             telemetry,
-            cancel_token: session_cancel,
+            cancel_token: session_cancel.clone(),
             sas_rx: Some(sas_rx),
             offer_rx: None,
             recent_accepted_offers: Arc::clone(&self.inner.recent_accepted_offers),
@@ -978,24 +1069,37 @@ impl SecureShareEngine {
         let inner_clone = Arc::clone(&self.inner);
 
         tokio::spawn(async move {
-            let session_fut = execute_session(
-                ctx,
-                TransportRole::Dialer,
-                DataRole::Sender,
-                num_data,
-                connected_link,
-                dialer_hello,
-                Some(nonce_i),
-                qr_payload,
-                source_roots,
-                PathBuf::new(),
-                CollisionPolicy::AutoRename,
-                display_name,
-                offer_id,
+            let result = {
+                let session_fut = execute_session(
+                    ctx,
+                    TransportRole::Dialer,
+                    DataRole::Sender,
+                    num_data,
+                    connected_link,
+                    dialer_hello,
+                    Some(nonce_i),
+                    qr_payload,
+                    source_roots,
+                    PathBuf::new(),
+                    CollisionPolicy::AutoRename,
+                    display_name,
+                    offer_id,
+                );
+                tokio::select! {
+                    biased;
+                    _ = session_cancel.cancelled() => None,
+                    res = AssertUnwindSafe(session_fut).catch_unwind() => Some(res),
+                }
+            };
+            if result.is_none() {
+                tokio::task::yield_now().await;
+            }
+            inner_clone.finalize_session(
+                session_handle,
+                result,
+                session_cancel.is_cancelled(),
+                event_tx_clone,
             );
-
-            let result = AssertUnwindSafe(session_fut).catch_unwind().await;
-            inner_clone.finalize_session(session_handle, result, event_tx_clone);
         });
 
         Ok(session_handle)
@@ -1020,6 +1124,14 @@ impl SecureShareEngine {
         dest_dir: Option<PathBuf>,
         collision_policy: CollisionPolicy,
     ) -> Result<(), CoreError> {
+        if accept {
+            if let Some(ref custom_dir) = dest_dir {
+                self.inner.session_dest_dirs.lock().unwrap().insert(
+                    session_handle,
+                    (custom_dir.clone(), std::time::SystemTime::now()),
+                );
+            }
+        }
         let mut channels = self.inner.session_offer_channels.lock().unwrap();
         if let Some(tx) = channels.remove(&session_handle) {
             let _ = tx.send(OfferDecision {
@@ -1039,7 +1151,11 @@ impl SecureShareEngine {
         session_handle: u32,
         delete_partial: bool,
     ) -> Result<(), CoreError> {
-        let _ = delete_partial;
+        self.inner
+            .session_delete_partial
+            .lock()
+            .unwrap()
+            .insert(session_handle, delete_partial);
         let tokens = self.inner.session_cancel_tokens.lock().unwrap();
         if let Some(token) = tokens.get(&session_handle) {
             token.cancel();

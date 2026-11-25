@@ -339,16 +339,59 @@ class _ControlsRow extends ConsumerWidget {
       );
     }
 
+    Future<void> confirmStopTransfer({required bool deletePartial}) async {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Row(
+            children: [
+              Icon(
+                deletePartial ? Icons.delete_forever_outlined : Icons.pause_circle_outline,
+                color: deletePartial ? Colors.red : Colors.orange,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  deletePartial ? 'Cancel & Delete Transfer?' : 'Pause & Disconnect?',
+                ),
+              ),
+            ],
+          ),
+          content: Text(
+            deletePartial
+                ? 'Stop this transfer immediately and delete any partial files to free allocated disk space. Progress cannot be resumed.'
+                : 'Disconnect this transfer now and keep partial progress on disk so re-sending the same file resumes where it left off.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Keep Transferring'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: deletePartial ? Colors.red : Colors.orange.shade800,
+              ),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(deletePartial ? 'Cancel & Delete' : 'Pause & Keep Partial'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed == true) {
+        engine.cancelSession(session, deletePartial: deletePartial);
+      }
+    }
+
     return Row(
       mainAxisAlignment: MainAxisAlignment.end,
       children: [
         TextButton(
-          onPressed: () => engine.cancelSession(session, deletePartial: false),
+          onPressed: () => confirmStopTransfer(deletePartial: false),
           child: const Text('Pause / Disconnect', style: TextStyle(color: Colors.blueGrey)),
         ),
         const SizedBox(width: 8),
         TextButton(
-          onPressed: () => engine.cancelSession(session, deletePartial: true),
+          onPressed: () => confirmStopTransfer(deletePartial: true),
           child: const Text('Cancel & Delete', style: TextStyle(color: Colors.red)),
         ),
       ],

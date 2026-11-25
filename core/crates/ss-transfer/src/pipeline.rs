@@ -356,6 +356,7 @@ where
     telemetry.set_state(SessionState::Stream);
 
     let mut worker_handles = Vec::new();
+    let mut worker_abort_guard = AbortHandlesGuard(Vec::new());
     let active_workers = Arc::new(AtomicUsize::new(data_streams.len().max(1)));
 
     for (conn_id, mut data_stream) in data_streams.into_iter().enumerate() {
@@ -692,6 +693,7 @@ where
             }
         });
 
+        worker_abort_guard.0.push(handle.abort_handle());
         worker_handles.push(handle);
     }
 
@@ -837,6 +839,16 @@ where
         telem.inc_files_done();
     }
     Ok(())
+}
+
+struct AbortHandlesGuard(Vec<tokio::task::AbortHandle>);
+
+impl Drop for AbortHandlesGuard {
+    fn drop(&mut self) {
+        for h in &self.0 {
+            h.abort();
+        }
+    }
 }
 
 type SharedSink = Arc<RwLock<Option<Box<dyn FileSink>>>>;
@@ -1265,6 +1277,7 @@ where
 
     // 3. Multi-stream data workers
     let mut worker_handles = Vec::new();
+    let mut worker_abort_guard = AbortHandlesGuard(Vec::new());
     let (err_tx, mut err_rx) = tokio::sync::mpsc::channel::<TransferError>(1);
     let durability = config.durability;
     let num_data = data_streams.len().max(1);
@@ -1667,6 +1680,7 @@ where
             }
         });
 
+        worker_abort_guard.0.push(handle.abort_handle());
         worker_handles.push(handle);
     }
     drop(err_tx);

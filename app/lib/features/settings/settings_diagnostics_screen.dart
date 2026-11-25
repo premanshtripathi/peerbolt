@@ -1,20 +1,150 @@
 import 'dart:convert';
+import 'dart:io';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/engine_controller.dart';
+import '../../native_channels/platform_channels.dart';
 
-/// Settings and Privacy-Preserving Diagnostics Screen (§9.5, §10.2).
+/// Settings, Device Identity, Receive Folder, and Diagnostics Screen (§9.5, §10.2).
 class SettingsDiagnosticsScreen extends ConsumerStatefulWidget {
   const SettingsDiagnosticsScreen({super.key});
 
   @override
-  ConsumerState<SettingsDiagnosticsScreen> createState() => _SettingsDiagnosticsScreenState();
+  ConsumerState<SettingsDiagnosticsScreen> createState() =>
+      _SettingsDiagnosticsScreenState();
 }
 
-class _SettingsDiagnosticsScreenState extends ConsumerState<SettingsDiagnosticsScreen> {
-  String _linkPreference = 'all'; // 'all', 'prefer_wired', 'wired_only'
-  bool _unredactedLogging = false;
+class _SettingsDiagnosticsScreenState
+    extends ConsumerState<SettingsDiagnosticsScreen> {
+  bool? _hasStoragePerm;
+
+  @override
+  void initState() {
+    super.initState();
+    if (Platform.isAndroid) {
+      _refreshStoragePerm();
+    }
+  }
+
+  Future<void> _refreshStoragePerm() async {
+    final granted = await SecureSharePlatformChannel.hasStoragePermission();
+    if (mounted) {
+      setState(() => _hasStoragePerm = granted);
+    }
+  }
+
+  Future<void> _editDeviceName(String currentName) async {
+    final controller = TextEditingController(text: currentName);
+    final newName = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Rename This Device'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLength: 48,
+          decoration: const InputDecoration(
+            labelText: 'Device Name',
+            hintText: 'e.g. Premansh Laptop or Galaxy M12',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+
+    if (newName == null || newName.isEmpty || newName == currentName) return;
+
+    final appliedNow = await ref
+        .read(appSettingsProvider.notifier)
+        .update(deviceName: newName);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          appliedNow
+              ? 'Device renamed to "$newName" (broadcast updated)'
+              : 'Device name saved — will apply once active transfers finish',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickReceiveFolder() async {
+    if (Platform.isAndroid) {
+      final hasPerm = await SecureSharePlatformChannel.hasStoragePermission();
+      if (!hasPerm) {
+        await SecureSharePlatformChannel.requestStoragePermission();
+        await _refreshStoragePerm();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Enable "All files access" first, then pick your receive folder again.',
+              ),
+            ),
+          );
+        }
+        return;
+      }
+    }
+
+    String? picked;
+    if (Platform.isAndroid) {
+      picked = await SecureSharePlatformChannel.pickDirectoryZeroCopy();
+    } else {
+      picked = await FilePicker.platform.getDirectoryPath();
+    }
+    if (picked == null || picked.isEmpty) {
+      if (mounted && Platform.isAndroid) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'No folder selected (or provider unsupported). Pick a folder inside Internal Storage or Downloads.',
+            ),
+          ),
+        );
+      }
+      return;
+    }
+
+    try {
+      final appliedNow = await ref
+          .read(appSettingsProvider.notifier)
+          .update(downloadDir: picked);
+      ref.read(partialTransfersProvider.notifier).loadForDir(picked);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            appliedNow
+                ? 'Receive folder set to $picked'
+                : 'Receive folder saved — will apply to new transfers',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not use folder: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
 
   void _showDiagnosticsModal() async {
     final engine = ref.read(engineServiceProvider);
@@ -26,7 +156,6 @@ class _SettingsDiagnosticsScreenState extends ConsumerState<SettingsDiagnosticsS
     }
 
     final formattedJson = const JsonEncoder.withIndent('  ').convert(diagData);
-
     if (!mounted) return;
 
     showModalBottomSheet(
@@ -58,7 +187,9 @@ class _SettingsDiagnosticsScreenState extends ConsumerState<SettingsDiagnosticsS
                     onPressed: () {
                       Clipboard.setData(ClipboardData(text: formattedJson));
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Diagnostics copied to clipboard')),
+                        const SnackBar(
+                          content: Text('Diagnostics copied to clipboard'),
+                        ),
                       );
                     },
                   ),
@@ -73,14 +204,15 @@ class _SettingsDiagnosticsScreenState extends ConsumerState<SettingsDiagnosticsS
                 child: Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: Colors.black.withOpacity(0.04),
+                    color: Colors.black.withValues(alpha: 0.04),
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: SingleChildScrollView(
                     controller: scrollController,
                     child: SelectableText(
                       formattedJson,
-                      style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                      style:
+                          const TextStyle(fontFamily: 'monospace', fontSize: 12),
                     ),
                   ),
                 ),
@@ -94,6 +226,10 @@ class _SettingsDiagnosticsScreenState extends ConsumerState<SettingsDiagnosticsS
 
   @override
   Widget build(BuildContext context) {
+    final settings = ref.watch(appSettingsProvider);
+    final isCustomDir = settings.defaultDownloadDir.isNotEmpty &&
+        settings.downloadDir != settings.defaultDownloadDir;
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Settings & Diagnostics'),
@@ -101,32 +237,140 @@ class _SettingsDiagnosticsScreenState extends ConsumerState<SettingsDiagnosticsS
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          // Device Identity & Receive Storage
+          Text(
+            'Device & Storage',
+            style: Theme.of(context)
+                .textTheme
+                .titleMedium
+                ?.copyWith(fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 8),
+          Card(
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.devices_rounded),
+                  title: const Text('Device Name'),
+                  subtitle: Text(
+                    settings.deviceName.isNotEmpty
+                        ? settings.deviceName
+                        : 'Loading...',
+                  ),
+                  trailing: TextButton.icon(
+                    icon: const Icon(Icons.edit, size: 18),
+                    label: const Text('Rename'),
+                    onPressed: () => _editDeviceName(settings.deviceName),
+                  ),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.folder_special_outlined),
+                  title: const Text('Receive Folder'),
+                  subtitle: Text(
+                    settings.downloadDir.isNotEmpty
+                        ? settings.downloadDir
+                        : 'Loading...',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  trailing: FilledButton.tonal(
+                    onPressed: _pickReceiveFolder,
+                    child: const Text('Change'),
+                  ),
+                ),
+                if (isCustomDir)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: () async {
+                          await ref
+                              .read(appSettingsProvider.notifier)
+                              .resetDownloadDir();
+                          ref
+                              .read(partialTransfersProvider.notifier)
+                              .loadActiveDir();
+                        },
+                        child: const Text('Reset to Default Downloads/SecureShare'),
+                      ),
+                    ),
+                  ),
+                if (Platform.isAndroid) ...[
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: Icon(
+                      _hasStoragePerm == true
+                          ? Icons.verified_user_outlined
+                          : Icons.warning_amber_rounded,
+                      color:
+                          _hasStoragePerm == true ? Colors.green : Colors.orange,
+                    ),
+                    title: const Text('All Files Access (Zero-Copy)'),
+                    subtitle: Text(
+                      _hasStoragePerm == true
+                          ? 'Granted — direct public Downloads & fast large-file sending'
+                          : 'Required for public folder receiving and zero-copy sending',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    trailing: _hasStoragePerm == true
+                        ? const Icon(Icons.check, color: Colors.green)
+                        : TextButton(
+                            onPressed: () async {
+                              await SecureSharePlatformChannel
+                                  .requestStoragePermission();
+                              await Future<void>.delayed(
+                                const Duration(milliseconds: 500),
+                              );
+                              await _refreshStoragePerm();
+                            },
+                            child: const Text('Grant'),
+                          ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+
+          const Divider(height: 32),
+
           // Link Preferences
           Text(
             'Link Preferences (§4.4, §9.5)',
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+            style: Theme.of(context)
+                .textTheme
+                .titleMedium
+                ?.copyWith(fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 8),
           RadioListTile<String>(
             title: const Text('Use all available links (Aggressive LAN)'),
-            subtitle: const Text('Races Thunderbolt, 2.5G/1G Ethernet, and Wi-Fi simultaneously'),
+            subtitle: const Text(
+              'Races Thunderbolt, 2.5G/1G Ethernet, and Wi-Fi simultaneously',
+            ),
             value: 'all',
-            groupValue: _linkPreference,
-            onChanged: (val) => setState(() => _linkPreference = val ?? 'all'),
+            groupValue: settings.linkPreference,
+            onChanged: (val) => ref
+                .read(appSettingsProvider.notifier)
+                .update(linkPreference: val ?? 'all'),
           ),
           RadioListTile<String>(
             title: const Text('Prefer wired links'),
             subtitle: const Text('Prioritizes Thunderbolt and Ethernet over Wi-Fi'),
             value: 'prefer_wired',
-            groupValue: _linkPreference,
-            onChanged: (val) => setState(() => _linkPreference = val ?? 'prefer_wired'),
+            groupValue: settings.linkPreference,
+            onChanged: (val) => ref
+                .read(appSettingsProvider.notifier)
+                .update(linkPreference: val ?? 'prefer_wired'),
           ),
           RadioListTile<String>(
             title: const Text('Wired only'),
             subtitle: const Text('Disables transfers over wireless adapters'),
             value: 'wired_only',
-            groupValue: _linkPreference,
-            onChanged: (val) => setState(() => _linkPreference = val ?? 'wired_only'),
+            groupValue: settings.linkPreference,
+            onChanged: (val) => ref
+                .read(appSettingsProvider.notifier)
+                .update(linkPreference: val ?? 'wired_only'),
           ),
 
           const Divider(height: 32),
@@ -134,17 +378,20 @@ class _SettingsDiagnosticsScreenState extends ConsumerState<SettingsDiagnosticsS
           // Privacy & Logging
           Text(
             'Privacy & Logging (§9.5)',
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+            style: Theme.of(context)
+                .textTheme
+                .titleMedium
+                ?.copyWith(fontWeight: FontWeight.bold),
           ),
           SwitchListTile(
             title: const Text('Unredacted Debug Logging'),
             subtitle: const Text(
               'Includes exact file names and IP addresses in logs. Keep disabled for privacy.',
             ),
-            value: _unredactedLogging,
-            onChanged: (val) {
-              setState(() => _unredactedLogging = val);
-            },
+            value: settings.unredactedLogging,
+            onChanged: (val) => ref
+                .read(appSettingsProvider.notifier)
+                .update(unredactedLogging: val),
           ),
           const SizedBox(height: 12),
           OutlinedButton.icon(
@@ -157,4 +404,3 @@ class _SettingsDiagnosticsScreenState extends ConsumerState<SettingsDiagnosticsS
     );
   }
 }
-

@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'bridge_generated/models.dart';
 import 'core/engine_controller.dart';
 import 'features/nearby/nearby_screen.dart';
 import 'features/peers/trusted_devices_screen.dart';
@@ -28,8 +30,11 @@ class _SecureShareAppState extends ConsumerState<SecureShareApp> {
   void initState() {
     super.initState();
     // Initialize the hot-restart-safe engine singleton (§9.1, §9.3)
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(engineServiceProvider).initWithDefaults();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await ref.read(engineServiceProvider).initWithDefaults();
+      if (!mounted) return;
+      ref.read(appSettingsProvider.notifier).syncFromEngine();
+      ref.read(partialTransfersProvider.notifier).loadActiveDir();
     });
   }
 
@@ -57,15 +62,18 @@ class _SecureShareAppState extends ConsumerState<SecureShareApp> {
   }
 }
 
-class MainNavigationShell extends StatefulWidget {
+class MainNavigationShell extends ConsumerStatefulWidget {
   const MainNavigationShell({super.key});
 
   @override
-  State<MainNavigationShell> createState() => _MainNavigationShellState();
+  ConsumerState<MainNavigationShell> createState() =>
+      _MainNavigationShellState();
 }
 
-class _MainNavigationShellState extends State<MainNavigationShell> {
+class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
   int _currentIndex = 0;
+  StreamSubscription<FfiEngineEvent>? _eventSub;
+  final Set<int> _handledFailureSessions = <int>{};
 
   final _screens = const [
     NearbyScreen(),
@@ -75,7 +83,199 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    final engine = ref.read(engineServiceProvider);
+    _eventSub = engine.eventsStream.listen(_onEngineEvent);
+  }
+
+  @override
+  void dispose() {
+    _eventSub?.cancel();
+    super.dispose();
+  }
+
+  bool _isNonResumableError(FfiCoreError? err) {
+    if (err == null) return false;
+    // 0x04 Rejected, 0x06 NoSpace, 0x07 InvalidPath, 0x08 Limit, 0x09 HashMismatch, 0x0E UnsupportedFs
+    const nonResumableWireCodes = {0x04, 0x06, 0x07, 0x08, 0x09, 0x0E};
+    if (err.wireCode != null && nonResumableWireCodes.contains(err.wireCode)) {
+      return true;
+    }
+    return !err.retryable && err.wireCode != 0x0B && err.wireCode != 0x0C;
+  }
+
+  void _onEngineEvent(FfiEngineEvent event) {
+    if (event is SessionCompletedEvent) {
+      ref.read(partialTransfersProvider.notifier).loadActiveDir();
+      if (!event.success) {
+        _handleFailedOrCancelledSession(event.session, cancelled: false);
+      }
+    } else if (event is SessionStateEvent &&
+        (event.state == FfiSessionState.failed ||
+            event.state == FfiSessionState.cancelled)) {
+      ref.read(partialTransfersProvider.notifier).loadActiveDir();
+      _handleFailedOrCancelledSession(
+        event.session,
+        cancelled: event.state == FfiSessionState.cancelled,
+      );
+    }
+  }
+
+  void _handleFailedOrCancelledSession(int session, {required bool cancelled}) {
+    if (!_handledFailureSessions.add(session)) return;
+    final engine = ref.read(engineServiceProvider);
+    if (engine.consumeDeclinedSession(session)) return;
+
+    final userDeletePartial = engine.consumeUserCancelledSession(session);
+    if (userDeletePartial != null) {
+      Future<void>.delayed(const Duration(milliseconds: 350), () {
+        if (mounted) {
+          ref.read(partialTransfersProvider.notifier).loadActiveDir();
+        }
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              userDeletePartial
+                  ? 'Transfer cancelled — partial files deleted.'
+                  : 'Transfer paused — partial progress kept for resume.',
+            ),
+          ),
+        );
+      }
+      return;
+    }
+
+    final err = engine.lastError;
+    final remedy = err != null ? mapWireErrorToUserRemedy(err) : null;
+    final nonResumable = !cancelled && _isNonResumableError(err);
+
+    final partials = engine.activeDownloadDir.isNotEmpty
+        ? engine.listPartialTransfers(engine.activeDownloadDir)
+        : const <FfiPartialTransfer>[];
+
+    if (!mounted) return;
+
+    // If this device holds allocated .part files from an interrupted receive,
+    // prompt the user to either keep them for resume or immediately reclaim space.
+    if (partials.isNotEmpty && engine.isReceiveSession(session)) {
+      final totalAllocated =
+          partials.fold<int>(0, (sum, item) => sum + item.bytesTotal);
+      final sizeStr = formatStorageBytes(totalAllocated);
+
+      showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Row(
+            children: [
+              Icon(
+                nonResumable ? Icons.error_outline : Icons.pause_circle_outline,
+                color: nonResumable ? Colors.red : Colors.orange,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  cancelled
+                      ? 'Transfer Cancelled'
+                      : (remedy?.title ?? 'Transfer Interrupted'),
+                ),
+              ),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (remedy != null) ...[
+                Text(remedy.shortExplanation),
+                const SizedBox(height: 12),
+              ],
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.orange.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  '$sizeStr is currently pre-allocated across '
+                  '${partials.length} incomplete file${partials.length == 1 ? '' : 's'}.',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                nonResumable
+                    ? 'Resume is not recommended for this error. Clean up the allocated space now to free storage.'
+                    : 'Keep the partial file if you plan to resume (re-sending the same file continues automatically), or clean it up to free $sizeStr now.',
+                style: const TextStyle(fontSize: 13),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                setState(() => _currentIndex = 1);
+              },
+              child: const Text('Inspect Partials'),
+            ),
+            if (!nonResumable)
+              OutlinedButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Keep for Resume'),
+              )
+            else
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Keep Anyway'),
+              ),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: Colors.red),
+              onPressed: () {
+                Navigator.pop(ctx);
+                final freed = ref
+                    .read(partialTransfersProvider.notifier)
+                    .deleteAllPartials();
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        'Cleaned incomplete files — freed ${formatStorageBytes(freed)}',
+                      ),
+                    ),
+                  );
+                }
+              },
+              child: Text('Clean & Free $sizeStr'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
+    // No local partial files allocated — surface the error cleanly via SnackBar.
+    if (!cancelled) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: Colors.red.shade700,
+          duration: const Duration(seconds: 5),
+          content: Text(
+            remedy != null
+                ? '${remedy.title}: ${remedy.shortExplanation}'
+                : 'Transfer session #$session failed.',
+          ),
+        ),
+      );
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final partials = ref.watch(partialTransfersProvider);
+
     return Scaffold(
       body: Column(
         children: [
@@ -86,24 +286,37 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _currentIndex,
-        onDestinationSelected: (idx) => setState(() => _currentIndex = idx),
-        destinations: const [
-          NavigationDestination(
+        onDestinationSelected: (idx) {
+          setState(() => _currentIndex = idx);
+          if (idx == 1) {
+            ref.read(partialTransfersProvider.notifier).loadActiveDir();
+          }
+        },
+        destinations: [
+          const NavigationDestination(
             icon: Icon(Icons.radar),
             selectedIcon: Icon(Icons.radar, color: Colors.blue),
             label: 'Nearby',
           ),
           NavigationDestination(
-            icon: Icon(Icons.incomplete_circle),
-            selectedIcon: Icon(Icons.incomplete_circle, color: Colors.blue),
+            icon: Badge(
+              isLabelVisible: partials.isNotEmpty,
+              label: Text('${partials.length}'),
+              child: const Icon(Icons.incomplete_circle),
+            ),
+            selectedIcon: Badge(
+              isLabelVisible: partials.isNotEmpty,
+              label: Text('${partials.length}'),
+              child: const Icon(Icons.incomplete_circle, color: Colors.blue),
+            ),
             label: 'Partials',
           ),
-          NavigationDestination(
+          const NavigationDestination(
             icon: Icon(Icons.verified_user_outlined),
             selectedIcon: Icon(Icons.verified_user, color: Colors.blue),
             label: 'Trusted',
           ),
-          NavigationDestination(
+          const NavigationDestination(
             icon: Icon(Icons.settings_outlined),
             selectedIcon: Icon(Icons.settings, color: Colors.blue),
             label: 'Settings',
@@ -113,4 +326,3 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
     );
   }
 }
-

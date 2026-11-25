@@ -307,6 +307,7 @@ async fn attempt_candidate(
         .with_time(Duration::from_secs(5))
         .with_interval(Duration::from_secs(2));
     #[cfg(not(target_os = "openbsd"))]
+    #[cfg(not(target_os = "windows"))]
     let keepalive = keepalive.with_retries(3);
     sock.set_tcp_keepalive(&keepalive)?;
 

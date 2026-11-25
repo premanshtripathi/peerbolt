@@ -179,7 +179,8 @@ class SecureSharePlatformChannel {
         await Process.start('open', [path], mode: ProcessStartMode.detached);
         return true;
       } else if (Platform.isWindows) {
-        await Process.start('cmd', ['/c', 'start', '', path], mode: ProcessStartMode.detached);
+        final winPath = path.replaceAll('/', '\\');
+        await Process.start('explorer.exe', [winPath], mode: ProcessStartMode.detached);
         return true;
       }
       return false;
@@ -201,7 +202,8 @@ class SecureSharePlatformChannel {
         await Process.start('open', [path], mode: ProcessStartMode.detached);
         return true;
       } else if (Platform.isWindows) {
-        await Process.start('explorer', [path], mode: ProcessStartMode.detached);
+        final winPath = path.replaceAll('/', '\\');
+        await Process.start('explorer.exe', [winPath], mode: ProcessStartMode.detached);
         return true;
       }
       return false;

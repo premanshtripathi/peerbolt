@@ -3,6 +3,37 @@
 #include <flutter_linux/flutter_linux.h>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "../linux_platform_plugin.h"
+#include <cstring>
+
+static int g_sleep_inhibit_fd = -1;
+static FlMethodChannel* g_native_channel = nullptr;
+
+static void secureshare_method_call_cb(FlMethodChannel* channel,
+                                       FlMethodCall* method_call,
+                                       gpointer user_data) {
+  const gchar* method = fl_method_call_get_name(method_call);
+  g_autoptr(FlMethodResponse) response = nullptr;
+
+  if (strcmp(method, "startForegroundTransferService") == 0) {
+    if (g_sleep_inhibit_fd < 0) {
+      g_sleep_inhibit_fd = secureshare::linux_platform::InhibitSleep();
+    }
+    g_autoptr(FlValue) result = fl_value_new_bool(g_sleep_inhibit_fd >= 0);
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+  } else if (strcmp(method, "stopForegroundTransferService") == 0) {
+    if (g_sleep_inhibit_fd >= 0) {
+      secureshare::linux_platform::ReleaseSleepInhibit(g_sleep_inhibit_fd);
+      g_sleep_inhibit_fd = -1;
+    }
+    g_autoptr(FlValue) result = fl_value_new_bool(TRUE);
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+  } else {
+    response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
+  }
+
+  fl_method_call_respond(method_call, response, nullptr);
+}
 
 struct _MyApplication {
   GtkApplication parent_instance;
@@ -56,6 +87,15 @@ static void my_application_activate(GApplication* application) {
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
 
+  g_autoptr(FlStandardMethodCodec) ss_codec = fl_standard_method_codec_new();
+  g_clear_object(&g_native_channel);
+  g_native_channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "dev.secureshare/native",
+      FL_METHOD_CODEC(ss_codec));
+  fl_method_channel_set_method_call_handler(
+      g_native_channel, secureshare_method_call_cb, nullptr, nullptr);
+
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
 
@@ -100,6 +140,11 @@ static void my_application_shutdown(GApplication* application) {
 
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
+  if (g_sleep_inhibit_fd >= 0) {
+    secureshare::linux_platform::ReleaseSleepInhibit(g_sleep_inhibit_fd);
+    g_sleep_inhibit_fd = -1;
+  }
+  g_clear_object(&g_native_channel);
   MyApplication* self = MY_APPLICATION(object);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);

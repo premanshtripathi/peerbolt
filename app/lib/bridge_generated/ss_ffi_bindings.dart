@@ -157,9 +157,11 @@ class SsFfiBindings {
   }
 
   static DynamicLibrary _loadLibrary() {
+    final exeDir = File(Platform.resolvedExecutable).parent.path;
     if (Platform.isLinux) {
-      // Check release target path, current directory, or system loader
       final candidates = [
+        '$exeDir/lib/libss_ffi.so',
+        '$exeDir/libss_ffi.so',
         '../core/target/release/libss_ffi.so',
         '../../core/target/release/libss_ffi.so',
         'libss_ffi.so',
@@ -174,6 +176,8 @@ class SsFfiBindings {
       return DynamicLibrary.open('libss_ffi.so');
     } else if (Platform.isMacOS) {
       final candidates = [
+        '$exeDir/../Frameworks/libss_ffi.dylib',
+        '$exeDir/libss_ffi.dylib',
         '../core/target/release/libss_ffi.dylib',
         '../../core/target/release/libss_ffi.dylib',
         'libss_ffi.dylib',
@@ -188,6 +192,7 @@ class SsFfiBindings {
       return DynamicLibrary.process();
     } else if (Platform.isWindows) {
       final candidates = [
+        '$exeDir\\ss_ffi.dll',
         '../core/target/release/ss_ffi.dll',
         '../../core/target/release/ss_ffi.dll',
         'ss_ffi.dll',

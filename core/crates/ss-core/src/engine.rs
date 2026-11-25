@@ -710,6 +710,17 @@ impl EngineInner {
         }
     }
 
+    fn remove_file_with_retry(path: &std::path::Path) {
+        for attempt in 0..6 {
+            match std::fs::remove_file(path) {
+                Ok(()) => return,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+                Err(_) if attempt < 5 => std::thread::sleep(Duration::from_millis(50)),
+                Err(_) => return,
+            }
+        }
+    }
+
     fn cleanup_session_partials(dest_dir: &std::path::Path, started_at: std::time::SystemTime) {
         let cutoff = started_at
             .checked_sub(Duration::from_secs(2))
@@ -727,7 +738,7 @@ impl EngineInner {
                                 .map(|m| m >= cutoff)
                                 .unwrap_or(true);
                             if is_recent {
-                                let _ = std::fs::remove_file(&path);
+                                Self::remove_file_with_retry(&path);
                             }
                         }
                     }

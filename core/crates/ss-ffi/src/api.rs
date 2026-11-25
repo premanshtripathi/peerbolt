@@ -720,7 +720,30 @@ impl FfiEngine {
                     }
                 }
             }
-            std::fs::remove_file(&target_path).map_err(FfiCoreError::from)?;
+            let mut last_err = None;
+            for attempt in 0..6 {
+                match std::fs::remove_file(&target_path) {
+                    Ok(()) => {
+                        last_err = None;
+                        break;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        last_err = None;
+                        break;
+                    }
+                    Err(e) if attempt < 5 => {
+                        last_err = Some(e);
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                    Err(e) => {
+                        last_err = Some(e);
+                        break;
+                    }
+                }
+            }
+            if let Some(e) = last_err {
+                return Err(FfiCoreError::from(e));
+            }
         }
         // Clean up sidecar journal when no .part files remain in this directory
         let has_other_parts = std::fs::read_dir(dest_path)

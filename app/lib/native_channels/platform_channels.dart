@@ -17,6 +17,46 @@ class SecureSharePlatformChannel {
     }
   }
 
+  /// Returns true if Android has permission to write to public Downloads/SecureShare.
+  static Future<bool> hasStoragePermission() async {
+    try {
+      final res = await _channel.invokeMethod<bool>('hasStoragePermission');
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Prompts the user to grant Android storage access for public Downloads/SecureShare.
+  static Future<bool> requestStoragePermission() async {
+    try {
+      final res = await _channel.invokeMethod<bool>('requestStoragePermission');
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Opens Android's native document picker and resolves real filesystem paths
+  /// without copying gigabyte files into app cache.
+  static Future<List<String>> pickFilesZeroCopy() async {
+    try {
+      final res = await _channel.invokeListMethod<String>('pickFilesZeroCopy');
+      return res ?? const <String>[];
+    } catch (_) {
+      return const <String>[];
+    }
+  }
+
+  /// Returns Android's public Downloads/SecureShare path (e.g. /storage/emulated/0/Download/SecureShare).
+  static Future<String?> getPublicDownloadsDir() async {
+    try {
+      return await _channel.invokeMethod<String>('getPublicDownloadsDir');
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Releases Android WifiManager.MulticastLock when discovery is idle.
   static Future<bool> releaseMulticastLock() async {
     try {

@@ -350,10 +350,27 @@ void showIncomingOfferSheet(
                           backgroundColor: Colors.green,
                           foregroundColor: Colors.white,
                         ),
-                        onPressed: () {
-                          Navigator.pop(ctx);
+                        onPressed: () async {
+                          final (proceed, destDir) =
+                              await engine.prepareReceiveDir(offer.session);
+                          if (!proceed) {
+                            if (ctx.mounted) {
+                              ScaffoldMessenger.of(ctx).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'Allow file access to save in Downloads/SecureShare, then tap Accept again.',
+                                  ),
+                                ),
+                              );
+                            }
+                            return;
+                          }
+                          if (ctx.mounted) {
+                            Navigator.pop(ctx);
+                          }
                           engine.acceptOffer(
                             session: offer.session,
+                            destDir: destDir,
                             policy: selectedPolicy,
                           );
                         },

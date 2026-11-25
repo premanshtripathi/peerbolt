@@ -16,6 +16,18 @@ import android.os.Build
 import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
+import android.content.ContentUris
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
+import io.flutter.plugin.common.PluginRegistry
+import android.Manifest
+import android.app.Activity
+import android.content.pm.PackageManager
+import android.provider.Settings
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import io.flutter.embedding.engine.plugins.activity.ActivityAware
+import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import io.flutter.embedding.engine.plugins.FlutterPlugin
@@ -47,7 +59,10 @@ import javax.crypto.spec.GCMParameterSpec
  * 3. ConnectivityManager.NetworkCallback handle tracking and socket binding (`android_setsocknetwork`).
  * 4. Wi-Fi Direct 5 GHz group creation and MulticastLock.
  */
-class TransferPlatformPlugin : FlutterPlugin, MethodCallHandler {
+class TransferPlatformPlugin : FlutterPlugin, MethodCallHandler, ActivityAware, PluginRegistry.ActivityResultListener {
+    private var activityBinding: ActivityPluginBinding? = null
+    private var pendingPickResult: Result? = null
+    private var activity: Activity? = null
     private lateinit var channel: MethodChannel
     private var context: Context? = null
     private var multicastLock: WifiManager.MulticastLock? = null
@@ -89,6 +104,10 @@ class TransferPlatformPlugin : FlutterPlugin, MethodCallHandler {
     override fun onMethodCall(call: MethodCall, result: Result) {
         when (call.method) {
             "acquireMulticastLock" -> acquireMulticastLockInternal(result)
+            "hasStoragePermission" -> result.success(hasStoragePermissionInternal())
+            "requestStoragePermission" -> requestStoragePermissionInternal(result)
+            "getPublicDownloadsDir" -> result.success(getPublicDownloadsDirInternal())
+            "pickFilesZeroCopy" -> pickFilesZeroCopyInternal(result)
             "releaseMulticastLock" -> releaseMulticastLockInternal(result)
             "startForegroundTransferService" -> {
                 val title = call.argument<String>("title") ?: "SecureShare Active"
@@ -591,4 +610,252 @@ class TransferPlatformPlugin : FlutterPlugin, MethodCallHandler {
         }
         return sb.toString()
     }
+
+    // MARK: - ActivityAware & Public Downloads Storage Permission
+
+    override fun onAttachedToActivity(binding: ActivityPluginBinding) {
+        activity = binding.activity
+        activityBinding = binding
+        binding.addActivityResultListener(this)
+    }
+
+    override fun onDetachedFromActivityForConfigChanges() {
+        activityBinding?.removeActivityResultListener(this)
+        activityBinding = null
+        activity = null
+    }
+
+    override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) {
+        activity = binding.activity
+        activityBinding = binding
+        binding.addActivityResultListener(this)
+    }
+
+    override fun onDetachedFromActivity() {
+        activityBinding?.removeActivityResultListener(this)
+        activityBinding = null
+        activity = null
+    }
+
+    private fun pickFilesZeroCopyInternal(result: Result) {
+        val act = activity
+        if (act == null) {
+            result.error("NO_ACTIVITY", "Activity is not attached", null)
+            return
+        }
+        pendingPickResult?.success(emptyList<String>())
+        pendingPickResult = result
+
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        act.startActivityForResult(intent, 9002)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        if (requestCode != 9002) return false
+        val res = pendingPickResult ?: return true
+        pendingPickResult = null
+
+        if (resultCode != Activity.RESULT_OK || data == null) {
+            res.success(emptyList<String>())
+            return true
+        }
+
+        val uris = mutableListOf<Uri>()
+        val clip = data.clipData
+        if (clip != null) {
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i)?.uri?.let { uris.add(it) }
+            }
+        } else {
+            data.data?.let { uris.add(it) }
+        }
+
+        val ctx = context
+        if (ctx == null) {
+            res.success(emptyList<String>())
+            return true
+        }
+
+        pluginScope.launch(Dispatchers.IO) {
+            val resolved = uris.mapNotNull { resolveUriToRealPathOrCache(ctx, it) }
+            withContext(Dispatchers.Main) {
+                res.success(resolved)
+            }
+        }
+        return true
+    }
+
+    private fun resolveUriToRealPathOrCache(ctx: Context, uri: Uri): String? {
+        if ("file".equals(uri.scheme, ignoreCase = true)) {
+            return uri.path
+        }
+
+        if (DocumentsContract.isDocumentUri(ctx, uri)) {
+            val docId = DocumentsContract.getDocumentId(uri)
+            when (uri.authority) {
+                "com.android.externalstorage.documents" -> {
+                    val parts = docId.split(":", limit = 2)
+                    if (parts.size == 2) {
+                        val type = parts[0]
+                        val relPath = parts[1]
+                        val base = if ("primary".equals(type, ignoreCase = true)) {
+                            Environment.getExternalStorageDirectory().absolutePath
+                        } else {
+                            "/storage/$type"
+                        }
+                        val candidate = File(base, relPath)
+                        if (candidate.exists() && candidate.canRead()) {
+                            return candidate.absolutePath
+                        }
+                    }
+                }
+                "com.android.providers.downloads.documents" -> {
+                    if (docId.startsWith("raw:")) {
+                        val raw = docId.removePrefix("raw:")
+                        if (File(raw).canRead()) return raw
+                    }
+                    val numId = docId.removePrefix("msf:").toLongOrNull()
+                    if (numId != null) {
+                        val contentUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, numId)
+                        } else {
+                            ContentUris.withAppendedId(Uri.parse("content://downloads/public_downloads"), numId)
+                        }
+                        queryDataColumn(ctx, contentUri, null, null)?.let { path ->
+                            if (File(path).canRead()) return path
+                        }
+                    }
+                }
+                "com.android.providers.media.documents" -> {
+                    val parts = docId.split(":", limit = 2)
+                    if (parts.size == 2) {
+                        val mediaType = parts[0]
+                        val id = parts[1]
+                        val contentUri: Uri? = when (mediaType) {
+                            "image" -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                            "video" -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                            "audio" -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                            "document" -> MediaStore.Files.getContentUri("external")
+                            else -> MediaStore.Files.getContentUri("external")
+                        }
+                        if (contentUri != null) {
+                            queryDataColumn(ctx, contentUri, "_id=?", arrayOf(id))?.let { path ->
+                                if (File(path).canRead()) return path
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Generic MediaStore _data lookup
+        queryDataColumn(ctx, uri, null, null)?.let { path ->
+            if (File(path).canRead()) return path
+        }
+
+        // Last-resort fallback only for virtual/cloud URIs with no local path
+        return copyUriToCacheFallback(ctx, uri)
+    }
+
+    private fun queryDataColumn(ctx: Context, uri: Uri, selection: String?, selectionArgs: Array<String>?): String? {
+        return try {
+            ctx.contentResolver.query(uri, arrayOf("_data"), selection, selectionArgs, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex("_data")
+                    if (idx >= 0) cursor.getString(idx) else null
+                } else null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun copyUriToCacheFallback(ctx: Context, uri: Uri): String? {
+        return try {
+            var name = "shared_file_${System.currentTimeMillis()}"
+            ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) c.getString(idx)?.let { name = it }
+                }
+            }
+            val dir = File(ctx.cacheDir, "ss_picker_fallback").apply { mkdirs() }
+            val outFile = File(dir, name)
+            ctx.contentResolver.openInputStream(uri)?.use { input ->
+                outFile.outputStream().use { output ->
+                    input.copyTo(output, bufferSize = 256 * 1024)
+                }
+            }
+            if (outFile.exists()) outFile.absolutePath else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun hasStoragePermissionInternal(): Boolean {
+        val ctx = context ?: return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            ContextCompat.checkSelfPermission(
+                ctx,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE
+            ) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    private fun requestStoragePermissionInternal(result: Result) {
+        val ctx = context
+        if (ctx == null) {
+            result.success(false)
+            return
+        }
+        if (hasStoragePermissionInternal()) {
+            result.success(true)
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    Uri.parse("package:${ctx.packageName}")
+                )
+                val act = activity
+                if (act != null) {
+                    act.startActivity(intent)
+                } else {
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    ctx.startActivity(intent)
+                }
+            } catch (_: Exception) {
+                val fallback = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                ctx.startActivity(fallback)
+            }
+            result.success(false)
+        } else {
+            val act = activity
+            if (act != null) {
+                ActivityCompat.requestPermissions(
+                    act,
+                    arrayOf(
+                        Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                        Manifest.permission.READ_EXTERNAL_STORAGE
+                    ),
+                    9001
+                )
+            }
+            result.success(false)
+        }
+    }
+
+    private fun getPublicDownloadsDirInternal(): String {
+        val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        return File(downloads, "SecureShare").absolutePath
+    }
+
 }

@@ -246,9 +246,18 @@ class SecureShareEngineService {
 
     try {
       if (Platform.isAndroid) {
-        final ext = await getExternalStorageDirectory();
-        final base = ext ?? await getApplicationDocumentsDirectory();
-        downloadDir = '${base.path}/SecureShare';
+        final hasPerm = await SecureSharePlatformChannel.hasStoragePermission();
+        final publicDir = await SecureSharePlatformChannel.getPublicDownloadsDir();
+        if (hasPerm && publicDir != null && publicDir.isNotEmpty) {
+          downloadDir = publicDir;
+        } else {
+          if (!hasPerm) {
+            unawaited(SecureSharePlatformChannel.requestStoragePermission());
+          }
+          final ext = await getExternalStorageDirectory();
+          final base = ext ?? await getApplicationDocumentsDirectory();
+          downloadDir = '${base.path}/SecureShare';
+        }
       } else {
         final dl = await getDownloadsDirectory();
         final base = dl ?? await getApplicationDocumentsDirectory();
@@ -335,6 +344,30 @@ class SecureShareEngineService {
       sourcePaths: paths,
       qrUri: qrUri,
     );
+  }
+
+  final Set<int> _storagePromptedSessions = <int>{};
+
+  /// Ensures public Downloads/SecureShare permission on Android before accepting.
+  /// Returns `(proceed, destDir)`. On the first tap without permission, prompts once
+  /// and returns `(false, null)`; on a second tap if still denied, uses app storage.
+  Future<(bool, String?)> prepareReceiveDir(int session) async {
+    if (!Platform.isAndroid) return (true, null);
+    if (await SecureSharePlatformChannel.hasStoragePermission()) {
+      final publicDir = await SecureSharePlatformChannel.getPublicDownloadsDir();
+      if (publicDir != null && publicDir.isNotEmpty) {
+        try {
+          await Directory(publicDir).create(recursive: true);
+          return (true, publicDir);
+        } catch (_) {}
+      }
+      return (true, null);
+    }
+    if (_storagePromptedSessions.add(session)) {
+      await SecureSharePlatformChannel.requestStoragePermission();
+      return (false, null);
+    }
+    return (true, null);
   }
 
   void acceptOffer({

@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../../bridge_generated/models.dart';
 import '../../core/engine_controller.dart';
+import '../../native_channels/platform_channels.dart';
 import '../transfers/send_receive_sheets.dart';
 
 /// Nearby screen displaying discovered LAN peers, visibility selector,
@@ -237,10 +239,14 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
   }
 
   Future<void> _pickAndSendFiles({required List<String> targetAddrs}) async {
-    final result = await FilePicker.platform.pickFiles(allowMultiple: true);
-    if (result == null || result.paths.isEmpty) return;
-
-    final validPaths = result.paths.whereType<String>().toList();
+    List<String> validPaths;
+    if (Platform.isAndroid) {
+      validPaths = await SecureSharePlatformChannel.pickFilesZeroCopy();
+    } else {
+      final result = await FilePicker.platform.pickFiles(allowMultiple: true);
+      if (result == null || result.paths.isEmpty) return;
+      validPaths = result.paths.whereType<String>().toList();
+    }
     if (validPaths.isEmpty) return;
 
     final engine = ref.read(engineServiceProvider);

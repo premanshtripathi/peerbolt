@@ -24,9 +24,9 @@ use ss_storage::sanitize::{CollisionResolver, SafeRelativePath, TargetOsProfile}
 use ss_storage::sink::{DurabilityMode, FileSink, LocalDirStorageProvider};
 use ss_storage::source::{SourceReader, SourceScanResult};
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, RwLock};
 
-use crate::compress::{decompress_bounded, maybe_compress_unit};
+use crate::compress::{decompress_bounded, is_known_compressed_path, maybe_compress_unit};
 use crate::error::TransferError;
 use crate::scheduler::{WorkQueue, WorkUnit, WorkUnitKey};
 use crate::telemetry::{SessionState, TransferTelemetry};
@@ -369,6 +369,7 @@ where
 
         let handle = tokio::spawn(async move {
             let worker_res: Result<(), TransferError> = async {
+                let mut incompressible_files: HashSet<u32> = HashSet::new();
                 let mut current_unit = match q.next_unit(conn_id).await? {
                     Some(u) => u,
                     None => return Ok(()),
@@ -422,38 +423,58 @@ where
                             let mut chunk_offset = offset;
                             let mut sent_in_seg = 0;
 
+                            let known_compressed = entries
+                                .get(&file_id)
+                                .is_some_and(|e| is_known_compressed_path(&e.path));
+                            let mut try_zstd = zstd_agreed
+                                && !known_compressed
+                                && !incompressible_files.contains(&file_id);
+                            let mut missed_zstd: u8 = 0;
+
                             while sent_in_seg < bytes_to_send.len() {
                                 let cur_chunk_len =
                                     std::cmp::min(chunk_size, bytes_to_send.len() - sent_in_seg);
                                 let raw_chunk = &bytes_to_send[sent_in_seg..sent_in_seg + cur_chunk_len];
 
-                                let (payload_to_send, is_comp) = if zstd_agreed {
-                                    maybe_compress_unit(
+                                let compressed_opt = if try_zstd {
+                                    let (payload, is_comp) = maybe_compress_unit(
                                         raw_chunk,
                                         false,
                                         cfg.link_speed_bps,
                                         cfg.compression_level,
-                                    )
+                                    );
+                                    if is_comp {
+                                        missed_zstd = 0;
+                                        Some(payload)
+                                    } else {
+                                        missed_zstd += 1;
+                                        if missed_zstd >= 2 {
+                                            incompressible_files.insert(file_id);
+                                            try_zstd = false;
+                                        }
+                                        None
+                                    }
                                 } else {
-                                    (raw_chunk.to_vec(), false)
+                                    None
                                 };
 
-                                let flags = if is_comp {
-                                    FrameFlags(FrameFlags::ZSTD)
-                                } else {
-                                    FrameFlags::empty()
-                                };
+                                let (payload_slice, flags): (&[u8], FrameFlags) =
+                                    if let Some(ref comp) = compressed_opt {
+                                        (comp.as_slice(), FrameFlags(FrameFlags::ZSTD))
+                                    } else {
+                                        (raw_chunk, FrameFlags::empty())
+                                    };
 
                                 let chunk_hdr = FrameHeader {
                                     ty: FrameType::FileChunk,
                                     flags,
                                     unit_id: file_id,
                                     offset: chunk_offset,
-                                    len: payload_to_send.len() as u32,
+                                    len: payload_slice.len() as u32,
                                 };
 
                                 data_stream
-                                    .send_frame(&chunk_hdr, &payload_to_send)
+                                    .send_frame(&chunk_hdr, payload_slice)
                                     .await?;
                                 telem.add_bytes(conn_id, cur_chunk_len as u64);
 
@@ -714,7 +735,7 @@ where
     })
 }
 
-type SharedSink = Arc<Mutex<Option<Box<dyn FileSink>>>>;
+type SharedSink = Arc<RwLock<Option<Box<dyn FileSink>>>>;
 
 struct ReceiverSharedState {
     entries: HashMap<u32, Entry>,
@@ -730,6 +751,7 @@ struct ReceiverSharedState {
     last_flush: Instant,
     pending_records: Vec<JournalRecord>,
     touched_sinks: HashSet<u32>,
+    pending_flush: Option<tokio::task::JoinHandle<Result<(), TransferError>>>,
 }
 
 async fn flush_group_commit_if_needed(
@@ -738,56 +760,116 @@ async fn flush_group_commit_if_needed(
     durability: DurabilityMode,
     force: bool,
 ) -> Result<bool, TransferError> {
-    let (should_flush, touched_sink_arcs, records) = {
-        let mut s = shared.lock().await;
-        let needs_flush = force
-            || s.unflushed_bytes >= 64 * 1024 * 1024
-            || s.last_flush.elapsed() >= Duration::from_secs(1);
-
-        if !needs_flush || (s.unflushed_bytes == 0 && s.pending_records.is_empty()) {
-            return Ok(false);
+    if force {
+        let prev_flush = {
+            let mut s = shared.lock().await;
+            s.pending_flush.take()
+        };
+        if let Some(handle) = prev_flush {
+            handle
+                .await
+                .map_err(|e| TransferError::Protocol(e.to_string()))??;
         }
 
-        let touched_sink_arcs: Vec<SharedSink> = s
-            .touched_sinks
-            .iter()
-            .filter_map(|id| s.sinks.get(id).cloned())
-            .collect();
-        let records = std::mem::take(&mut s.pending_records);
-        s.touched_sinks.clear();
-        s.unflushed_bytes = 0;
-        s.last_flush = Instant::now();
+        let (touched_sink_arcs, records) = {
+            let mut s = shared.lock().await;
+            if s.unflushed_bytes == 0 && s.pending_records.is_empty() {
+                return Ok(false);
+            }
 
-        (true, touched_sink_arcs, records)
-    };
+            let touched_sink_arcs: Vec<SharedSink> = s
+                .touched_sinks
+                .iter()
+                .filter_map(|id| s.sinks.get(id).cloned())
+                .collect();
+            let records = std::mem::take(&mut s.pending_records);
+            s.touched_sinks.clear();
+            s.unflushed_bytes = 0;
+            s.last_flush = Instant::now();
+            (touched_sink_arcs, records)
+        };
 
-    if !should_flush {
-        return Ok(false);
-    }
-
-    let j_arc = journal.clone();
-    tokio::task::spawn_blocking(move || {
-        if durability != DurabilityMode::Fast {
-            for sink_arc in touched_sink_arcs {
-                let guard = sink_arc.blocking_lock();
-                if let Some(ref sink) = *guard {
-                    sink.sync_data()?;
+        let j_arc = journal.clone();
+        tokio::task::spawn_blocking(move || {
+            if durability != DurabilityMode::Fast {
+                for sink_arc in touched_sink_arcs {
+                    let guard = sink_arc.blocking_read();
+                    if let Some(ref sink) = *guard {
+                        sink.sync_data()?;
+                    }
                 }
             }
+
+            if !records.is_empty() {
+                let mut j = j_arc.blocking_lock();
+                let sync_journal = durability != DurabilityMode::Fast;
+                j.append_batch(&records, sync_journal)?;
+            }
+
+            Ok::<_, TransferError>(())
+        })
+        .await
+        .map_err(|e| TransferError::Protocol(e.to_string()))??;
+
+        return Ok(true);
+    }
+
+    // Non-forced periodic checkpoint: run fdatasync + journal batch in the background
+    // so incoming data streams never stall waiting to send UNIT_COMMIT.
+    let finished_prev = {
+        let mut s = shared.lock().await;
+        let prev = if s.pending_flush.as_ref().is_some_and(|h| h.is_finished()) {
+            s.pending_flush.take()
+        } else {
+            None
+        };
+
+        if s.pending_flush.is_none() {
+            let needs_flush = s.unflushed_bytes >= 128 * 1024 * 1024
+                || s.last_flush.elapsed() >= Duration::from_secs(3);
+
+            if needs_flush && !(s.unflushed_bytes == 0 && s.pending_records.is_empty()) {
+                let touched_sink_arcs: Vec<SharedSink> = s
+                    .touched_sinks
+                    .iter()
+                    .filter_map(|id| s.sinks.get(id).cloned())
+                    .collect();
+                let records = std::mem::take(&mut s.pending_records);
+                s.touched_sinks.clear();
+                s.unflushed_bytes = 0;
+                s.last_flush = Instant::now();
+
+                let j_arc = journal.clone();
+                s.pending_flush = Some(tokio::task::spawn_blocking(move || {
+                    if durability != DurabilityMode::Fast {
+                        for sink_arc in touched_sink_arcs {
+                            let guard = sink_arc.blocking_read();
+                            if let Some(ref sink) = *guard {
+                                sink.sync_data()?;
+                            }
+                        }
+                    }
+
+                    if !records.is_empty() {
+                        let mut j = j_arc.blocking_lock();
+                        let sync_journal = durability != DurabilityMode::Fast;
+                        j.append_batch(&records, sync_journal)?;
+                    }
+
+                    Ok::<_, TransferError>(())
+                }));
+            }
         }
+        prev
+    };
 
-        if !records.is_empty() {
-            let mut j = j_arc.blocking_lock();
-            let sync_journal = durability != DurabilityMode::Fast;
-            j.append_batch(&records, sync_journal)?;
-        }
+    if let Some(handle) = finished_prev {
+        handle
+            .await
+            .map_err(|e| TransferError::Protocol(e.to_string()))??;
+    }
 
-        Ok::<_, TransferError>(())
-    })
-    .await
-    .map_err(|e| TransferError::Protocol(e.to_string()))??;
-
-    Ok(true)
+    Ok(false)
 }
 
 /// Runs a receiver session driver over control and data streams (§6.5–§6.12, §7.2, §7.6).
@@ -916,6 +998,7 @@ where
         last_flush: Instant::now(),
         pending_records: Vec::new(),
         touched_sinks: HashSet::new(),
+        pending_flush: None,
     }));
 
     let fs_caps = storage_provider.fs_caps();
@@ -1041,7 +1124,7 @@ where
                 s.entries.insert(entry.id, entry.clone());
                 s.safe_paths.insert(entry.id, resolved_path);
                 s.file_keys.insert(entry.id, file_key);
-                s.sinks.insert(entry.id, Arc::new(Mutex::new(Some(sink))));
+                s.sinks.insert(entry.id, Arc::new(RwLock::new(Some(sink))));
             }
 
             if let Some(bitmap) = resume_bitmap {
@@ -1198,11 +1281,11 @@ where
                                 *s.file_keys.get(&hdr.unit_id).unwrap()
                             };
 
-                            let seg_bytes_clone = seg_bytes.clone();
+                            let seg_len = seg_bytes.len();
                             tokio::task::spawn_blocking(move || {
-                                let guard = sink_arc.blocking_lock();
+                                let guard = sink_arc.blocking_read();
                                 let sink = guard.as_ref().unwrap();
-                                sink.write_at(seg_offset, &seg_bytes_clone)?;
+                                sink.write_at(seg_offset, &seg_bytes)?;
                                 Ok::<_, TransferError>(())
                             })
                             .await
@@ -1215,7 +1298,7 @@ where
                                     .or_default()
                                     .insert(seg_index, computed_cv);
                                 s.completed_segments_count += 1;
-                                s.unflushed_bytes += seg_bytes.len();
+                                s.unflushed_bytes += seg_len;
                                 s.touched_sinks.insert(hdr.unit_id);
                                 s.pending_records.push(JournalRecord {
                                     record_type: JournalRecordType::SegDone,
@@ -1306,7 +1389,7 @@ where
                             // Finalize sink in spawn_blocking with durability fsync
                             let j_arc = journal.clone();
                             tokio::task::spawn_blocking(move || {
-                                let mut guard = sink_arc.blocking_lock();
+                                let mut guard = sink_arc.blocking_write();
                                 let sink = guard.take().unwrap();
                                 sink.finalize(Some(entry.mtime_ns), false)?;
 

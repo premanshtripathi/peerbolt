@@ -176,8 +176,8 @@ class SecureSharePlatformChannel {
         await Process.start('xdg-open', [path], mode: ProcessStartMode.detached);
         return true;
       } else if (Platform.isMacOS) {
-        await Process.start('open', [path], mode: ProcessStartMode.detached);
-        return true;
+        final res = await _channel.invokeMethod<bool>('openFile', {'path': path});
+        return res ?? false;
       } else if (Platform.isWindows) {
         final winPath = path.replaceAll('/', '\\');
         await Process.start('explorer.exe', [winPath], mode: ProcessStartMode.detached);
@@ -199,8 +199,8 @@ class SecureSharePlatformChannel {
         await Process.start('xdg-open', [path], mode: ProcessStartMode.detached);
         return true;
       } else if (Platform.isMacOS) {
-        await Process.start('open', [path], mode: ProcessStartMode.detached);
-        return true;
+        final res = await _channel.invokeMethod<bool>('openFolder', {'path': path});
+        return res ?? false;
       } else if (Platform.isWindows) {
         final winPath = path.replaceAll('/', '\\');
         await Process.start('explorer.exe', [winPath], mode: ProcessStartMode.detached);

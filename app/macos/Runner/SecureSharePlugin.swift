@@ -58,6 +58,16 @@ public class SecureSharePlugin: NSObject, FlutterPlugin {
             }
             wrapIdentityKeyInternal(rawKeyHex: rawKeyHex, result: result)
 
+        case "openFile", "openFolder":
+            guard let args = call.arguments as? [String: Any],
+                  let path = args["path"] as? String, !path.isEmpty else {
+                result(false)
+                return
+            }
+            let url = URL(fileURLWithPath: path)
+            let ok = NSWorkspace.shared.open(url)
+            result(ok)
+
         case "unwrapIdentityKey":
             guard let args = call.arguments as? [String: Any],
                   let wrappedHex = args["wrappedHex"] as? String else {

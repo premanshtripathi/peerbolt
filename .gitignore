@@ -9,3 +9,4 @@ app/*.iml
 .vscode/
 app/android/app/src/main/jniLibs/
 improvement-suggestions.md
+dist/

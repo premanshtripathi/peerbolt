@@ -3,6 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../bridge_generated/models.dart';
 import '../../core/engine_controller.dart';
 
+bool _isTerminalState(FfiSessionState state) =>
+    state == FfiSessionState.completed ||
+    state == FfiSessionState.cancelled ||
+    state == FfiSessionState.failed;
+
 /// Decoupled 10 Hz real-time transfer progress card (§9.2, §10.2).
 ///
 /// Encapsulated inside `RepaintBoundary` and uses Riverpod `.select(...)` to isolate
@@ -12,12 +17,15 @@ class TransferProgressCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // Select only presence of active session to avoid rebuilding entire parent on every tick
-    final hasActiveSession = ref.watch(
-      progressTickProvider.select((val) => val.valueOrNull != null && val.valueOrNull!.bytesTotal > 0),
+    final activeSession = ref.watch(
+      progressTickProvider.select((val) {
+        final tick = val.valueOrNull;
+        return (tick != null && tick.bytesTotal > 0) ? tick.session : null;
+      }),
     );
+    final dismissedSession = ref.watch(dismissedSessionProvider);
 
-    if (!hasActiveSession) {
+    if (activeSession == null || activeSession == dismissedSession) {
       return const SizedBox.shrink();
     }
 
@@ -53,24 +61,59 @@ class _HeaderRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(
-      progressTickProvider.select((t) => t.valueOrNull?.state ?? FfiSessionState.streaming),
+    final (session, tickState) = ref.watch(
+      progressTickProvider.select(
+        (t) => (t.valueOrNull?.session, t.valueOrNull?.state ?? FfiSessionState.streaming),
+      ),
     );
+    final outcome = session == null
+        ? null
+        : ref.watch(sessionOutcomesProvider.select((m) => m[session]));
+    final state = outcome?.state ?? tickState;
+
+    final (IconData icon, Color color, String title) = switch (state) {
+      FfiSessionState.completed => (Icons.check_circle, Colors.green, 'Transfer complete'),
+      FfiSessionState.cancelled => (Icons.cancel_outlined, Colors.orange, 'Transfer cancelled'),
+      FfiSessionState.failed => (Icons.error_outline, Colors.red, 'Transfer failed'),
+      _ => (Icons.sync, Colors.blue, 'Transferring (${state.name})'),
+    };
 
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         Row(
           children: [
-            const Icon(Icons.sync, color: Colors.blue, size: 20),
+            Icon(icon, color: color, size: 20),
             const SizedBox(width: 8),
             Text(
-              'Transferring (${state.name})',
+              title,
               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
             ),
           ],
         ),
-        const _SpeedBadge(),
+        if (_isTerminalState(state))
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: color.withValues(alpha: 0.4)),
+            ),
+            child: Text(
+              state == FfiSessionState.completed
+                  ? 'Done'
+                  : state == FfiSessionState.cancelled
+                      ? 'Cancelled'
+                      : 'Failed',
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                fontSize: 12,
+                color: color,
+              ),
+            ),
+          )
+        else
+          const _SpeedBadge(),
       ],
     );
   }
@@ -81,7 +124,6 @@ class _SpeedBadge extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // Select speed in MB/s at 10 Hz
     final speedMBps = ref.watch(
       progressTickProvider.select((t) => t.valueOrNull?.speedMBps ?? 0.0),
     );
@@ -123,7 +165,7 @@ class _AnimatedProgressBarState extends ConsumerState<_AnimatedProgressBar>
     super.initState();
     _animController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 100), // Smooth 100 ms interpolation
+      duration: const Duration(milliseconds: 100),
     );
     _animation = Tween<double>(begin: 0.0, end: 0.0).animate(_animController);
   }
@@ -136,15 +178,33 @@ class _AnimatedProgressBarState extends ConsumerState<_AnimatedProgressBar>
 
   @override
   Widget build(BuildContext context) {
-    final fraction = ref.watch(
-      progressTickProvider.select((t) => t.valueOrNull?.fraction ?? 0.0),
+    final (session, rawFraction, tickState) = ref.watch(
+      progressTickProvider.select(
+        (t) => (
+          t.valueOrNull?.session,
+          t.valueOrNull?.fraction ?? 0.0,
+          t.valueOrNull?.state ?? FfiSessionState.streaming,
+        ),
+      ),
     );
+    final outcome = session == null
+        ? null
+        : ref.watch(sessionOutcomesProvider.select((m) => m[session]));
+    final state = outcome?.state ?? tickState;
+    final fraction = state == FfiSessionState.completed ? 1.0 : rawFraction;
 
     if ((fraction - _lastFraction).abs() > 0.001) {
       _animation = Tween<double>(begin: _lastFraction, end: fraction).animate(_animController);
       _animController.forward(from: 0.0);
       _lastFraction = fraction;
     }
+
+    final barColor = switch (state) {
+      FfiSessionState.completed => Colors.green,
+      FfiSessionState.cancelled => Colors.orange,
+      FfiSessionState.failed => Colors.red,
+      _ => Theme.of(context).colorScheme.primary,
+    };
 
     return AnimatedBuilder(
       animation: _animation,
@@ -155,7 +215,7 @@ class _AnimatedProgressBarState extends ConsumerState<_AnimatedProgressBar>
             value: _animation.value,
             minHeight: 10,
             backgroundColor: Colors.grey.shade200,
-            valueColor: AlwaysStoppedAnimation<Color>(Theme.of(context).colorScheme.primary),
+            valueColor: AlwaysStoppedAnimation<Color>(barColor),
           ),
         );
       },
@@ -168,28 +228,50 @@ class _StatsRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final (bytesDone, bytesTotal, filesDone, filesTotal, eta) = ref.watch(
+    final (session, bytesDone, bytesTotal, filesDone, filesTotal, eta, tickState) = ref.watch(
       progressTickProvider.select((t) {
         final tick = t.valueOrNull;
         return (
+          tick?.session,
           tick?.bytesDone ?? 0,
           tick?.bytesTotal ?? 0,
           tick?.filesDone ?? 0,
           tick?.filesTotal ?? 0,
           tick?.etaSeconds,
+          tick?.state ?? FfiSessionState.streaming,
         );
       }),
     );
+    final outcome = session == null
+        ? null
+        : ref.watch(sessionOutcomesProvider.select((m) => m[session]));
+    final state = outcome?.state ?? tickState;
 
-    final doneMB = (bytesDone / (1024 * 1024)).toStringAsFixed(1);
+    final displayBytesDone = state == FfiSessionState.completed
+        ? ((outcome != null && outcome.bytesTransferred > 0)
+            ? outcome.bytesTransferred
+            : bytesTotal)
+        : bytesDone;
+    final displayFilesDone = state == FfiSessionState.completed
+        ? ((outcome != null && outcome.filesTransferred > 0)
+            ? outcome.filesTransferred
+            : (filesTotal > 0 ? filesTotal : filesDone))
+        : filesDone;
+
+    final doneMB = (displayBytesDone / (1024 * 1024)).toStringAsFixed(1);
     final totalMB = (bytesTotal / (1024 * 1024)).toStringAsFixed(1);
-    final etaText = eta == null ? 'calculating…' : '${eta ~/ 60}m ${eta % 60}s remaining';
+    final etaText = switch (state) {
+      FfiSessionState.completed => 'Completed',
+      FfiSessionState.cancelled => 'Cancelled',
+      FfiSessionState.failed => 'Failed',
+      _ => eta == null ? 'calculating…' : '${eta ~/ 60}m ${eta % 60}s remaining',
+    };
 
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         Text(
-          '$doneMB / $totalMB MB ($filesDone / $filesTotal files)',
+          '$doneMB / $totalMB MB ($displayFilesDone / $filesTotal files)',
           style: const TextStyle(fontSize: 12, color: Colors.grey),
         ),
         Text(
@@ -236,10 +318,26 @@ class _ControlsRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final session = ref.watch(
-      progressTickProvider.select((t) => t.valueOrNull?.session ?? 0),
+    final (session, tickState) = ref.watch(
+      progressTickProvider.select(
+        (t) => (t.valueOrNull?.session ?? 0, t.valueOrNull?.state ?? FfiSessionState.streaming),
+      ),
     );
+    final outcome = ref.watch(sessionOutcomesProvider.select((m) => m[session]));
+    final state = outcome?.state ?? tickState;
     final engine = ref.read(engineServiceProvider);
+
+    if (_isTerminalState(state)) {
+      return Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          TextButton(
+            onPressed: () => ref.read(dismissedSessionProvider.notifier).state = session,
+            child: const Text('Dismiss'),
+          ),
+        ],
+      );
+    }
 
     return Row(
       mainAxisAlignment: MainAxisAlignment.end,
@@ -257,4 +355,3 @@ class _ControlsRow extends ConsumerWidget {
     );
   }
 }
-

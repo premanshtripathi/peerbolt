@@ -49,6 +49,7 @@ pub fn bind_socket_to_android_network(
 
     #[cfg(target_os = "android")]
     {
+        #[link(name = "android")]
         extern "C" {
             fn android_setsocknetwork(network: u64, fd: i32) -> i32;
         }

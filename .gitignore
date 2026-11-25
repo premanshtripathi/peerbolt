@@ -6,3 +6,5 @@ app/.flutter-plugins*
 app/android/local.properties
 app/.idea/
 app/*.iml
+.vscode/
+app/android/app/src/main/jniLibs/

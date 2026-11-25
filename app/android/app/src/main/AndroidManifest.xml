@@ -1,6 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools"
-    package="dev.secureshare">
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- SecureShare Appendix C.2 & §8.2 Permission Matrix -->
     <uses-permission android:name="android.permission.INTERNET"/>
@@ -27,8 +26,7 @@
         android:label="SecureShare"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
-        android:requestLegacyExternalStorage="false"
-        android:extractNativeLibs="true">
+        android:requestLegacyExternalStorage="false">
 
         <activity
             android:name=".MainActivity"

@@ -426,17 +426,114 @@ class PeersNotifier extends StateNotifier<List<FfiPeerInfo>> {
   PeersNotifier(this._engine) : super([]) {
     _sub = _engine.eventsStream.listen((event) {
       if (event is PeerFoundEvent) {
-        state = [
-          ...state.where((p) => p.peerIdHex != event.peer.peerIdHex),
-          event.peer,
-        ];
+        _upsertPeer(event.peer);
       } else if (event is PeerUpdatedEvent) {
-        state = [
-          ...state.where((p) => p.peerIdHex != event.peer.peerIdHex),
-          event.peer,
-        ];
+        _upsertPeer(event.peer);
       } else if (event is PeerLostEvent) {
         state = state.where((p) => p.peerIdHex != event.peerIdHex).toList();
+      }
+    });
+  }
+
+  void _upsertPeer(FfiPeerInfo incoming) {
+    final incomingAddrs = incoming.addresses.toSet();
+    var merged = incoming;
+    final remaining = <FfiPeerInfo>[];
+
+    for (final existing in state) {
+      final sameId =
+          existing.peerIdHex.isNotEmpty && existing.peerIdHex == incoming.peerIdHex;
+      final sameAddr =
+          incomingAddrs.isNotEmpty && existing.addresses.any(incomingAddrs.contains);
+
+      if (sameId || sameAddr) {
+        final incomingUnknown =
+            incoming.displayName.trim().isEmpty || incoming.displayName == 'Unknown Peer';
+        final existingNamed =
+            existing.displayName.trim().isNotEmpty && existing.displayName != 'Unknown Peer';
+
+        merged = FfiPeerInfo(
+          peerIdHex: incoming.peerIdHex.isNotEmpty ? incoming.peerIdHex : existing.peerIdHex,
+          displayName: (incomingUnknown && existingNamed)
+              ? existing.displayName
+              : incoming.displayName,
+          deviceClass: (incomingUnknown && existingNamed)
+              ? existing.deviceClass
+              : incoming.deviceClass,
+          addresses: <String>{...existing.addresses, ...incoming.addresses}.toList(),
+          linkClass: incoming.linkClass,
+          lastSeenEpochMs: incoming.lastSeenEpochMs >= existing.lastSeenEpochMs
+              ? incoming.lastSeenEpochMs
+              : existing.lastSeenEpochMs,
+        );
+      } else {
+        remaining.add(existing);
+      }
+    }
+
+    state = [...remaining, merged];
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    super.dispose();
+  }
+}
+
+/// Terminal outcome for a session reported by SessionCompleted / SessionState events.
+class SessionOutcome {
+  final int session;
+  final FfiSessionState state;
+  final int bytesTransferred;
+  final int filesTransferred;
+
+  const SessionOutcome({
+    required this.session,
+    required this.state,
+    this.bytesTransferred = 0,
+    this.filesTransferred = 0,
+  });
+}
+
+final sessionOutcomesProvider =
+    StateNotifierProvider<SessionOutcomesNotifier, Map<int, SessionOutcome>>((ref) {
+  final engine = ref.watch(engineServiceProvider);
+  return SessionOutcomesNotifier(engine);
+});
+
+class SessionOutcomesNotifier extends StateNotifier<Map<int, SessionOutcome>> {
+  final SecureShareEngineService _engine;
+  StreamSubscription<FfiEngineEvent>? _sub;
+
+  SessionOutcomesNotifier(this._engine) : super(const {}) {
+    _sub = _engine.eventsStream.listen((event) {
+      if (event is SessionCompletedEvent) {
+        state = {
+          ...state,
+          event.session: SessionOutcome(
+            session: event.session,
+            state: event.success ? FfiSessionState.completed : FfiSessionState.failed,
+            bytesTransferred: event.bytesTransferred,
+            filesTransferred: event.filesTransferred,
+          ),
+        };
+      } else if (event is SessionStateEvent &&
+          (event.state == FfiSessionState.completed ||
+              event.state == FfiSessionState.cancelled ||
+              event.state == FfiSessionState.failed)) {
+        final existing = state[event.session];
+        if (existing == null || existing.state != FfiSessionState.completed) {
+          state = {
+            ...state,
+            event.session: SessionOutcome(
+              session: event.session,
+              state: event.state,
+              bytesTransferred: existing?.bytesTransferred ?? 0,
+              filesTransferred: existing?.filesTransferred ?? 0,
+            ),
+          };
+        }
       }
     });
   }
@@ -447,6 +544,8 @@ class PeersNotifier extends StateNotifier<List<FfiPeerInfo>> {
     super.dispose();
   }
 }
+
+final dismissedSessionProvider = StateProvider<int?>((ref) => null);
 
 /// Trusted peer records provider.
 final trustedPeersProvider =

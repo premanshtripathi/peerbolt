@@ -7,7 +7,6 @@ import 'package:qr_flutter/qr_flutter.dart';
 import '../../bridge_generated/models.dart';
 import '../../core/engine_controller.dart';
 import '../../native_channels/platform_channels.dart';
-import '../transfers/send_receive_sheets.dart';
 
 /// Nearby screen displaying discovered LAN peers, visibility selector,
 /// QR pairing modal, and manual IP connect (§10.2).
@@ -273,16 +272,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
   Widget build(BuildContext context) {
     final peers = ref.watch(peersProvider);
 
-    // Also listen to discrete events for incoming offers and SAS prompts (§10.2)
-    ref.listen<AsyncValue<FfiEngineEvent>>(engineEventsProvider, (_, next) {
-      next.whenData((event) {
-        if (event is IncomingOfferEvent) {
-          showIncomingOfferSheet(context, ref, event);
-        } else if (event is SasReadyEvent) {
-          showSasPairingModal(context, ref, event);
-        }
-      });
-    });
+
 
     return Scaffold(
       appBar: AppBar(

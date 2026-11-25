@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../bridge_generated/models.dart';
 import '../../core/engine_controller.dart';
+import 'transfer_history_model.dart';
 
 bool _isTerminalState(FfiSessionState state) =>
     state == FfiSessionState.completed ||
@@ -20,7 +21,9 @@ class TransferProgressCard extends ConsumerWidget {
     final activeSession = ref.watch(
       progressTickProvider.select((val) {
         final tick = val.valueOrNull;
-        return (tick != null && tick.bytesTotal > 0) ? tick.session : null;
+        if (tick == null) return null;
+        if (tick.bytesTotal > 0) return tick.session;
+        return !_isTerminalState(tick.state) ? tick.session : null;
       }),
     );
     final dismissedSession = ref.watch(dismissedSessionProvider);
@@ -261,7 +264,9 @@ class _StatsRow extends ConsumerWidget {
     final doneMB = (displayBytesDone / (1024 * 1024)).toStringAsFixed(1);
     final totalMB = (bytesTotal / (1024 * 1024)).toStringAsFixed(1);
     final etaText = switch (state) {
-      FfiSessionState.completed => 'Completed',
+      FfiSessionState.completed => (outcome != null && outcome.durationMs > 0)
+          ? 'Avg ${outcome.avgSpeedMBps.toStringAsFixed(1)} · Peak ${outcome.peakSpeedMBps.toStringAsFixed(1)} MB/s · ${formatDurationMs(outcome.durationMs)}'
+          : 'Completed',
       FfiSessionState.cancelled => 'Cancelled',
       FfiSessionState.failed => 'Failed',
       _ => eta == null ? 'calculating…' : '${eta ~/ 60}m ${eta % 60}s remaining',

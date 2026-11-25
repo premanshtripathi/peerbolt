@@ -8,6 +8,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import '../bridge_generated/models.dart';
 import '../bridge_generated/ss_ffi_bindings.dart';
 import '../native_channels/platform_channels.dart';
+import '../features/transfers/transfer_history_model.dart';
 
 /// User actionable remedy mapping from §10.4 Error Catalog.
 class UserRemedy {
@@ -243,6 +244,195 @@ class SecureShareEngineService {
   FfiCoreError? _lastError;
   final Set<int> _declinedSessions = <int>{};
   final Map<int, bool> _userCancelledSessions = <int, bool>{};
+  final Map<int, bool> _userCancelledForHistory = <int, bool>{};
+  final Map<int, DateTime> _sessionStartTimes = <int, DateTime>{};
+  final Map<int, double> _sessionPeakSpeedMBps = <int, double>{};
+  final Map<int, int> _sessionLastBytes = <int, int>{};
+  final Map<int, int> _sessionTotalBytes = <int, int>{};
+  final Map<int, int> _sessionFilesTotal = <int, int>{};
+  final Map<int, int> _sessionFilesDone = <int, int>{};
+  final Map<int, String> _sessionPeerNames = <int, String>{};
+  final Map<int, List<String>> _sessionFileNames = <int, List<String>>{};
+  final Map<int, String> _sessionDestDirs = <int, String>{};
+  final Set<int> _recordedHistorySessions = <int>{};
+  final Map<int, TransferRecord> _completedRecordsBySession = <int, TransferRecord>{};
+
+  final StreamController<int> _engineRestartController =
+      StreamController<int>.broadcast();
+  int _engineEpoch = 0;
+
+  Stream<int> get engineRestartStream => _engineRestartController.stream;
+
+  void _resetSessionTracking() {
+    _engineEpoch++;
+    _activeTransferSessions.clear();
+    _receiveSessions.clear();
+    _declinedSessions.clear();
+    _userCancelledSessions.clear();
+    _userCancelledForHistory.clear();
+    _sessionStartTimes.clear();
+    _sessionPeakSpeedMBps.clear();
+    _sessionLastBytes.clear();
+    _sessionTotalBytes.clear();
+    _sessionFilesTotal.clear();
+    _sessionFilesDone.clear();
+    _sessionPeerNames.clear();
+    _sessionFileNames.clear();
+    _sessionDestDirs.clear();
+    _recordedHistorySessions.clear();
+    _completedRecordsBySession.clear();
+    _engineRestartController.add(_engineEpoch);
+  }
+
+  final StreamController<List<TransferRecord>> _historyController =
+      StreamController<List<TransferRecord>>.broadcast();
+  List<TransferRecord> _history = const <TransferRecord>[];
+
+  List<TransferRecord> get transferHistory => _history;
+  Stream<List<TransferRecord>> get historyStream => _historyController.stream;
+  TransferRecord? recordForSession(int session) => _completedRecordsBySession[session];
+
+  File get _historyFile => File('$_dataDir/history.json');
+
+  Future<void> _loadTransferHistory() async {
+    try {
+      if (_dataDir.isNotEmpty && await _historyFile.exists()) {
+        final raw = await _historyFile.readAsString();
+        final decoded = jsonDecode(raw);
+        if (decoded is List) {
+          _history = decoded
+              .whereType<Map<String, dynamic>>()
+              .map(TransferRecord.fromJson)
+              .toList();
+          _historyController.add(_history);
+        }
+      }
+    } catch (e) {
+      debugPrint('Failed loading history.json: $e');
+    }
+  }
+
+  Future<void> _saveTransferHistory() async {
+    if (_dataDir.isEmpty) return;
+    try {
+      await Directory(_dataDir).create(recursive: true);
+      final encoded = jsonEncode(_history.map((r) => r.toJson()).toList());
+      await _historyFile.writeAsString(encoded, flush: true);
+    } catch (e) {
+      debugPrint('Failed saving history.json: $e');
+    }
+  }
+
+  Future<void> clearTransferHistory() async {
+    _history = const <TransferRecord>[];
+    _historyController.add(_history);
+    await _saveTransferHistory();
+  }
+
+  Future<void> deleteHistoryRecord(String id) async {
+    _history = _history.where((r) => r.id != id).toList();
+    _historyController.add(_history);
+    await _saveTransferHistory();
+  }
+
+  void _recordSessionHistory({
+    required int session,
+    required TransferStatus status,
+    int? bytesTransferred,
+    int? filesTransferred,
+    int? durationMs,
+  }) {
+    if (!_recordedHistorySessions.add(session)) return;
+    if (_declinedSessions.contains(session)) return;
+
+    final start = _sessionStartTimes[session];
+    final wallMs = start != null
+        ? DateTime.now().difference(start).inMilliseconds
+        : 0;
+    final finalDurationMs =
+        (durationMs != null && durationMs > 0) ? durationMs : wallMs;
+
+    final bytes = (bytesTransferred != null && bytesTransferred > 0)
+        ? bytesTransferred
+        : (_sessionLastBytes[session] ?? 0);
+    final totalBytes = _sessionTotalBytes[session] ?? bytes;
+    final files = (filesTransferred != null && filesTransferred > 0)
+        ? filesTransferred
+        : (_sessionFilesDone[session] ?? _sessionFilesTotal[session] ?? 0);
+
+    final durationSecs = finalDurationMs / 1000.0;
+    final avgMBps = (bytes > 0 && durationSecs > 0.05)
+        ? (bytes / (1024.0 * 1024.0)) / durationSecs
+        : (_sessionPeakSpeedMBps[session] ?? 0.0);
+    final peakRaw = _sessionPeakSpeedMBps[session] ?? 0.0;
+    final peakMBps = peakRaw > avgMBps ? peakRaw : avgMBps;
+
+    final isRecv = _receiveSessions.contains(session);
+    final record = TransferRecord(
+      id: '${DateTime.now().millisecondsSinceEpoch}_$session',
+      session: session,
+      direction: isRecv ? TransferDirection.received : TransferDirection.sent,
+      status: status,
+      peerName: _sessionPeerNames[session] ?? 'Peer device',
+      fileNames: _sessionFileNames[session] ?? const <String>[],
+      fileCount: files > 0 ? files : (_sessionFileNames[session]?.length ?? 0),
+      bytesTransferred: bytes,
+      totalBytes: totalBytes > 0 ? totalBytes : bytes,
+      durationMs: finalDurationMs,
+      avgSpeedMBps: avgMBps,
+      peakSpeedMBps: peakMBps,
+      destDir: isRecv ? (_sessionDestDirs[session] ?? _activeDownloadDir) : null,
+      timestamp: DateTime.now(),
+    );
+
+    _completedRecordsBySession[session] = record;
+    _history = [record, ..._history].take(200).toList();
+    _historyController.add(_history);
+    unawaited(_saveTransferHistory());
+
+    if (Platform.isAndroid && isRecv && status == TransferStatus.completed) {
+      unawaited(_indexReceivedMediaFiles(session, record.destDir));
+    }
+  }
+
+  Future<void> _indexReceivedMediaFiles(int session, String? destDir) async {
+    final dirPath = (destDir != null && destDir.isNotEmpty) ? destDir : _activeDownloadDir;
+    if (dirPath.isEmpty) return;
+    try {
+      final dir = Directory(dirPath);
+      if (!await dir.exists()) return;
+      final startCutoff = (_sessionStartTimes[session] ?? DateTime.now())
+          .subtract(const Duration(seconds: 5));
+      final rootNames = _sessionFileNames[session] ?? const <String>[];
+      final pathsToScan = <String>[];
+
+      for (final name in rootNames) {
+        final candidate = File('$dirPath/$name');
+        if (await candidate.exists()) {
+          pathsToScan.add(candidate.path);
+        }
+      }
+
+      if (pathsToScan.isEmpty) {
+        await for (final entity in dir.list(followLinks: false)) {
+          if (entity is File) {
+            final base = entity.path.split(Platform.pathSeparator).last;
+            if (base.endsWith('.part') || base == '.secureshare.journal') continue;
+            final stat = await entity.stat();
+            if (!stat.modified.isBefore(startCutoff)) {
+              pathsToScan.add(entity.path);
+            }
+          }
+        }
+      }
+
+      if (pathsToScan.isNotEmpty) {
+        await SecureSharePlatformChannel.scanMediaFiles(pathsToScan);
+      }
+    } catch (e) {
+      debugPrint('MediaScanner indexing failed: $e');
+    }
+  }
   final Set<int> _receiveSessions = <int>{};
 
   String get activeDownloadDir => _activeDownloadDir;
@@ -351,6 +541,7 @@ class SecureShareEngineService {
       tempDir: _dataDir,
       visibility: FfiVisibilityMode.everyone,
     );
+    _resetSessionTracking();
     final peerId = init(config: cfg);
     try {
       startDiscovery();
@@ -407,6 +598,7 @@ class SecureShareEngineService {
     }
 
     await _writePersistedSettings();
+    await _loadTransferHistory();
     return _bootEngineWithCurrentConfig();
   }
 
@@ -466,20 +658,40 @@ class SecureShareEngineService {
       _lastError = event.error;
     } else if (event is IncomingOfferEvent) {
       _receiveSessions.add(event.session);
+      _sessionPeerNames[event.session] = event.senderName;
+      _sessionFileNames[event.session] = event.roots;
+      _sessionTotalBytes[event.session] = event.totalBytes;
+      _sessionFilesTotal[event.session] = event.totalFiles;
     } else if (event is SessionStateEvent) {
       switch (event.state) {
         case FfiSessionState.manifest:
         case FfiSessionState.streaming:
         case FfiSessionState.verifying:
         case FfiSessionState.reconnecting:
+          _sessionStartTimes.putIfAbsent(event.session, () => DateTime.now());
           _activeTransferSessions.add(event.session);
           _syncTransferKeepAlive();
           break;
         case FfiSessionState.completed:
+          _activeTransferSessions.remove(event.session);
+          _syncTransferKeepAlive();
+          break;
         case FfiSessionState.cancelled:
+          _activeTransferSessions.remove(event.session);
+          _syncTransferKeepAlive();
+          final delFlag = _userCancelledForHistory.remove(event.session);
+          _recordSessionHistory(
+            session: event.session,
+            status: delFlag == false ? TransferStatus.paused : TransferStatus.cancelled,
+          );
+          break;
         case FfiSessionState.failed:
           _activeTransferSessions.remove(event.session);
           _syncTransferKeepAlive();
+          _recordSessionHistory(
+            session: event.session,
+            status: TransferStatus.failed,
+          );
           break;
         default:
           break;
@@ -487,6 +699,13 @@ class SecureShareEngineService {
     } else if (event is SessionCompletedEvent) {
       _activeTransferSessions.remove(event.session);
       _syncTransferKeepAlive();
+      _recordSessionHistory(
+        session: event.session,
+        status: event.success ? TransferStatus.completed : TransferStatus.failed,
+        bytesTransferred: event.bytesTransferred,
+        filesTransferred: event.filesTransferred,
+        durationMs: event.durationMs,
+      );
     }
   }
 
@@ -531,6 +750,24 @@ class SecureShareEngineService {
     try {
       final tick = _bindings.latestProgressTick();
       if (tick != null) {
+        _sessionStartTimes.putIfAbsent(tick.session, () => DateTime.now());
+        if (tick.bytesDone > 0) {
+          _sessionLastBytes[tick.session] = tick.bytesDone;
+        }
+        if (tick.bytesTotal > 0) {
+          _sessionTotalBytes[tick.session] = tick.bytesTotal;
+        }
+        if (tick.filesDone > 0) {
+          _sessionFilesDone[tick.session] = tick.filesDone;
+        }
+        if (tick.filesTotal > 0) {
+          _sessionFilesTotal[tick.session] = tick.filesTotal;
+        }
+        final spd = tick.speedMBps;
+        final prevPeak = _sessionPeakSpeedMBps[tick.session] ?? 0.0;
+        if (spd > prevPeak) {
+          _sessionPeakSpeedMBps[tick.session] = spd;
+        }
         _progressTickController.add(tick);
       }
     } catch (e) {
@@ -551,12 +788,22 @@ class SecureShareEngineService {
     required List<String> targetAddrs,
     required List<String> paths,
     String? qrUri,
+    String? peerName,
   }) {
-    return _bindings.sendToPeer(
+    final session = _bindings.sendToPeer(
       targetAddrs: targetAddrs,
       sourcePaths: paths,
       qrUri: qrUri,
     );
+    _sessionStartTimes[session] = DateTime.now();
+    _sessionPeerNames[session] = (peerName != null && peerName.trim().isNotEmpty)
+        ? peerName.trim()
+        : (targetAddrs.isNotEmpty ? targetAddrs.first.split(':').first : 'Peer device');
+    _sessionFileNames[session] = paths
+        .map((p) => p.split(Platform.pathSeparator).last)
+        .toList();
+    _sessionFilesTotal[session] = paths.length;
+    return session;
   }
 
   final Set<int> _storagePromptedSessions = <int>{};
@@ -596,6 +843,11 @@ class SecureShareEngineService {
     String? destDir,
     FfiCollisionPolicy policy = FfiCollisionPolicy.autoRename,
   }) {
+    _receiveSessions.add(session);
+    _sessionStartTimes.putIfAbsent(session, () => DateTime.now());
+    if (destDir != null && destDir.isNotEmpty) {
+      _sessionDestDirs[session] = destDir;
+    }
     _bindings.acceptOffer(
       session: session,
       destDir: destDir,
@@ -611,6 +863,7 @@ class SecureShareEngineService {
 
   void cancelSession(int session, {bool deletePartial = false}) {
     _userCancelledSessions[session] = deletePartial;
+    _userCancelledForHistory[session] = deletePartial;
     _bindings.cancelSession(session, deletePartial: deletePartial);
   }
 
@@ -743,12 +996,18 @@ class SessionOutcome {
   final FfiSessionState state;
   final int bytesTransferred;
   final int filesTransferred;
+  final int durationMs;
+  final double avgSpeedMBps;
+  final double peakSpeedMBps;
 
   const SessionOutcome({
     required this.session,
     required this.state,
     this.bytesTransferred = 0,
     this.filesTransferred = 0,
+    this.durationMs = 0,
+    this.avgSpeedMBps = 0.0,
+    this.peakSpeedMBps = 0.0,
   });
 }
 
@@ -761,12 +1020,17 @@ final sessionOutcomesProvider =
 class SessionOutcomesNotifier extends StateNotifier<Map<int, SessionOutcome>> {
   final SecureShareEngineService _engine;
   StreamSubscription<FfiEngineEvent>? _sub;
+  StreamSubscription<int>? _restartSub;
 
   SessionOutcomesNotifier(this._engine) : super(const {}) {
+    _restartSub = _engine.engineRestartStream.listen((_) {
+      state = const {};
+    });
     _sub = _engine.eventsStream.listen((event) {
       if (event is SessionCompletedEvent) {
         final existing = state[event.session];
         if (existing?.state == FfiSessionState.cancelled) return;
+        final rec = _engine.recordForSession(event.session);
         state = {
           ...state,
           event.session: SessionOutcome(
@@ -774,6 +1038,9 @@ class SessionOutcomesNotifier extends StateNotifier<Map<int, SessionOutcome>> {
             state: event.success ? FfiSessionState.completed : FfiSessionState.failed,
             bytesTransferred: event.bytesTransferred,
             filesTransferred: event.filesTransferred,
+            durationMs: rec?.durationMs ?? event.durationMs,
+            avgSpeedMBps: rec?.avgSpeedMBps ?? 0.0,
+            peakSpeedMBps: rec?.peakSpeedMBps ?? 0.0,
           ),
         };
       } else if (event is SessionStateEvent &&
@@ -799,6 +1066,7 @@ class SessionOutcomesNotifier extends StateNotifier<Map<int, SessionOutcome>> {
   @override
   void dispose() {
     _sub?.cancel();
+    _restartSub?.cancel();
     super.dispose();
   }
 }
@@ -958,3 +1226,39 @@ final diagnosticsProvider = FutureProvider.autoDispose<dynamic>((ref) async {
   return engine.getDiagnostics();
 });
 
+
+
+/// Selected sub-tab inside ActivityHubScreen (0 = History, 1 = Received, 2 = Partials).
+final activityTabIndexProvider = StateProvider<int>((ref) => 0);
+
+/// Persisted transfer history provider.
+final transferHistoryProvider =
+    StateNotifierProvider<TransferHistoryNotifier, List<TransferRecord>>((ref) {
+  final engine = ref.watch(engineServiceProvider);
+  return TransferHistoryNotifier(engine);
+});
+
+class TransferHistoryNotifier extends StateNotifier<List<TransferRecord>> {
+  final SecureShareEngineService _engine;
+  StreamSubscription<List<TransferRecord>>? _sub;
+
+  TransferHistoryNotifier(this._engine) : super(_engine.transferHistory) {
+    _sub = _engine.historyStream.listen((items) {
+      state = items;
+    });
+  }
+
+  void syncFromEngine() {
+    state = _engine.transferHistory;
+  }
+
+  Future<void> clearAll() => _engine.clearTransferHistory();
+
+  Future<void> deleteById(String id) => _engine.deleteHistoryRecord(id);
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    super.dispose();
+  }
+}

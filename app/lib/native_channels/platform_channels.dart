@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/services.dart';
 
 /// Dart wrapper over native platform method channel (`dev.secureshare/native`)
@@ -148,6 +149,64 @@ class SecureSharePlatformChannel {
       return res;
     } catch (_) {
       return null;
+    }
+  }
+
+  /// Triggers Android MediaScanner so received photos/videos appear in Gallery immediately.
+  static Future<Map<String, String>> scanMediaFiles(List<String> paths) async {
+    if (!Platform.isAndroid || paths.isEmpty) return const <String, String>{};
+    try {
+      final res = await _channel.invokeMapMethod<String, String>(
+        'scanMediaFiles',
+        {'paths': paths},
+      );
+      return res ?? const <String, String>{};
+    } catch (_) {
+      return const <String, String>{};
+    }
+  }
+
+  /// Opens a received file in the OS default viewer.
+  static Future<bool> openFile(String path) async {
+    try {
+      if (Platform.isAndroid) {
+        final res = await _channel.invokeMethod<bool>('openFile', {'path': path});
+        return res ?? false;
+      } else if (Platform.isLinux) {
+        await Process.start('xdg-open', [path], mode: ProcessStartMode.detached);
+        return true;
+      } else if (Platform.isMacOS) {
+        await Process.start('open', [path], mode: ProcessStartMode.detached);
+        return true;
+      } else if (Platform.isWindows) {
+        await Process.start('cmd', ['/c', 'start', '', path], mode: ProcessStartMode.detached);
+        return true;
+      }
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Opens a directory in the OS file manager.
+  static Future<bool> openFolder(String path) async {
+    try {
+      if (Platform.isAndroid) {
+        final res = await _channel.invokeMethod<bool>('openFolder', {'path': path});
+        return res ?? false;
+      } else if (Platform.isLinux) {
+        await Process.start('xdg-open', [path], mode: ProcessStartMode.detached);
+        return true;
+      } else if (Platform.isMacOS) {
+        await Process.start('open', [path], mode: ProcessStartMode.detached);
+        return true;
+      } else if (Platform.isWindows) {
+        await Process.start('explorer', [path], mode: ProcessStartMode.detached);
+        return true;
+      }
+      return false;
+    } catch (_) {
+      return false;
     }
   }
 

@@ -211,6 +211,12 @@ impl Journal {
         &self.path
     }
 
+    /// Flushes journal file contents to durable storage.
+    pub fn sync_data(&self) -> Result<(), StorageError> {
+        self.file.sync_data()?;
+        Ok(())
+    }
+
     /// Appends a batch of records to the journal and conditionally syncs (Durability Invariant J1).
     ///
     /// # Errors
@@ -229,6 +235,8 @@ impl Journal {
             // Update in-memory state
             match record.record_type {
                 JournalRecordType::SegDone => {
+                    self.state.completed_files.remove(&record.key);
+                    self.state.aborted_files.remove(&record.key);
                     self.state
                         .completed_segments
                         .entry(record.key)
@@ -237,6 +245,7 @@ impl Journal {
                 }
                 JournalRecordType::FileDone => {
                     self.state.completed_files.insert(record.key);
+                    self.state.completed_segments.remove(&record.key);
                 }
                 JournalRecordType::PackDone => {
                     self.state.completed_packs.insert(record.key);
@@ -274,6 +283,8 @@ impl Journal {
                             valid_bytes = valid_bytes.saturating_add(JOURNAL_RECORD_LEN as u64);
                             match record.record_type {
                                 JournalRecordType::SegDone => {
+                                    state.completed_files.remove(&record.key);
+                                    state.aborted_files.remove(&record.key);
                                     state
                                         .completed_segments
                                         .entry(record.key)
@@ -282,6 +293,7 @@ impl Journal {
                                 }
                                 JournalRecordType::FileDone => {
                                     state.completed_files.insert(record.key);
+                                    state.completed_segments.remove(&record.key);
                                 }
                                 JournalRecordType::PackDone => {
                                     state.completed_packs.insert(record.key);
@@ -422,6 +434,133 @@ impl Journal {
                 )))
             }
         }
+    }
+}
+
+fn hash_part_segment(
+    part_file: &File,
+    expected_file_size: u64,
+    total_segments: u64,
+    seg_idx: u32,
+) -> Result<[u8; 32], StorageError> {
+    let offset = (seg_idx as u64).saturating_mul(SEGMENT_LEN);
+    if offset >= expected_file_size {
+        return Err(StorageError::Io(std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            "segment offset beyond file size",
+        )));
+    }
+    let seg_len = std::cmp::min(SEGMENT_LEN, expected_file_size - offset) as usize;
+    let mut buf = vec![0u8; seg_len];
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileExt;
+        let mut read_bytes = 0;
+        while read_bytes < seg_len {
+            let n = part_file.read_at(
+                &mut buf[read_bytes..],
+                offset.saturating_add(read_bytes as u64),
+            )?;
+            if n == 0 {
+                return Err(StorageError::Io(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "short read on .part segment",
+                )));
+            }
+            read_bytes += n;
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileExt;
+        let mut read_bytes = 0;
+        while read_bytes < seg_len {
+            let n = part_file.seek_read(
+                &mut buf[read_bytes..],
+                offset.saturating_add(read_bytes as u64),
+            )?;
+            if n == 0 {
+                return Err(StorageError::Io(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "short read on .part segment",
+                )));
+            }
+            read_bytes += n;
+        }
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    {
+        let mut file_ref = part_file;
+        file_ref.seek(SeekFrom::Start(offset))?;
+        file_ref.read_exact(&mut buf)?;
+    }
+
+    if total_segments <= 1 {
+        Ok(*blake3::hash(&buf).as_bytes())
+    } else {
+        Ok(ss_crypto::hash::segment_cv(seg_idx as u64, &buf))
+    }
+}
+
+impl JournalState {
+    /// Deterministically matches a `.part` file on disk to its exact journal `file_key`
+    /// by verifying the BLAKE3 hash/CV of a completed segment recorded in the journal.
+    pub fn match_part_file(
+        &self,
+        part_file: &File,
+        expected_file_size: u64,
+    ) -> Option<([u8; 16], u32)> {
+        if expected_file_size == 0 {
+            return None;
+        }
+        let total_segments = expected_file_size.div_ceil(SEGMENT_LEN);
+        let mut seg_hash_cache: HashMap<u32, Option<[u8; 32]>> = HashMap::new();
+
+        for (&key, seg_map) in &self.completed_segments {
+            if seg_map.is_empty()
+                || self.completed_files.contains(&key)
+                || self.aborted_files.contains(&key)
+            {
+                continue;
+            }
+
+            let Some((&last_seg_idx, &expected_hash)) = seg_map.iter().next_back() else {
+                continue;
+            };
+            if (last_seg_idx as u64) >= total_segments {
+                continue;
+            }
+
+            let computed = *seg_hash_cache.entry(last_seg_idx).or_insert_with(|| {
+                hash_part_segment(part_file, expected_file_size, total_segments, last_seg_idx).ok()
+            });
+
+            if computed == Some(expected_hash) {
+                return Some((key, seg_map.len() as u32));
+            }
+
+            if let Some((&first_seg_idx, &first_expected)) = seg_map.iter().next() {
+                if first_seg_idx != last_seg_idx && (first_seg_idx as u64) < total_segments {
+                    let first_computed = *seg_hash_cache.entry(first_seg_idx).or_insert_with(|| {
+                        hash_part_segment(
+                            part_file,
+                            expected_file_size,
+                            total_segments,
+                            first_seg_idx,
+                        )
+                        .ok()
+                    });
+                    if first_computed == Some(first_expected) {
+                        return Some((key, seg_map.len() as u32));
+                    }
+                }
+            }
+        }
+
+        None
     }
 }
 

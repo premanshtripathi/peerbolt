@@ -26,6 +26,11 @@ import android.content.pm.PackageManager
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import android.app.DownloadManager
+import android.os.Handler
+import android.os.Looper
+import android.webkit.MimeTypeMap
+import androidx.core.content.FileProvider
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import android.security.keystore.KeyGenParameterSpec
@@ -145,6 +150,14 @@ class TransferPlatformPlugin : FlutterPlugin, MethodCallHandler, ActivityAware, 
                 val fileCount = (call.argument<Number>("fileCount"))?.toInt() ?: 0
                 val offer = shouldOfferArchiveFallbackInternal(fileCount)
                 result.success(offer)
+            }
+            "openFile" -> {
+                val path = call.argument<String>("path") ?: ""
+                openFileInternal(path, result)
+            }
+            "openFolder" -> {
+                val path = call.argument<String>("path") ?: ""
+                openFolderInternal(path, result)
             }
             "scanMediaFiles" -> {
                 val paths = call.argument<List<String>>("paths") ?: emptyList()
@@ -270,6 +283,80 @@ class TransferPlatformPlugin : FlutterPlugin, MethodCallHandler, ActivityAware, 
         return fileCount > 2000 && !hasTierAAccess()
     }
 
+    private fun openFileInternal(path: String, result: Result) {
+        val ctx = context ?: run {
+            result.success(false)
+            return
+        }
+        val file = File(path)
+        if (!file.exists()) {
+            result.success(false)
+            return
+        }
+        try {
+            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+            val ext = file.extension.lowercase()
+            val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mime)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                ctx.startActivity(intent)
+                result.success(true)
+            } catch (_: Exception) {
+                val fallback = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, "*/*")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                ctx.startActivity(Intent.createChooser(fallback, "Open with").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                })
+                result.success(true)
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("SecureShareOpen", "Failed opening $path", e)
+            result.success(false)
+        }
+    }
+
+    private fun openFolderInternal(path: String, result: Result) {
+        val ctx = context ?: run {
+            result.success(false)
+            return
+        }
+        try {
+            val extRoot = Environment.getExternalStorageDirectory().absolutePath
+            val docUri = if (path.startsWith(extRoot)) {
+                val rel = path.removePrefix(extRoot).trimStart('/')
+                DocumentsContract.buildDocumentUri(
+                    "com.android.externalstorage.documents",
+                    "primary:$rel"
+                )
+            } else {
+                Uri.parse("content://com.android.externalstorage.documents/document/primary:Download")
+            }
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(docUri, DocumentsContract.Document.MIME_TYPE_DIR)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            try {
+                ctx.startActivity(intent)
+                result.success(true)
+                return
+            } catch (_: Exception) {}
+
+            val dlIntent = Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ctx.startActivity(dlIntent)
+            result.success(true)
+        } catch (e: Exception) {
+            android.util.Log.e("SecureShareOpen", "Failed opening folder $path", e)
+            result.success(false)
+        }
+    }
+
     private fun scanMediaFilesInternal(paths: List<String>, result: Result) {
         val ctx = context ?: run {
             result.error("NO_CONTEXT", "Context unavailable", null)
@@ -283,12 +370,16 @@ class TransferPlatformPlugin : FlutterPlugin, MethodCallHandler, ActivityAware, 
         val mapped = mutableMapOf<String, String>()
         var remaining = array.size
 
+        val mainHandler = Handler(Looper.getMainLooper())
         MediaScannerConnection.scanFile(ctx, array, null) { path, uri ->
-            if (path != null && uri != null) {
-                mapped[path] = uri.toString()
-            }
-            if (--remaining == 0) {
-                result.success(mapped)
+            synchronized(mapped) {
+                if (path != null && uri != null) {
+                    mapped[path] = uri.toString()
+                }
+                if (--remaining == 0) {
+                    val snapshot = HashMap(mapped)
+                    mainHandler.post { result.success(snapshot) }
+                }
             }
         }
     }
@@ -873,10 +964,25 @@ class TransferPlatformPlugin : FlutterPlugin, MethodCallHandler, ActivityAware, 
     private fun copyUriToCacheFallback(ctx: Context, uri: Uri): String? {
         return try {
             var name = "shared_file_${System.currentTimeMillis()}"
-            ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            var lastModifiedMs: Long? = null
+            ctx.contentResolver.query(
+                uri,
+                arrayOf(
+                    OpenableColumns.DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_LAST_MODIFIED
+                ),
+                null,
+                null,
+                null
+            )?.use { c ->
                 if (c.moveToFirst()) {
                     val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                     if (idx >= 0) c.getString(idx)?.let { name = it }
+                    val modIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                    if (modIdx >= 0 && !c.isNull(modIdx)) {
+                        val v = c.getLong(modIdx)
+                        if (v > 0L) lastModifiedMs = v
+                    }
                 }
             }
             val dir = File(ctx.cacheDir, "ss_picker_fallback").apply { mkdirs() }
@@ -885,6 +991,9 @@ class TransferPlatformPlugin : FlutterPlugin, MethodCallHandler, ActivityAware, 
                 outFile.outputStream().use { output ->
                     input.copyTo(output, bufferSize = 256 * 1024)
                 }
+            }
+            if (lastModifiedMs != null && outFile.exists()) {
+                outFile.setLastModified(lastModifiedMs!!)
             }
             if (outFile.exists()) outFile.absolutePath else null
         } catch (_: Exception) {

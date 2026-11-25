@@ -327,7 +327,7 @@ impl SecureShareEngine {
                     _ = ticker.tick() => {
                         let telemetry_map = inner.active_telemetry.lock().unwrap();
                         let states_map = inner.session_states.lock().unwrap();
-                        if let Some((&session, telem)) = telemetry_map.iter().next() {
+                        if let Some((&session, telem)) = telemetry_map.iter().max_by_key(|(&sid, _)| sid) {
                             let current_state = states_map
                                 .get(&session)
                                 .map(|s| *s.lock().unwrap())

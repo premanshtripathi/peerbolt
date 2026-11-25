@@ -20,7 +20,8 @@ String formatStorageBytes(int bytes) {
 
 /// Partial transfers & allocated space manager (§6.11, §10.2).
 class PartialTransfersScreen extends ConsumerStatefulWidget {
-  const PartialTransfersScreen({super.key});
+  final bool embedded;
+  const PartialTransfersScreen({super.key, this.embedded = false});
 
   @override
   ConsumerState<PartialTransfersScreen> createState() =>
@@ -125,25 +126,7 @@ class _PartialTransfersScreenState
     final totalAllocated =
         partials.fold<int>(0, (sum, item) => sum + item.bytesTotal);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Incomplete & Storage'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            tooltip: 'Rescan folder',
-            onPressed: () {
-              final dir = _dirController.text.trim();
-              if (dir.isNotEmpty) {
-                ref.read(partialTransfersProvider.notifier).loadForDir(dir);
-              } else {
-                _syncToActiveDir();
-              }
-            },
-          ),
-        ],
-      ),
-      body: Column(
+    final content = Column(
         children: [
           // Allocated Space Summary Banner
           Padding(
@@ -336,7 +319,29 @@ class _PartialTransfersScreenState
                   ),
           ),
         ],
+      );
+
+    if (widget.embedded) return content;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Incomplete & Storage'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            tooltip: 'Rescan folder',
+            onPressed: () {
+              final dir = _dirController.text.trim();
+              if (dir.isNotEmpty) {
+                ref.read(partialTransfersProvider.notifier).loadForDir(dir);
+              } else {
+                _syncToActiveDir();
+              }
+            },
+          ),
+        ],
       ),
+      body: content,
     );
   }
 }

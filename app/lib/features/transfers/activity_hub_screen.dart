@@ -1,0 +1,665 @@
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/engine_controller.dart';
+import '../../native_channels/platform_channels.dart';
+import 'partial_transfers_screen.dart';
+import 'transfer_history_model.dart';
+
+/// Unified Transfers Hub combining History & Metrics, Received Files Browser, and Partials.
+class ActivityHubScreen extends ConsumerStatefulWidget {
+  const ActivityHubScreen({super.key});
+
+  @override
+  ConsumerState<ActivityHubScreen> createState() => _ActivityHubScreenState();
+}
+
+class _ActivityHubScreenState extends ConsumerState<ActivityHubScreen>
+    with SingleTickerProviderStateMixin {
+  late final TabController _tabController;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = ref.read(activityTabIndexProvider).clamp(0, 2);
+    _tabController = TabController(length: 3, vsync: this, initialIndex: initial);
+    _tabController.addListener(() {
+      if (!_tabController.indexIsChanging) {
+        ref.read(activityTabIndexProvider.notifier).state = _tabController.index;
+        if (_tabController.index == 2) {
+          ref.read(partialTransfersProvider.notifier).loadActiveDir();
+        }
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _tabController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final desiredTab = ref.watch(activityTabIndexProvider).clamp(0, 2);
+    if (_tabController.index != desiredTab && !_tabController.indexIsChanging) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _tabController.index != desiredTab) {
+          _tabController.animateTo(desiredTab);
+        }
+      });
+    }
+
+    final partialsCount = ref.watch(partialTransfersProvider).length;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Transfers'),
+        bottom: TabBar(
+          controller: _tabController,
+          tabs: [
+            const Tab(icon: Icon(Icons.history), text: 'History'),
+            const Tab(icon: Icon(Icons.folder_copy_outlined), text: 'Received'),
+            Tab(
+              icon: Badge(
+                isLabelVisible: partialsCount > 0,
+                label: Text('$partialsCount'),
+                child: const Icon(Icons.incomplete_circle),
+              ),
+              text: 'Partials',
+            ),
+          ],
+        ),
+      ),
+      body: TabBarView(
+        controller: _tabController,
+        children: const [
+          _TransferHistoryTab(),
+          _ReceivedFilesTab(),
+          PartialTransfersScreen(embedded: true),
+        ],
+      ),
+    );
+  }
+}
+
+class _TransferHistoryTab extends ConsumerWidget {
+  const _TransferHistoryTab();
+
+  void _showRecordDetails(BuildContext context, TransferRecord rec) {
+    showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  rec.direction == TransferDirection.sent
+                      ? Icons.upload_rounded
+                      : Icons.download_rounded,
+                  color: Theme.of(ctx).colorScheme.primary,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '${rec.direction == TransferDirection.sent ? "Sent to" : "Received from"} ${rec.peerName}',
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                  ),
+                ),
+              ],
+            ),
+            const Divider(height: 20),
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              children: [
+                _MetricPill(label: 'Size', value: formatTransferBytes(rec.bytesTransferred)),
+                _MetricPill(label: 'Duration', value: formatDurationMs(rec.durationMs)),
+                _MetricPill(label: 'Avg Speed', value: '${rec.avgSpeedMBps.toStringAsFixed(1)} MB/s'),
+                _MetricPill(label: 'Peak Speed', value: '${rec.peakSpeedMBps.toStringAsFixed(1)} MB/s'),
+                _MetricPill(label: 'Files', value: '${rec.fileCount}'),
+                _MetricPill(label: 'Status', value: rec.status.name.toUpperCase()),
+              ],
+            ),
+            if (rec.destDir != null && rec.destDir!.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text(
+                'Saved to: ${rec.destDir}',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+            if (rec.fileNames.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              const Text('Files:', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+              const SizedBox(height: 4),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 160),
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: rec.fileNames.length,
+                  itemBuilder: (_, i) => Text(
+                    '• ${rec.fileNames[i]}',
+                    style: const TextStyle(fontSize: 12),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 14),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                if (rec.destDir != null && rec.destDir!.isNotEmpty)
+                  FilledButton.tonalIcon(
+                    icon: const Icon(Icons.folder_open),
+                    label: const Text('Open Folder'),
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      SecureSharePlatformChannel.openFolder(rec.destDir!);
+                    },
+                  ),
+                const SizedBox(width: 8),
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Close'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final history = ref.watch(transferHistoryProvider);
+    final totalBytes = history
+        .where((r) => r.status == TransferStatus.completed)
+        .fold<int>(0, (sum, r) => sum + r.bytesTransferred);
+    final completedCount =
+        history.where((r) => r.status == TransferStatus.completed).length;
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
+          child: Card(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              child: Row(
+                children: [
+                  const Icon(Icons.speed_rounded, color: Colors.blue),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '$completedCount completed · ${formatTransferBytes(totalBytes)} total',
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                        ),
+                        Text(
+                          '${history.length} total recorded transfer${history.length == 1 ? '' : 's'}',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Theme.of(context).colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (history.isNotEmpty)
+                    TextButton(
+                      onPressed: () async {
+                        final ok = await showDialog<bool>(
+                          context: context,
+                          builder: (ctx) => AlertDialog(
+                            title: const Text('Clear Transfer History?'),
+                            content: const Text(
+                              'This only clears the transfer log. Your received files on disk will not be deleted.',
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(ctx, false),
+                                child: const Text('Cancel'),
+                              ),
+                              FilledButton(
+                                onPressed: () => Navigator.pop(ctx, true),
+                                child: const Text('Clear Log'),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (ok == true) {
+                          await ref.read(transferHistoryProvider.notifier).clearAll();
+                        }
+                      },
+                      child: const Text('Clear'),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        Expanded(
+          child: history.isEmpty
+              ? const Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Text(
+                      'No transfers recorded yet.\nCompleted, paused, and failed runs with speed metrics will appear here.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.grey),
+                    ),
+                  ),
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.all(12),
+                  itemCount: history.length,
+                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  itemBuilder: (ctx, idx) {
+                    final rec = history[idx];
+                    final isSent = rec.direction == TransferDirection.sent;
+                    final (Color statusColor, IconData statusIcon) = switch (rec.status) {
+                      TransferStatus.completed => (Colors.green, isSent ? Icons.upload_rounded : Icons.download_rounded),
+                      TransferStatus.paused => (Colors.orange, Icons.pause_circle_outline),
+                      TransferStatus.cancelled => (Colors.orange.shade800, Icons.cancel_outlined),
+                      TransferStatus.failed => (Colors.red, Icons.error_outline),
+                    };
+
+                    return ListTile(
+                      onTap: () => _showRecordDetails(ctx, rec),
+                      leading: CircleAvatar(
+                        backgroundColor: statusColor.withValues(alpha: 0.14),
+                        child: Icon(statusIcon, color: statusColor),
+                      ),
+                      title: Text(
+                        rec.primaryLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${isSent ? "To" : "From"} ${rec.peerName} · ${formatRelativeTime(rec.timestamp)}',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${formatTransferBytes(rec.bytesTransferred)} · '
+                            'Avg ${rec.avgSpeedMBps.toStringAsFixed(1)} MB/s · '
+                            'Peak ${rec.peakSpeedMBps.toStringAsFixed(1)} MB/s · '
+                            '${formatDurationMs(rec.durationMs)}',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                      isThreeLine: true,
+                      trailing: IconButton(
+                        icon: const Icon(Icons.close, size: 18),
+                        tooltip: 'Remove from history',
+                        onPressed: () =>
+                            ref.read(transferHistoryProvider.notifier).deleteById(rec.id),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+class _MetricPill extends StatelessWidget {
+  final String label;
+  final String value;
+
+  const _MetricPill({required this.label, required this.value});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 10,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+          Text(
+            value,
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ReceivedEntry {
+  final String path;
+  final String name;
+  final bool isDir;
+  final int sizeBytes;
+  final DateTime modified;
+
+  const _ReceivedEntry({
+    required this.path,
+    required this.name,
+    required this.isDir,
+    required this.sizeBytes,
+    required this.modified,
+  });
+}
+
+class _ReceivedFilesTab extends ConsumerStatefulWidget {
+  const _ReceivedFilesTab();
+
+  @override
+  ConsumerState<_ReceivedFilesTab> createState() => _ReceivedFilesTabState();
+}
+
+class _ReceivedFilesTabState extends ConsumerState<_ReceivedFilesTab> {
+  List<_ReceivedEntry> _entries = const [];
+  bool _loading = true;
+  String _loadedDir = '';
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadFiles());
+  }
+
+  Future<void> _loadFiles() async {
+    final settingsDir = ref.read(appSettingsProvider).downloadDir;
+    final engineDir = ref.read(engineServiceProvider).activeDownloadDir;
+    final dirPath = settingsDir.isNotEmpty ? settingsDir : engineDir;
+    if (dirPath.isEmpty) {
+      if (mounted) setState(() => _loading = false);
+      return;
+    }
+
+    if (mounted) setState(() => _loading = true);
+    final items = <_ReceivedEntry>[];
+    try {
+      final dir = Directory(dirPath);
+      if (await dir.exists()) {
+        await for (final entity in dir.list(followLinks: false)) {
+          final name = entity.path.split(Platform.pathSeparator).last;
+          if (name.startsWith('.') || name.endsWith('.part')) continue;
+          final stat = await entity.stat();
+          items.add(
+            _ReceivedEntry(
+              path: entity.path,
+              name: name,
+              isDir: entity is Directory,
+              sizeBytes: stat.size,
+              modified: stat.modified,
+            ),
+          );
+        }
+        items.sort((a, b) => b.modified.compareTo(a.modified));
+      }
+    } catch (e) {
+      debugPrint('Failed listing received files in $dirPath: $e');
+    }
+
+    if (mounted) {
+      setState(() {
+        _loadedDir = dirPath;
+        _entries = items;
+        _loading = false;
+      });
+    }
+  }
+
+  IconData _iconForFile(String name, bool isDir) {
+    if (isDir) return Icons.folder_rounded;
+    final lower = name.toLowerCase();
+    if (lower.endsWith('.jpg') ||
+        lower.endsWith('.jpeg') ||
+        lower.endsWith('.png') ||
+        lower.endsWith('.webp') ||
+        lower.endsWith('.gif') ||
+        lower.endsWith('.heic')) {
+      return Icons.image_outlined;
+    }
+    if (lower.endsWith('.mp4') ||
+        lower.endsWith('.mkv') ||
+        lower.endsWith('.mov') ||
+        lower.endsWith('.webm') ||
+        lower.endsWith('.avi')) {
+      return Icons.movie_outlined;
+    }
+    if (lower.endsWith('.mp3') ||
+        lower.endsWith('.flac') ||
+        lower.endsWith('.wav') ||
+        lower.endsWith('.m4a')) {
+      return Icons.audiotrack_outlined;
+    }
+    if (lower.endsWith('.zip') ||
+        lower.endsWith('.tar') ||
+        lower.endsWith('.gz') ||
+        lower.endsWith('.7z') ||
+        lower.endsWith('.rar')) {
+      return Icons.archive_outlined;
+    }
+    if (lower.endsWith('.pdf') || lower.endsWith('.doc') || lower.endsWith('.docx')) {
+      return Icons.description_outlined;
+    }
+    if (lower.endsWith('.apk')) return Icons.android;
+    return Icons.insert_drive_file_outlined;
+  }
+
+  Future<void> _deleteEntry(_ReceivedEntry entry) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete File?'),
+        content: Text(
+          'Permanently delete "${entry.name}" (${formatTransferBytes(entry.sizeBytes)}) from disk?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+
+    try {
+      if (entry.isDir) {
+        await Directory(entry.path).delete(recursive: true);
+      } else {
+        await File(entry.path).delete();
+      }
+      await _loadFiles();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Delete failed: $e'), backgroundColor: Colors.red),
+        );
+      }
+    }
+  }
+
+  Future<void> _rescanGallery() async {
+    final filePaths = _entries.where((e) => !e.isDir).map((e) => e.path).toList();
+    if (filePaths.isEmpty) return;
+    await SecureSharePlatformChannel.scanMediaFiles(filePaths);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Indexed ${filePaths.length} file(s) for Gallery')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final activeDir = ref.watch(appSettingsProvider).downloadDir;
+    if (activeDir.isNotEmpty && activeDir != _loadedDir && !_loading) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _loadFiles());
+    }
+
+    ref.listen<List<TransferRecord>>(transferHistoryProvider, (prev, next) {
+      if (prev != null && next.length != prev.length) {
+        _loadFiles();
+      }
+    });
+
+    final totalSize = _entries.fold<int>(0, (sum, e) => sum + e.sizeBytes);
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
+          child: Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.folder_special_outlined, color: Colors.blue),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _loadedDir.isNotEmpty ? _loadedDir : 'Receive folder',
+                          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.refresh),
+                        tooltip: 'Refresh files',
+                        onPressed: _loadFiles,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Text(
+                        '${_entries.length} item${_entries.length == 1 ? '' : 's'} · ${formatTransferBytes(totalSize)}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const Spacer(),
+                      if (Platform.isAndroid && _entries.isNotEmpty)
+                        TextButton.icon(
+                          icon: const Icon(Icons.photo_library_outlined, size: 16),
+                          label: const Text('Scan Gallery'),
+                          onPressed: _rescanGallery,
+                        ),
+                      FilledButton.tonalIcon(
+                        icon: const Icon(Icons.open_in_new, size: 16),
+                        label: const Text('Open Folder'),
+                        onPressed: _loadedDir.isEmpty
+                            ? null
+                            : () => SecureSharePlatformChannel.openFolder(_loadedDir),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        Expanded(
+          child: _loading
+              ? const Center(child: CircularProgressIndicator())
+              : _entries.isEmpty
+                  ? const Center(
+                      child: Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Text(
+                          'No received files found in this folder yet.',
+                          style: TextStyle(color: Colors.grey),
+                        ),
+                      ),
+                    )
+                  : RefreshIndicator(
+                      onRefresh: _loadFiles,
+                      child: ListView.separated(
+                        padding: const EdgeInsets.all(12),
+                        itemCount: _entries.length,
+                        separatorBuilder: (_, __) => const Divider(height: 1),
+                        itemBuilder: (ctx, idx) {
+                          final entry = _entries[idx];
+                          return ListTile(
+                            leading: CircleAvatar(
+                              child: Icon(_iconForFile(entry.name, entry.isDir)),
+                            ),
+                            title: Text(
+                              entry.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontWeight: FontWeight.w500),
+                            ),
+                            subtitle: Text(
+                              '${entry.isDir ? "Folder" : formatTransferBytes(entry.sizeBytes)} · '
+                              '${formatRelativeTime(entry.modified)}',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            onTap: () async {
+                              final opened = entry.isDir
+                                  ? await SecureSharePlatformChannel.openFolder(entry.path)
+                                  : await SecureSharePlatformChannel.openFile(entry.path);
+                              if (!opened && ctx.mounted) {
+                                ScaffoldMessenger.of(ctx).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('No app found to open this file.'),
+                                  ),
+                                );
+                              }
+                            },
+                            trailing: IconButton(
+                              icon: const Icon(Icons.delete_outline, color: Colors.red),
+                              tooltip: 'Delete file',
+                              onPressed: () => _deleteEntry(entry),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+        ),
+      ],
+    );
+  }
+}

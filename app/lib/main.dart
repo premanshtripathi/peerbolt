@@ -6,8 +6,10 @@ import 'core/engine_controller.dart';
 import 'features/nearby/nearby_screen.dart';
 import 'features/peers/trusted_devices_screen.dart';
 import 'features/settings/settings_diagnostics_screen.dart';
+import 'features/transfers/activity_hub_screen.dart';
 import 'features/transfers/partial_transfers_screen.dart';
 import 'features/transfers/transfer_progress_card.dart';
+import 'features/transfers/send_receive_sheets.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -35,6 +37,7 @@ class _SecureShareAppState extends ConsumerState<SecureShareApp> {
       if (!mounted) return;
       ref.read(appSettingsProvider.notifier).syncFromEngine();
       ref.read(partialTransfersProvider.notifier).loadActiveDir();
+      ref.read(transferHistoryProvider.notifier).syncFromEngine();
     });
   }
 
@@ -73,11 +76,14 @@ class MainNavigationShell extends ConsumerStatefulWidget {
 class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
   int _currentIndex = 0;
   StreamSubscription<FfiEngineEvent>? _eventSub;
+  StreamSubscription<int>? _restartSub;
   final Set<int> _handledFailureSessions = <int>{};
+  final Set<int> _shownOfferSessions = <int>{};
+  final Set<int> _shownSasSessions = <int>{};
 
   final _screens = const [
     NearbyScreen(),
-    PartialTransfersScreen(),
+    ActivityHubScreen(),
     TrustedDevicesScreen(),
     SettingsDiagnosticsScreen(),
   ];
@@ -87,11 +93,20 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
     super.initState();
     final engine = ref.read(engineServiceProvider);
     _eventSub = engine.eventsStream.listen(_onEngineEvent);
+    _restartSub = engine.engineRestartStream.listen((_) {
+      _handledFailureSessions.clear();
+      _shownOfferSessions.clear();
+      _shownSasSessions.clear();
+      if (mounted) {
+        ref.read(dismissedSessionProvider.notifier).state = null;
+      }
+    });
   }
 
   @override
   void dispose() {
     _eventSub?.cancel();
+    _restartSub?.cancel();
     super.dispose();
   }
 
@@ -106,6 +121,18 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
   }
 
   void _onEngineEvent(FfiEngineEvent event) {
+    if (event is IncomingOfferEvent) {
+      if (_shownOfferSessions.add(event.session) && mounted) {
+        showIncomingOfferSheet(context, ref, event);
+      }
+      return;
+    }
+    if (event is SasReadyEvent) {
+      if (_shownSasSessions.add(event.session) && mounted) {
+        showSasPairingModal(context, ref, event);
+      }
+      return;
+    }
     if (event is SessionCompletedEvent) {
       ref.read(partialTransfersProvider.notifier).loadActiveDir();
       if (!event.success) {
@@ -217,6 +244,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
             TextButton(
               onPressed: () {
                 Navigator.pop(ctx);
+                ref.read(activityTabIndexProvider.notifier).state = 2;
                 setState(() => _currentIndex = 1);
               },
               child: const Text('Inspect Partials'),
@@ -302,14 +330,14 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
             icon: Badge(
               isLabelVisible: partials.isNotEmpty,
               label: Text('${partials.length}'),
-              child: const Icon(Icons.incomplete_circle),
+              child: const Icon(Icons.swap_vert_circle_outlined),
             ),
             selectedIcon: Badge(
               isLabelVisible: partials.isNotEmpty,
               label: Text('${partials.length}'),
-              child: const Icon(Icons.incomplete_circle, color: Colors.blue),
+              child: const Icon(Icons.swap_vert_circle, color: Colors.blue),
             ),
-            label: 'Partials',
+            label: 'Transfers',
           ),
           const NavigationDestination(
             icon: Icon(Icons.verified_user_outlined),

@@ -18,7 +18,7 @@ use ss_net::race::CandidateAddr;
 use ss_net::scoring::LinkClass;
 use ss_proto::limits::SEGMENT_LEN;
 use ss_proto::messages::CollisionPolicy;
-use ss_storage::journal::{compute_file_key, Journal};
+use ss_storage::journal::{compute_file_key, Journal, JournalRecord, JournalRecordType};
 
 use crate::types::{
     parse_peer_id, to_hex, FfiCollisionPolicy, FfiCoreError, FfiEngineConfig, FfiEngineEvent,
@@ -646,9 +646,13 @@ impl FfiEngine {
                         let mut file_key_hex = String::new();
 
                         if let Some(ref jstate) = journal_state {
-                            if let Some((k, seg_map)) = jstate.completed_segments.iter().next() {
-                                completed_segments = seg_map.len() as u32;
-                                file_key_hex = to_hex(k);
+                            if let Ok(part_file) = std::fs::File::open(&path) {
+                                if let Some((k, count)) =
+                                    jstate.match_part_file(&part_file, bytes_total)
+                                {
+                                    completed_segments = count.min(total_segments);
+                                    file_key_hex = to_hex(&k);
+                                }
                             }
                         }
 
@@ -695,6 +699,27 @@ impl FfiEngine {
         }
 
         if target_path.exists() {
+            let journal_path = dest_path.join(".secureshare.journal");
+            if journal_path.exists() {
+                if let (Ok(part_file), Ok(meta)) = (
+                    std::fs::File::open(&target_path),
+                    std::fs::metadata(&target_path),
+                ) {
+                    if let Ok(mut journal) = Journal::open_or_create(&journal_path) {
+                        if let Some((key, _)) = journal.state().match_part_file(&part_file, meta.len()) {
+                            let _ = journal.append_batch(
+                                &[JournalRecord {
+                                    record_type: JournalRecordType::FileAbort,
+                                    key,
+                                    seg_index: 0,
+                                    hash: [0u8; 32],
+                                }],
+                                false,
+                            );
+                        }
+                    }
+                }
+            }
             std::fs::remove_file(&target_path).map_err(FfiCoreError::from)?;
         }
         // Clean up sidecar journal when no .part files remain in this directory

@@ -920,6 +920,9 @@ async fn flush_group_commit_if_needed(
                 let mut j = j_arc.blocking_lock();
                 let sync_journal = durability != DurabilityMode::Fast;
                 j.append_batch(&records, sync_journal)?;
+            } else if durability != DurabilityMode::Fast {
+                let j = j_arc.blocking_lock();
+                j.sync_data()?;
             }
 
             Ok::<_, TransferError>(())
@@ -970,6 +973,9 @@ async fn flush_group_commit_if_needed(
                         let mut j = j_arc.blocking_lock();
                         let sync_journal = durability != DurabilityMode::Fast;
                         j.append_batch(&records, sync_journal)?;
+                    } else if durability != DurabilityMode::Fast {
+                        let j = j_arc.blocking_lock();
+                        j.sync_data()?;
                     }
 
                     Ok::<_, TransferError>(())
@@ -1417,12 +1423,6 @@ where
                                 s.completed_segments_count += 1;
                                 s.unflushed_bytes += seg_len;
                                 s.touched_sinks.insert(hdr.unit_id);
-                                s.pending_records.push(JournalRecord {
-                                    record_type: JournalRecordType::SegDone,
-                                    key: file_key,
-                                    seg_index,
-                                    hash: computed_cv,
-                                });
 
                                 let force = if let Some(abort_limit) = abort_cap {
                                     s.completed_segments_count >= abort_limit
@@ -1431,6 +1431,19 @@ where
                                 };
                                 (s.completed_segments_count, force)
                             };
+
+                            // Persist SegDone immediately to OS page cache (no fsync stall) so
+                            // pausing transfers under 128 MiB / 3s always preserves resume state.
+                            {
+                                let seg_rec = JournalRecord {
+                                    record_type: JournalRecordType::SegDone,
+                                    key: file_key,
+                                    seg_index,
+                                    hash: computed_cv,
+                                };
+                                let mut j = journal.lock().await;
+                                j.append_batch(&[seg_rec], false)?;
+                            }
 
                             // Group Commit Invariant J1: Flush every 64 MiB, 1s, or abort trigger
                             flush_group_commit_if_needed(

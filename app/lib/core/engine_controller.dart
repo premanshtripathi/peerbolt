@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 import '../bridge_generated/models.dart';
 import '../bridge_generated/ss_ffi_bindings.dart';
 import '../native_channels/platform_channels.dart';
@@ -222,6 +223,8 @@ class SecureShareEngineService {
 
   /// Graceful idempotent engine disposal (§9.3).
   void dispose() {
+    _activeTransferSessions.clear();
+    _syncTransferKeepAlive();
     _tickerTimer?.cancel();
     _tickerTimer = null;
     if (_initialized) {
@@ -301,11 +304,63 @@ class SecureShareEngineService {
     return peerId;
   }
 
+  final Set<int> _activeTransferSessions = <int>{};
+  bool _transferKeepAliveActive = false;
+
+  void _handleTransferLifecycle(FfiEngineEvent event) {
+    if (event is SessionStateEvent) {
+      switch (event.state) {
+        case FfiSessionState.manifest:
+        case FfiSessionState.streaming:
+        case FfiSessionState.verifying:
+        case FfiSessionState.reconnecting:
+          _activeTransferSessions.add(event.session);
+          _syncTransferKeepAlive();
+          break;
+        case FfiSessionState.completed:
+        case FfiSessionState.cancelled:
+        case FfiSessionState.failed:
+          _activeTransferSessions.remove(event.session);
+          _syncTransferKeepAlive();
+          break;
+        default:
+          break;
+      }
+    } else if (event is SessionCompletedEvent) {
+      _activeTransferSessions.remove(event.session);
+      _syncTransferKeepAlive();
+    }
+  }
+
+  void _syncTransferKeepAlive() {
+    final shouldBeActive = _activeTransferSessions.isNotEmpty;
+    if (shouldBeActive == _transferKeepAliveActive) return;
+    _transferKeepAliveActive = shouldBeActive;
+
+    if (shouldBeActive) {
+      unawaited(WakelockPlus.enable().catchError((_) {}));
+      if (Platform.isAndroid) {
+        unawaited(
+          SecureSharePlatformChannel.startForegroundTransferService(
+            title: 'SecureShare Transfer Active',
+            content: 'Transferring files...',
+          ),
+        );
+      }
+    } else {
+      unawaited(WakelockPlus.disable().catchError((_) {}));
+      if (Platform.isAndroid) {
+        unawaited(SecureSharePlatformChannel.stopForegroundTransferService());
+      }
+    }
+  }
+
   void _pollEngineEvents() {
     while (true) {
       try {
         final event = _bindings.pollNextEvent();
         if (event == null) break;
+        _handleTransferLifecycle(event);
         _engineEventsController.add(event);
       } catch (e, st) {
         debugPrint('Error polling engine event: $e\n$st');

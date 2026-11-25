@@ -196,7 +196,7 @@ impl TransferTelemetry {
             ema.instant_bps = raw_bps;
             ema.eta_bps = raw_bps;
         } else {
-            ema.instant_bps = 0.2 * raw_bps + 0.8 * ema.instant_bps;
+            ema.instant_bps = 0.08 * raw_bps + 0.92 * ema.instant_bps;
             ema.eta_bps = 0.05 * raw_bps + 0.95 * ema.eta_bps;
         }
 

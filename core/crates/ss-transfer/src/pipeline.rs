@@ -370,6 +370,8 @@ where
         let handle = tokio::spawn(async move {
             let worker_res: Result<(), TransferError> = async {
                 let mut incompressible_files: HashSet<u32> = HashSet::new();
+                let mut pending_acks: std::collections::VecDeque<PendingSegAck> = std::collections::VecDeque::new();
+                let mut ready_files: Vec<(u32, [u8; 32], u32)> = Vec::new();
                 let mut current_unit = match q.next_unit(conn_id).await? {
                     Some(u) => u,
                     None => return Ok(()),
@@ -491,64 +493,35 @@ where
                             };
                             data_stream.send_frame(&seg_end_hdr, &cv).await?;
 
-                            let (resp_hdr, _) = recv_frame_with_liveness(&mut data_stream).await?;
-                            let should_send_file_end = match resp_hdr.ty {
-                                FrameType::SegmentNack => {
-                                    q.requeue_unit_on_nack(&WorkUnitKey::Segment {
-                                        file_id,
-                                        seg_index,
-                                    })
-                                    .await
-                                    .map_err(TransferError::Wire)?;
-                                    false
-                                }
-                                FrameType::UnitCommit => {
-                                    q.mark_completed(&WorkUnitKey::Segment {
-                                        file_id,
-                                        seg_index,
-                                    })
-                                    .await;
-                                    let mut s = shared.lock().await;
-                                    let map = s.completed_segments.entry(file_id).or_default();
-                                    map.insert(seg_index, cv);
-                                    map.len() as u32 == total_segments
-                                }
-                                other => {
-                                    return Err(TransferError::Protocol(format!(
-                                        "Unexpected frame after SEGMENT_END: {other:?}"
-                                    )));
-                                }
-                            };
+                            pending_acks.push_back(PendingSegAck {
+                                file_id,
+                                seg_index,
+                                cv,
+                                total_segments,
+                            });
 
-                            if should_send_file_end {
-                                let entry = entries.get(&file_id).unwrap();
-                                let s = shared.lock().await;
-                                let map = s.completed_segments.get(&file_id).unwrap();
-                                let cvs: Vec<[u8; 32]> = map.values().copied().collect();
+                            if pending_acks.len() >= 2 {
+                                recv_one_seg_ack(
+                                    &mut data_stream,
+                                    &mut pending_acks,
+                                    &mut ready_files,
+                                    &q,
+                                    &shared,
+                                )
+                                .await?;
+                            }
 
-                                let root = if total_segments <= 1 {
-                                    cv
-                                } else {
-                                    reference_or_folded_root(entry.size, None, &cvs)?
-                                };
-
-                                let file_end_hdr = FrameHeader {
-                                    ty: FrameType::FileEnd,
-                                    flags: FrameFlags::empty(),
-                                    unit_id: file_id,
-                                    offset: entry.size,
-                                    len: 32,
-                                };
-                                data_stream.send_frame(&file_end_hdr, &root).await?;
-
-                                let (ver_hdr, ver_pay) = recv_frame_with_liveness(&mut data_stream).await?;
-                                if ver_hdr.ty != FrameType::FileVerified || ver_pay.is_empty() {
-                                    return Err(TransferError::Wire(WireErrorCode::Protocol));
-                                }
-                                if ver_pay[0] != 0 {
-                                    return Err(TransferError::Wire(WireErrorCode::HashMismatch));
-                                }
-                                telem.inc_files_done();
+                            if !ready_files.is_empty() {
+                                drain_pending_and_verify(
+                                    &mut data_stream,
+                                    &mut pending_acks,
+                                    &mut ready_files,
+                                    &q,
+                                    &shared,
+                                    &entries,
+                                    &telem,
+                                )
+                                .await?;
                             }
                         }
                         WorkUnit::Pack {
@@ -556,6 +529,19 @@ where
                             total_bytes,
                             members,
                         } => {
+                            if !pending_acks.is_empty() || !ready_files.is_empty() {
+                                drain_pending_and_verify(
+                                    &mut data_stream,
+                                    &mut pending_acks,
+                                    &mut ready_files,
+                                    &q,
+                                    &shared,
+                                    &entries,
+                                    &telem,
+                                )
+                                .await?;
+                            }
+
                             let (outcome, pack_bytes) = match current_read {
                                 ReadUnitData::Pack { outcome, bytes } => (outcome, bytes),
                                 _ => unreachable!(),
@@ -640,6 +626,19 @@ where
                             .await
                             .map_err(|e| TransferError::Protocol(e.to_string()))??;
                     } else {
+                        if !pending_acks.is_empty() || !ready_files.is_empty() {
+                            drain_pending_and_verify(
+                                &mut data_stream,
+                                &mut pending_acks,
+                                &mut ready_files,
+                                &q,
+                                &shared,
+                                &entries,
+                                &telem,
+                            )
+                            .await?;
+                        }
+
                         let next_u = loop {
                             tokio::select! {
                                 res = q.next_unit(conn_id) => break res?,
@@ -733,6 +732,111 @@ where
         bytes_transferred: total_done_bytes,
         failures: recv_end.failures,
     })
+}
+
+struct PendingSegAck {
+    file_id: u32,
+    seg_index: u32,
+    cv: [u8; 32],
+    total_segments: u32,
+}
+
+async fn recv_one_seg_ack<S>(
+    data_stream: &mut FramedRecordStream<S>,
+    pending_acks: &mut std::collections::VecDeque<PendingSegAck>,
+    ready_files: &mut Vec<(u32, [u8; 32], u32)>,
+    q: &WorkQueue,
+    shared: &Arc<Mutex<SenderSharedState>>,
+) -> Result<(), TransferError>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
+    let ack = match pending_acks.pop_front() {
+        Some(a) => a,
+        None => return Ok(()),
+    };
+
+    let (resp_hdr, _) = recv_frame_with_liveness(data_stream).await?;
+    match resp_hdr.ty {
+        FrameType::SegmentNack => {
+            q.requeue_unit_on_nack(&WorkUnitKey::Segment {
+                file_id: ack.file_id,
+                seg_index: ack.seg_index,
+            })
+            .await
+            .map_err(TransferError::Wire)?;
+        }
+        FrameType::UnitCommit => {
+            q.mark_completed(&WorkUnitKey::Segment {
+                file_id: ack.file_id,
+                seg_index: ack.seg_index,
+            })
+            .await;
+            let mut st = shared.lock().await;
+            let map = st.completed_segments.entry(ack.file_id).or_default();
+            let inserted = map.insert(ack.seg_index, ack.cv).is_none();
+            if inserted && map.len() as u32 == ack.total_segments {
+                ready_files.push((ack.file_id, ack.cv, ack.total_segments));
+            }
+        }
+        other => {
+            return Err(TransferError::Protocol(format!(
+                "Unexpected frame after SEGMENT_END: {other:?}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+async fn drain_pending_and_verify<S>(
+    data_stream: &mut FramedRecordStream<S>,
+    pending_acks: &mut std::collections::VecDeque<PendingSegAck>,
+    ready_files: &mut Vec<(u32, [u8; 32], u32)>,
+    q: &WorkQueue,
+    shared: &Arc<Mutex<SenderSharedState>>,
+    entries: &HashMap<u32, Entry>,
+    telem: &TransferTelemetry,
+) -> Result<(), TransferError>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
+    while !pending_acks.is_empty() {
+        recv_one_seg_ack(data_stream, pending_acks, ready_files, q, shared).await?;
+    }
+
+    for (file_id, last_cv, total_segments) in ready_files.drain(..) {
+        let entry = entries.get(&file_id).unwrap();
+        let cvs: Vec<[u8; 32]> = {
+            let st = shared.lock().await;
+            let map = st.completed_segments.get(&file_id).unwrap();
+            map.values().copied().collect()
+        };
+
+        let root = if total_segments <= 1 {
+            last_cv
+        } else {
+            reference_or_folded_root(entry.size, None, &cvs)?
+        };
+
+        let file_end_hdr = FrameHeader {
+            ty: FrameType::FileEnd,
+            flags: FrameFlags::empty(),
+            unit_id: file_id,
+            offset: entry.size,
+            len: 32,
+        };
+        data_stream.send_frame(&file_end_hdr, &root).await?;
+
+        let (ver_hdr, ver_pay) = recv_frame_with_liveness(data_stream).await?;
+        if ver_hdr.ty != FrameType::FileVerified || ver_pay.is_empty() {
+            return Err(TransferError::Wire(WireErrorCode::Protocol));
+        }
+        if ver_pay[0] != 0 {
+            return Err(TransferError::Wire(WireErrorCode::HashMismatch));
+        }
+        telem.inc_files_done();
+    }
+    Ok(())
 }
 
 type SharedSink = Arc<RwLock<Option<Box<dyn FileSink>>>>;

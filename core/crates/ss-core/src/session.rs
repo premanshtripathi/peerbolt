@@ -364,28 +364,30 @@ pub async fn execute_session(
     // Wire up telemetry callback so transfer pipeline state transitions automatically update core SessionState
     let ctx_state = Arc::clone(&ctx.session_state);
     let event_tx = ctx.event_tx.clone();
-    ctx.telemetry.set_state_callback(Arc::new(move |transfer_state: ss_transfer::SessionState| {
-        let core_state = match transfer_state {
-            ss_transfer::SessionState::Connect => SessionState::Connecting,
-            ss_transfer::SessionState::Handshake => SessionState::Handshaking,
-            ss_transfer::SessionState::Offer => SessionState::WaitingForAccept,
-            ss_transfer::SessionState::Manifest => SessionState::Manifest,
-            ss_transfer::SessionState::Stream => SessionState::Streaming,
-            ss_transfer::SessionState::Verify => SessionState::Verifying,
-            ss_transfer::SessionState::Finish => SessionState::Completed,
-            ss_transfer::SessionState::Reconnecting => SessionState::Reconnecting,
-            ss_transfer::SessionState::Paused => SessionState::Paused,
-            ss_transfer::SessionState::Cancelled => SessionState::Cancelled,
-            ss_transfer::SessionState::Failed => SessionState::Failed,
-            _ => return,
-        };
-        *ctx_state.lock().unwrap() = core_state;
-        let _ = event_tx.send(EngineEvent::SessionStateChanged {
-            session: session_handle,
-            state: core_state,
-            detail: None,
-        });
-    }));
+    ctx.telemetry.set_state_callback(Arc::new(
+        move |transfer_state: ss_transfer::SessionState| {
+            let core_state = match transfer_state {
+                ss_transfer::SessionState::Connect => SessionState::Connecting,
+                ss_transfer::SessionState::Handshake => SessionState::Handshaking,
+                ss_transfer::SessionState::Offer => SessionState::WaitingForAccept,
+                ss_transfer::SessionState::Manifest => SessionState::Manifest,
+                ss_transfer::SessionState::Stream => SessionState::Streaming,
+                ss_transfer::SessionState::Verify => SessionState::Verifying,
+                ss_transfer::SessionState::Finish => SessionState::Completed,
+                ss_transfer::SessionState::Reconnecting => SessionState::Reconnecting,
+                ss_transfer::SessionState::Paused => SessionState::Paused,
+                ss_transfer::SessionState::Cancelled => SessionState::Cancelled,
+                ss_transfer::SessionState::Failed => SessionState::Failed,
+                _ => return,
+            };
+            *ctx_state.lock().unwrap() = core_state;
+            let _ = event_tx.send(EngineEvent::SessionStateChanged {
+                session: session_handle,
+                state: core_state,
+                detail: None,
+            });
+        },
+    ));
 
     ctx.set_state(
         SessionState::Handshaking,
@@ -600,7 +602,10 @@ pub async fn execute_session(
                     retryable: false,
                     message: "User rejected or timed out SAS verification".into(),
                 });
-                ctx.set_state(SessionState::Failed, Some("SAS rejected or timed out".into()));
+                ctx.set_state(
+                    SessionState::Failed,
+                    Some("SAS rejected or timed out".into()),
+                );
                 return Err(CoreError::Wire {
                     code: WireErrorCode::Auth,
                     message: "User rejected or timed out SAS verification".into(),
@@ -653,7 +658,8 @@ pub async fn execute_session(
                             continue;
                         }
                         Err(_) => {
-                            last_err = Some(CoreError::Connection("JoinData connect timeout".into()));
+                            last_err =
+                                Some(CoreError::Connection("JoinData connect timeout".into()));
                             continue;
                         }
                     };
@@ -677,7 +683,9 @@ pub async fn execute_session(
                     None if !conns.is_empty() => break,
                     None => {
                         return Err(last_err.unwrap_or_else(|| {
-                            CoreError::Connection(format!("Failed to join data stream {conn_index}"))
+                            CoreError::Connection(format!(
+                                "Failed to join data stream {conn_index}"
+                            ))
                         }));
                     }
                 };

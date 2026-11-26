@@ -544,15 +544,16 @@ impl JournalState {
 
             if let Some((&first_seg_idx, &first_expected)) = seg_map.iter().next() {
                 if first_seg_idx != last_seg_idx && (first_seg_idx as u64) < total_segments {
-                    let first_computed = *seg_hash_cache.entry(first_seg_idx).or_insert_with(|| {
-                        hash_part_segment(
-                            part_file,
-                            expected_file_size,
-                            total_segments,
-                            first_seg_idx,
-                        )
-                        .ok()
-                    });
+                    let first_computed =
+                        *seg_hash_cache.entry(first_seg_idx).or_insert_with(|| {
+                            hash_part_segment(
+                                part_file,
+                                expected_file_size,
+                                total_segments,
+                                first_seg_idx,
+                            )
+                            .ok()
+                        });
                     if first_computed == Some(first_expected) {
                         return Some((key, seg_map.len() as u32));
                     }

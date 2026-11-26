@@ -103,7 +103,12 @@ impl FfiEngine {
         }
         let data_dir = if config.temp_dir.trim().is_empty() || config.temp_dir == "./tmp" {
             std::env::var("HOME")
-                .map(|h| PathBuf::from(h).join(".local").join("share").join("secureshare"))
+                .map(|h| {
+                    PathBuf::from(h)
+                        .join(".local")
+                        .join("share")
+                        .join("secureshare")
+                })
                 .unwrap_or_else(|_| std::env::temp_dir().join("SecureShareData"))
         } else {
             PathBuf::from(&config.temp_dir)
@@ -738,7 +743,9 @@ impl FfiEngine {
                     std::fs::metadata(&target_path),
                 ) {
                     if let Ok(mut journal) = Journal::open_or_create(&journal_path) {
-                        if let Some((key, _)) = journal.state().match_part_file(&part_file, meta.len()) {
+                        if let Some((key, _)) =
+                            journal.state().match_part_file(&part_file, meta.len())
+                        {
                             let _ = journal.append_batch(
                                 &[JournalRecord {
                                     record_type: JournalRecordType::FileAbort,

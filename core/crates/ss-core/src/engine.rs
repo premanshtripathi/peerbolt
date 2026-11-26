@@ -151,7 +151,8 @@ impl SecureShareEngine {
                 IdentityKeyPair::generate().map_err(|e| CoreError::Handshake(e.to_string()))?
             }
         } else {
-            let id = IdentityKeyPair::generate().map_err(|e| CoreError::Handshake(e.to_string()))?;
+            let id =
+                IdentityKeyPair::generate().map_err(|e| CoreError::Handshake(e.to_string()))?;
             std::fs::write(&key_path, id.secret_key().as_slice())
                 .map_err(|e| CoreError::Storage(e.to_string()))?;
             #[cfg(unix)]
@@ -674,10 +675,10 @@ impl EngineInner {
                 };
 
                 let default_dest = self.config.default_dest_dir.clone();
-                self.session_dest_dirs
-                    .lock()
-                    .unwrap()
-                    .insert(session_handle, (default_dest.clone(), std::time::SystemTime::now()));
+                self.session_dest_dirs.lock().unwrap().insert(
+                    session_handle,
+                    (default_dest.clone(), std::time::SystemTime::now()),
+                );
                 let default_policy = self.config.default_collision_policy;
                 let display_name = self.config.display_name.clone();
                 let num_data = self.config.num_data_connections;
@@ -786,10 +787,7 @@ impl EngineInner {
             .lock()
             .unwrap()
             .remove(&session_handle);
-        self.session_states
-            .lock()
-            .unwrap()
-            .remove(&session_handle);
+        self.session_states.lock().unwrap().remove(&session_handle);
         self.session_sas_channels
             .lock()
             .unwrap()
@@ -821,7 +819,10 @@ impl EngineInner {
         }
 
         let Some(result) = result else {
-            debug!("Session {} aborted cleanly via cancellation", session_handle);
+            debug!(
+                "Session {} aborted cleanly via cancellation",
+                session_handle
+            );
             return;
         };
 

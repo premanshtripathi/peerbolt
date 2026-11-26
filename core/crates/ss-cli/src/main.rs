@@ -174,8 +174,14 @@ async fn cmd_send(
             ss_net::interfaces::scan_interfaces(&InterfaceFilterPolicy::default())
                 .into_iter()
                 .any(|iface| {
-                    iface.ipv4.iter().any(|v4| std::net::IpAddr::V4(v4.addr) == ip)
-                        || iface.ipv6.iter().any(|v6| std::net::IpAddr::V6(v6.addr) == ip)
+                    iface
+                        .ipv4
+                        .iter()
+                        .any(|v4| std::net::IpAddr::V4(v4.addr) == ip)
+                        || iface
+                            .ipv6
+                            .iter()
+                            .any(|v6| std::net::IpAddr::V6(v6.addr) == ip)
                 })
         };
         if is_local && !ip.is_loopback() {
@@ -503,7 +509,10 @@ async fn cmd_recv(
                         summary.files_est,
                         mb
                     );
-                    print!("Accept incoming transfer to {}? [y/N]: ", dest_dir.display());
+                    print!(
+                        "Accept incoming transfer to {}? [y/N]: ",
+                        dest_dir.display()
+                    );
                     let _ = std::io::stdout().flush();
                     let accepted = tokio::task::spawn_blocking(|| {
                         let mut line = String::new();

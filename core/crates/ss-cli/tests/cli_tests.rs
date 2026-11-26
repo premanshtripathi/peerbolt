@@ -218,8 +218,16 @@ fn test_cli_send_recv_with_simulated_interactive_prompts() {
     let _send_err = send_err_thread.join().expect("Send err thread panicked");
     let _recv_err = recv_err_thread.join().expect("Recv err thread panicked");
 
-    assert!(send_status.success(), "Sender failed with output:\n{}", send_output);
-    assert!(recv_status.success(), "Receiver failed with output:\n{}", recv_output);
+    assert!(
+        send_status.success(),
+        "Sender failed with output:\n{}",
+        send_output
+    );
+    assert!(
+        recv_status.success(),
+        "Receiver failed with output:\n{}",
+        recv_output
+    );
 
     assert!(
         send_output.contains("Transfer completed successfully"),
@@ -239,7 +247,11 @@ fn test_cli_send_recv_with_simulated_interactive_prompts() {
         let entry = entry.unwrap();
         let file_name = entry.file_name();
         let dest_file = dest_docs.join(&file_name);
-        assert!(dest_file.exists(), "File {:?} was not transferred", file_name);
+        assert!(
+            dest_file.exists(),
+            "File {:?} was not transferred",
+            file_name
+        );
     }
 }
 
@@ -287,7 +299,10 @@ fn test_cli_send_recv_with_qr_uri_even_on_same_host() {
         }
         initial_lines.push(line);
     }
-    assert!(!qr_uri.is_empty(), "Failed to extract QR URI from receiver output");
+    assert!(
+        !qr_uri.is_empty(),
+        "Failed to extract QR URI from receiver output"
+    );
 
     let recv_stderr = recv_proc.stderr.take().unwrap();
     let recv_err_thread = std::thread::spawn(move || {
@@ -310,19 +325,16 @@ fn test_cli_send_recv_with_qr_uri_even_on_same_host() {
 
     // Start sender targeting the QR URI (no --yes flag, zero-prompt QR transfer)
     let send_proc = Command::new(bin)
-        .args([
-            "send",
-            "--target",
-            &qr_uri,
-            docs_dir.to_str().unwrap(),
-        ])
+        .args(["send", "--target", &qr_uri, docs_dir.to_str().unwrap()])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .expect("Failed to start secureshare send with QR target");
 
-    let send_output = send_proc.wait_with_output().expect("Failed to wait on send");
+    let send_output = send_proc
+        .wait_with_output()
+        .expect("Failed to wait on send");
     let recv_status = recv_proc.wait().expect("Failed to wait on recv");
     let recv_output = recv_thread.join().expect("Recv thread panicked");
     let _recv_err = recv_err_thread.join().expect("Recv err thread panicked");
@@ -330,7 +342,12 @@ fn test_cli_send_recv_with_qr_uri_even_on_same_host() {
     let send_stdout = String::from_utf8_lossy(&send_output.stdout);
     let send_stderr = String::from_utf8_lossy(&send_output.stderr);
 
-    assert!(send_output.status.success(), "Sender failed:\nSTDOUT:\n{}\nSTDERR:\n{}", send_stdout, send_stderr);
+    assert!(
+        send_output.status.success(),
+        "Sender failed:\nSTDOUT:\n{}\nSTDERR:\n{}",
+        send_stdout,
+        send_stderr
+    );
     assert!(recv_status.success(), "Receiver failed:\n{}", recv_output);
 
     // Verify neither side asked for manual SAS verification
@@ -363,6 +380,10 @@ fn test_cli_send_recv_with_qr_uri_even_on_same_host() {
         let entry = entry.unwrap();
         let file_name = entry.file_name();
         let dest_file = dest_docs.join(&file_name);
-        assert!(dest_file.exists(), "File {:?} was not transferred via QR pairing", file_name);
+        assert!(
+            dest_file.exists(),
+            "File {:?} was not transferred via QR pairing",
+            file_name
+        );
     }
 }

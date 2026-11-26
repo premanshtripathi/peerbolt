@@ -395,9 +395,20 @@ fn is_in_progress(e: &std::io::Error) -> bool {
     if e.kind() == std::io::ErrorKind::WouldBlock {
         return true;
     }
-    // Linux EINPROGRESS = 115
-    #[cfg(unix)]
+    // Linux / Android EINPROGRESS = 115
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     if e.raw_os_error() == Some(115) {
+        return true;
+    }
+    // macOS / iOS / BSD EINPROGRESS = 36
+    #[cfg(any(
+        target_vendor = "apple",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly"
+    ))]
+    if e.raw_os_error() == Some(36) {
         return true;
     }
     // Windows WSAEWOULDBLOCK = 10035

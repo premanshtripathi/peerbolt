@@ -253,16 +253,26 @@ class _StatsRow extends ConsumerWidget {
     final displayBytesDone = state == FfiSessionState.completed
         ? ((outcome != null && outcome.bytesTransferred > 0)
             ? outcome.bytesTransferred
-            : bytesTotal)
+            : (bytesTotal > 0 ? bytesTotal : bytesDone))
         : bytesDone;
+    final displayBytesTotal = bytesTotal > 0
+        ? bytesTotal
+        : (state == FfiSessionState.completed ? displayBytesDone : 0);
     final displayFilesDone = state == FfiSessionState.completed
         ? ((outcome != null && outcome.filesTransferred > 0)
             ? outcome.filesTransferred
             : (filesTotal > 0 ? filesTotal : filesDone))
         : filesDone;
+    final displayFilesTotal = filesTotal > 0
+        ? filesTotal
+        : (state == FfiSessionState.completed ? displayFilesDone : 0);
 
     final doneMB = (displayBytesDone / (1024 * 1024)).toStringAsFixed(1);
-    final totalMB = (bytesTotal / (1024 * 1024)).toStringAsFixed(1);
+    final totalMB = (displayBytesTotal / (1024 * 1024)).toStringAsFixed(1);
+    final sizeText = displayBytesTotal > 0 ? '$doneMB / $totalMB MB' : '$doneMB MB';
+    final filesText = displayFilesTotal > 0
+        ? ' ($displayFilesDone / $displayFilesTotal files)'
+        : (displayFilesDone > 0 ? ' ($displayFilesDone files)' : '');
     final etaText = switch (state) {
       FfiSessionState.completed => (outcome != null && outcome.durationMs > 0)
           ? 'Avg ${outcome.avgSpeedMBps.toStringAsFixed(1)} · Peak ${outcome.peakSpeedMBps.toStringAsFixed(1)} MB/s · ${formatDurationMs(outcome.durationMs)}'
@@ -276,7 +286,7 @@ class _StatsRow extends ConsumerWidget {
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         Text(
-          '$doneMB / $totalMB MB ($displayFilesDone / $filesTotal files)',
+          '$sizeText$filesText',
           style: const TextStyle(fontSize: 12, color: Colors.grey),
         ),
         Text(

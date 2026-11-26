@@ -126,9 +126,21 @@ impl SecureShareEngine {
     pub fn load_or_create_persistent_state(
         data_dir: &std::path::Path,
     ) -> Result<(IdentityKeyPair, TrustStore, [u8; 32]), CoreError> {
+        Self::load_or_create_persistent_state_with_key(data_dir, None)
+    }
+
+    /// Loads persisted state using an optional hardware-unwrapped 32-byte secret key
+    /// (avoiding plaintext `identity.key` on disk when the platform keystore is active).
+    pub fn load_or_create_persistent_state_with_key(
+        data_dir: &std::path::Path,
+        identity_secret_override: Option<[u8; 32]>,
+    ) -> Result<(IdentityKeyPair, TrustStore, [u8; 32]), CoreError> {
         std::fs::create_dir_all(data_dir).map_err(|e| CoreError::Storage(e.to_string()))?;
         let key_path = data_dir.join("identity.key");
-        let identity = if key_path.exists() {
+        let identity = if let Some(arr) = identity_secret_override {
+            IdentityKeyPair::from_secret_bytes(arr)
+                .map_err(|e| CoreError::Handshake(e.to_string()))?
+        } else if key_path.exists() {
             let bytes = std::fs::read(&key_path).map_err(|e| CoreError::Storage(e.to_string()))?;
             if bytes.len() == 32 {
                 let mut arr = [0u8; 32];

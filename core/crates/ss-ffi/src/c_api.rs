@@ -94,6 +94,8 @@ struct EngineConfigInput {
     pub temp_dir: String,
     #[serde(default)]
     pub visibility: FfiVisibilityMode,
+    #[serde(default)]
+    identity_key_hex: Option<String>,
 }
 
 impl From<EngineConfigInput> for FfiEngineConfig {
@@ -118,6 +120,7 @@ impl From<EngineConfigInput> for FfiEngineConfig {
             download_dir: input.download_dir,
             temp_dir,
             visibility: input.visibility,
+            identity_key_hex: input.identity_key_hex,
         }
     }
 }

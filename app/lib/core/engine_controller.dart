@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
@@ -238,6 +239,8 @@ class SecureShareEngineService {
   String _dataDir = '';
   String _defaultDownloadDir = '';
   String _activeDownloadDir = '';
+  String? _downloadDirBookmark;
+  String? _identityKeyHex;
   String _activeDeviceName = 'SecureShare Device';
   String _linkPreference = 'all';
   bool _unredactedLogging = false;
@@ -442,6 +445,8 @@ class SecureShareEngineService {
   bool get unredactedLogging => _unredactedLogging;
   FfiCoreError? get lastError => _lastError;
   bool get hasActiveTransfers => _activeTransferSessions.isNotEmpty;
+  Map<int, TransferRecord> get completedRecordsBySession =>
+      Map<int, TransferRecord>.unmodifiable(_completedRecordsBySession);
 
   bool consumeDeclinedSession(int session) => _declinedSessions.remove(session);
   bool? consumeUserCancelledSession(int session) => _userCancelledSessions.remove(session);
@@ -477,6 +482,8 @@ class SecureShareEngineService {
       final payload = jsonEncode({
         'deviceName': _activeDeviceName,
         'downloadDir': _activeDownloadDir,
+        if (_downloadDirBookmark != null && _downloadDirBookmark!.isNotEmpty)
+          'downloadDirBookmark': _downloadDirBookmark,
         'linkPreference': _linkPreference,
         'unredactedLogging': _unredactedLogging,
       });
@@ -487,6 +494,7 @@ class SecureShareEngineService {
   }
 
   Future<String> _resolveDefaultDownloadDir() async {
+    final sep = Platform.pathSeparator;
     try {
       String dir;
       if (Platform.isAndroid) {
@@ -500,19 +508,103 @@ class SecureShareEngineService {
           }
           final ext = await getExternalStorageDirectory();
           final base = ext ?? await getApplicationDocumentsDirectory();
-          dir = '${base.path}/SecureShare';
+          dir = '${base.path}${sep}SecureShare';
+        }
+      } else if (Platform.isMacOS) {
+        final publicDir = await SecureSharePlatformChannel.getPublicDownloadsDir();
+        if (publicDir != null && publicDir.isNotEmpty) {
+          dir = publicDir;
+        } else {
+          final dl = await getDownloadsDirectory();
+          final base = dl ?? await getApplicationDocumentsDirectory();
+          dir = '${base.path}${sep}SecureShare';
         }
       } else {
         final dl = await getDownloadsDirectory();
-        final base = dl ?? await getApplicationDocumentsDirectory();
-        dir = '${base.path}/SecureShare';
+        if (dl != null) {
+          dir = '${dl.path}${sep}SecureShare';
+        } else if (Platform.isLinux &&
+            (Platform.environment['HOME']?.isNotEmpty ?? false)) {
+          dir = '${Platform.environment['HOME']}${sep}Downloads${sep}SecureShare';
+        } else {
+          final base = await getApplicationDocumentsDirectory();
+          dir = '${base.path}${sep}SecureShare';
+        }
       }
       await Directory(dir).create(recursive: true);
       return dir;
     } catch (_) {
-      final fallback = '${Directory.systemTemp.path}/SecureShareReceived';
+      final fallback = '${Directory.systemTemp.path}${sep}SecureShareReceived';
       await Directory(fallback).create(recursive: true);
       return fallback;
+    }
+  }
+
+  static String _bytesToHex(List<int> bytes) =>
+      bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+
+  Future<String?> _loadOrCreateHardwareWrappedIdentityKey() async {
+    if (!Platform.isMacOS && !Platform.isAndroid && !Platform.isWindows) {
+      return null;
+    }
+    if (_dataDir.isEmpty) return null;
+
+    final wrappedFile = File('$_dataDir/identity.key.wrapped');
+    final legacyFile = File('$_dataDir/identity.key');
+
+    try {
+      await Directory(_dataDir).create(recursive: true);
+
+      if (await wrappedFile.exists()) {
+        final wrappedHex = (await wrappedFile.readAsString()).trim();
+        if (wrappedHex.isNotEmpty) {
+          final unwrapped = await SecureSharePlatformChannel.unwrapIdentityKey(wrappedHex);
+          if (unwrapped != null && unwrapped.trim().length == 64) {
+            if (await legacyFile.exists()) {
+              try {
+                await legacyFile.delete();
+              } catch (_) {}
+            }
+            return unwrapped.trim().toLowerCase();
+          }
+        }
+      }
+
+      String rawHex;
+      if (await legacyFile.exists()) {
+        final legacyBytes = await legacyFile.readAsBytes();
+        if (legacyBytes.length == 32) {
+          rawHex = _bytesToHex(legacyBytes);
+        } else {
+          final rng = Random.secure();
+          rawHex = _bytesToHex(List<int>.generate(32, (_) => rng.nextInt(256)));
+        }
+      } else {
+        final rng = Random.secure();
+        rawHex = _bytesToHex(List<int>.generate(32, (_) => rng.nextInt(256)));
+      }
+
+      final wrapped = await SecureSharePlatformChannel.wrapIdentityKey(rawHex);
+      if (wrapped == null || wrapped.trim().isEmpty) {
+        return null;
+      }
+
+      final verify = await SecureSharePlatformChannel.unwrapIdentityKey(wrapped.trim());
+      if (verify == null || verify.trim().toLowerCase() != rawHex.toLowerCase()) {
+        debugPrint('Hardware KeyWrap round-trip verification failed; falling back to file key.');
+        return null;
+      }
+
+      await wrappedFile.writeAsString(wrapped.trim(), flush: true);
+      if (await legacyFile.exists()) {
+        try {
+          await legacyFile.delete();
+        } catch (_) {}
+      }
+      return rawHex;
+    } catch (e) {
+      debugPrint('Hardware KeyWrap startup warning: $e');
+      return null;
     }
   }
 
@@ -540,6 +632,7 @@ class SecureShareEngineService {
       downloadDir: _activeDownloadDir,
       tempDir: _dataDir,
       visibility: FfiVisibilityMode.everyone,
+      identityKeyHex: _identityKeyHex,
     );
     _resetSessionTracking();
     final peerId = init(config: cfg);
@@ -566,21 +659,44 @@ class SecureShareEngineService {
     _defaultDownloadDir = await _resolveDefaultDownloadDir();
     final saved = await _readPersistedSettings();
 
-    final savedDir = (saved['downloadDir'] as String?)?.trim();
+    String? savedDir = (saved['downloadDir'] as String?)?.trim();
+    final savedBookmark = (saved['downloadDirBookmark'] as String?)?.trim();
+    if (Platform.isMacOS && savedBookmark != null && savedBookmark.isNotEmpty) {
+      final resolved =
+          await SecureSharePlatformChannel.resolveDirectoryBookmark(savedBookmark);
+      final resolvedPath = (resolved?['path'] as String?)?.trim();
+      final refreshedBookmark = (resolved?['bookmark'] as String?)?.trim();
+      if (resolvedPath != null && resolvedPath.isNotEmpty) {
+        savedDir = resolvedPath;
+        _downloadDirBookmark = (refreshedBookmark != null && refreshedBookmark.isNotEmpty)
+            ? refreshedBookmark
+            : savedBookmark;
+      }
+    }
+
     final isStaleAndroidPrivate = Platform.isAndroid &&
         savedDir != null &&
         savedDir.contains('/Android/data/dev.secureshare/') &&
         !_defaultDownloadDir.contains('/Android/data/dev.secureshare/');
+    final isStaleMacSandbox = Platform.isMacOS &&
+        savedDir != null &&
+        savedDir.contains('/Library/Containers/') &&
+        !_defaultDownloadDir.contains('/Library/Containers/');
 
-    if (savedDir != null && savedDir.isNotEmpty && !isStaleAndroidPrivate) {
+    if (savedDir != null &&
+        savedDir.isNotEmpty &&
+        !isStaleAndroidPrivate &&
+        !isStaleMacSandbox) {
       try {
         await Directory(savedDir).create(recursive: true);
         _activeDownloadDir = savedDir;
       } catch (_) {
         _activeDownloadDir = _defaultDownloadDir;
+        _downloadDirBookmark = null;
       }
     } else {
       _activeDownloadDir = _defaultDownloadDir;
+      _downloadDirBookmark = null;
     }
 
     final savedName = (saved['deviceName'] as String?)?.trim();
@@ -597,6 +713,7 @@ class SecureShareEngineService {
       await SecureSharePlatformChannel.acquireMulticastLock();
     }
 
+    _identityKeyHex = await _loadOrCreateHardwareWrappedIdentityKey();
     await _writePersistedSettings();
     await _loadTransferHistory();
     return _bootEngineWithCurrentConfig();
@@ -607,6 +724,8 @@ class SecureShareEngineService {
   Future<bool> updateSettings({
     String? deviceName,
     String? downloadDir,
+    String? downloadDirBookmark,
+    bool clearDownloadDirBookmark = false,
     String? linkPreference,
     bool? unredactedLogging,
   }) async {
@@ -618,6 +737,13 @@ class SecureShareEngineService {
         _activeDeviceName = clean;
         needsEngineRestart = true;
       }
+    }
+
+    if (clearDownloadDirBookmark) {
+      _downloadDirBookmark = null;
+      unawaited(SecureSharePlatformChannel.releaseDirectoryBookmark());
+    } else if (downloadDirBookmark != null && downloadDirBookmark.isNotEmpty) {
+      _downloadDirBookmark = downloadDirBookmark;
     }
 
     if (downloadDir != null && downloadDir.trim().isNotEmpty) {
@@ -820,12 +946,19 @@ class SecureShareEngineService {
       return (true, dir);
     }
     if (await SecureSharePlatformChannel.hasStoragePermission()) {
-      String? targetDir = _activeDownloadDir.isNotEmpty
+      final isPrivateAndroidDir =
+          _activeDownloadDir.contains('/Android/data/dev.secureshare/');
+      String? targetDir = (_activeDownloadDir.isNotEmpty && !isPrivateAndroidDir)
           ? _activeDownloadDir
           : await SecureSharePlatformChannel.getPublicDownloadsDir();
       if (targetDir != null && targetDir.isNotEmpty) {
         try {
           await Directory(targetDir).create(recursive: true);
+          if (isPrivateAndroidDir || _activeDownloadDir.isEmpty) {
+            _defaultDownloadDir = targetDir;
+            _activeDownloadDir = targetDir;
+            unawaited(_writePersistedSettings());
+          }
           return (true, targetDir);
         } catch (_) {}
       }
@@ -1022,7 +1155,32 @@ class SessionOutcomesNotifier extends StateNotifier<Map<int, SessionOutcome>> {
   StreamSubscription<FfiEngineEvent>? _sub;
   StreamSubscription<int>? _restartSub;
 
-  SessionOutcomesNotifier(this._engine) : super(const {}) {
+  static Map<int, SessionOutcome> _seedOutcomes(SecureShareEngineService engine) {
+    final seeded = <int, SessionOutcome>{};
+    for (final entry in engine.completedRecordsBySession.entries) {
+      final rec = entry.value;
+      final FfiSessionState st;
+      if (rec.status == TransferStatus.completed) {
+        st = FfiSessionState.completed;
+      } else if (rec.status == TransferStatus.failed) {
+        st = FfiSessionState.failed;
+      } else {
+        st = FfiSessionState.cancelled;
+      }
+      seeded[entry.key] = SessionOutcome(
+        session: entry.key,
+        state: st,
+        bytesTransferred: rec.bytesTransferred,
+        filesTransferred: rec.fileCount,
+        durationMs: rec.durationMs,
+        avgSpeedMBps: rec.avgSpeedMBps,
+        peakSpeedMBps: rec.peakSpeedMBps,
+      );
+    }
+    return seeded;
+  }
+
+  SessionOutcomesNotifier(this._engine) : super(_seedOutcomes(_engine)) {
     _restartSub = _engine.engineRestartStream.listen((_) {
       state = const {};
     });
@@ -1147,12 +1305,16 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
   Future<bool> update({
     String? deviceName,
     String? downloadDir,
+    String? downloadDirBookmark,
+    bool clearDownloadDirBookmark = false,
     String? linkPreference,
     bool? unredactedLogging,
   }) async {
     final appliedImmediately = await _engine.updateSettings(
       deviceName: deviceName,
       downloadDir: downloadDir,
+      downloadDirBookmark: downloadDirBookmark,
+      clearDownloadDirBookmark: clearDownloadDirBookmark,
       linkPreference: linkPreference,
       unredactedLogging: unredactedLogging,
     );
@@ -1163,7 +1325,7 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
   Future<bool> resetDownloadDir() async {
     final def = _engine.defaultDownloadDir;
     if (def.isEmpty) return true;
-    return update(downloadDir: def);
+    return update(downloadDir: def, clearDownloadDirBookmark: true);
   }
 }
 

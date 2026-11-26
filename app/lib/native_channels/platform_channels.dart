@@ -68,12 +68,47 @@ class SecureSharePlatformChannel {
     }
   }
 
-  /// Returns Android's public Downloads/SecureShare path (e.g. /storage/emulated/0/Download/SecureShare).
+  /// Returns public Downloads/SecureShare path on Android and sandboxed macOS.
   static Future<String?> getPublicDownloadsDir() async {
     try {
       return await _channel.invokeMethod<String>('getPublicDownloadsDir');
     } catch (_) {
       return null;
+    }
+  }
+
+  /// Opens macOS NSOpenPanel and returns `{path, bookmark}` with an app-scoped security bookmark.
+  static Future<Map<String, String>?> pickDirectoryWithBookmark() async {
+    if (!Platform.isMacOS) return null;
+    try {
+      final res = await _channel.invokeMapMethod<String, String>('pickDirectoryWithBookmark');
+      return res;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Resolves a saved macOS security-scoped bookmark and starts sandbox access for this session.
+  static Future<Map<String, dynamic>?> resolveDirectoryBookmark(String bookmark) async {
+    if (!Platform.isMacOS || bookmark.isEmpty) return null;
+    try {
+      return await _channel.invokeMapMethod<String, dynamic>(
+        'resolveDirectoryBookmark',
+        {'bookmark': bookmark},
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Releases the active macOS security-scoped folder grant.
+  static Future<bool> releaseDirectoryBookmark() async {
+    if (!Platform.isMacOS) return true;
+    try {
+      final res = await _channel.invokeMethod<bool>('releaseDirectoryBookmark');
+      return res ?? false;
+    } catch (_) {
+      return false;
     }
   }
 

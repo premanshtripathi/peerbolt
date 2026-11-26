@@ -373,6 +373,7 @@ class FfiEngineConfig {
   final String downloadDir;
   final String tempDir;
   final FfiVisibilityMode visibility;
+  final String? identityKeyHex;
 
   const FfiEngineConfig({
     this.listenPort = 0,
@@ -381,6 +382,7 @@ class FfiEngineConfig {
     this.downloadDir = '',
     this.tempDir = '',
     this.visibility = FfiVisibilityMode.everyone,
+    this.identityKeyHex,
   });
 
   Map<String, dynamic> toJson() => {
@@ -390,6 +392,8 @@ class FfiEngineConfig {
     'download_dir': downloadDir,
     'temp_dir': tempDir,
     'visibility': visibility.toJson(),
+    if (identityKeyHex != null && identityKeyHex!.isNotEmpty)
+      'identity_key_hex': identityKeyHex,
   };
 
   factory FfiEngineConfig.fromJson(Map<String, dynamic> json) {

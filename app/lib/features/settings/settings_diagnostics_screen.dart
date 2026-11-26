@@ -102,8 +102,13 @@ class _SettingsDiagnosticsScreenState
     }
 
     String? picked;
+    String? bookmark;
     if (Platform.isAndroid) {
       picked = await SecureSharePlatformChannel.pickDirectoryZeroCopy();
+    } else if (Platform.isMacOS) {
+      final res = await SecureSharePlatformChannel.pickDirectoryWithBookmark();
+      picked = res?['path'];
+      bookmark = res?['bookmark'];
     } else {
       picked = await FilePicker.platform.getDirectoryPath();
     }
@@ -123,7 +128,11 @@ class _SettingsDiagnosticsScreenState
     try {
       final appliedNow = await ref
           .read(appSettingsProvider.notifier)
-          .update(downloadDir: picked);
+          .update(
+            downloadDir: picked,
+            downloadDirBookmark: bookmark,
+            clearDownloadDirBookmark: bookmark == null,
+          );
       ref.read(partialTransfersProvider.notifier).loadForDir(picked);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

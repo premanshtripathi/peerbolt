@@ -248,6 +248,9 @@ pub struct FfiEngineConfig {
     pub temp_dir: String,
     /// Initial network visibility mode.
     pub visibility: FfiVisibilityMode,
+    /// Optional 64-char hex 32-byte identity secret unwrapped by platform hardware keystore.
+    #[serde(default, skip_serializing)]
+    pub identity_key_hex: Option<String>,
 }
 
 impl Default for FfiEngineConfig {
@@ -259,6 +262,7 @@ impl Default for FfiEngineConfig {
             download_dir: "./Downloads".into(),
             temp_dir: "./tmp".into(),
             visibility: FfiVisibilityMode::Everyone,
+            identity_key_hex: None,
         }
     }
 }

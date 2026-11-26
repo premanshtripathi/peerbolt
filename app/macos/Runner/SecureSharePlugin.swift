@@ -5,6 +5,7 @@
 
 import FlutterMacOS
 import AppKit
+import Darwin
 import Network
 import CryptoKit
 import Security
@@ -15,6 +16,13 @@ public class SecureSharePlugin: NSObject, FlutterPlugin {
     private var nwListener: NWListener?
     private var activeBridge: SwiftLoopbackBridge?
     private var transferActivity: NSObjectProtocol?
+    private var activeSecurityScopedUrl: URL?
+    private var activeSecurityScopedAccessGranted = false
+    private var cachedWrappingKey: SymmetricKey?
+
+    deinit {
+        releaseSecurityScopedUrl()
+    }
 
     private static let keyWrapService = "dev.secureshare.keywrap"
     private static let keyWrapAccount = "identity_master_key"
@@ -67,6 +75,30 @@ public class SecureSharePlugin: NSObject, FlutterPlugin {
             let url = URL(fileURLWithPath: path)
             let ok = NSWorkspace.shared.open(url)
             result(ok)
+
+        case "getPublicDownloadsDir":
+            if let pw = getpwuid(getuid()), let homePtr = pw.pointee.pw_dir {
+                let realHome = String(cString: homePtr)
+                let downloads = (realHome as NSString).appendingPathComponent("Downloads/SecureShare")
+                result(downloads)
+            } else {
+                result(nil)
+            }
+
+        case "pickDirectoryWithBookmark":
+            pickDirectoryWithBookmarkInternal(result: result)
+
+        case "resolveDirectoryBookmark":
+            guard let args = call.arguments as? [String: Any],
+                  let bookmark = args["bookmark"] as? String, !bookmark.isEmpty else {
+                result(FlutterError(code: "INVALID_ARGS", message: "bookmark required", details: nil))
+                return
+            }
+            resolveDirectoryBookmarkInternal(bookmarkBase64: bookmark, result: result)
+
+        case "releaseDirectoryBookmark":
+            releaseSecurityScopedUrl()
+            result(true)
 
         case "unwrapIdentityKey":
             guard let args = call.arguments as? [String: Any],
@@ -148,7 +180,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin {
                 peers.append(peerDict)
             }
 
-            self.channel?.invokeMethod("onPeersDiscovered", ["peers": peers])
+            self.channel?.invokeMethod("onPeersDiscovered", arguments: ["peers": peers])
         }
 
         browser.start(queue: .main)
@@ -203,10 +235,111 @@ public class SecureSharePlugin: NSObject, FlutterPlugin {
         result(true)
     }
 
+    // MARK: - Security-Scoped Bookmarks (§8.4, Phase 1 #11)
+
+    private func releaseSecurityScopedUrl() {
+        if activeSecurityScopedAccessGranted, let url = activeSecurityScopedUrl {
+            url.stopAccessingSecurityScopedResource()
+        }
+        activeSecurityScopedUrl = nil
+        activeSecurityScopedAccessGranted = false
+    }
+
+    private func pickDirectoryWithBookmarkInternal(result: @escaping FlutterResult) {
+        DispatchQueue.main.async { [weak self] in
+            let panel = NSOpenPanel()
+            panel.canChooseDirectories = true
+            panel.canChooseFiles = false
+            panel.canCreateDirectories = true
+            panel.allowsMultipleSelection = false
+            panel.prompt = "Select Receive Folder"
+            panel.begin { [weak self] response in
+                guard let self = self else { return }
+                guard response == .OK, let url = panel.url else {
+                    result(nil)
+                    return
+                }
+                do {
+                    let bookmarkData = try url.bookmarkData(
+                        options: .withSecurityScope,
+                        includingResourceValuesForKeys: nil,
+                        relativeTo: nil
+                    )
+                    self.releaseSecurityScopedUrl()
+                    self.activeSecurityScopedUrl = url
+                    self.activeSecurityScopedAccessGranted = url.startAccessingSecurityScopedResource()
+                    result([
+                        "path": url.path,
+                        "bookmark": bookmarkData.base64EncodedString()
+                    ])
+                } catch {
+                    result(FlutterError(
+                        code: "BOOKMARK_CREATE_FAILED",
+                        message: error.localizedDescription,
+                        details: nil
+                    ))
+                }
+            }
+        }
+    }
+
+    private func resolveDirectoryBookmarkInternal(bookmarkBase64: String, result: @escaping FlutterResult) {
+        guard let data = Data(base64Encoded: bookmarkBase64) else {
+            result(FlutterError(code: "INVALID_BOOKMARK", message: "Invalid base64 bookmark data", details: nil))
+            return
+        }
+        do {
+            var isStale = false
+            let url = try URL(
+                resolvingBookmarkData: data,
+                options: .withSecurityScope,
+                relativeTo: nil,
+                bookmarkDataIsStale: &isStale
+            )
+            self.releaseSecurityScopedUrl()
+            guard url.startAccessingSecurityScopedResource() else {
+                result(FlutterError(
+                    code: "BOOKMARK_ACCESS_DENIED",
+                    message: "Could not start accessing security-scoped resource",
+                    details: nil
+                ))
+                return
+            }
+            self.activeSecurityScopedUrl = url
+            self.activeSecurityScopedAccessGranted = true
+            var updatedBase64 = bookmarkBase64
+            if isStale, let refreshed = try? url.bookmarkData(
+                options: .withSecurityScope,
+                includingResourceValuesForKeys: nil,
+                relativeTo: nil
+            ) {
+                updatedBase64 = refreshed.base64EncodedString()
+            }
+            result([
+                "path": url.path,
+                "bookmark": updatedBase64,
+                "stale": isStale
+            ])
+        } catch {
+            result(FlutterError(
+                code: "BOOKMARK_RESOLVE_FAILED",
+                message: error.localizedDescription,
+                details: nil
+            ))
+        }
+    }
+
     // MARK: - Data Protection Keychain KeyWrap (§5.1, §8.4)
+    // Uses Data Protection Keychain exclusively (silent, no login-password prompts).
+    // Ad-hoc unsigned builds return errSecMissingEntitlement (-34018) and fall back
+    // cleanly to the App-Sandbox-isolated 0600 key file until signed with a Developer ID.
 
     private func getOrCreateWrappingKey() throws -> SymmetricKey {
-        var query: [String: Any] = [
+        if let cached = cachedWrappingKey {
+            return cached
+        }
+
+        let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: SecureSharePlugin.keyWrapService,
             kSecAttrAccount as String: SecureSharePlugin.keyWrapAccount,
@@ -218,13 +351,22 @@ public class SecureSharePlugin: NSObject, FlutterPlugin {
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
         if status == errSecSuccess, let keyData = item as? Data {
-            return SymmetricKey(data: keyData)
+            let key = SymmetricKey(data: keyData)
+            cachedWrappingKey = key
+            return key
+        }
+        if status == errSecMissingEntitlement {
+            throw NSError(
+                domain: "SecureShareKeychainMac",
+                code: Int(status),
+                userInfo: [NSLocalizedDescriptionKey: "Data Protection Keychain requires a signed Apple certificate"]
+            )
         }
 
         let newKey = SymmetricKey(size: .bits256)
         let keyData = newKey.withUnsafeBytes { Data($0) }
 
-        var addQuery: [String: Any] = [
+        let addQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: SecureSharePlugin.keyWrapService,
             kSecAttrAccount as String: SecureSharePlugin.keyWrapAccount,
@@ -234,10 +376,24 @@ public class SecureSharePlugin: NSObject, FlutterPlugin {
         ]
 
         let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
-        guard addStatus == errSecSuccess || addStatus == errSecDuplicateItem else {
-            throw NSError(domain: "SecureShareKeychainMac", code: Int(addStatus), userInfo: [NSLocalizedDescriptionKey: "SecItemAdd failed: \(addStatus)"])
+        if addStatus == errSecDuplicateItem {
+            var retryItem: CFTypeRef?
+            let retryStatus = SecItemCopyMatching(query as CFDictionary, &retryItem)
+            if retryStatus == errSecSuccess, let existingData = retryItem as? Data {
+                let key = SymmetricKey(data: existingData)
+                cachedWrappingKey = key
+                return key
+            }
+        }
+        guard addStatus == errSecSuccess else {
+            throw NSError(
+                domain: "SecureShareKeychainMac",
+                code: Int(addStatus),
+                userInfo: [NSLocalizedDescriptionKey: "SecItemAdd failed: \(addStatus)"]
+            )
         }
 
+        cachedWrappingKey = newKey
         return newKey
     }
 

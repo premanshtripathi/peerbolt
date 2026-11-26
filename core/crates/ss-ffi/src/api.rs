@@ -110,9 +110,41 @@ impl FfiEngine {
         };
         config.temp_dir = data_dir.to_string_lossy().into_owned();
 
+        let identity_override = if let Some(ref hex_str) = config.identity_key_hex.take() {
+            let trimmed = hex_str.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                let raw = crate::types::from_hex(trimmed).map_err(|e| FfiCoreError {
+                    code: "INVALID_IDENTITY_KEY".into(),
+                    wire_code: None,
+                    retryable: false,
+                    message_key: "error.keywrap.invalid_hex".into(),
+                    detail: Some(format!("Invalid identity_key_hex: {e}")),
+                })?;
+                if raw.len() != 32 {
+                    return Err(FfiCoreError {
+                        code: "INVALID_IDENTITY_KEY".into(),
+                        wire_code: None,
+                        retryable: false,
+                        message_key: "error.keywrap.invalid_length".into(),
+                        detail: Some(format!("Expected 32-byte identity key, got {}", raw.len())),
+                    });
+                }
+                let mut arr = [0u8; 32];
+                arr.copy_from_slice(&raw);
+                Some(arr)
+            }
+        } else {
+            None
+        };
+
         let (identity, trust_store, trust_mac_key) =
-            SecureShareEngine::load_or_create_persistent_state(&data_dir)
-                .map_err(FfiCoreError::from)?;
+            SecureShareEngine::load_or_create_persistent_state_with_key(
+                &data_dir,
+                identity_override,
+            )
+            .map_err(FfiCoreError::from)?;
 
         let engine_config = EngineConfig {
             display_name: config.device_name.clone(),

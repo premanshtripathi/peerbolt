@@ -1,7 +1,7 @@
 name: secureshare
 description: Fast, encrypted, peer-to-peer file transfer over LAN and high-speed local links.
 publish_to: 'none'
-version: 0.2.0+1
+version: 0.0.1-dev+1
 
 environment:
   sdk: '>=3.3.0 <4.0.0'

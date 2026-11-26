@@ -1375,7 +1375,7 @@ dependencies = [
 
 [[package]]
 name = "ss-cli"
-version = "0.1.0"
+version = "0.0.1-dev"
 dependencies = [
  "blake3",
  "clap",
@@ -1395,7 +1395,7 @@ dependencies = [
 
 [[package]]
 name = "ss-core"
-version = "0.1.0"
+version = "0.0.1-dev"
 dependencies = [
  "blake3",
  "bytes",
@@ -1419,7 +1419,7 @@ dependencies = [
 
 [[package]]
 name = "ss-crypto"
-version = "0.1.0"
+version = "0.0.1-dev"
 dependencies = [
  "blake3",
  "ciborium",
@@ -1436,7 +1436,7 @@ dependencies = [
 
 [[package]]
 name = "ss-ffi"
-version = "0.1.0"
+version = "0.0.1-dev"
 dependencies = [
  "libc",
  "rand",
@@ -1458,7 +1458,7 @@ dependencies = [
 
 [[package]]
 name = "ss-net"
-version = "0.1.0"
+version = "0.0.1-dev"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -1478,7 +1478,7 @@ dependencies = [
 
 [[package]]
 name = "ss-proto"
-version = "0.1.0"
+version = "0.0.1-dev"
 dependencies = [
  "bytes",
  "ciborium",
@@ -1490,7 +1490,7 @@ dependencies = [
 
 [[package]]
 name = "ss-storage"
-version = "0.1.0"
+version = "0.0.1-dev"
 dependencies = [
  "blake3",
  "cap-std",
@@ -1509,7 +1509,7 @@ dependencies = [
 
 [[package]]
 name = "ss-testkit"
-version = "0.1.0"
+version = "0.0.1-dev"
 dependencies = [
  "blake3",
  "bytes",
@@ -1528,7 +1528,7 @@ dependencies = [
 
 [[package]]
 name = "ss-transfer"
-version = "0.1.0"
+version = "0.0.1-dev"
 dependencies = [
  "blake3",
  "bytes",

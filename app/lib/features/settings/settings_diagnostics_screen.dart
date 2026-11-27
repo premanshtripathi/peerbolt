@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
@@ -17,19 +18,45 @@ class SettingsDiagnosticsScreen extends ConsumerStatefulWidget {
 }
 
 class _SettingsDiagnosticsScreenState
-    extends ConsumerState<SettingsDiagnosticsScreen> {
+    extends ConsumerState<SettingsDiagnosticsScreen>
+    with WidgetsBindingObserver {
   bool? _hasStoragePerm;
 
   @override
   void initState() {
     super.initState();
     if (Platform.isAndroid) {
-      _refreshStoragePerm();
+      WidgetsBinding.instance.addObserver(this);
+      unawaited(_refreshStoragePerm());
+    }
+  }
+
+  @override
+  void dispose() {
+    if (Platform.isAndroid) {
+      WidgetsBinding.instance.removeObserver(this);
+    }
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && Platform.isAndroid) {
+      unawaited(_refreshStoragePerm());
     }
   }
 
   Future<void> _refreshStoragePerm() async {
     final granted = await SecureSharePlatformChannel.hasStoragePermission();
+    if (granted) {
+      final migrated = await ref
+          .read(engineServiceProvider)
+          .refreshAndroidStorageDirectoryIfNeeded();
+      if (migrated && mounted) {
+        ref.read(appSettingsProvider.notifier).syncFromEngine();
+        ref.read(partialTransfersProvider.notifier).loadActiveDir();
+      }
+    }
     if (mounted) {
       setState(() => _hasStoragePerm = granted);
     }
@@ -328,9 +355,6 @@ class _SettingsDiagnosticsScreenState
                             onPressed: () async {
                               await SecureSharePlatformChannel
                                   .requestStoragePermission();
-                              await Future<void>.delayed(
-                                const Duration(milliseconds: 500),
-                              );
                               await _refreshStoragePerm();
                             },
                             child: const Text('Grant'),

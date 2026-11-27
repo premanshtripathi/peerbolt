@@ -240,6 +240,52 @@ class SecureShareEngineService {
   String _defaultDownloadDir = '';
   String _activeDownloadDir = '';
   String? _downloadDirBookmark;
+  bool _refreshingAndroidStorage = false;
+
+  /// Normalizes trailing path separators (preserving bare root `/`).
+  static String normalizeDirPath(String path) {
+    final trimmed = path.trim();
+    if (trimmed.length <= 1) return trimmed;
+    return trimmed.replaceFirst(RegExp(r'[/\\]+$'), '');
+  }
+
+  /// Returns true when [path] points to an Android app-private or temp fallback
+  /// directory that should migrate to `/storage/emulated/0/Download/SecureShare`
+  /// once public storage access is granted.
+  static bool isAndroidAppPrivatePath(String path) {
+    final normalized = normalizeDirPath(path).replaceAll('\\', '/');
+    if (normalized.isEmpty) return true;
+    return normalized.contains('/Android/data/') ||
+        normalized.startsWith('/data/user/') ||
+        normalized.startsWith('/data/data/') ||
+        normalized.contains('/cache/SecureShareReceived');
+  }
+
+  /// Pure migration resolver used on startup and on Android permission resume.
+  /// Preserves user-selected custom public directories while migrating stale
+  /// app-private or macOS sandbox container paths to [defaultDir].
+  static String resolveEffectiveDownloadDir({
+    required String? savedDir,
+    required String defaultDir,
+    required bool isAndroid,
+    required bool isMacOS,
+  }) {
+    final cleanDefault = normalizeDirPath(defaultDir);
+    final cleanSaved = savedDir != null ? normalizeDirPath(savedDir) : '';
+    if (cleanSaved.isEmpty) return cleanDefault;
+
+    final isStaleAndroidPrivate = isAndroid &&
+        isAndroidAppPrivatePath(cleanSaved) &&
+        !isAndroidAppPrivatePath(cleanDefault);
+    final isStaleMacSandbox = isMacOS &&
+        cleanSaved.contains('/Library/Containers/') &&
+        !cleanDefault.contains('/Library/Containers/');
+
+    if (isStaleAndroidPrivate || isStaleMacSandbox) {
+      return cleanDefault;
+    }
+    return cleanSaved;
+  }
   String? _identityKeyHex;
   String _activeDeviceName = 'SecureShare Device';
   String _linkPreference = 'all';
@@ -493,7 +539,7 @@ class SecureShareEngineService {
     }
   }
 
-  Future<String> _resolveDefaultDownloadDir() async {
+  Future<String> _resolveDefaultDownloadDir({bool promptIfMissing = true}) async {
     final sep = Platform.pathSeparator;
     try {
       String dir;
@@ -501,14 +547,14 @@ class SecureShareEngineService {
         final hasPerm = await SecureSharePlatformChannel.hasStoragePermission();
         final publicDir = await SecureSharePlatformChannel.getPublicDownloadsDir();
         if (hasPerm && publicDir != null && publicDir.isNotEmpty) {
-          dir = publicDir;
+          dir = normalizeDirPath(publicDir);
         } else {
-          if (!hasPerm) {
+          if (!hasPerm && promptIfMissing) {
             unawaited(SecureSharePlatformChannel.requestStoragePermission());
           }
           final ext = await getExternalStorageDirectory();
           final base = ext ?? await getApplicationDocumentsDirectory();
-          dir = '${base.path}${sep}SecureShare';
+          dir = normalizeDirPath('${base.path}${sep}SecureShare');
         }
       } else if (Platform.isMacOS) {
         final publicDir = await SecureSharePlatformChannel.getPublicDownloadsDir();
@@ -531,10 +577,12 @@ class SecureShareEngineService {
           dir = '${base.path}${sep}SecureShare';
         }
       }
-      await Directory(dir).create(recursive: true);
-      return dir;
+      final cleanDir = normalizeDirPath(dir);
+      await Directory(cleanDir).create(recursive: true);
+      return cleanDir;
     } catch (_) {
-      final fallback = '${Directory.systemTemp.path}${sep}SecureShareReceived';
+      final fallback =
+          normalizeDirPath('${Directory.systemTemp.path}${sep}SecureShareReceived');
       await Directory(fallback).create(recursive: true);
       return fallback;
     }
@@ -674,22 +722,17 @@ class SecureShareEngineService {
       }
     }
 
-    final isStaleAndroidPrivate = Platform.isAndroid &&
-        savedDir != null &&
-        savedDir.contains('/Android/data/dev.secureshare/') &&
-        !_defaultDownloadDir.contains('/Android/data/dev.secureshare/');
-    final isStaleMacSandbox = Platform.isMacOS &&
-        savedDir != null &&
-        savedDir.contains('/Library/Containers/') &&
-        !_defaultDownloadDir.contains('/Library/Containers/');
+    final targetDir = resolveEffectiveDownloadDir(
+      savedDir: savedDir,
+      defaultDir: _defaultDownloadDir,
+      isAndroid: Platform.isAndroid,
+      isMacOS: Platform.isMacOS,
+    );
 
-    if (savedDir != null &&
-        savedDir.isNotEmpty &&
-        !isStaleAndroidPrivate &&
-        !isStaleMacSandbox) {
+    if (targetDir != _defaultDownloadDir) {
       try {
-        await Directory(savedDir).create(recursive: true);
-        _activeDownloadDir = savedDir;
+        await Directory(targetDir).create(recursive: true);
+        _activeDownloadDir = targetDir;
       } catch (_) {
         _activeDownloadDir = _defaultDownloadDir;
         _downloadDirBookmark = null;
@@ -747,7 +790,7 @@ class SecureShareEngineService {
     }
 
     if (downloadDir != null && downloadDir.trim().isNotEmpty) {
-      final cleanDir = downloadDir.trim();
+      final cleanDir = normalizeDirPath(downloadDir);
       await Directory(cleanDir).create(recursive: true);
       if (cleanDir != _activeDownloadDir) {
         _activeDownloadDir = cleanDir;
@@ -934,6 +977,63 @@ class SecureShareEngineService {
 
   final Set<int> _storagePromptedSessions = <int>{};
 
+  /// Re-evaluates Android public Downloads access (e.g., after returning from
+  /// the system "All files access" Settings screen) and migrates any stale
+  /// app-private fallback path to `/storage/emulated/0/Download/SecureShare`.
+  Future<bool> refreshAndroidStorageDirectoryIfNeeded() async {
+    if (!Platform.isAndroid || !_initialized || _refreshingAndroidStorage) {
+      return false;
+    }
+    _refreshingAndroidStorage = true;
+    try {
+      final hasPerm = await SecureSharePlatformChannel.hasStoragePermission();
+      if (!hasPerm) return false;
+      final publicRaw = await SecureSharePlatformChannel.getPublicDownloadsDir();
+      if (publicRaw == null || publicRaw.trim().isEmpty) return false;
+      final publicDir = normalizeDirPath(publicRaw);
+      await Directory(publicDir).create(recursive: true);
+
+      var changed = false;
+      var activeChanged = false;
+      if (_defaultDownloadDir != publicDir) {
+        _defaultDownloadDir = publicDir;
+        changed = true;
+      }
+      if (isAndroidAppPrivatePath(_activeDownloadDir)) {
+        if (_activeDownloadDir != publicDir) {
+          _activeDownloadDir = publicDir;
+          changed = true;
+          activeChanged = true;
+        }
+      }
+      if (!changed) return false;
+
+      await _writePersistedSettings();
+      if (activeChanged && _initialized && _activeTransferSessions.isEmpty) {
+        try {
+          _initialized = false;
+          _bootEngineWithCurrentConfig();
+        } catch (e) {
+          debugPrint('Engine hot-restart after Android storage migration failed: $e');
+          _initialized = true;
+        }
+      }
+      return true;
+    } catch (e) {
+      debugPrint('refreshAndroidStorageDirectoryIfNeeded error: $e');
+      return false;
+    } finally {
+      _refreshingAndroidStorage = false;
+    }
+  }
+
+  /// Refreshes the OS default receive folder without re-triggering permission
+  /// prompts, used when the user explicitly resets to the default folder.
+  Future<String> refreshDefaultDownloadDir() async {
+    _defaultDownloadDir = await _resolveDefaultDownloadDir(promptIfMissing: false);
+    return _defaultDownloadDir;
+  }
+
   /// Ensures receive folder exists and storage permission is granted on Android.
   /// Respects a custom receive folder configured in Settings.
   Future<(bool, String?)> prepareReceiveDir(int session) async {
@@ -946,18 +1046,29 @@ class SecureShareEngineService {
       return (true, dir);
     }
     if (await SecureSharePlatformChannel.hasStoragePermission()) {
-      final isPrivateAndroidDir =
-          _activeDownloadDir.contains('/Android/data/dev.secureshare/');
+      final publicRaw = await SecureSharePlatformChannel.getPublicDownloadsDir();
+      final publicDir =
+          (publicRaw != null && publicRaw.trim().isNotEmpty)
+              ? normalizeDirPath(publicRaw)
+              : null;
+      final isPrivateAndroidDir = isAndroidAppPrivatePath(_activeDownloadDir);
       String? targetDir = (_activeDownloadDir.isNotEmpty && !isPrivateAndroidDir)
-          ? _activeDownloadDir
-          : await SecureSharePlatformChannel.getPublicDownloadsDir();
+          ? normalizeDirPath(_activeDownloadDir)
+          : publicDir;
       if (targetDir != null && targetDir.isNotEmpty) {
         try {
           await Directory(targetDir).create(recursive: true);
+          var settingsChanged = false;
+          if (publicDir != null && _defaultDownloadDir != publicDir) {
+            _defaultDownloadDir = publicDir;
+            settingsChanged = true;
+          }
           if (isPrivateAndroidDir || _activeDownloadDir.isEmpty) {
-            _defaultDownloadDir = targetDir;
             _activeDownloadDir = targetDir;
-            unawaited(_writePersistedSettings());
+            settingsChanged = true;
+          }
+          if (settingsChanged) {
+            await _writePersistedSettings();
           }
           return (true, targetDir);
         } catch (_) {}
@@ -1323,7 +1434,7 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
   }
 
   Future<bool> resetDownloadDir() async {
-    final def = _engine.defaultDownloadDir;
+    final def = await _engine.refreshDefaultDownloadDir();
     if (def.isEmpty) return true;
     return update(downloadDir: def, clearDownloadDirBookmark: true);
   }

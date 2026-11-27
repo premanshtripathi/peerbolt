@@ -365,6 +365,8 @@ void showIncomingOfferSheet(
                             }
                             return;
                           }
+                          ref.read(appSettingsProvider.notifier).syncFromEngine();
+                          ref.read(partialTransfersProvider.notifier).loadActiveDir();
                           if (ctx.mounted) {
                             Navigator.pop(ctx);
                           }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'bridge_generated/models.dart';
@@ -27,10 +28,12 @@ class SecureShareApp extends ConsumerStatefulWidget {
   ConsumerState<SecureShareApp> createState() => _SecureShareAppState();
 }
 
-class _SecureShareAppState extends ConsumerState<SecureShareApp> {
+class _SecureShareAppState extends ConsumerState<SecureShareApp>
+    with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // Initialize the hot-restart-safe engine singleton (§9.1, §9.3)
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await ref.read(engineServiceProvider).initWithDefaults();
@@ -39,6 +42,28 @@ class _SecureShareAppState extends ConsumerState<SecureShareApp> {
       ref.read(partialTransfersProvider.notifier).loadActiveDir();
       ref.read(transferHistoryProvider.notifier).syncFromEngine();
     });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && Platform.isAndroid) {
+      unawaited(_syncAndroidStorageOnResume());
+    }
+  }
+
+  Future<void> _syncAndroidStorageOnResume() async {
+    final migrated = await ref
+        .read(engineServiceProvider)
+        .refreshAndroidStorageDirectoryIfNeeded();
+    if (!mounted || !migrated) return;
+    ref.read(appSettingsProvider.notifier).syncFromEngine();
+    ref.read(partialTransfersProvider.notifier).loadActiveDir();
   }
 
   @override

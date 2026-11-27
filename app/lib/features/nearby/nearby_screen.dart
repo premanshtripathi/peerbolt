@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:file_picker/file_picker.dart';
@@ -97,7 +98,6 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
         icon = Icons.wifi;
         break;
       case FfiLinkClass.wifi2_4GHzOrFastEthernet:
-      default:
         badgeColor = Colors.orange;
         icon = Icons.wifi_2_bar;
         break;
@@ -169,7 +169,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                       borderRadius: BorderRadius.circular(16),
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black.withOpacity(0.1),
+                          color: Colors.black.withValues(alpha: 0.1),
                           blurRadius: 10,
                           offset: const Offset(0, 4),
                         )
@@ -297,7 +297,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             margin: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.surfaceVariant.withOpacity(0.4),
+              color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
               borderRadius: BorderRadius.circular(16),
             ),
             child: Column(

@@ -11,8 +11,6 @@ socket2 = "0.5"
 netdev = "0.34"
 if-addrs = "0.13"
 mdns-sd = "0.13"
-async-trait = "0.1"
-futures-util = "0.3"
 serde = { version = "1.0", features = ["derive"] }
 thiserror = "2.0"
 tracing = "0.1"

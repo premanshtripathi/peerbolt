@@ -1,3 +1,4 @@
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../bridge_generated/models.dart';
@@ -19,7 +20,6 @@ class TrustedDevicesScreen extends ConsumerWidget {
       case FfiTrustLevel.blocked:
         return Colors.red;
       case FfiTrustLevel.unknown:
-      default:
         return Colors.grey;
     }
   }
@@ -57,7 +57,7 @@ class TrustedDevicesScreen extends ConsumerWidget {
 
                 return ListTile(
                   leading: CircleAvatar(
-                    backgroundColor: _levelColor(peer.trustLevel).withOpacity(0.2),
+                    backgroundColor: _levelColor(peer.trustLevel).withValues(alpha: 0.2),
                     child: Icon(
                       peer.trustLevel == FfiTrustLevel.blocked ? Icons.block : Icons.devices,
                       color: _levelColor(peer.trustLevel),

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -376,34 +377,36 @@ class _SettingsDiagnosticsScreenState
                 ?.copyWith(fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 8),
-          RadioListTile<String>(
-            title: const Text('Use all available links (Aggressive LAN)'),
-            subtitle: const Text(
-              'Races Thunderbolt, 2.5G/1G Ethernet, and Wi-Fi simultaneously',
+          RadioGroup<String>(
+            groupValue: settings.linkPreference,
+            onChanged: (val) {
+              if (val != null) {
+                ref
+                    .read(appSettingsProvider.notifier)
+                    .update(linkPreference: val);
+              }
+            },
+            child: const Column(
+              children: [
+                RadioListTile<String>(
+                  title: Text('Use all available links (Aggressive LAN)'),
+                  subtitle: Text(
+                    'Races Thunderbolt, 2.5G/1G Ethernet, and Wi-Fi simultaneously',
+                  ),
+                  value: 'all',
+                ),
+                RadioListTile<String>(
+                  title: Text('Prefer wired links'),
+                  subtitle: Text('Prioritizes Thunderbolt and Ethernet over Wi-Fi'),
+                  value: 'prefer_wired',
+                ),
+                RadioListTile<String>(
+                  title: Text('Wired only'),
+                  subtitle: Text('Disables transfers over wireless adapters'),
+                  value: 'wired_only',
+                ),
+              ],
             ),
-            value: 'all',
-            groupValue: settings.linkPreference,
-            onChanged: (val) => ref
-                .read(appSettingsProvider.notifier)
-                .update(linkPreference: val ?? 'all'),
-          ),
-          RadioListTile<String>(
-            title: const Text('Prefer wired links'),
-            subtitle: const Text('Prioritizes Thunderbolt and Ethernet over Wi-Fi'),
-            value: 'prefer_wired',
-            groupValue: settings.linkPreference,
-            onChanged: (val) => ref
-                .read(appSettingsProvider.notifier)
-                .update(linkPreference: val ?? 'prefer_wired'),
-          ),
-          RadioListTile<String>(
-            title: const Text('Wired only'),
-            subtitle: const Text('Disables transfers over wireless adapters'),
-            value: 'wired_only',
-            groupValue: settings.linkPreference,
-            onChanged: (val) => ref
-                .read(appSettingsProvider.notifier)
-                .update(linkPreference: val ?? 'wired_only'),
           ),
 
           const Divider(height: 32),

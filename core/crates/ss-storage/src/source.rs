@@ -218,14 +218,17 @@ impl SourceScanner {
         let size = meta.len();
         let mtime_ns = get_mtime_ns(meta);
 
-        let mut mode_flags = 0u16;
         #[cfg(unix)]
-        {
+        let mode_flags = {
             use std::os::unix::fs::PermissionsExt;
             if (meta.permissions().mode() & 0o111) != 0 {
-                mode_flags |= Entry::MODE_EXECUTABLE;
+                Entry::MODE_EXECUTABLE
+            } else {
+                0u16
             }
-        }
+        };
+        #[cfg(not(unix))]
+        let mode_flags = 0u16;
 
         let lane = if size < PACK_THRESHOLD_LEN {
             Lane::Pack

@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 /// Localization translation / wire error transfer object (§9.3, §10.4).
 class FfiCoreError {
   final String code;

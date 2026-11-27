@@ -664,7 +664,7 @@ pub async fn execute_session(
                         }
                     };
                     if let Err(e) = write_hello(&mut s, &dialer_h).await {
-                        last_err = Some(e.into());
+                        last_err = Some(e);
                         continue;
                     }
                     match read_hello(&mut s, HELLO_TIMEOUT).await {
@@ -673,7 +673,7 @@ pub async fn execute_session(
                             break;
                         }
                         Err(e) => {
-                            last_err = Some(e.into());
+                            last_err = Some(e);
                             continue;
                         }
                     }

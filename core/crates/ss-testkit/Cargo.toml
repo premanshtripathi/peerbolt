@@ -12,11 +12,13 @@ ss-crypto = { path = "../ss-crypto" }
 ss-storage = { path = "../ss-storage" }
 ss-net = { path = "../ss-net" }
 ss-transfer = { path = "../ss-transfer" }
-ss-core = { path = "../ss-core" }
 tokio = { version = "1", features = ["io-util", "time", "sync", "net", "rt-multi-thread", "macros"] }
 rand = "=0.10.3"
-tempfile = "3"
 thiserror = "2.0"
 blake3 = "1"
 bytes = "1"
 data-encoding = "2.11"
+
+[dev-dependencies]
+ss-core = { path = "../ss-core" }
+tempfile = "3"

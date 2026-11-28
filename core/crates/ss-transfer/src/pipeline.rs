@@ -1034,7 +1034,22 @@ where
     let mut _destination_root = destination_root;
 
     if let Some(ref gate) = config.offer_gate {
-        let decision = gate(offer.clone()).await.map_err(TransferError::Wire)?;
+        let decision = match gate(offer.clone()).await {
+            Ok(d) => d,
+            Err(code) => {
+                let reply = OfferReply {
+                    accept: false,
+                    reject_reason: Some(code),
+                    dest: None,
+                    limits: None,
+                    features: OfferReplyFeatures { zstd: false },
+                };
+                let _ = control_stream
+                    .send_cbor(FrameType::OfferReply, 0, 0, &reply)
+                    .await;
+                return Err(TransferError::OfferRejected(Some(code)));
+            }
+        };
         if !decision.accept {
             let reply = OfferReply {
                 accept: false,

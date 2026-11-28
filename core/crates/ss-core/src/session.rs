@@ -44,6 +44,8 @@ use tokio::net::TcpStream;
 use tokio::sync::{broadcast, oneshot};
 use tokio_util::sync::CancellationToken;
 
+use crate::limiter::{ActiveSessionGuard, PreAuthLimiter};
+
 use crate::diagnostics::{DiagnosticLevel, DiagnosticsBuffer};
 use crate::error::CoreError;
 use crate::events::{EngineEvent, SessionState};
@@ -310,6 +312,8 @@ pub struct SessionContext {
     pub qr_registry: Arc<Mutex<QrNonceRegistry>>,
     /// Active session registry for data connection binding.
     pub active_registry: Arc<ActiveSessionRegistry>,
+    /// Pre-auth and incoming session admission limiter (§5.7).
+    pub limiter: Arc<PreAuthLimiter>,
     /// In-memory diagnostic ring buffer.
     pub diagnostics: Arc<DiagnosticsBuffer>,
     /// Global blocked public keys (10-minute SAS rejection penalty §5.5).
@@ -801,12 +805,19 @@ pub async fn execute_session(
         DataRole::Receiver => {
             ctx.set_state(SessionState::WaitingForAccept, None);
 
-            // Set up offer gate
+            // Set up offer gate with admission limits (§5.7: max 4 pending offers, max 1 active transfer)
             let event_tx_clone = ctx.event_tx.clone();
             let trust_store_clone = ctx.trust_store.clone();
             let offer_rx_cell = Arc::new(Mutex::new(ctx.offer_rx.take()));
             let peer_name_arc = Arc::new(peer_name.clone());
             let recent_offers = ctx.recent_accepted_offers.clone();
+            let limiter_clone = ctx.limiter.clone();
+            let active_guard_slot: Arc<Mutex<Option<ActiveSessionGuard>>> =
+                Arc::new(Mutex::new(None));
+            let active_guard_gate = Arc::clone(&active_guard_slot);
+            let effective_dest_slot: Arc<Mutex<PathBuf>> =
+                Arc::new(Mutex::new(default_dest_dir.clone()));
+            let effective_dest_gate = Arc::clone(&effective_dest_slot);
 
             let offer_gate = Arc::new(
                 move |offer: Offer| -> BoxFuture<'static, Result<OfferDecision, WireErrorCode>> {
@@ -815,6 +826,9 @@ pub async fn execute_session(
                     let offer_rx = offer_rx_cell.lock().unwrap().take();
                     let p_name = peer_name_arc.clone();
                     let recent_offers = recent_offers.clone();
+                    let limiter = limiter_clone.clone();
+                    let active_guard_slot = active_guard_gate.clone();
+                    let effective_dest_slot = effective_dest_gate.clone();
 
                     Box::pin(async move {
                         // Check if this offer was recently accepted (Reconnect-as-Resume §6.12)
@@ -823,6 +837,8 @@ pub async fn execute_session(
                             let now = Instant::now();
                             recent.retain(|_, &mut exp| exp > now);
                             if recent.contains_key(&(remote_peer_id, offer.offer_id)) {
+                                let active_guard = limiter.acquire_active_session()?;
+                                *active_guard_slot.lock().unwrap() = Some(active_guard);
                                 return Ok(OfferDecision {
                                     accept: true,
                                     dest_dir: None,
@@ -845,6 +861,8 @@ pub async fn execute_session(
                         if trust_level == TrustLevel::Trusted {
                             if let Some(ref policy) = auto_accept_policy {
                                 if policy.check_offer(offer.summary.bytes_est, &[]) {
+                                    let active_guard = limiter.acquire_active_session()?;
+                                    *active_guard_slot.lock().unwrap() = Some(active_guard);
                                     recent_offers.lock().unwrap().insert(
                                         (remote_peer_id, offer.offer_id),
                                         Instant::now() + Duration::from_secs(120),
@@ -858,7 +876,10 @@ pub async fn execute_session(
                             }
                         }
 
-                        // Otherwise emit IncomingOffer and wait for user decision
+                        // Reserve a pending offer slot (max 4 pending offers globally §5.7)
+                        let pending_guard = limiter.acquire_pending_offer()?;
+
+                        // Emit IncomingOffer and wait for user decision
                         let _ = event_tx.send(EngineEvent::IncomingOffer {
                             session: session_handle,
                             peer_id: remote_peer_id,
@@ -871,6 +892,11 @@ pub async fn execute_session(
                         match tokio::time::timeout(Duration::from_secs(120), rx).await {
                             Ok(Ok(decision)) => {
                                 if decision.accept {
+                                    let active_guard = limiter.promote_to_active(pending_guard)?;
+                                    *active_guard_slot.lock().unwrap() = Some(active_guard);
+                                    if let Some(ref custom_dest) = decision.dest_dir {
+                                        *effective_dest_slot.lock().unwrap() = custom_dest.clone();
+                                    }
                                     recent_offers.lock().unwrap().insert(
                                         (remote_peer_id, offer.offer_id),
                                         Instant::now() + Duration::from_secs(120),
@@ -915,6 +941,15 @@ pub async fn execute_session(
                 receiver_config,
             )
             .await?;
+
+            // Release active session slot explicitly after pipeline finishes
+            drop(active_guard_slot.lock().unwrap().take());
+
+            // Remove orphan .secureshare.journal when clean completion leaves no .part files
+            if outcome.failures == 0 {
+                let final_dest = effective_dest_slot.lock().unwrap().clone();
+                crate::engine::cleanup_orphan_journal_if_no_parts(&final_dest);
+            }
 
             let _ = ctx.event_tx.send(EngineEvent::SessionCompleted {
                 session: session_handle,

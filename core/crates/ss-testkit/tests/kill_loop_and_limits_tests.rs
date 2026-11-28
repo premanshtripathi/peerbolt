@@ -120,7 +120,8 @@ async fn test_crash_consistency_kill_loop_25_iterations() {
             .await
             .unwrap();
 
-        // Allow transfer to progress until FaultyProxy drops or timeout occurs
+        // Allow transfer to progress until FaultyProxy drops, completes, or timeout occurs
+        let mut rx_completed = false;
         let _ = timeout(Duration::from_millis(500), async {
             loop {
                 tokio::select! {
@@ -141,6 +142,10 @@ async fn test_crash_consistency_kill_loop_25_iterations() {
                             Ok(EngineEvent::IncomingOffer { session, .. }) => {
                                 let _ = receiver.respond_to_offer(session, true, None, CollisionPolicy::AutoRename);
                             }
+                            Ok(EngineEvent::SessionCompleted { .. }) => {
+                                rx_completed = true;
+                                break;
+                            }
                             Ok(EngineEvent::SessionStateChanged { state: SessionState::Failed, .. }) => break,
                             _ => {}
                         }
@@ -154,6 +159,12 @@ async fn test_crash_consistency_kill_loop_25_iterations() {
         sender.shutdown();
         receiver.shutdown();
         drop(proxy);
+
+        while let Ok(ev) = receiver_events.try_recv() {
+            if matches!(ev, EngineEvent::SessionCompleted { .. }) {
+                rx_completed = true;
+            }
+        }
 
         // =========================================================================
         // Invariant Assertion after EVERY kill iteration:
@@ -179,6 +190,19 @@ async fn test_crash_consistency_kill_loop_25_iterations() {
                 part_meta.len() <= 16 * 1024 * 1024,
                 "Iteration {iteration}: Part file exceeded total file length"
             );
+        }
+
+        // If an iteration converged cleanly and pruned .secureshare.journal, verify 100% match
+        // and reset the destination so remaining iterations test a fresh crash-resume cycle.
+        let journal_path = dst_dir.join(".secureshare.journal");
+        if rx_completed || (final_large_file.exists() && !journal_path.exists()) {
+            verify_directories_match(src_dir, &recv_root)
+                .expect("Completed mid-loop iteration must match source 100%");
+            assert!(
+                !journal_path.exists(),
+                "Orphan .secureshare.journal must be cleaned after clean completion"
+            );
+            let _ = std::fs::remove_dir_all(&recv_root);
         }
     }
 

@@ -902,6 +902,10 @@ class SecureShareEngineService {
     if (shouldBeActive == _transferKeepAliveActive) return;
     _transferKeepAliveActive = shouldBeActive;
 
+    if (!shouldBeActive && Platform.isAndroid) {
+      unawaited(SecureSharePlatformChannel.clearPickerCache());
+    }
+
     if (shouldBeActive) {
       unawaited(WakelockPlus.enable().catchError((_) {}));
       if (Platform.isAndroid) {

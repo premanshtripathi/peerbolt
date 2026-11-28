@@ -663,6 +663,7 @@ impl EngineInner {
                     trust_store: Arc::clone(&self.trust_store),
                     qr_registry: Arc::clone(&self.qr_registry),
                     active_registry: Arc::clone(&self.active_registry),
+                    limiter: Arc::clone(&self.limiter),
                     diagnostics: Arc::clone(&self.diagnostics),
                     blocked_keys: Arc::clone(&self.blocked_keys),
                     event_tx: self.event_tx.clone(),
@@ -734,46 +735,51 @@ impl EngineInner {
         }
     }
 
-    fn cleanup_session_partials(dest_dir: &std::path::Path, started_at: std::time::SystemTime) {
-        let cutoff = started_at
-            .checked_sub(Duration::from_secs(2))
-            .unwrap_or(std::time::UNIX_EPOCH);
-        if let Ok(entries) = std::fs::read_dir(dest_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_file() {
-                    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                        if name.ends_with(".part") && name != ".secureshare.journal" {
-                            let is_recent = entry
-                                .metadata()
-                                .ok()
-                                .and_then(|m| m.modified().ok())
-                                .map(|m| m >= cutoff)
-                                .unwrap_or(true);
-                            if is_recent {
-                                Self::remove_file_with_retry(&path);
-                            }
+    fn remove_recent_parts_recursive(
+        dir: &std::path::Path,
+        cutoff: std::time::SystemTime,
+        depth: usize,
+    ) {
+        if depth > 64 {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() {
+                continue;
+            }
+            let path = entry.path();
+            if ft.is_dir() {
+                Self::remove_recent_parts_recursive(&path, cutoff, depth + 1);
+            } else if ft.is_file() {
+                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                    if name.ends_with(".part") && name != ".secureshare.journal" {
+                        let is_recent = entry
+                            .metadata()
+                            .ok()
+                            .and_then(|m| m.modified().ok())
+                            .map(|m| m >= cutoff)
+                            .unwrap_or(true);
+                        if is_recent {
+                            Self::remove_file_with_retry(&path);
                         }
                     }
                 }
             }
         }
-        let has_other_parts = std::fs::read_dir(dest_dir)
-            .ok()
-            .map(|rd| {
-                rd.flatten().any(|e| {
-                    e.file_name()
-                        .to_str()
-                        .is_some_and(|n| n.ends_with(".part") && n != ".secureshare.journal")
-                })
-            })
-            .unwrap_or(true);
-        if !has_other_parts {
-            let journal_path = dest_dir.join(".secureshare.journal");
-            if journal_path.exists() {
-                let _ = std::fs::remove_file(&journal_path);
-            }
-        }
+    }
+
+    fn cleanup_session_partials(dest_dir: &std::path::Path, started_at: std::time::SystemTime) {
+        let cutoff = started_at
+            .checked_sub(Duration::from_secs(2))
+            .unwrap_or(std::time::UNIX_EPOCH);
+        Self::remove_recent_parts_recursive(dest_dir, cutoff, 0);
+        cleanup_orphan_journal_if_no_parts(dest_dir);
     }
 
     fn finalize_session(
@@ -1076,6 +1082,7 @@ impl SecureShareEngine {
             trust_store: Arc::clone(&self.inner.trust_store),
             qr_registry: Arc::clone(&self.inner.qr_registry),
             active_registry: Arc::clone(&self.inner.active_registry),
+            limiter: Arc::clone(&self.inner.limiter),
             diagnostics: Arc::clone(&self.inner.diagnostics),
             blocked_keys: Arc::clone(&self.inner.blocked_keys),
             event_tx: self.inner.event_tx.clone(),
@@ -1197,5 +1204,45 @@ impl SecureShareEngine {
     /// Gracefully shuts down the engine, stopping the listener and all running sessions.
     pub fn shutdown(&self) {
         self.inner.cancel_token.cancel();
+    }
+}
+
+fn has_any_part_files_recursive(dir: &std::path::Path, depth: usize) -> bool {
+    if depth > 64 {
+        return false;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
+        if ft.is_dir() {
+            if has_any_part_files_recursive(&entry.path(), depth + 1) {
+                return true;
+            }
+        } else if ft.is_file()
+            && entry
+                .file_name()
+                .to_str()
+                .is_some_and(|n| n.ends_with(".part") && n != ".secureshare.journal")
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Removes `.secureshare.journal` from `dest_dir` when zero `.part` files remain recursively.
+pub(crate) fn cleanup_orphan_journal_if_no_parts(dest_dir: &std::path::Path) {
+    if !has_any_part_files_recursive(dest_dir, 0) {
+        let journal_path = dest_dir.join(".secureshare.journal");
+        if journal_path.exists() {
+            let _ = std::fs::remove_file(&journal_path);
+        }
     }
 }

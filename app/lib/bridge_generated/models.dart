@@ -480,6 +480,8 @@ abstract class FfiEngineEvent {
               : const <String>[];
       return SasReadyEvent(
         session: (s['session'] as num).toInt(),
+        peerId: s['peer_id'] as String? ?? '',
+        peerName: s['peer_name'] as String? ?? 'Unknown Device',
         digits: s['digits'] as String? ?? '',
         words: wordsList,
         keyChanged:
@@ -550,12 +552,16 @@ class IncomingOfferEvent extends FfiEngineEvent {
 
 class SasReadyEvent extends FfiEngineEvent {
   final int session;
+  final String peerId;
+  final String peerName;
   final String digits;
   final List<String> words;
   final bool keyChanged;
 
   const SasReadyEvent({
     required this.session,
+    this.peerId = '',
+    this.peerName = 'Unknown Device',
     required this.digits,
     required this.words,
     required this.keyChanged,

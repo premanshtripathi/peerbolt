@@ -49,6 +49,17 @@ class SecureSharePlatformChannel {
     }
   }
 
+  /// Clears any temporary Android picker fallback copies once active sends finish.
+  static Future<bool> clearPickerCache() async {
+    if (!Platform.isAndroid) return true;
+    try {
+      final res = await _channel.invokeMethod<bool>('clearPickerCache');
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Opens Android's native folder picker and resolves the real filesystem path.
   static Future<String?> pickDirectoryZeroCopy() async {
     try {

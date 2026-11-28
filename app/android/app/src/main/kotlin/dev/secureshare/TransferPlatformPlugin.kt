@@ -98,6 +98,7 @@ class TransferPlatformPlugin : FlutterPlugin, MethodCallHandler, ActivityAware, 
         wifiP2pChannel = wifiP2pManager?.initialize(ctx, ctx.mainLooper, null)
 
         setupNetworkCallback(ctx)
+        clearPickerFallbackCacheInternal(ctx)
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
@@ -115,6 +116,10 @@ class TransferPlatformPlugin : FlutterPlugin, MethodCallHandler, ActivityAware, 
             "getPublicDownloadsDir" -> result.success(getPublicDownloadsDirInternal())
             "pickFilesZeroCopy" -> pickFilesZeroCopyInternal(result)
             "pickDirectoryZeroCopy" -> pickDirectoryZeroCopyInternal(result)
+            "clearPickerCache" -> {
+                context?.let { clearPickerFallbackCacheInternal(it) }
+                result.success(true)
+            }
             "getDeviceName" -> result.success(getDeviceNameInternal())
             "releaseMulticastLock" -> releaseMulticastLockInternal(result)
             "startForegroundTransferService" -> {
@@ -998,6 +1003,16 @@ class TransferPlatformPlugin : FlutterPlugin, MethodCallHandler, ActivityAware, 
             if (outFile.exists()) outFile.absolutePath else null
         } catch (_: Exception) {
             null
+        }
+    }
+
+    private fun clearPickerFallbackCacheInternal(ctx: Context) {
+        try {
+            val dir = File(ctx.cacheDir, "ss_picker_fallback")
+            if (dir.exists()) {
+                dir.deleteRecursively()
+            }
+        } catch (_: Exception) {
         }
     }
 

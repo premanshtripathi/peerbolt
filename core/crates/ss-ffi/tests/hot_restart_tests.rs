@@ -55,3 +55,70 @@ fn test_idempotent_lifecycle_and_hot_restart_safety() {
     // 5. Idempotent dispose: subsequent call should succeed cleanly as no-op
     engine_dispose().expect("second engine_dispose should succeed idempotently");
 }
+
+#[test]
+fn test_nested_partial_list_delete_and_journal_cleanup() {
+    use ss_ffi::api::FfiEngine;
+    use ss_ffi::types::{FfiCollisionPolicy, FfiEngineConfig, FfiVisibilityMode};
+
+    let rt: &'static tokio::runtime::Runtime = Box::leak(Box::new(
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap(),
+    ));
+    let base = std::env::temp_dir().join(format!("ss_ffi_partial_cleanup_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let dest = base.join("dest");
+    let state = base.join("state");
+    std::fs::create_dir_all(&dest).unwrap();
+    std::fs::create_dir_all(&state).unwrap();
+
+    let engine = FfiEngine::new(
+        rt,
+        FfiEngineConfig {
+            listen_port: 0,
+            device_name: "Partial Cleanup Test".into(),
+            device_class: "desktop".into(),
+            download_dir: dest.to_string_lossy().to_string(),
+            temp_dir: state.to_string_lossy().to_string(),
+            visibility: FfiVisibilityMode::Everyone,
+            default_collision_policy: FfiCollisionPolicy::AutoRename,
+            identity_key_hex: None,
+        },
+    )
+    .unwrap();
+
+    let nested_dir = dest.join("folder/sub");
+    std::fs::create_dir_all(&nested_dir).unwrap();
+    let nested_part = nested_dir.join("movie.mp4.part");
+    std::fs::write(&nested_part, vec![0u8; 4096]).unwrap();
+    let journal = dest.join(".secureshare.journal");
+    std::fs::write(&journal, b"dummy").unwrap();
+
+    // 1. Recursive listing discovers nested .part file
+    let listed = engine
+        .list_partial_transfers(dest.to_string_lossy().to_string())
+        .unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].file_name, "folder/sub/movie.mp4");
+    assert_eq!(listed[0].part_path, nested_part.to_string_lossy());
+
+    // 2. Traversal attempt is rejected
+    assert!(engine
+        .delete_partial_transfer(dest.to_string_lossy().to_string(), "../outside.part".into(),)
+        .is_err());
+
+    // 3. Full part_path (as passed by Flutter UI) deletes nested .part + orphan journal
+    engine
+        .delete_partial_transfer(
+            dest.to_string_lossy().to_string(),
+            listed[0].part_path.clone(),
+        )
+        .unwrap();
+    assert!(!nested_part.exists());
+    assert!(!journal.exists());
+
+    drop(engine);
+    let _ = std::fs::remove_dir_all(&base);
+}

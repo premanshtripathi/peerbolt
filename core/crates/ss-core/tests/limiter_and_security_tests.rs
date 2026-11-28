@@ -185,3 +185,297 @@ async fn test_rogue_data_connection_rejected_by_listener() {
 
     engine.shutdown();
 }
+
+#[tokio::test]
+async fn test_tofu_key_changed_emits_warning_and_blocks_silent_trust() {
+    use ss_core::{EngineEvent, SessionState};
+    use ss_crypto::identity::IdentityKeyPair;
+    use ss_crypto::trust::{PeerRecord, TrustLevel, TrustStore};
+    use ss_net::race::CandidateAddr;
+    use ss_net::LinkClass;
+
+    let rx_dir = tempdir().unwrap();
+    let tx_dir = tempdir().unwrap();
+    let payload_file = tx_dir.path().join("hello.txt");
+    std::fs::write(&payload_file, b"tofu check payload").unwrap();
+
+    // Receiver already trusted an older key for "Alice Phone"
+    let old_alice = IdentityKeyPair::generate().unwrap();
+    let mut rx_trust = TrustStore::new();
+    rx_trust.insert(PeerRecord {
+        peer_id: old_alice.peer_id(),
+        static_pub: *old_alice.public_key(),
+        first_seen: 100,
+        last_seen: 100,
+        last_display_name: "Alice Phone".to_string(),
+        level: TrustLevel::Trusted,
+        auto_accept_policy: None,
+        pair_secret: None,
+    });
+
+    let rx_id = IdentityKeyPair::generate().unwrap();
+    let receiver = SecureShareEngine::start_with_state(
+        EngineConfig {
+            display_name: "Receiver".to_string(),
+            listen_port: 0,
+            bind_addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            default_dest_dir: rx_dir.path().to_path_buf(),
+            default_collision_policy: CollisionPolicy::AutoRename,
+            num_data_connections: 1,
+            durability: ss_core::DurabilityMode::Safe,
+        },
+        rx_id,
+        rx_trust,
+    )
+    .await
+    .unwrap();
+
+    // New sender uses the same display name "Alice Phone" with a DIFFERENT static key
+    let sender = SecureShareEngine::start(EngineConfig {
+        display_name: "Alice Phone".to_string(),
+        listen_port: 0,
+        bind_addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
+        default_dest_dir: tx_dir.path().to_path_buf(),
+        default_collision_policy: CollisionPolicy::AutoRename,
+        num_data_connections: 1,
+        durability: ss_core::DurabilityMode::Safe,
+    })
+    .await
+    .unwrap();
+
+    let mut rx_events = receiver.subscribe_events();
+    let mut tx_events = sender.subscribe_events();
+
+    let candidate = CandidateAddr {
+        local_if_index: None,
+        local_if_name: None,
+        local_addr: None,
+        remote_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), receiver.local_port()),
+        link_class: LinkClass::WiredEthernet1G,
+        est_bps: 1_000_000_000,
+    };
+
+    let _tx_session = sender
+        .send_files(vec![candidate], vec![payload_file], None)
+        .await
+        .unwrap();
+
+    let mut saw_key_changed = false;
+    let mut rx_failed = false;
+
+    timeout(Duration::from_secs(10), async {
+        loop {
+            tokio::select! {
+                ev = rx_events.recv() => {
+                    match ev {
+                        Ok(EngineEvent::SasReady { session, key_changed_warning, .. }) => {
+                            saw_key_changed = key_changed_warning;
+                            let _ = receiver.confirm_sas(session, false);
+                        }
+                        Ok(EngineEvent::SessionStateChanged { state: SessionState::Failed, .. }) => {
+                            rx_failed = true;
+                            if saw_key_changed {
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                ev = tx_events.recv() => {
+                    if let Ok(EngineEvent::SasReady { session, .. }) = ev {
+                        let _ = sender.confirm_sas(session, true);
+                    }
+                }
+            }
+        }
+    })
+    .await
+    .expect("TOFU key-change test timed out");
+
+    assert!(
+        saw_key_changed,
+        "Receiver must flag key_changed_warning = true"
+    );
+    assert!(rx_failed, "Rejected key-changed SAS must fail the session");
+
+    sender.shutdown();
+    receiver.shutdown();
+}
+
+#[tokio::test]
+async fn test_offer_spam_admission_caps_and_clean_journal_removal() {
+    use ss_core::{EngineEvent, SessionState};
+    use ss_crypto::identity::IdentityKeyPair;
+    use ss_crypto::trust::{PeerRecord, TrustLevel, TrustStore};
+    use ss_net::race::CandidateAddr;
+    use ss_net::LinkClass;
+
+    let rx_dir = tempdir().unwrap();
+    let tx_dir = tempdir().unwrap();
+    let file_path = tx_dir.path().join("item.txt");
+    std::fs::write(&file_path, b"admission control payload").unwrap();
+
+    let rx_id = IdentityKeyPair::generate().unwrap();
+    let tx_id = IdentityKeyPair::generate().unwrap();
+
+    let mut rx_trust = TrustStore::new();
+    rx_trust.insert(PeerRecord {
+        peer_id: tx_id.peer_id(),
+        static_pub: *tx_id.public_key(),
+        first_seen: 1,
+        last_seen: 1,
+        last_display_name: "Trusted Sender".into(),
+        level: TrustLevel::Verified,
+        auto_accept_policy: None,
+        pair_secret: None,
+    });
+    let mut tx_trust = TrustStore::new();
+    tx_trust.insert(PeerRecord {
+        peer_id: rx_id.peer_id(),
+        static_pub: *rx_id.public_key(),
+        first_seen: 1,
+        last_seen: 1,
+        last_display_name: "Receiver".into(),
+        level: TrustLevel::Verified,
+        auto_accept_policy: None,
+        pair_secret: None,
+    });
+
+    let receiver = SecureShareEngine::start_with_state(
+        EngineConfig {
+            display_name: "Receiver".into(),
+            listen_port: 0,
+            bind_addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            default_dest_dir: rx_dir.path().to_path_buf(),
+            default_collision_policy: CollisionPolicy::AutoRename,
+            num_data_connections: 1,
+            durability: ss_core::DurabilityMode::Safe,
+        },
+        rx_id,
+        rx_trust,
+    )
+    .await
+    .unwrap();
+
+    let sender = SecureShareEngine::start_with_state(
+        EngineConfig {
+            display_name: "Trusted Sender".into(),
+            listen_port: 0,
+            bind_addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            default_dest_dir: tx_dir.path().to_path_buf(),
+            default_collision_policy: CollisionPolicy::AutoRename,
+            num_data_connections: 1,
+            durability: ss_core::DurabilityMode::Safe,
+        },
+        tx_id,
+        tx_trust,
+    )
+    .await
+    .unwrap();
+
+    // Hold 3 pending offer slots so 1 real incoming offer fills the 4th slot (§5.7)
+    let limiter = receiver.limiter();
+    let g1 = limiter.acquire_pending_offer().unwrap();
+    let g2 = limiter.acquire_pending_offer().unwrap();
+    let g3 = limiter.acquire_pending_offer().unwrap();
+
+    let candidate = CandidateAddr {
+        local_if_index: None,
+        local_if_name: None,
+        local_addr: None,
+        remote_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), receiver.local_port()),
+        link_class: LinkClass::WiredEthernet1G,
+        est_bps: 1_000_000_000,
+    };
+
+    let mut rx_events = receiver.subscribe_events();
+    let mut tx_events = sender.subscribe_events();
+
+    let first_tx_session = sender
+        .send_files(vec![candidate.clone()], vec![file_path.clone()], None)
+        .await
+        .unwrap();
+
+    // Wait for first incoming offer to reach receiver and claim slot #4
+    let first_rx_session = timeout(Duration::from_secs(5), async {
+        loop {
+            if let Ok(EngineEvent::IncomingOffer { session, .. }) = rx_events.recv().await {
+                break session;
+            }
+        }
+    })
+    .await
+    .expect("First offer should arrive");
+    assert_eq!(limiter.pending_offer_count(), 4);
+
+    // 5th concurrent offer must be rejected while all 4 pending offer slots are occupied
+    // (either immediately at Hello admission check or via OfferReply(Busy) -> SessionState::Failed)
+    match sender
+        .send_files(vec![candidate], vec![file_path], None)
+        .await
+    {
+        Err(_) => {}
+        Ok(spam_session) => {
+            timeout(Duration::from_secs(5), async {
+                loop {
+                    if let Ok(EngineEvent::SessionStateChanged {
+                        session,
+                        state: SessionState::Failed,
+                        ..
+                    }) = tx_events.recv().await
+                    {
+                        if session == spam_session {
+                            break;
+                        }
+                    }
+                }
+            })
+            .await
+            .expect("5th concurrent offer must be rejected when pending offer queue is full");
+        }
+    }
+
+    // Release external guards and accept the first offer -> promotes pending -> active -> completes
+    drop((g1, g2, g3));
+    receiver
+        .respond_to_offer(first_rx_session, true, None, CollisionPolicy::AutoRename)
+        .unwrap();
+
+    let mut tx_done = false;
+    let mut rx_done = false;
+    timeout(Duration::from_secs(10), async {
+        loop {
+            tokio::select! {
+                ev = rx_events.recv() => {
+                    if let Ok(EngineEvent::SessionCompleted { session, .. }) = ev {
+                        if session == first_rx_session {
+                            rx_done = true;
+                            if tx_done { break; }
+                        }
+                    }
+                }
+                ev = tx_events.recv() => {
+                    if let Ok(EngineEvent::SessionCompleted { session, .. }) = ev {
+                        if session == first_tx_session {
+                            tx_done = true;
+                            if rx_done { break; }
+                        }
+                    }
+                }
+            }
+        }
+    })
+    .await
+    .expect("Accepted offer must complete cleanly");
+
+    assert_eq!(limiter.pending_offer_count(), 0);
+    assert_eq!(limiter.active_session_count(), 0);
+    assert!(rx_dir.path().join("item.txt").exists());
+    assert!(
+        !rx_dir.path().join(".secureshare.journal").exists(),
+        "Orphan .secureshare.journal must be cleaned after clean transfer completion"
+    );
+
+    sender.shutdown();
+    receiver.shutdown();
+}

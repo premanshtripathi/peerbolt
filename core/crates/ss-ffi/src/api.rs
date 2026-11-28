@@ -199,7 +199,11 @@ impl FfiEngine {
                                     EngineEvent::SasReady { session, peer_id, peer_name, .. } => {
                                         peers_clone.lock().unwrap().insert(*session, (*peer_id, peer_name.clone()));
                                     }
-                                    EngineEvent::SessionCompleted { .. } => {
+                                    EngineEvent::SessionStateChanged {
+                                        state: ss_core::SessionState::WaitingForAccept | ss_core::SessionState::Manifest,
+                                        ..
+                                    }
+                                    | EngineEvent::SessionCompleted { .. } => {
                                         let store = trust_clone.lock().unwrap();
                                         SecureShareEngine::save_trust_store(&data_dir_evt, &trust_mac_key, &store);
                                     }
@@ -663,92 +667,165 @@ impl FfiEngine {
             None
         };
 
-        let mut partials = Vec::new();
-        let entries = std::fs::read_dir(dest_path).map_err(FfiCoreError::from)?;
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_file() {
-                if let Some(file_name) = path.file_name().and_then(|n| n.to_str()) {
-                    if file_name.ends_with(".part") && file_name != ".secureshare.journal" {
-                        let orig_name = &file_name[..file_name.len() - 5];
-                        let meta = entry.metadata().ok();
-                        let bytes_total = meta.map(|m| m.len()).unwrap_or(0);
-                        let total_segments = if bytes_total == 0 {
-                            0
-                        } else {
-                            bytes_total.div_ceil(SEGMENT_LEN) as u32
-                        };
+        fn collect_partials_recursive(
+            root: &Path,
+            dir: &Path,
+            journal_state: Option<&ss_storage::journal::JournalState>,
+            out: &mut Vec<FfiPartialTransfer>,
+            depth: usize,
+        ) {
+            if depth > 64 {
+                return;
+            }
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                let Ok(ft) = entry.file_type() else {
+                    continue;
+                };
+                if ft.is_symlink() {
+                    continue;
+                }
+                let path = entry.path();
+                if ft.is_dir() {
+                    collect_partials_recursive(root, &path, journal_state, out, depth + 1);
+                } else if ft.is_file() {
+                    if let Some(file_name) = path.file_name().and_then(|n| n.to_str()) {
+                        if file_name.ends_with(".part") && file_name != ".secureshare.journal" {
+                            let rel_display = path
+                                .strip_prefix(root)
+                                .unwrap_or(&path)
+                                .to_string_lossy()
+                                .replace('\\', "/");
+                            let orig_name = rel_display
+                                .strip_suffix(".part")
+                                .unwrap_or(&rel_display)
+                                .to_string();
+                            let meta = entry.metadata().ok();
+                            let bytes_total = meta.map(|m| m.len()).unwrap_or(0);
+                            let total_segments = if bytes_total == 0 {
+                                0
+                            } else {
+                                bytes_total.div_ceil(SEGMENT_LEN) as u32
+                            };
 
-                        let mut completed_segments = 0;
-                        let mut file_key_hex = String::new();
+                            let mut completed_segments = 0;
+                            let mut file_key_hex = String::new();
 
-                        if let Some(ref jstate) = journal_state {
-                            if let Ok(part_file) = std::fs::File::open(&path) {
-                                if let Some((k, count)) =
-                                    jstate.match_part_file(&part_file, bytes_total)
-                                {
-                                    completed_segments = count.min(total_segments);
-                                    file_key_hex = to_hex(&k);
+                            if let Some(jstate) = journal_state {
+                                if let Ok(part_file) = std::fs::File::open(&path) {
+                                    if let Some((k, count)) =
+                                        jstate.match_part_file(&part_file, bytes_total)
+                                    {
+                                        completed_segments = count.min(total_segments);
+                                        file_key_hex = to_hex(&k);
+                                    }
                                 }
                             }
-                        }
 
-                        if file_key_hex.is_empty() {
-                            let key = compute_file_key(&[0u8; 16], orig_name, bytes_total, 0);
-                            file_key_hex = to_hex(&key);
-                        }
+                            if file_key_hex.is_empty() {
+                                let key = compute_file_key(&[0u8; 16], &orig_name, bytes_total, 0);
+                                file_key_hex = to_hex(&key);
+                            }
 
-                        partials.push(FfiPartialTransfer {
-                            file_key_hex,
-                            file_name: orig_name.to_string(),
-                            part_path: path.to_string_lossy().to_string(),
-                            completed_segments,
-                            total_segments,
-                            bytes_total,
-                        });
+                            out.push(FfiPartialTransfer {
+                                file_key_hex,
+                                file_name: orig_name,
+                                part_path: path.to_string_lossy().to_string(),
+                                completed_segments,
+                                total_segments,
+                                bytes_total,
+                            });
+                        }
                     }
                 }
             }
         }
+
+        let mut partials = Vec::new();
+        collect_partials_recursive(
+            dest_path,
+            dest_path,
+            journal_state.as_ref(),
+            &mut partials,
+            0,
+        );
+        partials.sort_by(|a, b| a.file_name.cmp(&b.file_name));
         Ok(partials)
     }
 
-    /// Deletes a partial `.part` file in `dest_dir`.
+    /// Deletes a partial `.part` file inside `dest_dir` (accepts relative or full path within `dest_dir`).
     pub fn delete_partial_transfer(
         &self,
         dest_dir: String,
         part_file_name: String,
     ) -> Result<(), FfiCoreError> {
-        let dest_path = Path::new(&dest_dir);
-        if part_file_name.is_empty()
-            || part_file_name.contains('/')
-            || part_file_name.contains('\\')
-            || part_file_name.contains('\0')
-            || part_file_name == "."
-            || part_file_name == ".."
-        {
-            return Err(FfiCoreError {
-                code: "INVALID_PATH".into(),
-                wire_code: None,
-                retryable: false,
-                message_key: "error.path.invalid".into(),
-                detail: Some("Invalid partial file name".into()),
-            });
-        }
-        let safe_part_name = if part_file_name.ends_with(".part") {
-            part_file_name
-        } else {
-            format!("{part_file_name}.part")
+        let invalid_err = || FfiCoreError {
+            code: "INVALID_PATH".into(),
+            wire_code: None,
+            retryable: false,
+            message_key: "error.path.invalid".into(),
+            detail: Some("Invalid partial file path".into()),
         };
-        let target_path = dest_path.join(&safe_part_name);
 
-        if target_path.exists() {
-            let journal_path = dest_path.join(".secureshare.journal");
+        let dest_path = Path::new(&dest_dir);
+        if !dest_path.exists() || !dest_path.is_dir() {
+            return Ok(());
+        }
+        if part_file_name.is_empty() || part_file_name.contains('\0') {
+            return Err(invalid_err());
+        }
+
+        let canon_dest = std::fs::canonicalize(dest_path).map_err(FfiCoreError::from)?;
+        let raw_input = Path::new(&part_file_name);
+
+        let rel_path = if raw_input.is_absolute() {
+            raw_input
+                .strip_prefix(dest_path)
+                .or_else(|_| raw_input.strip_prefix(&canon_dest))
+                .map_err(|_| invalid_err())?
+                .to_path_buf()
+        } else {
+            raw_input.to_path_buf()
+        };
+
+        let mut normalized = PathBuf::new();
+        for comp in rel_path.components() {
+            match comp {
+                std::path::Component::Normal(seg) => normalized.push(seg),
+                _ => return Err(invalid_err()),
+            }
+        }
+        let Some(leaf_os) = normalized.file_name().and_then(|n| n.to_str()) else {
+            return Err(invalid_err());
+        };
+        if leaf_os == ".secureshare.journal" {
+            return Err(invalid_err());
+        }
+        if !leaf_os.ends_with(".part") {
+            let mut s = normalized.into_os_string();
+            s.push(".part");
+            normalized = PathBuf::from(s);
+        }
+
+        let target_path = canon_dest.join(&normalized);
+
+        if let Ok(meta) = std::fs::symlink_metadata(&target_path) {
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                return Err(invalid_err());
+            }
+            let canon_parent = target_path
+                .parent()
+                .ok_or_else(invalid_err)
+                .and_then(|p| std::fs::canonicalize(p).map_err(|_| invalid_err()))?;
+            if !canon_parent.starts_with(&canon_dest) {
+                return Err(invalid_err());
+            }
+
+            let journal_path = canon_dest.join(".secureshare.journal");
             if journal_path.exists() {
-                if let (Ok(part_file), Ok(meta)) = (
-                    std::fs::File::open(&target_path),
-                    std::fs::metadata(&target_path),
-                ) {
+                if let Ok(part_file) = std::fs::File::open(&target_path) {
                     if let Ok(mut journal) = Journal::open_or_create(&journal_path) {
                         if let Some((key, _)) =
                             journal.state().match_part_file(&part_file, meta.len())
@@ -777,13 +854,11 @@ impl FfiEngine {
                         last_err = None;
                         break;
                     }
-                    Err(e) if attempt < 5 => {
-                        last_err = Some(e);
-                        std::thread::sleep(std::time::Duration::from_millis(50));
-                    }
                     Err(e) => {
                         last_err = Some(e);
-                        break;
+                        if attempt < 5 {
+                            std::thread::sleep(Duration::from_millis(50));
+                        }
                     }
                 }
             }
@@ -791,19 +866,39 @@ impl FfiEngine {
                 return Err(FfiCoreError::from(e));
             }
         }
-        // Clean up sidecar journal when no .part files remain in this directory
-        let has_other_parts = std::fs::read_dir(dest_path)
-            .ok()
-            .map(|rd| {
-                rd.flatten().any(|e| {
-                    e.file_name()
+
+        fn has_any_parts_recursive(dir: &Path, depth: usize) -> bool {
+            if depth > 64 {
+                return false;
+            }
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return false;
+            };
+            for entry in entries.flatten() {
+                let Ok(ft) = entry.file_type() else {
+                    continue;
+                };
+                if ft.is_symlink() {
+                    continue;
+                }
+                if ft.is_dir() {
+                    if has_any_parts_recursive(&entry.path(), depth + 1) {
+                        return true;
+                    }
+                } else if ft.is_file()
+                    && entry
+                        .file_name()
                         .to_str()
                         .is_some_and(|n| n.ends_with(".part") && n != ".secureshare.journal")
-                })
-            })
-            .unwrap_or(true);
-        if !has_other_parts {
-            let journal_path = dest_path.join(".secureshare.journal");
+                {
+                    return true;
+                }
+            }
+            false
+        }
+
+        if !has_any_parts_recursive(&canon_dest, 0) {
+            let journal_path = canon_dest.join(".secureshare.journal");
             if journal_path.exists() {
                 let _ = std::fs::remove_file(&journal_path);
             }

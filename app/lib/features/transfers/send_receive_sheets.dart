@@ -5,19 +5,26 @@ import '../../bridge_generated/models.dart';
 import '../../core/engine_controller.dart';
 
 /// Shows the SAS Pairing Modal (§5.5, §10.2, §10.5).
-void showSasPairingModal(
+Future<void> showSasPairingModal(
   BuildContext context,
   WidgetRef ref,
-  SasReadyEvent sasEvent,
-) {
-  showModalBottomSheet(
+  SasReadyEvent sasEvent, {
+  void Function(VoidCallback dismiss)? onRegisterDismiss,
+}) {
+  bool keyChangeAcknowledged = !sasEvent.keyChanged;
+
+  return showModalBottomSheet<void>(
     context: context,
     isDismissible: false,
     enableDrag: false,
+    isScrollControlled: true,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
     ),
     builder: (ctx) {
+      onRegisterDismiss?.call(() {
+        if (ctx.mounted) Navigator.of(ctx).pop();
+      });
       final engine = ref.read(engineServiceProvider);
       // Format 6-digit PIN with spacing for visual readability
       final formattedPin = sasEvent.digits.length == 6
@@ -27,144 +34,183 @@ void showSasPairingModal(
       // Accessible digit-by-digit semantic readout (§10.5)
       final semanticPin = sasEvent.digits.split('').join(' ');
 
-      return Padding(
-        padding: const EdgeInsets.all(24.0),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // Prominent Red Banner if identity changed (§5.5, §10.4)
-            if (sasEvent.keyChanged)
-              Container(
-                padding: const EdgeInsets.all(12),
-                margin: const EdgeInsets.only(bottom: 16),
-                decoration: BoxDecoration(
-                  color: Colors.red.shade100,
-                  border: Border.all(color: Colors.red.shade700, width: 2),
-                  borderRadius: BorderRadius.circular(12),
+      return StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          return Padding(
+            padding: const EdgeInsets.all(24.0),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Prominent Red Banner if identity changed (§5.5, §10.4)
+                if (sasEvent.keyChanged)
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    margin: const EdgeInsets.only(bottom: 16),
+                    decoration: BoxDecoration(
+                      color: Colors.red.shade100,
+                      border: Border.all(color: Colors.red.shade700, width: 2),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.warning_amber_rounded, color: Colors.red.shade900, size: 28),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            "WARNING: ${sasEvent.peerName}'s cryptographic identity changed! "
+                            "Only confirm if you know this device was reinstalled or reset.",
+                            style: TextStyle(
+                              color: Colors.red.shade900,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                Text(
+                  sasEvent.keyChanged
+                      ? 'Re-verify Changed Identity'
+                      : 'Verify Connection Security',
+                  style: Theme.of(ctx).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+                  textAlign: TextAlign.center,
                 ),
-                child: Row(
+                const SizedBox(height: 6),
+                Text(
+                  'Peer: ${sasEvent.peerName}',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Compare the security code on both screens to defeat network interception:',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.grey, fontSize: 13),
+                ),
+                const SizedBox(height: 16),
+
+                // 6-digit PIN with screen-reader accessibility
+                Semantics(
+                  label: 'Pairing security code: $semanticPin',
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    decoration: BoxDecoration(
+                      color: Theme.of(ctx).colorScheme.primaryContainer.withValues(alpha: 0.5),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      formattedPin,
+                      style: const TextStyle(
+                        fontSize: 32,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 4.0,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                ),
+
+                const SizedBox(height: 12),
+
+                // 4-word high-assurance passphrase (§5.5)
+                if (sasEvent.words.isNotEmpty)
+                  Semantics(
+                    label: 'High assurance security words: ${sasEvent.words.join(' ')}',
+                    child: Text(
+                      sasEvent.words.join('  •  '),
+                      style: const TextStyle(
+                        fontStyle: FontStyle.italic,
+                        fontSize: 13,
+                        color: Colors.blueGrey,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+
+                if (sasEvent.keyChanged) ...[
+                  const SizedBox(height: 12),
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    value: keyChangeAcknowledged,
+                    onChanged: (v) {
+                      setSheetState(() {
+                        keyChangeAcknowledged = v ?? false;
+                      });
+                    },
+                    title: Text(
+                      'I verified ${sasEvent.peerName} was reset/reinstalled and the codes match',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+
+                const SizedBox(height: 16),
+
+                // Action Buttons
+                Row(
                   children: [
-                    Icon(Icons.warning_amber_rounded, color: Colors.red.shade900, size: 28),
+                    Expanded(
+                      child: OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.red,
+                          side: const BorderSide(color: Colors.red),
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                        ),
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          engine.confirmSas(sasEvent.session, false);
+                        },
+                        child: const Text("Doesn't Match (Block 10m)"),
+                      ),
+                    ),
                     const SizedBox(width: 12),
                     Expanded(
-                      child: Text(
-                        "This device's identity changed! Re-verify carefully before confirming.",
-                        style: TextStyle(
-                          color: Colors.red.shade900,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 13,
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor:
+                              sasEvent.keyChanged ? Colors.deepOrange : Colors.green,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                        ),
+                        onPressed: keyChangeAcknowledged
+                            ? () {
+                                Navigator.pop(ctx);
+                                engine.confirmSas(sasEvent.session, true);
+                              }
+                            : null,
+                        child: Text(
+                          sasEvent.keyChanged
+                              ? 'Trust New Identity'
+                              : 'Codes Match (Verify)',
                         ),
                       ),
                     ),
                   ],
                 ),
-              ),
-
-            Text(
-              'Verify Connection Security',
-              style: Theme.of(ctx).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Compare the security code on both screens to defeat network interception:',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.grey, fontSize: 13),
-            ),
-            const SizedBox(height: 16),
-
-            // 6-digit PIN with screen-reader accessibility
-            Semantics(
-              label: 'Pairing security code: $semanticPin',
-              child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                decoration: BoxDecoration(
-                  color: Theme.of(ctx).colorScheme.primaryContainer.withValues(alpha: 0.5),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(
-                  formattedPin,
-                  style: const TextStyle(
-                    fontSize: 32,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: 4.0,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-              ),
-            ),
-
-            const SizedBox(height: 12),
-
-            // 4-word high-assurance passphrase (§5.5)
-            if (sasEvent.words.isNotEmpty)
-              Semantics(
-                label: 'High assurance security words: ${sasEvent.words.join(' ')}',
-                child: Text(
-                  sasEvent.words.join('  •  '),
-                  style: const TextStyle(
-                    fontStyle: FontStyle.italic,
-                    fontSize: 13,
-                    color: Colors.blueGrey,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-              ),
-
-            const SizedBox(height: 24),
-
-            // Action Buttons
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.red,
-                      side: const BorderSide(color: Colors.red),
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                    ),
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      engine.confirmSas(sasEvent.session, false);
-                    },
-                    child: const Text("Doesn't Match (Block 10m)"),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.green,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                    ),
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      engine.confirmSas(sasEvent.session, true);
-                    },
-                    child: const Text('Codes Match (Verify)'),
-                  ),
-                ),
               ],
             ),
-          ],
-        ),
+          );
+        },
       );
     },
   );
 }
 
 /// Shows the Incoming Offer Sheet (§6.7, §10.2, §10.3).
-void showIncomingOfferSheet(
+Future<void> showIncomingOfferSheet(
   BuildContext context,
   WidgetRef ref,
-  IncomingOfferEvent offer,
-) {
+  IncomingOfferEvent offer, {
+  void Function(VoidCallback dismiss)? onRegisterDismiss,
+}) {
   FfiCollisionPolicy selectedPolicy =
       ref.read(engineServiceProvider).defaultCollisionPolicy;
 
-  showModalBottomSheet(
+  return showModalBottomSheet<void>(
     context: context,
     isDismissible: false,
     enableDrag: false,
@@ -173,6 +219,9 @@ void showIncomingOfferSheet(
       borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
     ),
     builder: (ctx) {
+      onRegisterDismiss?.call(() {
+        if (ctx.mounted) Navigator.of(ctx).pop();
+      });
       final engine = ref.read(engineServiceProvider);
 
       return StatefulBuilder(

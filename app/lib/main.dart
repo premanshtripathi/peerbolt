@@ -106,6 +106,10 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
   final Set<int> _handledFailureSessions = <int>{};
   final Set<int> _shownOfferSessions = <int>{};
   final Set<int> _shownSasSessions = <int>{};
+  final List<FfiEngineEvent> _modalQueue = <FfiEngineEvent>[];
+  bool _modalShowing = false;
+  int? _activeModalSession;
+  VoidCallback? _dismissActiveModal;
 
   final _screens = const [
     NearbyScreen(),
@@ -123,6 +127,8 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
       _handledFailureSessions.clear();
       _shownOfferSessions.clear();
       _shownSasSessions.clear();
+      _modalQueue.clear();
+      _dismissModalIfSessionMatches(_activeModalSession ?? -1);
       if (mounted) {
         ref.read(dismissedSessionProvider.notifier).state = null;
       }
@@ -146,20 +152,79 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
     return !err.retryable && err.wireCode != 0x0B && err.wireCode != 0x0C;
   }
 
+  void _enqueueModal(FfiEngineEvent event) {
+    _modalQueue.add(event);
+    _pumpModalQueue();
+  }
+
+  void _pumpModalQueue() {
+    if (_modalShowing || _modalQueue.isEmpty || !mounted) return;
+    final next = _modalQueue.removeAt(0);
+    _modalShowing = true;
+    _dismissActiveModal = null;
+
+    Future<void> future;
+    if (next is IncomingOfferEvent) {
+      _activeModalSession = next.session;
+      future = showIncomingOfferSheet(
+        context,
+        ref,
+        next,
+        onRegisterDismiss: (cb) => _dismissActiveModal = cb,
+      );
+    } else if (next is SasReadyEvent) {
+      _activeModalSession = next.session;
+      future = showSasPairingModal(
+        context,
+        ref,
+        next,
+        onRegisterDismiss: (cb) => _dismissActiveModal = cb,
+      );
+    } else {
+      _modalShowing = false;
+      _activeModalSession = null;
+      _pumpModalQueue();
+      return;
+    }
+
+    future.whenComplete(() {
+      _modalShowing = false;
+      _activeModalSession = null;
+      _dismissActiveModal = null;
+      if (mounted) {
+        _pumpModalQueue();
+      }
+    });
+  }
+
+  void _dismissModalIfSessionMatches(int session) {
+    _modalQueue.removeWhere((ev) {
+      if (ev is IncomingOfferEvent) return ev.session == session;
+      if (ev is SasReadyEvent) return ev.session == session;
+      return false;
+    });
+    if (_modalShowing && _activeModalSession == session) {
+      final dismiss = _dismissActiveModal;
+      _dismissActiveModal = null;
+      dismiss?.call();
+    }
+  }
+
   void _onEngineEvent(FfiEngineEvent event) {
     if (event is IncomingOfferEvent) {
       if (_shownOfferSessions.add(event.session) && mounted) {
-        showIncomingOfferSheet(context, ref, event);
+        _enqueueModal(event);
       }
       return;
     }
     if (event is SasReadyEvent) {
       if (_shownSasSessions.add(event.session) && mounted) {
-        showSasPairingModal(context, ref, event);
+        _enqueueModal(event);
       }
       return;
     }
     if (event is SessionCompletedEvent) {
+      _dismissModalIfSessionMatches(event.session);
       ref.read(partialTransfersProvider.notifier).loadActiveDir();
       if (!event.success) {
         _handleFailedOrCancelledSession(event.session, cancelled: false);
@@ -167,6 +232,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
     } else if (event is SessionStateEvent &&
         (event.state == FfiSessionState.failed ||
             event.state == FfiSessionState.cancelled)) {
+      _dismissModalIfSessionMatches(event.session);
       ref.read(partialTransfersProvider.notifier).loadActiveDir();
       _handleFailedOrCancelledSession(
         event.session,

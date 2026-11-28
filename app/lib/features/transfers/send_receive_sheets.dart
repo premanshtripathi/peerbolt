@@ -161,7 +161,8 @@ void showIncomingOfferSheet(
   WidgetRef ref,
   IncomingOfferEvent offer,
 ) {
-  FfiCollisionPolicy selectedPolicy = FfiCollisionPolicy.autoRename;
+  FfiCollisionPolicy selectedPolicy =
+      ref.read(engineServiceProvider).defaultCollisionPolicy;
 
   showModalBottomSheet(
     context: context,

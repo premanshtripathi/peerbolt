@@ -66,6 +66,7 @@ fn test_full_end_to_end_transfer_driven_exclusively_via_ss_ffi() {
         download_dir: rx_temp.path().to_string_lossy().to_string(),
         temp_dir: rx_temp.path().join("tmp").to_string_lossy().to_string(),
         visibility: FfiVisibilityMode::Everyone,
+        default_collision_policy: ss_ffi::types::FfiCollisionPolicy::AutoRename,
         identity_key_hex: None,
     };
     let receiver = FfiEngine::new(rt, rx_config).expect("Receiver FfiEngine must initialize");
@@ -94,6 +95,7 @@ fn test_full_end_to_end_transfer_driven_exclusively_via_ss_ffi() {
         download_dir: tx_temp.path().to_string_lossy().to_string(),
         temp_dir: tx_temp.path().join("tmp").to_string_lossy().to_string(),
         visibility: FfiVisibilityMode::Everyone,
+        default_collision_policy: ss_ffi::types::FfiCollisionPolicy::AutoRename,
         identity_key_hex: None,
     };
     let sender = FfiEngine::new(rt, tx_config).expect("Sender FfiEngine must initialize");

@@ -182,3 +182,21 @@ fn test_windows_extended_path_helper() {
         r"\\?\C:\already_extended.txt"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn test_symlink_escape_rejected_by_storage_provider() {
+    use ss_storage::sink::{DurabilityMode, LocalDirStorageProvider};
+    use std::os::unix::fs::symlink;
+
+    let outside = tempfile::tempdir().unwrap();
+    let dst = tempfile::tempdir().unwrap();
+    symlink(outside.path(), dst.path().join("escape_link")).unwrap();
+
+    let provider = LocalDirStorageProvider::open(dst.path()).unwrap();
+    let p = SafeRelativePath::from_wire_path("escape_link/pwn.txt", TargetOsProfile::Unix).unwrap();
+    assert!(provider
+        .create_sink(&p, 16, false, DurabilityMode::Safe)
+        .is_err());
+    assert!(!outside.path().join("pwn.txt").exists());
+}

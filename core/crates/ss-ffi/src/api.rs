@@ -156,7 +156,7 @@ impl FfiEngine {
             bind_addr: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
             listen_port: config.listen_port,
             default_dest_dir: PathBuf::from(&config.download_dir),
-            default_collision_policy: CollisionPolicy::AutoRename,
+            default_collision_policy: config.default_collision_policy.into(),
             num_data_connections: 3,
             durability: ss_storage::sink::DurabilityMode::Safe,
         };
@@ -720,20 +720,27 @@ impl FfiEngine {
         part_file_name: String,
     ) -> Result<(), FfiCoreError> {
         let dest_path = Path::new(&dest_dir);
-        let file_name = Path::new(&part_file_name)
-            .file_name()
-            .ok_or_else(|| FfiCoreError {
+        if part_file_name.is_empty()
+            || part_file_name.contains('/')
+            || part_file_name.contains('\\')
+            || part_file_name.contains('\0')
+            || part_file_name == "."
+            || part_file_name == ".."
+        {
+            return Err(FfiCoreError {
                 code: "INVALID_PATH".into(),
                 wire_code: None,
                 retryable: false,
                 message_key: "error.path.invalid".into(),
                 detail: Some("Invalid partial file name".into()),
-            })?;
-
-        let mut target_path = dest_path.join(file_name);
-        if !target_path.exists() && !file_name.to_string_lossy().ends_with(".part") {
-            target_path = dest_path.join(format!("{}.part", file_name.to_string_lossy()));
+            });
         }
+        let safe_part_name = if part_file_name.ends_with(".part") {
+            part_file_name
+        } else {
+            format!("{part_file_name}.part")
+        };
+        let target_path = dest_path.join(&safe_part_name);
 
         if target_path.exists() {
             let journal_path = dest_path.join(".secureshare.journal");

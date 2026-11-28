@@ -241,6 +241,7 @@ class SecureShareEngineService {
   String _activeDownloadDir = '';
   String? _downloadDirBookmark;
   bool _refreshingAndroidStorage = false;
+  FfiCollisionPolicy _defaultCollisionPolicy = FfiCollisionPolicy.autoRename;
 
   /// Normalizes trailing path separators (preserving bare root `/`).
   static String normalizeDirPath(String path) {
@@ -488,7 +489,14 @@ class SecureShareEngineService {
   String get defaultDownloadDir => _defaultDownloadDir;
   String get activeDeviceName => _activeDeviceName;
   String get linkPreference => _linkPreference;
+  FfiCollisionPolicy get defaultCollisionPolicy => _defaultCollisionPolicy;
   bool get unredactedLogging => _unredactedLogging;
+  bool get hardwareKeyWrapActive =>
+      _identityKeyHex != null && _identityKeyHex!.length == 64;
+  bool get hasWrappedIdentityKeyFile =>
+      _dataDir.isNotEmpty && File('$_dataDir/identity.key.wrapped').existsSync();
+  bool get hasPlaintextIdentityKeyFile =>
+      _dataDir.isNotEmpty && File('$_dataDir/identity.key').existsSync();
   FfiCoreError? get lastError => _lastError;
   bool get hasActiveTransfers => _activeTransferSessions.isNotEmpty;
   Map<int, TransferRecord> get completedRecordsBySession =>
@@ -502,6 +510,7 @@ class SecureShareEngineService {
         deviceName: _activeDeviceName,
         downloadDir: _activeDownloadDir,
         defaultDownloadDir: _defaultDownloadDir,
+        collisionPolicy: _defaultCollisionPolicy,
         linkPreference: _linkPreference,
         unredactedLogging: _unredactedLogging,
       );
@@ -530,6 +539,7 @@ class SecureShareEngineService {
         'downloadDir': _activeDownloadDir,
         if (_downloadDirBookmark != null && _downloadDirBookmark!.isNotEmpty)
           'downloadDirBookmark': _downloadDirBookmark,
+        'collisionPolicy': _defaultCollisionPolicy.toJson(),
         'linkPreference': _linkPreference,
         'unredactedLogging': _unredactedLogging,
       });
@@ -680,6 +690,7 @@ class SecureShareEngineService {
       downloadDir: _activeDownloadDir,
       tempDir: _dataDir,
       visibility: FfiVisibilityMode.everyone,
+      defaultCollisionPolicy: _defaultCollisionPolicy,
       identityKeyHex: _identityKeyHex,
     );
     _resetSessionTracking();
@@ -749,6 +760,9 @@ class SecureShareEngineService {
       _activeDeviceName = await _resolveDefaultDeviceName();
     }
 
+    _defaultCollisionPolicy = FfiCollisionPolicy.fromJson(
+      saved['collisionPolicy'],
+    );
     _linkPreference = (saved['linkPreference'] as String?) ?? 'all';
     _unredactedLogging = (saved['unredactedLogging'] as bool?) ?? false;
 
@@ -769,6 +783,7 @@ class SecureShareEngineService {
     String? downloadDir,
     String? downloadDirBookmark,
     bool clearDownloadDirBookmark = false,
+    FfiCollisionPolicy? collisionPolicy,
     String? linkPreference,
     bool? unredactedLogging,
   }) async {
@@ -798,6 +813,10 @@ class SecureShareEngineService {
       }
     }
 
+    if (collisionPolicy != null && collisionPolicy != _defaultCollisionPolicy) {
+      _defaultCollisionPolicy = collisionPolicy;
+      needsEngineRestart = true;
+    }
     if (linkPreference != null) {
       _linkPreference = linkPreference;
     }
@@ -1386,6 +1405,7 @@ class AppSettings {
   final String deviceName;
   final String downloadDir;
   final String defaultDownloadDir;
+  final FfiCollisionPolicy collisionPolicy;
   final String linkPreference;
   final bool unredactedLogging;
 
@@ -1393,6 +1413,7 @@ class AppSettings {
     required this.deviceName,
     required this.downloadDir,
     required this.defaultDownloadDir,
+    this.collisionPolicy = FfiCollisionPolicy.autoRename,
     this.linkPreference = 'all',
     this.unredactedLogging = false,
   });
@@ -1418,6 +1439,7 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
     String? downloadDir,
     String? downloadDirBookmark,
     bool clearDownloadDirBookmark = false,
+    FfiCollisionPolicy? collisionPolicy,
     String? linkPreference,
     bool? unredactedLogging,
   }) async {
@@ -1426,6 +1448,7 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
       downloadDir: downloadDir,
       downloadDirBookmark: downloadDirBookmark,
       clearDownloadDirBookmark: clearDownloadDirBookmark,
+      collisionPolicy: collisionPolicy,
       linkPreference: linkPreference,
       unredactedLogging: unredactedLogging,
     );

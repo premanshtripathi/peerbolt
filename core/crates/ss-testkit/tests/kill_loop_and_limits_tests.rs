@@ -42,6 +42,8 @@ use ss_transfer::evaluate_manifest_entry;
 async fn test_crash_consistency_kill_loop_25_iterations() {
     let src_temp = tempdir().unwrap();
     let dst_temp = tempdir().unwrap();
+    let rx_state_temp = tempdir().unwrap();
+    let tx_state_temp = tempdir().unwrap();
     let src_dir = src_temp.path();
     let dst_dir = dst_temp.path();
 
@@ -66,7 +68,12 @@ async fn test_crash_consistency_kill_loop_25_iterations() {
             num_data_connections: 2,
             durability: ss_core::DurabilityMode::Safe,
         };
-        let receiver = SecureShareEngine::start(receiver_config).await.unwrap();
+        let (rx_id, rx_trust, _) =
+            SecureShareEngine::load_or_create_persistent_state_with_key(rx_state_temp.path(), None)
+                .unwrap();
+        let receiver = SecureShareEngine::start_with_state(receiver_config, rx_id, rx_trust)
+            .await
+            .unwrap();
 
         let sender_config = EngineConfig {
             display_name: format!("Sender Iteration {iteration}"),
@@ -77,7 +84,12 @@ async fn test_crash_consistency_kill_loop_25_iterations() {
             num_data_connections: 2,
             durability: ss_core::DurabilityMode::Safe,
         };
-        let sender = SecureShareEngine::start(sender_config).await.unwrap();
+        let (tx_id, tx_trust, _) =
+            SecureShareEngine::load_or_create_persistent_state_with_key(tx_state_temp.path(), None)
+                .unwrap();
+        let sender = SecureShareEngine::start_with_state(sender_config, tx_id, tx_trust)
+            .await
+            .unwrap();
 
         let mut sender_events = sender.subscribe_events();
         let mut receiver_events = receiver.subscribe_events();
@@ -174,27 +186,41 @@ async fn test_crash_consistency_kill_loop_25_iterations() {
     // Final Convergence Session: Resume without faults to 100% completion
     // =========================================================================
     {
-        let receiver_final = SecureShareEngine::start(EngineConfig {
-            display_name: "Final Receiver".to_string(),
-            listen_port: 0,
-            bind_addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
-            default_dest_dir: dst_dir.to_path_buf(),
-            default_collision_policy: CollisionPolicy::AutoRename,
-            num_data_connections: 2,
-            durability: ss_core::DurabilityMode::Safe,
-        })
+        let (rx_id, rx_trust, _) =
+            SecureShareEngine::load_or_create_persistent_state_with_key(rx_state_temp.path(), None)
+                .unwrap();
+        let receiver_final = SecureShareEngine::start_with_state(
+            EngineConfig {
+                display_name: "Final Receiver".to_string(),
+                listen_port: 0,
+                bind_addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                default_dest_dir: dst_dir.to_path_buf(),
+                default_collision_policy: CollisionPolicy::AutoRename,
+                num_data_connections: 2,
+                durability: ss_core::DurabilityMode::Safe,
+            },
+            rx_id,
+            rx_trust,
+        )
         .await
         .unwrap();
 
-        let sender_final = SecureShareEngine::start(EngineConfig {
-            display_name: "Final Sender".to_string(),
-            listen_port: 0,
-            bind_addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
-            default_dest_dir: tempdir().unwrap().path().to_path_buf(),
-            default_collision_policy: CollisionPolicy::AutoRename,
-            num_data_connections: 2,
-            durability: ss_core::DurabilityMode::Safe,
-        })
+        let (tx_id, tx_trust, _) =
+            SecureShareEngine::load_or_create_persistent_state_with_key(tx_state_temp.path(), None)
+                .unwrap();
+        let sender_final = SecureShareEngine::start_with_state(
+            EngineConfig {
+                display_name: "Final Sender".to_string(),
+                listen_port: 0,
+                bind_addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                default_dest_dir: tempdir().unwrap().path().to_path_buf(),
+                default_collision_policy: CollisionPolicy::AutoRename,
+                num_data_connections: 2,
+                durability: ss_core::DurabilityMode::Safe,
+            },
+            tx_id,
+            tx_trust,
+        )
         .await
         .unwrap();
 

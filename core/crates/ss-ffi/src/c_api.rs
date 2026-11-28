@@ -95,6 +95,8 @@ struct EngineConfigInput {
     #[serde(default)]
     pub visibility: FfiVisibilityMode,
     #[serde(default)]
+    pub default_collision_policy: FfiCollisionPolicy,
+    #[serde(default)]
     identity_key_hex: Option<String>,
 }
 
@@ -120,6 +122,7 @@ impl From<EngineConfigInput> for FfiEngineConfig {
             download_dir: input.download_dir,
             temp_dir,
             visibility: input.visibility,
+            default_collision_policy: input.default_collision_policy,
             identity_key_hex: input.identity_key_hex,
         }
     }

@@ -371,6 +371,7 @@ class FfiEngineConfig {
   final String downloadDir;
   final String tempDir;
   final FfiVisibilityMode visibility;
+  final FfiCollisionPolicy defaultCollisionPolicy;
   final String? identityKeyHex;
 
   const FfiEngineConfig({
@@ -380,6 +381,7 @@ class FfiEngineConfig {
     this.downloadDir = '',
     this.tempDir = '',
     this.visibility = FfiVisibilityMode.everyone,
+    this.defaultCollisionPolicy = FfiCollisionPolicy.autoRename,
     this.identityKeyHex,
   });
 
@@ -390,6 +392,7 @@ class FfiEngineConfig {
     'download_dir': downloadDir,
     'temp_dir': tempDir,
     'visibility': visibility.toJson(),
+    'default_collision_policy': defaultCollisionPolicy.toJson(),
     if (identityKeyHex != null && identityKeyHex!.isNotEmpty)
       'identity_key_hex': identityKeyHex,
   };
@@ -402,6 +405,9 @@ class FfiEngineConfig {
       downloadDir: json['download_dir'] as String? ?? '',
       tempDir: json['temp_dir'] as String? ?? '',
       visibility: FfiVisibilityMode.fromJson(json['visibility']),
+      defaultCollisionPolicy: FfiCollisionPolicy.fromJson(
+        json['default_collision_policy'],
+      ),
     );
   }
 }

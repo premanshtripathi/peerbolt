@@ -28,7 +28,7 @@ impl TargetOsProfile {
     /// Detects the native OS profile for the current platform.
     #[must_use]
     pub const fn native() -> Self {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "android"))]
         {
             Self::WindowsOrFat
         }
@@ -36,7 +36,7 @@ impl TargetOsProfile {
         {
             Self::MacOs
         }
-        #[cfg(not(any(windows, target_os = "macos")))]
+        #[cfg(not(any(windows, target_os = "android", target_os = "macos")))]
         {
             Self::Unix
         }

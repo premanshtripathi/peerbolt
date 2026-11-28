@@ -248,6 +248,9 @@ pub struct FfiEngineConfig {
     pub temp_dir: String,
     /// Initial network visibility mode.
     pub visibility: FfiVisibilityMode,
+    /// Default file collision policy for incoming transfers.
+    #[serde(default)]
+    pub default_collision_policy: FfiCollisionPolicy,
     /// Optional 64-char hex 32-byte identity secret unwrapped by platform hardware keystore.
     #[serde(default, skip_serializing)]
     pub identity_key_hex: Option<String>,
@@ -262,6 +265,7 @@ impl Default for FfiEngineConfig {
             download_dir: "./Downloads".into(),
             temp_dir: "./tmp".into(),
             visibility: FfiVisibilityMode::Everyone,
+            default_collision_policy: FfiCollisionPolicy::AutoRename,
             identity_key_hex: None,
         }
     }
@@ -486,9 +490,10 @@ impl TryFrom<u8> for FfiTrustLevel {
 }
 
 /// Collision resolution policy for incoming file naming conflicts (§6.8).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FfiCollisionPolicy {
     /// Append numeric index suffix ` (1)` before file extension.
+    #[default]
     AutoRename,
     /// Skip transmission of conflicting file.
     Skip,

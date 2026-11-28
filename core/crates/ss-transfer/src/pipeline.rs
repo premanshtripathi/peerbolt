@@ -11,9 +11,9 @@ use std::time::{Duration, Instant};
 use ss_crypto::hash::reference_or_folded_root;
 use ss_proto::limits::SEGMENT_LEN;
 use ss_proto::messages::{
-    CollisionPolicy, DestinationInfo, Entry, EntryDisposition, EntryKind, ManifestAckPayload,
+    CollisionPolicy, DestinationInfo, Entry, EntryDisposition, EntryKind, Lane, ManifestAckPayload,
     ManifestEndPayload, Offer, OfferFeatures, OfferLimits, OfferReply, OfferReplyFeatures,
-    PackDesc, PerEntryDisposition, SessionEndPayload,
+    PackDesc, PerEntryDisposition, SessionEndPayload, SkipReason,
 };
 use ss_proto::{FrameFlags, FrameHeader, FrameType, WireErrorCode};
 use ss_storage::journal::{
@@ -1031,7 +1031,7 @@ where
     }
 
     let mut storage_provider = storage_provider;
-    let mut destination_root = destination_root;
+    let mut _destination_root = destination_root;
 
     if let Some(ref gate) = config.offer_gate {
         let decision = gate(offer.clone()).await.map_err(TransferError::Wire)?;
@@ -1053,7 +1053,7 @@ where
                 LocalDirStorageProvider::open(&new_dest)
                     .map_err(|e| TransferError::Protocol(e.to_string()))?,
             );
-            destination_root = new_dest;
+            _destination_root = new_dest;
         }
         config.collision_policy = decision.collision_policy;
     }
@@ -1170,25 +1170,49 @@ where
                 continue;
             }
 
-            let resolved_path = match resolver.resolve_path(&safe_path, config.collision_policy) {
-                Ok(p) => p,
-                Err(e) => return Err(TransferError::Storage(e)),
-            };
-
+            // Directories merge in-place inside the capability sandbox (blocking symlink traversal)
             if entry.kind == EntryKind::Dir {
                 let prov = storage_provider.clone();
-                let dir_path = resolved_path.as_path().to_path_buf();
-                tokio::task::spawn_blocking(move || {
-                    let root_dir = prov.root_dir();
-                    root_dir.create_dir_all(&dir_path)?;
-                    Ok::<_, TransferError>(())
+                let dir_path = safe_path.as_path().to_path_buf();
+                let create_res = tokio::task::spawn_blocking(move || {
+                    prov.reject_symlink_components(&dir_path)?;
+                    prov.root_dir().create_dir_all(&dir_path)?;
+                    Ok::<_, ss_storage::StorageError>(())
                 })
                 .await
-                .map_err(|e| TransferError::Protocol(e.to_string()))??;
+                .map_err(|e| TransferError::Protocol(e.to_string()))?;
 
+                match create_res {
+                    Ok(()) => dispositions.push(PerEntryDisposition {
+                        entry_id: entry.id,
+                        disposition: EntryDisposition::New,
+                    }),
+                    Err(_) => dispositions.push(PerEntryDisposition {
+                        entry_id: entry.id,
+                        disposition: EntryDisposition::Reject(WireErrorCode::PathInvalid),
+                    }),
+                }
+                continue;
+            }
+
+            // Record manifest entry metadata even if skipped so mixed small-file packs stay offset-aligned
+            {
+                let mut s = shared.lock().await;
+                s.entries.insert(entry.id, entry.clone());
+            }
+
+            // Reject pre-existing symlink components before collision check or allocation
+            let prov_symlink = storage_provider.clone();
+            let check_rel = safe_path.as_path().to_path_buf();
+            let symlink_ok = tokio::task::spawn_blocking(move || {
+                prov_symlink.reject_symlink_components(&check_rel).is_ok()
+            })
+            .await
+            .map_err(|e| TransferError::Protocol(e.to_string()))?;
+            if !symlink_ok {
                 dispositions.push(PerEntryDisposition {
                     entry_id: entry.id,
-                    disposition: EntryDisposition::New,
+                    disposition: EntryDisposition::Reject(WireErrorCode::PathInvalid),
                 });
                 continue;
             }
@@ -1196,32 +1220,99 @@ where
             let file_key =
                 compute_file_key(&sender_peer_id, &entry.path, entry.size, entry.mtime_ns);
 
+            // Crash-resume idempotency (§6.11): if this exact file from this sender was already
+            // finalized in the active journal and still matches on disk, skip as Identical
+            // instead of duplicating it under AutoRename.
+            if config.collision_policy != CollisionPolicy::Overwrite {
+                let already_done_in_journal = {
+                    let journal_lock = journal.lock().await;
+                    journal_lock.state().completed_files.contains(&file_key)
+                };
+                if already_done_in_journal {
+                    if let Ok(meta) = storage_provider.symlink_metadata(safe_path.as_path()) {
+                        if meta.is_file() && meta.len() == entry.size {
+                            dispositions.push(PerEntryDisposition {
+                                entry_id: entry.id,
+                                disposition: EntryDisposition::Skip(SkipReason::Identical),
+                            });
+                            continue;
+                        }
+                    }
+                }
+            }
+
+            // Resolve file naming collisions against both in-session allocations and existing disk files
+            let resolved_path = match resolver.resolve_path_with_disk(
+                &safe_path,
+                config.collision_policy,
+                |candidate| storage_provider.path_exists(candidate),
+            ) {
+                Ok(p) => p,
+                Err(ss_storage::StorageError::CollisionSkip(_)) => {
+                    // Distinguish identical existing file (matching size + mtime) from generic Exists
+                    let mut reason = SkipReason::Exists;
+                    if let Ok(meta) = storage_provider.symlink_metadata(safe_path.as_path()) {
+                        if meta.is_file() && meta.len() == entry.size {
+                            if let Ok(modified) = meta.modified() {
+                                let std_sys = modified.into_std();
+                                if let Ok(dur) = std_sys.duration_since(std::time::UNIX_EPOCH) {
+                                    let disk_secs = dur.as_secs() as i64;
+                                    let entry_secs = entry.mtime_ns / 1_000_000_000;
+                                    if disk_secs == entry_secs {
+                                        reason = SkipReason::Identical;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    dispositions.push(PerEntryDisposition {
+                        entry_id: entry.id,
+                        disposition: EntryDisposition::Skip(reason),
+                    });
+                    continue;
+                }
+                Err(e) => return Err(TransferError::Storage(e)),
+            };
+
+            // Pack-lane small files are written and finalized atomically on PackEnd
+            if entry.lane == Lane::Pack {
+                {
+                    let mut s = shared.lock().await;
+                    s.safe_paths.insert(entry.id, resolved_path);
+                    s.file_keys.insert(entry.id, file_key);
+                }
+                dispositions.push(PerEntryDisposition {
+                    entry_id: entry.id,
+                    disposition: EntryDisposition::New,
+                });
+                continue;
+            }
+
             let mut is_resumed = false;
             let mut resume_bitmap = None;
 
-            // Check if .part file exists for resume (§6.11)
-            let part_rel = format!("{}.part", resolved_path.as_path().display());
-            let part_full = destination_root.join(&part_rel);
+            // Check if .part file exists for resume strictly inside cap_std root (§6.11)
+            let mut part_os = resolved_path.as_path().as_os_str().to_os_string();
+            part_os.push(".part");
+            let part_rel_path = PathBuf::from(part_os);
 
-            if part_full.exists() {
+            if let Ok(part_file) = storage_provider.open_existing_file(&part_rel_path) {
                 let journal_lock = journal.lock().await;
-                if let Ok(part_file) = std::fs::File::open(&part_full) {
-                    if let Ok(Some(bitmap)) =
-                        journal_lock.verify_resume_bitmap(&file_key, &part_file, entry.size)
-                    {
-                        is_resumed = true;
-                        resume_bitmap = Some(bitmap.clone());
+                if let Ok(Some(bitmap)) =
+                    journal_lock.verify_resume_bitmap(&file_key, &part_file, entry.size)
+                {
+                    is_resumed = true;
+                    resume_bitmap = Some(bitmap.clone());
 
-                        // Populate existing completed segment CVs
-                        if let Some(map) = journal_lock.state().completed_segments.get(&file_key) {
-                            let mut s = shared.lock().await;
-                            for (&idx, &hash) in map {
-                                if is_segment_complete(&bitmap, idx) {
-                                    s.received_cvs
-                                        .entry(entry.id)
-                                        .or_default()
-                                        .insert(idx, hash);
-                                }
+                    // Populate existing completed segment CVs
+                    if let Some(map) = journal_lock.state().completed_segments.get(&file_key) {
+                        let mut s = shared.lock().await;
+                        for (&idx, &hash) in map {
+                            if is_segment_complete(&bitmap, idx) {
+                                s.received_cvs
+                                    .entry(entry.id)
+                                    .or_default()
+                                    .insert(idx, hash);
                             }
                         }
                     }
@@ -1243,7 +1334,6 @@ where
 
             {
                 let mut s = shared.lock().await;
-                s.entries.insert(entry.id, entry.clone());
                 s.safe_paths.insert(entry.id, resolved_path);
                 s.file_keys.insert(entry.id, file_key);
                 s.sinks.insert(entry.id, Arc::new(RwLock::new(Some(sink))));
@@ -1601,18 +1691,31 @@ where
                             let j_arc = journal.clone();
                             let pack_members = pack_desc.members.clone();
 
-                            tokio::task::spawn_blocking(move || {
-                                let mut offset = 0;
+                            let written_members = tokio::task::spawn_blocking(move || {
+                                let mut offset = 0usize;
                                 let mut records = Vec::new();
+                                let mut written = Vec::new();
+                                let mut member_keys = Vec::new();
 
                                 for &mid in &pack_members {
-                                    let m_entry = entries_map.get(&mid).unwrap();
-                                    let m_path = paths_map.get(&mid).unwrap();
-                                    let m_key = keys_map.get(&mid).unwrap();
+                                    let m_entry = entries_map
+                                        .get(&mid)
+                                        .ok_or(TransferError::Wire(WireErrorCode::Protocol))?;
+                                    let end_offset = offset
+                                        .checked_add(m_entry.size as usize)
+                                        .ok_or(TransferError::Wire(WireErrorCode::Protocol))?;
+                                    if end_offset > pack_bytes.len() {
+                                        return Err(TransferError::Wire(WireErrorCode::Protocol));
+                                    }
+                                    let m_bytes = &pack_bytes[offset..end_offset];
+                                    offset = end_offset;
 
-                                    let m_bytes =
-                                        &pack_bytes[offset..offset + m_entry.size as usize];
-                                    offset += m_entry.size as usize;
+                                    // Members skipped/rejected during ManifestAck are omitted from paths_map
+                                    let (Some(m_path), Some(m_key)) =
+                                        (paths_map.get(&mid), keys_map.get(&mid))
+                                    else {
+                                        continue;
+                                    };
 
                                     let sink = prov_clone.create_sink(
                                         m_path,
@@ -1629,24 +1732,24 @@ where
                                         seg_index: 0,
                                         hash: *blake3::hash(m_bytes).as_bytes(),
                                     });
+                                    member_keys.push(*m_key);
+                                    written.push(mid);
                                 }
 
-                                let member_keys: Vec<[u8; 16]> = pack_members
-                                    .iter()
-                                    .map(|id| *keys_map.get(id).unwrap())
-                                    .collect();
-                                let pack_key = compute_pack_key(&member_keys);
-                                records.push(JournalRecord {
-                                    record_type: JournalRecordType::PackDone,
-                                    key: pack_key,
-                                    seg_index: 0,
-                                    hash: computed_hash,
-                                });
+                                if !member_keys.is_empty() {
+                                    let pack_key = compute_pack_key(&member_keys);
+                                    records.push(JournalRecord {
+                                        record_type: JournalRecordType::PackDone,
+                                        key: pack_key,
+                                        seg_index: 0,
+                                        hash: computed_hash,
+                                    });
 
-                                let mut j = j_arc.blocking_lock();
-                                let sync_journal = durability != DurabilityMode::Fast;
-                                j.append_batch(&records, sync_journal)?;
-                                Ok::<_, TransferError>(())
+                                    let mut j = j_arc.blocking_lock();
+                                    let sync_journal = durability != DurabilityMode::Fast;
+                                    j.append_batch(&records, sync_journal)?;
+                                }
+                                Ok::<_, TransferError>(written)
                             })
                             .await
                             .map_err(|e| TransferError::Protocol(e.to_string()))??;
@@ -1663,7 +1766,7 @@ where
                             {
                                 let mut s = shared.lock().await;
                                 s.committed_packs.insert(hdr.unit_id);
-                                for &m in &pack_desc.members {
+                                for m in written_members {
                                     s.committed_files.insert(m);
                                     telem.inc_files_done();
                                 }

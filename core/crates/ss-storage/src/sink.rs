@@ -366,6 +366,49 @@ impl LocalDirStorageProvider {
         fs2::available_space(&self.root_path).map_err(StorageError::Io)
     }
 
+    /// Checks whether a relative path exists inside the capability root without following symlinks.
+    #[must_use]
+    pub fn path_exists(&self, rel: &Path) -> bool {
+        self.root_dir.symlink_metadata(rel).is_ok()
+    }
+
+    /// Returns metadata for an existing non-symlink entry inside the capability root.
+    pub fn symlink_metadata(&self, rel: &Path) -> std::io::Result<cap_std::fs::Metadata> {
+        self.root_dir.symlink_metadata(rel)
+    }
+
+    /// Opens an existing regular file strictly within the `cap_std` capability root.
+    pub fn open_existing_file(&self, rel: &Path) -> std::io::Result<File> {
+        let meta = self.root_dir.symlink_metadata(rel)?;
+        if meta.file_type().is_symlink() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "refusing to open symlink inside destination root",
+            ));
+        }
+        self.root_dir.open(rel).map(cap_std::fs::File::into_std)
+    }
+
+    /// Rejects any symlink component along `rel` inside the capability root.
+    pub fn reject_symlink_components(&self, rel: &Path) -> Result<(), StorageError> {
+        let mut prefix = PathBuf::new();
+        for comp in rel.components() {
+            prefix.push(comp);
+            if let Ok(meta) = self.root_dir.symlink_metadata(&prefix) {
+                if meta.file_type().is_symlink() {
+                    return Err(StorageError::Io(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        format!(
+                            "refusing to traverse or overwrite symlink: {}",
+                            prefix.display()
+                        ),
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Creates or re-opens a `.part` sink for `safe_rel_path`, preallocating `size` bytes (§7.6).
     ///
     /// # Errors
@@ -383,6 +426,10 @@ impl LocalDirStorageProvider {
         let mut part_os = final_path.as_os_str().to_os_string();
         part_os.push(".part");
         let part_path = PathBuf::from(part_os);
+
+        // Reject any pre-existing symlink on parent directories, target, or .part path
+        self.reject_symlink_components(&final_path)?;
+        self.reject_symlink_components(&part_path)?;
 
         // Ensure parent directories exist inside root capability
         if let Some(parent) = part_path.parent() {

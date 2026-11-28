@@ -582,3 +582,169 @@ fn test_zstd_compression_and_bomb_rejection() {
         assert_eq!(e.to_wire_code(), WireErrorCode::Limit);
     }
 }
+
+#[tokio::test]
+async fn test_collision_policies_auto_rename_skip_overwrite_and_folder_merge() {
+    fn make_large_bytes(len: usize, tag: u8) -> Vec<u8> {
+        let mut out = vec![0u8; len];
+        let mut state: u64 = 0x9E37_79B9_7F4A_7C15 ^ (tag as u64);
+        for b in &mut out {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            *b = (state & 0xFF) as u8;
+        }
+        out[0] = tag;
+        out
+    }
+
+    async fn run_one(
+        src_dir: &Path,
+        dst_dir: &Path,
+        policy: CollisionPolicy,
+    ) -> ss_transfer::pipeline::ReceiverOutcome {
+        let scan_result = SourceScanner::scan(&[src_dir.to_path_buf()]).unwrap();
+        let source_reader = Arc::new(SourceReader::new(&scan_result));
+
+        let storage_provider = Arc::new(LocalDirStorageProvider::open(dst_dir).unwrap());
+        let journal_path = dst_dir.join(".secureshare.journal");
+        let journal = Arc::new(Mutex::new(Journal::open_or_create(&journal_path).unwrap()));
+
+        let sender_peer_id = [0x42u8; 16];
+        let (c_send, c_recv) = create_stream_pair(512 * 1024);
+        let (d_send0, d_recv0) = create_stream_pair(1024 * 1024);
+
+        let rx_tel = Arc::new(TransferTelemetry::new());
+        let tx_tel = Arc::new(TransferTelemetry::new());
+
+        let rx_task = tokio::spawn(run_receiver_session(
+            c_recv,
+            vec![d_recv0],
+            storage_provider,
+            journal,
+            dst_dir.to_path_buf(),
+            sender_peer_id,
+            rx_tel,
+            ReceiverConfig {
+                collision_policy: policy,
+                reserve_bytes: 1024 * 1024,
+                durability: DurabilityMode::Safe,
+                abort_after_committed_segments: None,
+                offer_gate: None,
+            },
+        ));
+
+        let tx_task = tokio::spawn(run_sender_session(
+            c_send,
+            vec![d_send0],
+            scan_result,
+            source_reader,
+            sender_peer_id,
+            tx_tel,
+            SenderConfig::default(),
+        ));
+
+        let (tx_res, rx_res) = tokio::join!(tx_task, rx_task);
+        let rx_out = rx_res.unwrap().expect("receiver session failed");
+        tx_res.unwrap().expect("sender session failed");
+        rx_out
+    }
+
+    let src_parent = TempDir::new().unwrap();
+    let src_dir = src_parent.path().join("bundle");
+    std::fs::create_dir_all(src_dir.join("nested")).unwrap();
+    std::fs::write(src_dir.join("note.txt"), b"v1-small").unwrap();
+    std::fs::write(src_dir.join("nested/keep.txt"), b"v1-nested").unwrap();
+    std::fs::write(
+        src_dir.join("big.bin"),
+        make_large_bytes(2 * 1024 * 1024, 0x11),
+    )
+    .unwrap();
+
+    let dst_temp = TempDir::new().unwrap();
+    let dst_dir = dst_temp.path();
+
+    // 1. Initial transfer (Pack + Segmented lanes)
+    run_one(&src_dir, dst_dir, CollisionPolicy::AutoRename).await;
+    assert_eq!(
+        std::fs::read(dst_dir.join("bundle/note.txt")).unwrap(),
+        b"v1-small"
+    );
+    assert_eq!(
+        std::fs::read(dst_dir.join("bundle/nested/keep.txt")).unwrap(),
+        b"v1-nested"
+    );
+    assert_eq!(
+        std::fs::read(dst_dir.join("bundle/big.bin")).unwrap()[0],
+        0x11u8
+    );
+
+    // 2. AutoRename + folder merge with updated content + new sibling file
+    std::fs::write(src_dir.join("note.txt"), b"v2-small-updated").unwrap();
+    std::fs::write(src_dir.join("nested/added.txt"), b"v2-added").unwrap();
+    std::fs::write(
+        src_dir.join("big.bin"),
+        make_large_bytes(2 * 1024 * 1024 + 1024, 0x22),
+    )
+    .unwrap();
+    run_one(&src_dir, dst_dir, CollisionPolicy::AutoRename).await;
+    assert_eq!(
+        std::fs::read(dst_dir.join("bundle/note.txt")).unwrap(),
+        b"v1-small"
+    );
+    assert_eq!(
+        std::fs::read(dst_dir.join("bundle/note (1).txt")).unwrap(),
+        b"v2-small-updated"
+    );
+    assert_eq!(
+        std::fs::read(dst_dir.join("bundle/nested/added.txt")).unwrap(),
+        b"v2-added"
+    );
+    assert!(
+        !dst_dir.join("bundle/nested/keep (1).txt").exists(),
+        "unchanged file already finalized in active journal must be skipped as Identical"
+    );
+    assert_eq!(
+        std::fs::read(dst_dir.join("bundle/big (1).bin")).unwrap()[0],
+        0x22u8
+    );
+
+    // 3. Skip: existing small + large files stay untouched; new file inside same pack is written
+    std::fs::write(src_dir.join("note.txt"), b"v3-skipped").unwrap();
+    std::fs::write(src_dir.join("nested/brand_new.txt"), b"v3-new").unwrap();
+    std::fs::write(
+        src_dir.join("big.bin"),
+        make_large_bytes(2 * 1024 * 1024, 0x33),
+    )
+    .unwrap();
+    run_one(&src_dir, dst_dir, CollisionPolicy::Skip).await;
+    assert_eq!(
+        std::fs::read(dst_dir.join("bundle/note.txt")).unwrap(),
+        b"v1-small"
+    );
+    assert_eq!(
+        std::fs::read(dst_dir.join("bundle/nested/brand_new.txt")).unwrap(),
+        b"v3-new"
+    );
+    assert_eq!(
+        std::fs::read(dst_dir.join("bundle/big.bin")).unwrap()[0],
+        0x11u8
+    );
+
+    // 4. Overwrite: atomically replaces existing small + large files
+    std::fs::write(src_dir.join("note.txt"), b"v4-overwritten").unwrap();
+    std::fs::write(
+        src_dir.join("big.bin"),
+        make_large_bytes(2 * 1024 * 1024, 0x44),
+    )
+    .unwrap();
+    run_one(&src_dir, dst_dir, CollisionPolicy::Overwrite).await;
+    assert_eq!(
+        std::fs::read(dst_dir.join("bundle/note.txt")).unwrap(),
+        b"v4-overwritten"
+    );
+    assert_eq!(
+        std::fs::read(dst_dir.join("bundle/big.bin")).unwrap()[0],
+        0x44u8
+    );
+}

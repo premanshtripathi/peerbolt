@@ -13,6 +13,7 @@ fn test_idempotent_lifecycle_and_hot_restart_safety() {
         download_dir: temp_dir1.path().to_string_lossy().to_string(),
         temp_dir: temp_dir1.path().join("tmp").to_string_lossy().to_string(),
         visibility: FfiVisibilityMode::Everyone,
+        default_collision_policy: ss_ffi::types::FfiCollisionPolicy::AutoRename,
         identity_key_hex: None,
     };
 
@@ -30,6 +31,7 @@ fn test_idempotent_lifecycle_and_hot_restart_safety() {
         download_dir: temp_dir2.path().to_string_lossy().to_string(),
         temp_dir: temp_dir2.path().join("tmp").to_string_lossy().to_string(),
         visibility: FfiVisibilityMode::Contacts,
+        default_collision_policy: ss_ffi::types::FfiCollisionPolicy::AutoRename,
         identity_key_hex: None,
     };
 

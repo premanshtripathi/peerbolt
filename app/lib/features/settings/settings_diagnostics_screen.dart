@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../bridge_generated/models.dart';
 import '../../core/engine_controller.dart';
 import '../../native_channels/platform_channels.dart';
 
@@ -192,7 +193,17 @@ class _SettingsDiagnosticsScreenState
       diagData = {'error': e.toString()};
     }
 
-    final formattedJson = const JsonEncoder.withIndent('  ').convert(diagData);
+    final report = <String, dynamic>{
+      'security': {
+        'hardware_keywrap_active': engine.hardwareKeyWrapActive,
+        'wrapped_identity_key_file': engine.hasWrappedIdentityKeyFile,
+        'plaintext_identity_key_file': engine.hasPlaintextIdentityKeyFile,
+        'default_collision_policy': engine.defaultCollisionPolicy.toJson(),
+      },
+      'engine_diagnostics': diagData,
+    };
+
+    final formattedJson = const JsonEncoder.withIndent('  ').convert(report);
     if (!mounted) return;
 
     showModalBottomSheet(
@@ -362,6 +373,53 @@ class _SettingsDiagnosticsScreenState
                           ),
                   ),
                 ],
+              ],
+            ),
+          ),
+
+          const Divider(height: 32),
+
+          // File Conflict Policy
+          Text(
+            'File Conflict Policy',
+            style: Theme.of(context)
+                .textTheme
+                .titleMedium
+                ?.copyWith(fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 8),
+          RadioGroup<FfiCollisionPolicy>(
+            groupValue: settings.collisionPolicy,
+            onChanged: (val) {
+              if (val != null) {
+                ref
+                    .read(appSettingsProvider.notifier)
+                    .update(collisionPolicy: val);
+              }
+            },
+            child: const Column(
+              children: [
+                RadioListTile<FfiCollisionPolicy>(
+                  title: Text('Auto-rename (recommended)'),
+                  subtitle: Text(
+                    'Saves duplicates as "file (1).ext" and merges folders safely',
+                  ),
+                  value: FfiCollisionPolicy.autoRename,
+                ),
+                RadioListTile<FfiCollisionPolicy>(
+                  title: Text('Skip existing files'),
+                  subtitle: Text(
+                    'Keeps existing files untouched and skips transferring duplicates',
+                  ),
+                  value: FfiCollisionPolicy.skip,
+                ),
+                RadioListTile<FfiCollisionPolicy>(
+                  title: Text('Overwrite existing files'),
+                  subtitle: Text(
+                    'Atomically replaces existing files with the incoming version',
+                  ),
+                  value: FfiCollisionPolicy.overwrite,
+                ),
               ],
             ),
           ),

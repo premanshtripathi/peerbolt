@@ -410,6 +410,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                     itemBuilder: (ctx, idx) {
                       final peer = peers[idx];
                       return ListTile(
+                        key: ValueKey(peer.peerIdHex),
                         leading: CircleAvatar(
                           child: Icon(peer.deviceClass == 'phone' ? Icons.phone_android : Icons.computer),
                         ),

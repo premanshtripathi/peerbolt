@@ -13,7 +13,7 @@ use ss_core::events::EngineEvent;
 use ss_crypto::identity::PeerId;
 use ss_crypto::qr::{QrPairingPayload, WifiSecurity};
 use ss_crypto::trust::{PeerRecord, TrustLevel};
-use ss_net::discovery::{DiscoveryConfig, DiscoveryEngine};
+use ss_net::discovery::{DiscoveryConfig, DiscoveryEngine, DiscoveryEvent, DiscoverySource};
 use ss_net::race::CandidateAddr;
 use ss_net::scoring::LinkClass;
 use ss_proto::limits::SEGMENT_LEN;
@@ -397,56 +397,106 @@ impl FfiEngine {
             let disc = DiscoveryEngine::start(disc_config)
                 .await
                 .map_err(FfiCoreError::from)?;
-            let mut rx = disc.subscribe();
-            let mut cancel_disc = self.cancel_tx.subscribe();
+            let mut rx = disc.subscribe_events();
+            let mut cancel_engine = self.cancel_tx.subscribe();
+            let mut cancel_disc = disc.cancel_receiver();
+            let peer_table = disc.peer_table();
             let queue = Arc::clone(&self.event_queue);
             let listeners = Arc::clone(&self.event_listeners);
 
             self.runtime.spawn(async move {
-                let mut seen_peers: HashMap<String, std::time::Instant> = HashMap::new();
-                let mut prune_tick = tokio::time::interval(Duration::from_secs(5));
+                // Two-speed expiry (#15b):
+                // 1) Graceful close / Visibility Off -> instant (<300 ms) via mDNS ServiceRemoved.
+                // 2) Hard crash / out-of-range -> 8 s for UDP-beaconing peers (2 s interval,
+                //    absorbs 2 dropped Wi-Fi beacons + jitter) or 45 s fallback for mDNS-only peers.
+                const UDP_STALE_TIMEOUT: Duration = Duration::from_secs(8);
+                const MDNS_ONLY_STALE_TIMEOUT: Duration = Duration::from_secs(45);
+
+                struct SeenPeerState {
+                    token: [u8; 16],
+                    last_seen: std::time::Instant,
+                    saw_udp_beacon: bool,
+                }
+
+                let dispatch = |evt: FfiEngineEvent| {
+                    {
+                        let mut q = queue.lock().unwrap();
+                        if q.len() >= 1000 {
+                            q.pop_front();
+                        }
+                        q.push_back(evt.clone());
+                    }
+                    let cbs = listeners.lock().unwrap();
+                    for cb in cbs.iter() {
+                        cb(evt.clone());
+                    }
+                };
+
+                let mut seen_peers: HashMap<String, SeenPeerState> = HashMap::new();
+                let mut prune_tick = tokio::time::interval(Duration::from_secs(1));
                 loop {
                     tokio::select! {
+                        _ = cancel_engine.changed() => break,
                         _ = cancel_disc.changed() => break,
                         _ = prune_tick.tick() => {
                             let now = std::time::Instant::now();
-                            let stale: Vec<String> = seen_peers
+                            let stale: Vec<(String, [u8; 16])> = seen_peers
                                 .iter()
-                                .filter(|(_, t)| now.duration_since(**t) > Duration::from_secs(20))
-                                .map(|(k, _)| k.clone())
+                                .filter(|(_, st)| {
+                                    let limit = if st.saw_udp_beacon {
+                                        UDP_STALE_TIMEOUT
+                                    } else {
+                                        MDNS_ONLY_STALE_TIMEOUT
+                                    };
+                                    now.duration_since(st.last_seen) > limit
+                                })
+                                .map(|(k, st)| (k.clone(), st.token))
                                 .collect();
-                            for id in stale {
-                                seen_peers.remove(&id);
-                                let evt = FfiEngineEvent::PeerLost { peer_id_hex: id };
-                                {
-                                    let mut q = queue.lock().unwrap();
-                                    if q.len() >= 1000 {
-                                        q.pop_front();
-                                    }
-                                    q.push_back(evt.clone());
-                                }
-                                let cbs = listeners.lock().unwrap();
-                                for cb in cbs.iter() {
-                                    cb(evt.clone());
+                            if !stale.is_empty() {
+                                let mut table = peer_table.write().await;
+                                for (id, tok) in stale {
+                                    seen_peers.remove(&id);
+                                    table.remove(&tok);
+                                    dispatch(FfiEngineEvent::PeerLost { peer_id_hex: id });
                                 }
                             }
                         }
-                        peer_res = rx.recv() => {
-                            match peer_res {
-                                Ok(peer) => {
+                        ev_res = rx.recv() => {
+                            match ev_res {
+                                Ok(DiscoveryEvent::PeerUpserted(peer)) => {
+                                    let token = peer.token;
+                                    let is_udp = peer.source == DiscoverySource::T2UdpBeacon;
                                     let ffi_peer = FfiPeerInfo::from(peer);
-                                    seen_peers.insert(ffi_peer.peer_id_hex.clone(), std::time::Instant::now());
-                                    let evt = FfiEngineEvent::PeerFound(ffi_peer);
-                                    {
-                                        let mut q = queue.lock().unwrap();
-                                        if q.len() >= 1000 {
-                                            q.pop_front();
+                                    let id = ffi_peer.peer_id_hex.clone();
+                                    let is_new = match seen_peers.get_mut(&id) {
+                                        Some(st) => {
+                                            st.last_seen = std::time::Instant::now();
+                                            st.saw_udp_beacon |= is_udp;
+                                            false
                                         }
-                                        q.push_back(evt.clone());
-                                    }
-                                    let cbs = listeners.lock().unwrap();
-                                    for cb in cbs.iter() {
-                                        cb(evt.clone());
+                                        None => {
+                                            seen_peers.insert(
+                                                id,
+                                                SeenPeerState {
+                                                    token,
+                                                    last_seen: std::time::Instant::now(),
+                                                    saw_udp_beacon: is_udp,
+                                                },
+                                            );
+                                            true
+                                        }
+                                    };
+                                    let evt = if is_new {
+                                        FfiEngineEvent::PeerFound(ffi_peer)
+                                    } else {
+                                        FfiEngineEvent::PeerUpdated(ffi_peer)
+                                    };
+                                    dispatch(evt);
+                                }
+                                Ok(DiscoveryEvent::PeerRemoved { token }) => {
+                                    let id = to_hex(&token);
+                                    if seen_peers.remove(&id).is_some() {
+                                        dispatch(FfiEngineEvent::PeerLost { peer_id_hex: id });
                                     }
                                 }
                                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
@@ -986,15 +1036,17 @@ impl FfiEngine {
             })
     }
 
-    /// Shuts down the engine instance, cancelling all sessions and listeners.
+    /// Shuts down the engine instance, sending mDNS goodbye and waiting for the TCP listener
+    /// socket to drop cleanly before returning so restarts rebind the same port.
     pub fn dispose(&self) -> Result<(), FfiCoreError> {
         let _ = self.cancel_tx.send(true);
-        if let Ok(mut disc) = self.discovery_engine.try_lock() {
+        run_async(self.runtime, async {
+            let mut disc = self.discovery_engine.lock().await;
             if let Some(mut d) = disc.take() {
                 d.shutdown();
             }
-        }
-        self.core_engine.shutdown();
+            self.core_engine.shutdown_and_wait().await;
+        });
         Ok(())
     }
 }

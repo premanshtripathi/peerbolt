@@ -113,6 +113,7 @@ struct EngineInner {
     session_peer_device_class: Arc<Mutex<HashMap<u32, String>>>,
     session_peer_device_os: Arc<Mutex<HashMap<u32, String>>>,
     session_totals: SessionTotalsMap,
+    accept_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 /// The top-level SecureShare engine facade.
@@ -259,10 +260,12 @@ impl SecureShareEngine {
             session_peer_device_class: Arc::new(Mutex::new(HashMap::new())),
             session_peer_device_os: Arc::new(Mutex::new(HashMap::new())),
             session_totals: Arc::new(Mutex::new(HashMap::new())),
+            accept_task: Mutex::new(None),
         });
 
         // 1. Spawn Accept Loop
-        Self::spawn_accept_loop(Arc::clone(&inner), listener);
+        let accept_handle = Self::spawn_accept_loop(Arc::clone(&inner), listener);
+        *inner.accept_task.lock().unwrap() = Some(accept_handle);
 
         // 2. Spawn 10 Hz Telemetry Ticker (§9.2)
         Self::spawn_progress_ticker(Arc::clone(&inner));
@@ -279,12 +282,31 @@ impl SecureShareEngine {
         Ok(Self { inner })
     }
 
+    /// Binds a non-blocking TCP listener with `SO_REUSEADDR` on Unix so rapid restarts rebind
+    /// `53330` immediately without colliding with `TIME_WAIT` sockets.
+    fn bind_tcp_reuse(addr: SocketAddr) -> std::io::Result<TcpListener> {
+        use socket2::{Domain, Protocol, SockAddr, Socket, Type};
+
+        let domain = match addr {
+            SocketAddr::V4(_) => Domain::IPV4,
+            SocketAddr::V6(_) => Domain::IPV6,
+        };
+        let socket = Socket::new(domain, Type::STREAM, Some(Protocol::TCP))?;
+        #[cfg(not(windows))]
+        socket.set_reuse_address(true)?;
+        socket.set_nonblocking(true)?;
+        socket.bind(&SockAddr::from(addr))?;
+        socket.listen(128)?;
+        let std_listener: std::net::TcpListener = socket.into();
+        TcpListener::from_std(std_listener)
+    }
+
     /// Attempts to bind TCP listener on the configured port, falling back across range 53330..=53349.
     async fn bind_listener(config: &EngineConfig) -> Result<(TcpListener, u16), CoreError> {
         // If an explicit non-zero port was configured, attempt binding it first
         if config.listen_port != 0 {
             let addr = SocketAddr::new(config.bind_addr, config.listen_port);
-            if let Ok(l) = TcpListener::bind(addr).await {
+            if let Ok(l) = Self::bind_tcp_reuse(addr) {
                 let port = l
                     .local_addr()
                     .map_err(|e| CoreError::Connection(e.to_string()))?
@@ -296,15 +318,14 @@ impl SecureShareEngine {
         // Fallback across normative range 53330..=53349 (Appendix A)
         for port in 53330..=53349 {
             let addr = SocketAddr::new(config.bind_addr, port);
-            if let Ok(l) = TcpListener::bind(addr).await {
+            if let Ok(l) = Self::bind_tcp_reuse(addr) {
                 return Ok((l, port));
             }
         }
 
         // Fallback to ephemeral OS port 0 if all standard range ports are in use
         let addr = SocketAddr::new(config.bind_addr, 0);
-        let l = TcpListener::bind(addr)
-            .await
+        let l = Self::bind_tcp_reuse(addr)
             .map_err(|e| CoreError::Connection(format!("Failed to bind TCP listener: {e}")))?;
         let port = l
             .local_addr()
@@ -314,7 +335,10 @@ impl SecureShareEngine {
     }
 
     /// Background TCP accept loop handling incoming control and data connections.
-    fn spawn_accept_loop(inner: Arc<EngineInner>, listener: TcpListener) {
+    fn spawn_accept_loop(
+        inner: Arc<EngineInner>,
+        listener: TcpListener,
+    ) -> tokio::task::JoinHandle<()> {
         let cancel = inner.cancel_token.clone();
         tokio::spawn(async move {
             loop {
@@ -345,7 +369,7 @@ impl SecureShareEngine {
                     }
                 });
             }
-        });
+        })
     }
 
     /// Spawns the 10 Hz progress ticker task (§9.2).
@@ -1307,6 +1331,16 @@ impl SecureShareEngine {
     pub fn shutdown(&self) {
         self.inner.cancel_token.cancel();
     }
+
+    /// Gracefully shuts down the engine and awaits the accept loop so the bound TCP listener
+    /// socket is closed before any subsequent restart attempts to rebind the same port.
+    pub async fn shutdown_and_wait(&self) {
+        self.inner.cancel_token.cancel();
+        let handle = self.inner.accept_task.lock().unwrap().take();
+        if let Some(h) = handle {
+            let _ = tokio::time::timeout(Duration::from_secs(2), h).await;
+        }
+    }
 }
 
 fn has_any_part_files_recursive(dir: &std::path::Path, depth: usize) -> bool {
@@ -1385,5 +1419,35 @@ mod tests {
         assert!(keep_file.exists());
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+#[cfg(test)]
+mod listener_lifecycle_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn test_shutdown_and_wait_releases_listener_port_immediately() {
+        let probe = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = probe.local_addr().unwrap().port();
+        drop(probe);
+
+        let cfg = EngineConfig {
+            listen_port: port,
+            bind_addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            ..Default::default()
+        };
+
+        let engine1 = SecureShareEngine::start(cfg.clone()).await.unwrap();
+        assert_eq!(engine1.local_port(), port);
+        engine1.shutdown_and_wait().await;
+
+        let engine2 = SecureShareEngine::start(cfg).await.unwrap();
+        assert_eq!(
+            engine2.local_port(),
+            port,
+            "Restarted engine must deterministically rebind the same port without shifting"
+        );
+        engine2.shutdown_and_wait().await;
     }
 }

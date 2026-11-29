@@ -1338,6 +1338,7 @@ dependencies = [
  "rand",
  "serde",
  "serde_json",
+ "socket2 0.5.10",
  "ss-crypto",
  "ss-net",
  "ss-proto",

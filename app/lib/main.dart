@@ -1,3 +1,4 @@
+import 'dart:ui' show AppExitResponse;
 import 'dart:async';
 import 'dart:io';
 // ignore: deprecated_member_use
@@ -48,13 +49,22 @@ class _SecureShareAppState extends ConsumerState<SecureShareApp>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    ref.read(engineServiceProvider).dispose();
     super.dispose();
+  }
+
+  @override
+  Future<AppExitResponse> didRequestAppExit() async {
+    ref.read(engineServiceProvider).dispose();
+    return AppExitResponse.exit;
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && Platform.isAndroid) {
       unawaited(_syncAndroidStorageOnResume());
+    } else if (state == AppLifecycleState.detached) {
+      ref.read(engineServiceProvider).dispose();
     }
   }
 

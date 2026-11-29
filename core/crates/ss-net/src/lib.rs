@@ -17,7 +17,7 @@ pub mod scoring;
 
 // Public re-exports for convenient top-level usage across SecureShare crates.
 pub use discovery::{
-    decode_base32, encode_base32, DiscoveredPeer, DiscoveryConfig, DiscoveryEngine,
+    decode_base32, encode_base32, DiscoveredPeer, DiscoveryConfig, DiscoveryEngine, DiscoveryEvent,
     DiscoverySource, PeerTable,
 };
 pub use error::NetError;

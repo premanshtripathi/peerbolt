@@ -1384,11 +1384,20 @@ final peersProvider = StateNotifierProvider<PeersNotifier, List<FfiPeerInfo>>((r
 });
 
 class PeersNotifier extends StateNotifier<List<FfiPeerInfo>> {
-  final SecureShareEngineService _engine;
   StreamSubscription<FfiEngineEvent>? _sub;
+  StreamSubscription<int>? _restartSub;
 
-  PeersNotifier(this._engine) : super([]) {
-    _sub = _engine.eventsStream.listen((event) {
+  PeersNotifier(SecureShareEngineService engine)
+      : this.fromStreams(
+          engine.eventsStream,
+          restarts: engine.engineRestartStream,
+        );
+
+  PeersNotifier.fromStreams(
+    Stream<FfiEngineEvent> events, {
+    Stream<int>? restarts,
+  }) : super([]) {
+    _sub = events.listen((event) {
       if (event is PeerFoundEvent) {
         _upsertPeer(event.peer);
       } else if (event is PeerUpdatedEvent) {
@@ -1397,24 +1406,79 @@ class PeersNotifier extends StateNotifier<List<FfiPeerInfo>> {
         state = state.where((p) => p.peerIdHex != event.peerIdHex).toList();
       }
     });
+    _restartSub = restarts?.listen((_) {
+      state = [];
+    });
+  }
+
+  static String _extractHost(String addr) {
+    final trimmed = addr.trim();
+    if (trimmed.startsWith('[')) {
+      final end = trimmed.indexOf(']');
+      if (end > 1) return trimmed.substring(1, end).toLowerCase();
+    }
+    final colon = trimmed.lastIndexOf(':');
+    if (colon > 0 && trimmed.indexOf(':') == colon) {
+      return trimmed.substring(0, colon).toLowerCase();
+    }
+    return trimmed.toLowerCase();
+  }
+
+  static bool _isLoopbackHost(String host) =>
+      host == '127.0.0.1' || host == '::1' || host == 'localhost';
+
+  static Set<String> _nonLoopbackHosts(List<String> addrs) {
+    final out = <String>{};
+    for (final addr in addrs) {
+      final h = _extractHost(addr);
+      if (h.isNotEmpty && !_isLoopbackHost(h)) {
+        out.add(h);
+      }
+    }
+    return out;
   }
 
   void _upsertPeer(FfiPeerInfo incoming) {
     final incomingAddrs = incoming.addresses.toSet();
+    final incomingHosts = _nonLoopbackHosts(incoming.addresses);
     var merged = incoming;
-    final remaining = <FfiPeerInfo>[];
+    final next = <FfiPeerInfo>[];
+    int? insertIndex;
 
     for (final existing in state) {
       final sameId =
           existing.peerIdHex.isNotEmpty && existing.peerIdHex == incoming.peerIdHex;
       final sameAddr =
           incomingAddrs.isNotEmpty && existing.addresses.any(incomingAddrs.contains);
+      final existingHosts = _nonLoopbackHosts(existing.addresses);
+      final sameNonLoopbackHost =
+          incomingHosts.isNotEmpty && existingHosts.any(incomingHosts.contains);
 
-      if (sameId || sameAddr) {
+      if (sameId || sameAddr || sameNonLoopbackHost) {
+        insertIndex ??= next.length;
+
         final incomingUnknown =
             incoming.displayName.trim().isEmpty || incoming.displayName == 'Unknown Peer';
         final existingNamed =
             existing.displayName.trim().isNotEmpty && existing.displayName != 'Unknown Peer';
+
+        // Keep multi-interface addresses for the same token, but purge dead old-port
+        // entries whenever a peer restarts with a new token or shifts ports on the same host.
+        final List<String> mergedAddrs;
+        if (sameId) {
+          final mergedSet = <String>{...incoming.addresses};
+          for (final oldAddr in existing.addresses) {
+            final oldHost = _extractHost(oldAddr);
+            if (!incomingHosts.contains(oldHost) || incomingAddrs.contains(oldAddr)) {
+              mergedSet.add(oldAddr);
+            }
+          }
+          mergedAddrs = mergedSet.toList();
+        } else {
+          mergedAddrs = incoming.addresses.isNotEmpty
+              ? List<String>.from(incoming.addresses)
+              : List<String>.from(existing.addresses);
+        }
 
         merged = FfiPeerInfo(
           peerIdHex: incoming.peerIdHex.isNotEmpty ? incoming.peerIdHex : existing.peerIdHex,
@@ -1425,23 +1489,29 @@ class PeersNotifier extends StateNotifier<List<FfiPeerInfo>> {
               ? existing.deviceClass
               : incoming.deviceClass,
           deviceOs: incoming.deviceOs ?? existing.deviceOs,
-          addresses: <String>{...existing.addresses, ...incoming.addresses}.toList(),
+          addresses: mergedAddrs,
           linkClass: incoming.linkClass,
           lastSeenEpochMs: incoming.lastSeenEpochMs >= existing.lastSeenEpochMs
               ? incoming.lastSeenEpochMs
               : existing.lastSeenEpochMs,
         );
       } else {
-        remaining.add(existing);
+        next.add(existing);
       }
     }
 
-    state = [...remaining, merged];
+    if (insertIndex != null) {
+      next.insert(insertIndex, merged);
+    } else {
+      next.add(merged);
+    }
+    state = next;
   }
 
   @override
   void dispose() {
     _sub?.cancel();
+    _restartSub?.cancel();
     super.dispose();
   }
 }

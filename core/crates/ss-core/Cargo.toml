@@ -14,6 +14,7 @@ ss-net = { path = "../ss-net" }
 ss-transfer = { path = "../ss-transfer" }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros"] }
 tokio-util = "=0.7.20"
+socket2 = "0.5"
 futures-util = "0.3"
 bytes = "1"
 zeroize = { version = "1", features = ["derive"] }

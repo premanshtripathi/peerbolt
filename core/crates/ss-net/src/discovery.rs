@@ -4,12 +4,12 @@
 //! Runs multi-tiered discovery in parallel, performs deduplication into a unified peer table,
 //! and emits streaming peer events.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 use tokio::net::{TcpStream, UdpSocket};
-use tokio::sync::{broadcast, oneshot, RwLock};
+use tokio::sync::{broadcast, watch, RwLock};
 use tracing::{debug, info, trace, warn};
 
 use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
@@ -162,6 +162,18 @@ impl Default for DiscoveryConfig {
     }
 }
 
+/// Lifecycle event emitted by [`DiscoveryEngine`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DiscoveryEvent {
+    /// A peer was discovered or updated (addresses, port, metadata, or heartbeat).
+    PeerUpserted(DiscoveredPeer),
+    /// A peer left gracefully (mDNS goodbye) or was evicted by a newer token on the same host.
+    PeerRemoved {
+        /// 16-byte discovery token of the removed peer.
+        token: [u8; 16],
+    },
+}
+
 /// Unified deduplicating peer table.
 #[derive(Default)]
 pub struct PeerTable {
@@ -169,18 +181,58 @@ pub struct PeerTable {
 }
 
 impl PeerTable {
-    /// Upserts a discovered peer, merging newly discovered addresses.
-    /// Returns `(updated_peer, is_new)`.
-    pub fn upsert(&mut self, incoming: DiscoveredPeer) -> (DiscoveredPeer, bool) {
-        if let Some(existing) = self.peers.get_mut(&incoming.token) {
-            // Merge addresses without duplicates
+    /// Upserts a discovered peer, deduplicating both by token and by same non-loopback host IP
+    /// across restarts or listener port shifts (`53330` -> `53331`).
+    ///
+    /// Returns `(updated_peer, is_new, evicted_tokens)`.
+    pub fn upsert_with_evictions(
+        &mut self,
+        incoming: DiscoveredPeer,
+    ) -> (DiscoveredPeer, bool, Vec<[u8; 16]>) {
+        let incoming_non_loopback_ips: HashSet<IpAddr> = incoming
+            .addresses
+            .iter()
+            .map(|a| a.ip())
+            .filter(|ip| !ip.is_loopback())
+            .collect();
+
+        // Exact token match
+        if self.peers.contains_key(&incoming.token) {
+            let mut evicted = Vec::new();
+            if !incoming_non_loopback_ips.is_empty() {
+                let stale_tokens: Vec<[u8; 16]> = self
+                    .peers
+                    .iter()
+                    .filter(|(tok, peer)| {
+                        **tok != incoming.token
+                            && peer.addresses.iter().any(|a| {
+                                !a.ip().is_loopback() && incoming_non_loopback_ips.contains(&a.ip())
+                            })
+                    })
+                    .map(|(tok, _)| *tok)
+                    .collect();
+                for tok in stale_tokens {
+                    self.peers.remove(&tok);
+                    evicted.push(tok);
+                }
+            }
+
+            let existing = self.peers.get_mut(&incoming.token).unwrap();
+            let port_changed = existing.tcp_port != incoming.tcp_port;
+            if port_changed {
+                existing.addresses.retain(|a| {
+                    !incoming_non_loopback_ips.contains(&a.ip()) || a.port() == incoming.tcp_port
+                });
+            }
             for addr in incoming.addresses {
                 if !existing.addresses.contains(&addr) {
                     existing.addresses.push(addr);
                 }
             }
-            if incoming.display_name.is_some() && existing.display_name.is_none() {
-                existing.display_name = incoming.display_name;
+            if let Some(name) = incoming.display_name {
+                if !name.is_empty() {
+                    existing.display_name = Some(name);
+                }
             }
             if let Some(dc) = incoming.device_class {
                 if !dc.is_empty() {
@@ -193,16 +245,87 @@ impl PeerTable {
                 }
             }
             existing.tcp_port = incoming.tcp_port;
+            if incoming.source != DiscoverySource::T3NeighbourSweep {
+                existing.source = incoming.source;
+            }
             existing.cipher_caps |= incoming.cipher_caps;
             existing.feature_bits |= incoming.feature_bits;
             existing.is_busy = incoming.is_busy;
             existing.epoch = incoming.epoch;
             existing.last_seen = SystemTime::now();
-            (existing.clone(), false)
-        } else {
-            self.peers.insert(incoming.token, incoming.clone());
-            (incoming, true)
+            return (existing.clone(), false, evicted);
         }
+
+        // Same non-loopback host IP with a different token (restart, visibility toggle, or port shift)
+        let mut evicted = Vec::new();
+        let mut prior: Option<DiscoveredPeer> = None;
+
+        if !incoming_non_loopback_ips.is_empty() {
+            let matching_tokens: Vec<[u8; 16]> = self
+                .peers
+                .iter()
+                .filter(|(_, peer)| {
+                    peer.addresses.iter().any(|a| {
+                        !a.ip().is_loopback() && incoming_non_loopback_ips.contains(&a.ip())
+                    })
+                })
+                .map(|(tok, _)| *tok)
+                .collect();
+
+            // Never let a lower-fidelity T3 sweep pseudo-token evict a verified mDNS/UDP peer
+            if incoming.source == DiscoverySource::T3NeighbourSweep && !matching_tokens.is_empty() {
+                if let Some(existing) = self.peers.get_mut(&matching_tokens[0]) {
+                    existing.last_seen = SystemTime::now();
+                    return (existing.clone(), false, Vec::new());
+                }
+            }
+
+            for tok in matching_tokens {
+                if let Some(old_peer) = self.peers.remove(&tok) {
+                    evicted.push(tok);
+                    let replace_prior = prior
+                        .as_ref()
+                        .map(|p| old_peer.last_seen >= p.last_seen)
+                        .unwrap_or(true);
+                    if replace_prior {
+                        prior = Some(old_peer);
+                    }
+                }
+            }
+        }
+
+        let mut merged = incoming;
+        if let Some(prev) = prior {
+            if merged.display_name.as_deref().unwrap_or("").is_empty() {
+                merged.display_name = prev.display_name;
+            }
+            if merged.device_class.as_deref().unwrap_or("").is_empty() {
+                merged.device_class = prev.device_class;
+            }
+            if merged.device_os.as_deref().unwrap_or("").is_empty() {
+                merged.device_os = prev.device_os;
+            }
+        }
+
+        self.peers.insert(merged.token, merged.clone());
+        (merged, true, evicted)
+    }
+
+    /// Upserts a discovered peer, merging newly discovered addresses.
+    /// Returns `(updated_peer, is_new)`.
+    pub fn upsert(&mut self, incoming: DiscoveredPeer) -> (DiscoveredPeer, bool) {
+        let (peer, is_new, _) = self.upsert_with_evictions(incoming);
+        (peer, is_new)
+    }
+
+    /// Removes a peer by its 16-byte discovery token, returning the removed entry if present.
+    pub fn remove(&mut self, token: &[u8; 16]) -> Option<DiscoveredPeer> {
+        self.peers.remove(token)
+    }
+
+    /// Finds a peer token matching the 4-byte mDNS instance name prefix.
+    pub fn find_token_by_prefix(&self, prefix: [u8; 4]) -> Option<[u8; 16]> {
+        self.peers.keys().find(|tok| tok[0..4] == prefix).copied()
     }
 
     /// Returns a snapshot of all discovered peers.
@@ -216,8 +339,22 @@ pub struct DiscoveryEngine {
     config: DiscoveryConfig,
     peer_table: Arc<RwLock<PeerTable>>,
     event_tx: broadcast::Sender<DiscoveredPeer>,
-    cancel_tx: Option<oneshot::Sender<()>>,
+    lifecycle_tx: broadcast::Sender<DiscoveryEvent>,
+    cancel_tx: watch::Sender<bool>,
     mdns_daemon: Option<ServiceDaemon>,
+    mdns_fullname: Option<String>,
+}
+
+fn parse_mdns_instance_prefix(fullname: &str) -> Option<[u8; 4]> {
+    let instance = fullname.split('.').next()?;
+    if instance.len() != 8 {
+        return None;
+    }
+    let mut out = [0u8; 4];
+    for (i, slot) in out.iter_mut().enumerate() {
+        *slot = u8::from_str_radix(&instance[i * 2..i * 2 + 2], 16).ok()?;
+    }
+    Some(out)
 }
 
 impl DiscoveryEngine {
@@ -225,9 +362,11 @@ impl DiscoveryEngine {
     pub async fn start(config: DiscoveryConfig) -> Result<Self, NetError> {
         let peer_table = Arc::new(RwLock::new(PeerTable::default()));
         let (event_tx, _) = broadcast::channel(128);
-        let (cancel_tx, mut cancel_rx) = oneshot::channel();
+        let (lifecycle_tx, _) = broadcast::channel(128);
+        let (cancel_tx, mut udp_cancel_rx) = watch::channel(false);
 
         let mut mdns_daemon = None;
+        let mut mdns_fullname = None;
 
         // 1. T1 mDNS initialization
         if config.enable_mdns {
@@ -280,10 +419,12 @@ impl DiscoveryEngine {
                     ) {
                         Ok(svc_info) => {
                             let svc_info = svc_info.enable_addr_auto();
+                            let fullname = svc_info.get_fullname().to_string();
                             if let Err(e) = daemon.register(svc_info) {
                                 warn!("Failed to register mDNS service: {}", e);
                             } else {
-                                debug!("Registered mDNS service {}", instance_name);
+                                debug!("Registered mDNS service {} ({})", instance_name, fullname);
+                                mdns_fullname = Some(fullname);
                             }
                         }
                         Err(e) => warn!("Failed to create ServiceInfo: {}", e),
@@ -294,81 +435,127 @@ impl DiscoveryEngine {
                         Ok(receiver) => {
                             let table_clone = Arc::clone(&peer_table);
                             let tx_clone = event_tx.clone();
+                            let lifecycle_clone = lifecycle_tx.clone();
+                            let mut mdns_cancel_rx = cancel_tx.subscribe();
                             let own_token = config.token;
 
                             tokio::spawn(async move {
-                                while let Ok(event) = receiver.recv_async().await {
-                                    if let ServiceEvent::ServiceResolved(info) = event {
-                                        trace!("mDNS resolved service: {}", info.get_fullname());
+                                let mut fullname_to_token: HashMap<String, [u8; 16]> =
+                                    HashMap::new();
+                                loop {
+                                    let event = tokio::select! {
+                                        _ = mdns_cancel_rx.changed() => break,
+                                        res = receiver.recv_async() => match res {
+                                            Ok(ev) => ev,
+                                            Err(_) => break,
+                                        },
+                                    };
+                                    match event {
+                                        ServiceEvent::ServiceResolved(info) => {
+                                            let fullname = info.get_fullname().to_string();
+                                            trace!("mDNS resolved service: {}", fullname);
 
-                                        let token_str = info.get_property_val_str("t");
-                                        let parsed_token = token_str
-                                            .and_then(decode_base32)
-                                            .and_then(|bytes| bytes.try_into().ok());
+                                            let token_str = info.get_property_val_str("t");
+                                            let parsed_token = token_str
+                                                .and_then(decode_base32)
+                                                .and_then(|bytes| bytes.try_into().ok());
 
-                                        let token = match parsed_token {
-                                            Some(t) => t,
-                                            None => continue,
-                                        };
+                                            let token = match parsed_token {
+                                                Some(t) => t,
+                                                None => continue,
+                                            };
 
-                                        // Ignore own service announcements
-                                        if token == own_token {
-                                            continue;
-                                        }
-
-                                        let display_name =
-                                            info.get_property_val_str("n").map(|s| s.to_string());
-                                        let device_class = info
-                                            .get_property_val_str("d")
-                                            .filter(|s| !s.is_empty())
-                                            .map(|s| s.to_string());
-                                        let device_os = info
-                                            .get_property_val_str("o")
-                                            .filter(|s| !s.is_empty())
-                                            .map(|s| s.to_string());
-                                        let cipher_caps = info
-                                            .get_property_val_str("c")
-                                            .and_then(|s| u8::from_str_radix(s, 16).ok())
-                                            .unwrap_or(0x02);
-                                        let feature_bits = info
-                                            .get_property_val_str("f")
-                                            .and_then(|s| u16::from_str_radix(s, 16).ok())
-                                            .unwrap_or(0);
-                                        let is_busy = info.get_property_val_str("m") == Some("1");
-
-                                        let mut addrs = Vec::new();
-                                        for ip in info.get_addresses() {
-                                            if ip.is_loopback() {
+                                            // Ignore own service announcements
+                                            if token == own_token {
                                                 continue;
                                             }
-                                            if let IpAddr::V6(v6) = ip {
-                                                if (v6.segments()[0] & 0xffc0) == 0xfe80 {
+
+                                            let display_name = info
+                                                .get_property_val_str("n")
+                                                .map(|s| s.to_string());
+                                            let device_class = info
+                                                .get_property_val_str("d")
+                                                .filter(|s| !s.is_empty())
+                                                .map(|s| s.to_string());
+                                            let device_os = info
+                                                .get_property_val_str("o")
+                                                .filter(|s| !s.is_empty())
+                                                .map(|s| s.to_string());
+                                            let cipher_caps = info
+                                                .get_property_val_str("c")
+                                                .and_then(|s| u8::from_str_radix(s, 16).ok())
+                                                .unwrap_or(0x02);
+                                            let feature_bits = info
+                                                .get_property_val_str("f")
+                                                .and_then(|s| u16::from_str_radix(s, 16).ok())
+                                                .unwrap_or(0);
+                                            let is_busy =
+                                                info.get_property_val_str("m") == Some("1");
+
+                                            let mut addrs = Vec::new();
+                                            for ip in info.get_addresses() {
+                                                if ip.is_loopback() {
                                                     continue;
                                                 }
+                                                if let IpAddr::V6(v6) = ip {
+                                                    if (v6.segments()[0] & 0xffc0) == 0xfe80 {
+                                                        continue;
+                                                    }
+                                                }
+                                                addrs.push(SocketAddr::new(*ip, info.get_port()));
                                             }
-                                            addrs.push(SocketAddr::new(*ip, info.get_port()));
-                                        }
-                                        if addrs.is_empty() {
-                                            continue;
-                                        }
+                                            if addrs.is_empty() {
+                                                continue;
+                                            }
 
-                                        let peer = DiscoveredPeer {
-                                            token,
-                                            display_name,
-                                            device_class,
-                                            device_os,
-                                            addresses: addrs,
-                                            tcp_port: info.get_port(),
-                                            source: DiscoverySource::T1Mdns,
-                                            cipher_caps,
-                                            feature_bits,
-                                            is_busy,
-                                            epoch: 1,
-                                            last_seen: SystemTime::now(),
-                                        };
+                                            fullname_to_token.insert(fullname, token);
 
-                                        let (updated, _) = table_clone.write().await.upsert(peer);
-                                        let _ = tx_clone.send(updated);
+                                            let peer = DiscoveredPeer {
+                                                token,
+                                                display_name,
+                                                device_class,
+                                                device_os,
+                                                addresses: addrs,
+                                                tcp_port: info.get_port(),
+                                                source: DiscoverySource::T1Mdns,
+                                                cipher_caps,
+                                                feature_bits,
+                                                is_busy,
+                                                epoch: 1,
+                                                last_seen: SystemTime::now(),
+                                            };
+
+                                            let (updated, _, evicted) = table_clone
+                                                .write()
+                                                .await
+                                                .upsert_with_evictions(peer);
+                                            for old_tok in evicted {
+                                                let _ = lifecycle_clone.send(
+                                                    DiscoveryEvent::PeerRemoved { token: old_tok },
+                                                );
+                                            }
+                                            let _ = tx_clone.send(updated.clone());
+                                            let _ = lifecycle_clone
+                                                .send(DiscoveryEvent::PeerUpserted(updated));
+                                        }
+                                        ServiceEvent::ServiceRemoved(_ty, fullname) => {
+                                            debug!("mDNS service removed: {}", fullname);
+                                            let mut table = table_clone.write().await;
+                                            let removed_token =
+                                                fullname_to_token.remove(&fullname).or_else(|| {
+                                                    parse_mdns_instance_prefix(&fullname)
+                                                        .and_then(|p| table.find_token_by_prefix(p))
+                                                });
+                                            if let Some(tok) = removed_token {
+                                                if tok != own_token && table.remove(&tok).is_some()
+                                                {
+                                                    let _ = lifecycle_clone.send(
+                                                        DiscoveryEvent::PeerRemoved { token: tok },
+                                                    );
+                                                }
+                                            }
+                                        }
+                                        _ => {}
                                     }
                                 }
                             });
@@ -386,6 +573,7 @@ impl DiscoveryEngine {
         if config.enable_udp_beacon {
             let table_clone = Arc::clone(&peer_table);
             let tx_clone = event_tx.clone();
+            let lifecycle_clone = lifecycle_tx.clone();
             let config_clone = config.clone();
 
             tokio::spawn(async move {
@@ -419,7 +607,7 @@ impl DiscoveryEngine {
 
                 loop {
                     tokio::select! {
-                        _ = &mut cancel_rx => {
+                        _ = udp_cancel_rx.changed() => {
                             debug!("UDP discovery engine stopping");
                             break;
                         }
@@ -517,8 +705,17 @@ impl DiscoveryEngine {
                                         device_os: None,
                                     };
 
-                                    let (updated, _) = table_clone.write().await.upsert(peer);
-                                    let _ = tx_clone.send(updated);
+                                    let (updated, _, evicted) = table_clone
+                                        .write()
+                                        .await
+                                        .upsert_with_evictions(peer);
+                                    for old_tok in evicted {
+                                        let _ = lifecycle_clone
+                                            .send(DiscoveryEvent::PeerRemoved { token: old_tok });
+                                    }
+                                    let _ = tx_clone.send(updated.clone());
+                                    let _ = lifecycle_clone
+                                        .send(DiscoveryEvent::PeerUpserted(updated));
                                 }
                             }
                         }
@@ -531,11 +728,16 @@ impl DiscoveryEngine {
         if config.enable_sweep_fallback {
             let table_clone = Arc::clone(&peer_table);
             let tx_clone = event_tx.clone();
+            let lifecycle_clone = lifecycle_tx.clone();
+            let mut sweep_cancel_rx = cancel_tx.subscribe();
             let sweep_port = config.tcp_port;
             let sweep_timeout = config.sweep_timeout;
 
             tokio::spawn(async move {
-                tokio::time::sleep(sweep_timeout).await;
+                tokio::select! {
+                    _ = sweep_cancel_rx.changed() => return,
+                    _ = tokio::time::sleep(sweep_timeout) => {}
+                }
                 if !table_clone.read().await.all_peers().is_empty() {
                     return;
                 }
@@ -554,6 +756,7 @@ impl DiscoveryEngine {
                                 sweep_port,
                                 &table_clone,
                                 &tx_clone,
+                                &lifecycle_clone,
                             )
                             .await;
                         }
@@ -566,14 +769,31 @@ impl DiscoveryEngine {
             config,
             peer_table,
             event_tx,
-            cancel_tx: Some(cancel_tx),
+            lifecycle_tx,
+            cancel_tx,
             mdns_daemon,
+            mdns_fullname,
         })
     }
 
     /// Subscribes to the unified stream of discovered peer events.
     pub fn subscribe(&self) -> broadcast::Receiver<DiscoveredPeer> {
         self.event_tx.subscribe()
+    }
+
+    /// Subscribes to the full discovery lifecycle stream (upserts and instant/evicted removals).
+    pub fn subscribe_events(&self) -> broadcast::Receiver<DiscoveryEvent> {
+        self.lifecycle_tx.subscribe()
+    }
+
+    /// Returns a watch receiver notified when this discovery engine shuts down.
+    pub fn cancel_receiver(&self) -> watch::Receiver<bool> {
+        self.cancel_tx.subscribe()
+    }
+
+    /// Returns a shared handle to the underlying peer table for stale-peer pruning.
+    pub fn peer_table(&self) -> Arc<RwLock<PeerTable>> {
+        Arc::clone(&self.peer_table)
     }
 
     /// Returns a reference to the discovery configuration.
@@ -586,12 +806,15 @@ impl DiscoveryEngine {
         self.peer_table.read().await.all_peers()
     }
 
-    /// Stops the discovery engine and shuts down background tasks.
+    /// Stops the discovery engine, sends an mDNS goodbye packet (`TTL=0`), and shuts down tasks.
     pub fn shutdown(&mut self) {
-        if let Some(tx) = self.cancel_tx.take() {
-            let _ = tx.send(());
-        }
+        let _ = self.cancel_tx.send(true);
         if let Some(daemon) = self.mdns_daemon.take() {
+            if let Some(fullname) = self.mdns_fullname.take() {
+                if let Ok(rx) = daemon.unregister(&fullname) {
+                    let _ = rx.recv_timeout(Duration::from_millis(150));
+                }
+            }
             let _ = daemon.shutdown();
         }
     }
@@ -628,6 +851,7 @@ async fn sweep_subnet(
     port: u16,
     table: &Arc<RwLock<PeerTable>>,
     tx: &broadcast::Sender<DiscoveredPeer>,
+    lifecycle_tx: &broadcast::Sender<DiscoveryEvent>,
 ) {
     if prefix_len < 24 {
         return; // Bound to /24 max
@@ -663,8 +887,12 @@ async fn sweep_subnet(
                 device_os: None,
             };
 
-            let (updated, _) = table.write().await.upsert(peer);
-            let _ = tx.send(updated);
+            let (updated, _, evicted) = table.write().await.upsert_with_evictions(peer);
+            for old_tok in evicted {
+                let _ = lifecycle_tx.send(DiscoveryEvent::PeerRemoved { token: old_tok });
+            }
+            let _ = tx.send(updated.clone());
+            let _ = lifecycle_tx.send(DiscoveryEvent::PeerUpserted(updated));
         }
     }
 }
@@ -734,5 +962,83 @@ mod tests {
         assert_eq!(updated.addresses.len(), 2);
         assert!(updated.addresses.contains(&addr1));
         assert!(updated.addresses.contains(&addr2));
+    }
+
+    #[test]
+    fn test_peer_table_dedup_same_host_port_shift_and_token_rollover() {
+        let mut table = PeerTable::default();
+        let token1 = [0x11; 16];
+        let token2 = [0x22; 16];
+        let addr_53330: SocketAddr = "192.168.1.50:53330".parse().unwrap();
+        let addr_53331: SocketAddr = "192.168.1.50:53331".parse().unwrap();
+
+        let p1 = DiscoveredPeer {
+            token: token1,
+            display_name: Some("Linux Laptop".to_string()),
+            device_class: Some("desktop".to_string()),
+            device_os: Some("linux".to_string()),
+            addresses: vec![addr_53330],
+            tcp_port: 53330,
+            source: DiscoverySource::T1Mdns,
+            cipher_caps: 0x03,
+            feature_bits: 0x03,
+            is_busy: false,
+            epoch: 1,
+            last_seen: SystemTime::now(),
+        };
+        let (_, is_new1, evicted1) = table.upsert_with_evictions(p1);
+        assert!(is_new1);
+        assert!(evicted1.is_empty());
+
+        // Host restarts on port 53331 with a new ephemeral token (UDP arrives before mDNS)
+        let p2 = DiscoveredPeer {
+            token: token2,
+            display_name: Some("Linux Laptop".to_string()),
+            device_class: None,
+            device_os: None,
+            addresses: vec![addr_53331],
+            tcp_port: 53331,
+            source: DiscoverySource::T2UdpBeacon,
+            cipher_caps: 0x03,
+            feature_bits: 0,
+            is_busy: false,
+            epoch: 1,
+            last_seen: SystemTime::now(),
+        };
+        let (updated, is_new2, evicted2) = table.upsert_with_evictions(p2);
+        assert!(is_new2);
+        assert_eq!(evicted2, vec![token1]);
+        assert_eq!(table.all_peers().len(), 1);
+        assert_eq!(updated.token, token2);
+        assert_eq!(updated.tcp_port, 53331);
+        assert_eq!(updated.addresses, vec![addr_53331]);
+        assert_eq!(updated.device_class.as_deref(), Some("desktop"));
+        assert_eq!(updated.device_os.as_deref(), Some("linux"));
+    }
+
+    #[test]
+    fn test_peer_table_remove_and_prefix_lookup() {
+        let mut table = PeerTable::default();
+        let mut token = [0xaa; 16];
+        token[0..4].copy_from_slice(&[0xde, 0xad, 0xbe, 0xef]);
+        let peer = DiscoveredPeer {
+            token,
+            display_name: Some("Phone".to_string()),
+            device_class: Some("phone".to_string()),
+            device_os: Some("android".to_string()),
+            addresses: vec!["192.168.1.77:53330".parse().unwrap()],
+            tcp_port: 53330,
+            source: DiscoverySource::T1Mdns,
+            cipher_caps: 0x03,
+            feature_bits: 0x03,
+            is_busy: false,
+            epoch: 1,
+            last_seen: SystemTime::now(),
+        };
+        table.upsert(peer);
+        let prefix = parse_mdns_instance_prefix("deadbeef._secureshare._tcp.local.").unwrap();
+        assert_eq!(table.find_token_by_prefix(prefix), Some(token));
+        assert!(table.remove(&token).is_some());
+        assert!(table.all_peers().is_empty());
     }
 }

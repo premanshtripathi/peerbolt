@@ -1587,6 +1587,50 @@ class TrustedPeersNotifier extends StateNotifier<List<FfiTrustedPeer>> {
   }
 }
 
+/// Read-only summary of incomplete `.part` files older than the reminder threshold.
+/// Never deletes files automatically; used solely to prompt user review in Partials.
+class StalePartialsSummary {
+  final int count;
+  final int totalBytes;
+
+  const StalePartialsSummary({
+    required this.count,
+    required this.totalBytes,
+  });
+}
+
+StalePartialsSummary summarizeStalePartials(
+  List<FfiPartialTransfer> partials,
+  String destDir, {
+  Duration maxAge = const Duration(days: 7),
+  DateTime? now,
+}) {
+  if (partials.isEmpty || destDir.isEmpty) {
+    return const StalePartialsSummary(count: 0, totalBytes: 0);
+  }
+  final cutoff = (now ?? DateTime.now()).subtract(maxAge);
+  int staleCount = 0;
+  int staleBytes = 0;
+
+  for (final item in partials) {
+    if (item.partPath.isEmpty) continue;
+    final candidate = File(item.partPath);
+    final file = candidate.isAbsolute
+        ? candidate
+        : File('$destDir${Platform.pathSeparator}${item.partPath}');
+    try {
+      if (!file.existsSync()) continue;
+      final stat = file.statSync();
+      if (stat.modified.isBefore(cutoff)) {
+        staleCount++;
+        staleBytes += item.bytesTotal > 0 ? item.bytesTotal : stat.size;
+      }
+    } catch (_) {}
+  }
+
+  return StalePartialsSummary(count: staleCount, totalBytes: staleBytes);
+}
+
 /// Partial downloads provider.
 final partialTransfersProvider =
     StateNotifierProvider<PartialTransfersNotifier, List<FfiPartialTransfer>>((ref) {

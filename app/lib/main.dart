@@ -101,6 +101,20 @@ class MainNavigationShell extends ConsumerStatefulWidget {
 
 class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
   int _currentIndex = 0;
+  bool _dismissedStalePartialsReminder = false;
+
+  static String _formatReminderBytes(int bytes) {
+    if (bytes >= 1024 * 1024 * 1024) {
+      return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+    }
+    if (bytes >= 1024 * 1024) {
+      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+    if (bytes >= 1024) {
+      return '${(bytes / 1024).toStringAsFixed(0)} KB';
+    }
+    return '$bytes B';
+  }
   StreamSubscription<FfiEngineEvent>? _eventSub;
   StreamSubscription<int>? _restartSub;
   final Set<int> _handledFailureSessions = <int>{};
@@ -395,11 +409,62 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
   @override
   Widget build(BuildContext context) {
     final partials = ref.watch(partialTransfersProvider);
+    final activeDir = ref.watch(appSettingsProvider).downloadDir;
+    final engineDir = ref.read(engineServiceProvider).activeDownloadDir;
+    final partialsDir = activeDir.isNotEmpty ? activeDir : engineDir;
+    final stalePartials = _dismissedStalePartialsReminder
+        ? const StalePartialsSummary(count: 0, totalBytes: 0)
+        : summarizeStalePartials(partials, partialsDir);
 
     return Scaffold(
       body: Column(
         children: [
           Expanded(child: _screens[_currentIndex]),
+          if (stalePartials.count > 0)
+            Material(
+              color: Theme.of(context).colorScheme.secondaryContainer,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.cleaning_services_outlined,
+                      size: 18,
+                      color: Theme.of(context).colorScheme.onSecondaryContainer,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '${stalePartials.count} incomplete transfer${stalePartials.count == 1 ? '' : 's'} older than 7 days (${_formatReminderBytes(stalePartials.totalBytes)})',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Theme.of(context).colorScheme.onSecondaryContainer,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        ref.read(activityTabIndexProvider.notifier).state = 2;
+                        setState(() {
+                          _currentIndex = 1;
+                          _dismissedStalePartialsReminder = true;
+                        });
+                        ref.read(partialTransfersProvider.notifier).loadActiveDir();
+                      },
+                      child: const Text('Review'),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close, size: 18),
+                      tooltip: 'Dismiss',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () {
+                        setState(() => _dismissedStalePartialsReminder = true);
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
           // Decoupled 10 Hz Progress Card pinned above navigation bar (§9.2)
           const TransferProgressCard(),
         ],

@@ -267,6 +267,15 @@ impl SecureShareEngine {
         // 2. Spawn 10 Hz Telemetry Ticker (§9.2)
         Self::spawn_progress_ticker(Arc::clone(&inner));
 
+        // 3. Zero-data-loss launch hygiene: remove orphan .secureshare.journal ONLY when
+        //    zero .part files exist anywhere in dest_dir (never auto-deletes user .part files).
+        let hygiene_dest = inner.config.default_dest_dir.clone();
+        tokio::task::spawn_blocking(move || {
+            if hygiene_dest.is_dir() {
+                cleanup_orphan_journal_if_no_parts(&hygiene_dest);
+            }
+        });
+
         Ok(Self { inner })
     }
 
@@ -1337,5 +1346,44 @@ pub(crate) fn cleanup_orphan_journal_if_no_parts(dest_dir: &std::path::Path) {
         if journal_path.exists() {
             let _ = std::fs::remove_file(&journal_path);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_launch_hygiene_keeps_partials_and_removes_orphan_journal() {
+        let base = std::env::temp_dir().join(format!(
+            "secureshare_orphan_journal_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let nested = base.join("folder_a").join("sub");
+        std::fs::create_dir_all(&nested).unwrap();
+
+        let part_file = nested.join("video.mkv.part");
+        let keep_file = base.join("finished.txt");
+        let journal = base.join(".secureshare.journal");
+        std::fs::write(&part_file, b"partial-data").unwrap();
+        std::fs::write(&keep_file, b"done").unwrap();
+        std::fs::write(&journal, b"journal-bytes").unwrap();
+
+        // 1. While any .part file exists, both the .part file and journal stay intact
+        cleanup_orphan_journal_if_no_parts(&base);
+        assert!(part_file.exists());
+        assert!(journal.exists());
+
+        // 2. Once user deletes the .part file, orphan journal is removed safely
+        std::fs::remove_file(&part_file).unwrap();
+        cleanup_orphan_journal_if_no_parts(&base);
+        assert!(!journal.exists());
+        assert!(keep_file.exists());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

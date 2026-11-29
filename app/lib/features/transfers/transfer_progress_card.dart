@@ -1,3 +1,4 @@
+import 'dart:async';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -19,13 +20,20 @@ class TransferProgressCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final activeSession = ref.watch(
+    final tickSession = ref.watch(
       progressTickProvider.select((tick) {
         if (tick == null) return null;
         if (tick.bytesTotal > 0) return tick.session;
         return !_isTerminalState(tick.state) ? tick.session : null;
       }),
     );
+    final connSession = ref.watch(
+      sessionConnectionProvider.select((conn) {
+        if (conn == null || _isTerminalState(conn.state)) return null;
+        return conn.session;
+      }),
+    );
+    final activeSession = tickSession ?? connSession;
     final dismissedSession = ref.watch(dismissedSessionProvider);
 
     if (activeSession == null || activeSession == dismissedSession) {
@@ -47,6 +55,7 @@ class TransferProgressCard extends ConsumerWidget {
               _AnimatedProgressBar(),
               SizedBox(height: 8),
               _StatsRow(),
+              _ConnectionDiagnosticBanner(),
               SizedBox(height: 12),
               _ActivePathsRow(),
               SizedBox(height: 8),
@@ -64,21 +73,37 @@ class _HeaderRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final (session, tickState) = ref.watch(
-      progressTickProvider.select(
-        (t) => (t?.session, t?.state ?? FfiSessionState.streaming),
-      ),
+    final (tickSession, tickState) = ref.watch(
+      progressTickProvider.select((t) => (t?.session, t?.state)),
     );
+    final conn = ref.watch(sessionConnectionProvider);
+    final session = tickSession ?? conn?.session;
     final outcome = session == null
         ? null
         : ref.watch(sessionOutcomesProvider.select((m) => m[session]));
-    final state = outcome?.state ?? tickState;
+    final state = outcome?.state ?? tickState ?? conn?.state ?? FfiSessionState.streaming;
+    final reconnectAttempts =
+        (conn != null && conn.session == session) ? conn.reconnectAttempts : 0;
 
     final (IconData icon, Color color, String title) = switch (state) {
       FfiSessionState.completed => (Icons.check_circle, Colors.green, 'Transfer complete'),
       FfiSessionState.cancelled => (Icons.cancel_outlined, Colors.orange, 'Transfer cancelled'),
       FfiSessionState.failed => (Icons.error_outline, Colors.red, 'Transfer failed'),
-      _ => (Icons.sync, Colors.blue, 'Transferring (${state.name})'),
+      FfiSessionState.connecting => (Icons.wifi_find, Colors.blue, 'Connecting…'),
+      FfiSessionState.handshaking => (Icons.lock_outline, Colors.blue, 'Securing connection…'),
+      FfiSessionState.waitingForSas => (Icons.verified_user_outlined, Colors.indigo, 'Verifying security code…'),
+      FfiSessionState.waitingForAccept => (Icons.hourglass_top, Colors.amber.shade800, 'Waiting for receiver…'),
+      FfiSessionState.manifest => (Icons.list_alt, Colors.blue, 'Preparing files…'),
+      FfiSessionState.reconnecting => (
+          Icons.refresh,
+          Colors.amber.shade800,
+          reconnectAttempts > 0
+              ? 'Reconnecting (attempt #$reconnectAttempts)…'
+              : 'Reconnecting…',
+        ),
+      FfiSessionState.verifying => (Icons.verified_outlined, Colors.teal, 'Verifying integrity…'),
+      FfiSessionState.paused => (Icons.pause_circle_outline, Colors.blueGrey, 'Transfer paused'),
+      FfiSessionState.streaming => (Icons.sync, Colors.blue, 'Transferring…'),
     };
 
     return Row(
@@ -181,20 +206,28 @@ class _AnimatedProgressBarState extends ConsumerState<_AnimatedProgressBar>
 
   @override
   Widget build(BuildContext context) {
-    final (session, rawFraction, tickState) = ref.watch(
+    final (tickSession, rawFraction, tickBytesTotal, tickState) = ref.watch(
       progressTickProvider.select(
         (t) => (
           t?.session,
           t?.fraction ?? 0.0,
-          t?.state ?? FfiSessionState.streaming,
+          t?.bytesTotal ?? 0,
+          t?.state,
         ),
       ),
     );
+    final conn = ref.watch(sessionConnectionProvider);
+    final session = tickSession ?? conn?.session;
     final outcome = session == null
         ? null
         : ref.watch(sessionOutcomesProvider.select((m) => m[session]));
-    final state = outcome?.state ?? tickState;
+    final state = outcome?.state ?? tickState ?? conn?.state ?? FfiSessionState.streaming;
     final fraction = state == FfiSessionState.completed ? 1.0 : rawFraction;
+    final isIndeterminate = tickBytesTotal == 0 &&
+        (state == FfiSessionState.connecting ||
+            state == FfiSessionState.handshaking ||
+            state == FfiSessionState.waitingForAccept ||
+            state == FfiSessionState.reconnecting);
 
     if ((fraction - _lastFraction).abs() > 0.001) {
       _animation = Tween<double>(begin: _lastFraction, end: fraction).animate(_animController);
@@ -206,8 +239,20 @@ class _AnimatedProgressBarState extends ConsumerState<_AnimatedProgressBar>
       FfiSessionState.completed => Colors.green,
       FfiSessionState.cancelled => Colors.orange,
       FfiSessionState.failed => Colors.red,
+      FfiSessionState.reconnecting => Colors.amber.shade700,
       _ => Theme.of(context).colorScheme.primary,
     };
+
+    if (isIndeterminate) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        child: LinearProgressIndicator(
+          minHeight: 10,
+          backgroundColor: Colors.grey.shade200,
+          valueColor: AlwaysStoppedAnimation<Color>(barColor),
+        ),
+      );
+    }
 
     return AnimatedBuilder(
       animation: _animation,
@@ -293,6 +338,84 @@ class _StatsRow extends ConsumerWidget {
           style: const TextStyle(fontSize: 12, color: Colors.grey, fontStyle: FontStyle.italic),
         ),
       ],
+    );
+  }
+}
+
+class _ConnectionDiagnosticBanner extends ConsumerStatefulWidget {
+  const _ConnectionDiagnosticBanner();
+
+  @override
+  ConsumerState<_ConnectionDiagnosticBanner> createState() =>
+      _ConnectionDiagnosticBannerState();
+}
+
+class _ConnectionDiagnosticBannerState
+    extends ConsumerState<_ConnectionDiagnosticBanner> {
+  Timer? _stallTimer;
+
+  void _syncTimer(SessionConnectionStatus? status) {
+    final shouldTick = status != null && status.isPreConnectionStallCandidate;
+    if (shouldTick && _stallTimer == null) {
+      _stallTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted) setState(() {});
+      });
+    } else if (!shouldTick && _stallTimer != null) {
+      _stallTimer?.cancel();
+      _stallTimer = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _stallTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final status = ref.watch(sessionConnectionProvider);
+    _syncTimer(status);
+
+    final hint = buildStallDiagnosticHint(status);
+    if (hint == null) return const SizedBox.shrink();
+
+    final isReconnecting = status?.isReconnecting == true;
+    final bgColor = isReconnecting
+        ? Colors.amber.shade50
+        : Colors.orange.shade50;
+    final borderColor = isReconnecting
+        ? Colors.amber.shade300
+        : Colors.orange.shade300;
+    final iconColor = isReconnecting
+        ? Colors.amber.shade900
+        : Colors.orange.shade900;
+
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: borderColor),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            isReconnecting ? Icons.sync_problem : Icons.info_outline,
+            size: 16,
+            color: iconColor,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              hint,
+              style: TextStyle(fontSize: 12, color: iconColor),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

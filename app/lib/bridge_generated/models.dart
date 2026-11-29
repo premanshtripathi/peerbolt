@@ -497,6 +497,7 @@ abstract class FfiEngineEvent {
       return SessionStateEvent(
         session: (st['session'] as num).toInt(),
         state: FfiSessionState.fromJson(st['state']),
+        detail: st['detail'] as String?,
         peerDeviceClass: st['peer_device_class'] as String?,
         peerDeviceOs: st['peer_device_os'] as String?,
       );
@@ -582,12 +583,14 @@ class SasReadyEvent extends FfiEngineEvent {
 class SessionStateEvent extends FfiEngineEvent {
   final int session;
   final FfiSessionState state;
+  final String? detail;
   final String? peerDeviceClass;
   final String? peerDeviceOs;
 
   const SessionStateEvent({
     required this.session,
     required this.state,
+    this.detail,
     this.peerDeviceClass,
     this.peerDeviceOs,
   });

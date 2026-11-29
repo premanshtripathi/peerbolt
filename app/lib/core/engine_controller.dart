@@ -1624,6 +1624,138 @@ class SessionOutcomesNotifier extends StateNotifier<Map<int, SessionOutcome>> {
 
 final dismissedSessionProvider = StateProvider<int?>((ref) => null);
 
+/// Live pre-connection, stall, and reconnection state for the active session (#15).
+class SessionConnectionStatus {
+  final int session;
+  final FfiSessionState state;
+  final DateTime stateEnteredAt;
+  final int reconnectAttempts;
+  final String? detail;
+
+  const SessionConnectionStatus({
+    required this.session,
+    required this.state,
+    required this.stateEnteredAt,
+    this.reconnectAttempts = 0,
+    this.detail,
+  });
+
+  bool get isPreConnectionStallCandidate =>
+      state == FfiSessionState.connecting ||
+      state == FfiSessionState.waitingForAccept;
+
+  bool get isReconnecting => state == FfiSessionState.reconnecting;
+}
+
+/// Returns an inline diagnostic hint when a session stalls in Connecting or WaitingForAccept
+/// for at least `stallThreshold` (default 6 s), or while actively Reconnecting (#15).
+String? buildStallDiagnosticHint(
+  SessionConnectionStatus? status, {
+  DateTime? now,
+  Duration stallThreshold = const Duration(seconds: 6),
+}) {
+  if (status == null) return null;
+  if (status.state == FfiSessionState.reconnecting) {
+    final attemptText = status.reconnectAttempts > 0
+        ? 'Attempt #${status.reconnectAttempts}'
+        : 'Retrying';
+    final detail = status.detail?.trim();
+    if (detail != null && detail.isNotEmpty) {
+      return '$attemptText — $detail';
+    }
+    return '$attemptText — Waiting for the network link to recover…';
+  }
+  if (!status.isPreConnectionStallCandidate) return null;
+
+  final elapsed = (now ?? DateTime.now()).difference(status.stateEnteredAt);
+  if (elapsed < stallThreshold) return null;
+
+  if (status.state == FfiSessionState.connecting) {
+    return 'Taking longer than usual to connect (${elapsed.inSeconds}s). '
+        'Check if Wi-Fi AP client isolation is enabled, a firewall is blocking ports 53330–53349, '
+        'or the other device left the network.';
+  }
+  return 'Still waiting for the receiver to accept (${elapsed.inSeconds}s). '
+      'Check if the receiver screen is locked or the incoming offer prompt is hidden.';
+}
+
+final sessionConnectionProvider =
+    StateNotifierProvider<SessionConnectionNotifier, SessionConnectionStatus?>((ref) {
+  final engine = ref.watch(engineServiceProvider);
+  return SessionConnectionNotifier(engine);
+});
+
+class SessionConnectionNotifier extends StateNotifier<SessionConnectionStatus?> {
+  StreamSubscription<FfiEngineEvent>? _sub;
+  StreamSubscription<int>? _restartSub;
+  final DateTime Function() _clock;
+
+  SessionConnectionNotifier(SecureShareEngineService engine)
+      : this.fromStreams(
+          engine.eventsStream,
+          restarts: engine.engineRestartStream,
+        );
+
+  SessionConnectionNotifier.fromStreams(
+    Stream<FfiEngineEvent> events, {
+    Stream<int>? restarts,
+    DateTime Function()? clock,
+  })  : _clock = clock ?? DateTime.now,
+        super(null) {
+    _sub = events.listen(_onEvent);
+    _restartSub = restarts?.listen((_) {
+      state = null;
+    });
+  }
+
+  void _onEvent(FfiEngineEvent event) {
+    if (event is SessionStateEvent) {
+      final prev = state;
+      final sameSession = prev != null && prev.session == event.session;
+      final now = _clock();
+
+      int attempts = sameSession ? prev.reconnectAttempts : 0;
+      if (event.state == FfiSessionState.reconnecting) {
+        attempts += 1;
+      } else if (event.state == FfiSessionState.streaming ||
+          event.state == FfiSessionState.completed ||
+          event.state == FfiSessionState.cancelled ||
+          event.state == FfiSessionState.failed) {
+        attempts = 0;
+      }
+
+      final enteredAt = (sameSession && prev.state == event.state)
+          ? prev.stateEnteredAt
+          : now;
+
+      state = SessionConnectionStatus(
+        session: event.session,
+        state: event.state,
+        stateEnteredAt: enteredAt,
+        reconnectAttempts: attempts,
+        detail: event.detail,
+      );
+    } else if (event is SessionCompletedEvent) {
+      final prev = state;
+      if (prev != null && prev.session == event.session) {
+        state = SessionConnectionStatus(
+          session: event.session,
+          state: event.success ? FfiSessionState.completed : FfiSessionState.failed,
+          stateEnteredAt: _clock(),
+          reconnectAttempts: 0,
+        );
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    _restartSub?.cancel();
+    super.dispose();
+  }
+}
+
 /// Trusted peer records provider.
 final trustedPeersProvider =
     StateNotifierProvider<TrustedPeersNotifier, List<FfiTrustedPeer>>((ref) {

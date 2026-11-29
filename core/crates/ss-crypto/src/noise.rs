@@ -92,6 +92,9 @@ pub struct HandshakeMsg2Payload {
     pub app_ver: String,
     /// Device classification string (e.g. "desktop", "mobile").
     pub device_class: String,
+    /// Operating system family (e.g. "linux", "android", "windows", "macos", "ios").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os: Option<String>,
 }
 
 /// CBOR payload exchanged in Message 3 of the control Noise `XX` handshake.
@@ -107,6 +110,9 @@ pub struct HandshakeMsg3Payload {
     pub device_class: String,
     /// Human-readable device display name.
     pub display_name: String,
+    /// Operating system family (e.g. "linux", "android", "windows", "macos", "ios").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os: Option<String>,
 }
 
 /// CBOR payload sent in Message 1 of an auxiliary data connection handshake (`NNpsk0`).
@@ -734,6 +740,7 @@ mod tests {
             session_id: [30u8; 16],
             app_ver: "1.0.0".into(),
             device_class: "desktop".into(),
+            os: None,
         };
 
         let mut msg2_buf = [0u8; 2048];
@@ -749,6 +756,7 @@ mod tests {
             app_ver: "1.0.0".into(),
             device_class: "mobile".into(),
             display_name: "Test Phone".into(),
+            os: None,
         };
 
         let mut msg3_buf = [0u8; 2048];

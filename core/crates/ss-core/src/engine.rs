@@ -49,8 +49,8 @@ use crate::events::{EngineEvent, PathStat, ProgressTick, SessionState};
 use crate::limiter::PreAuthLimiter;
 use crate::session::{
     execute_session, read_handshake_msg, read_hello, write_handshake_msg, write_hello,
-    ActiveSessionRegistry, DataRole, RecentOffersCache, SessionContext, HELLO_TIMEOUT,
-    WHOLE_HANDSHAKE_TIMEOUT,
+    ActiveSessionRegistry, DataRole, RecentOffersCache, SessionContext, SessionPathStatsMap,
+    SessionTotalsMap, HELLO_TIMEOUT, WHOLE_HANDSHAKE_TIMEOUT,
 };
 
 /// Engine configuration parameters.
@@ -108,6 +108,11 @@ struct EngineInner {
     session_dest_dirs: Arc<Mutex<HashMap<u32, (PathBuf, std::time::SystemTime)>>>,
     recent_accepted_offers: RecentOffersCache,
     session_states: Arc<Mutex<HashMap<u32, Arc<Mutex<SessionState>>>>>,
+    local_device_class: Mutex<String>,
+    session_path_stats: SessionPathStatsMap,
+    session_peer_device_class: Arc<Mutex<HashMap<u32, String>>>,
+    session_peer_device_os: Arc<Mutex<HashMap<u32, String>>>,
+    session_totals: SessionTotalsMap,
 }
 
 /// The top-level SecureShare engine facade.
@@ -249,6 +254,11 @@ impl SecureShareEngine {
             session_dest_dirs: Arc::new(Mutex::new(HashMap::new())),
             recent_accepted_offers: Arc::new(Mutex::new(HashMap::new())),
             session_states: Arc::new(Mutex::new(HashMap::new())),
+            local_device_class: Mutex::new("desktop".to_string()),
+            session_path_stats: Arc::new(Mutex::new(HashMap::new())),
+            session_peer_device_class: Arc::new(Mutex::new(HashMap::new())),
+            session_peer_device_os: Arc::new(Mutex::new(HashMap::new())),
+            session_totals: Arc::new(Mutex::new(HashMap::new())),
         });
 
         // 1. Spawn Accept Loop
@@ -346,6 +356,17 @@ impl SecureShareEngine {
                                 .map(|s| *s.lock().unwrap())
                                 .unwrap_or(SessionState::Streaming);
                             let t = telem.tick(session, ss_transfer::SessionState::Stream, true);
+                            let (path_class, path_rtt_ms, path_conns) = inner
+                                .session_path_stats
+                                .lock()
+                                .unwrap()
+                                .get(&session)
+                                .copied()
+                                .unwrap_or((
+                                    LinkClass::Wifi5or6GHz,
+                                    1,
+                                    inner.config.num_data_connections.clamp(1, u8::MAX as usize) as u8,
+                                ));
                             let tick = ProgressTick {
                                 session,
                                 state: current_state,
@@ -357,10 +378,10 @@ impl SecureShareEngine {
                                 speed_bps: t.speed_bps,
                                 eta_seconds: t.eta_seconds,
                                 paths: vec![PathStat {
-                                    class: LinkClass::WiredEthernet1G,
+                                    class: path_class,
                                     speed_bps: t.speed_bps,
-                                    rtt_ms: 1,
-                                    connections: 3,
+                                    rtt_ms: path_rtt_ms,
+                                    connections: path_conns,
                                 }],
                             };
                             let _ = inner.progress_tx.send(Some(tick));
@@ -673,6 +694,11 @@ impl EngineInner {
                     offer_rx: Some(offer_rx),
                     recent_accepted_offers: Arc::clone(&self.recent_accepted_offers),
                     durability: self.config.durability,
+                    local_device_class: self.local_device_class.lock().unwrap().clone(),
+                    session_path_stats: Arc::clone(&self.session_path_stats),
+                    session_peer_device_class: Arc::clone(&self.session_peer_device_class),
+                    session_peer_device_os: Arc::clone(&self.session_peer_device_os),
+                    session_totals: Arc::clone(&self.session_totals),
                 };
 
                 let default_dest = self.config.default_dest_dir.clone();
@@ -794,6 +820,10 @@ impl EngineInner {
             .unwrap()
             .remove(&session_handle);
         self.session_states.lock().unwrap().remove(&session_handle);
+        self.session_path_stats
+            .lock()
+            .unwrap()
+            .remove(&session_handle);
         self.session_sas_channels
             .lock()
             .unwrap()
@@ -841,8 +871,22 @@ impl EngineInner {
             Ok(Ok(())) => {
                 debug!("Session {} completed cleanly", session_handle);
             }
+            Ok(Err(CoreError::Cancelled)) => {
+                debug!("Session {} cancelled by remote peer", session_handle);
+                let _ = event_tx.send(EngineEvent::SessionStateChanged {
+                    session: session_handle,
+                    state: SessionState::Cancelled,
+                    detail: Some("Cancelled by remote peer".into()),
+                });
+            }
             Ok(Err(err)) => {
                 error!("Session {} error: {}", session_handle, err);
+                self.diagnostics.record(
+                    DiagnosticLevel::Error,
+                    Some(session_handle),
+                    "Session failed",
+                    Some(err.to_string()),
+                );
                 let _ = event_tx.send(EngineEvent::Error {
                     session: Some(session_handle),
                     code: match &err {
@@ -867,6 +911,12 @@ impl EngineInner {
                     "Unknown panic".to_string()
                 };
                 error!("Session {} caught panic: {}", session_handle, msg);
+                self.diagnostics.record(
+                    DiagnosticLevel::Error,
+                    Some(session_handle),
+                    "Session panicked",
+                    Some(msg.clone()),
+                );
                 let _ = event_tx.send(EngineEvent::Error {
                     session: Some(session_handle),
                     code: WireErrorCode::Protocol,
@@ -912,6 +962,44 @@ impl SecureShareEngine {
     /// Returns a reference to the diagnostics buffer.
     pub fn diagnostics(&self) -> Arc<DiagnosticsBuffer> {
         Arc::clone(&self.inner.diagnostics)
+    }
+
+    /// Sets the local device class advertised in Noise XX handshakes (e.g. `"phone"`, `"desktop"`).
+    pub fn set_local_device_class(&self, device_class: impl Into<String>) {
+        let dc = device_class.into();
+        if !dc.is_empty() {
+            *self.inner.local_device_class.lock().unwrap() = dc;
+        }
+    }
+
+    /// Returns the authenticated remote peer `device_class` observed during a session's handshake.
+    pub fn session_peer_device_class(&self, session_handle: u32) -> Option<String> {
+        self.inner
+            .session_peer_device_class
+            .lock()
+            .unwrap()
+            .get(&session_handle)
+            .cloned()
+    }
+
+    /// Returns the authenticated remote peer OS family observed during a session's handshake.
+    pub fn session_peer_device_os(&self, session_handle: u32) -> Option<String> {
+        self.inner
+            .session_peer_device_os
+            .lock()
+            .unwrap()
+            .get(&session_handle)
+            .cloned()
+    }
+
+    /// Returns the final `(files_total, bytes_total)` snapshot recorded when a session completes.
+    pub fn session_totals(&self, session_handle: u32) -> Option<(u32, u64)> {
+        self.inner
+            .session_totals
+            .lock()
+            .unwrap()
+            .get(&session_handle)
+            .copied()
     }
 
     /// Returns a reference to the pre-auth limiter.
@@ -1092,6 +1180,11 @@ impl SecureShareEngine {
             offer_rx: None,
             recent_accepted_offers: Arc::clone(&self.inner.recent_accepted_offers),
             durability: self.inner.config.durability,
+            local_device_class: self.inner.local_device_class.lock().unwrap().clone(),
+            session_path_stats: Arc::clone(&self.inner.session_path_stats),
+            session_peer_device_class: Arc::clone(&self.inner.session_peer_device_class),
+            session_peer_device_os: Arc::clone(&self.inner.session_peer_device_os),
+            session_totals: Arc::clone(&self.inner.session_totals),
         };
 
         let display_name = self.inner.config.display_name.clone();

@@ -42,6 +42,7 @@ fn run_full_session(suite: CipherSuite) -> Result<(), CryptoError> {
         session_id: [0xcc; 16],
         app_ver: "1.0.0".into(),
         device_class: "desktop".into(),
+        os: None,
     };
     let mut msg2_buf = [0u8; 2048];
     let len2 = ctrl_listener.write_msg2(&msg2_payload, &mut msg2_buf)?;
@@ -56,6 +57,7 @@ fn run_full_session(suite: CipherSuite) -> Result<(), CryptoError> {
         app_ver: "1.0.0".into(),
         device_class: "mobile".into(),
         display_name: "Phone".into(),
+        os: None,
     };
     let mut msg3_buf = [0u8; 2048];
     let (len3, dialer_outcome) = ctrl_dialer.write_msg3(&msg3_payload, &mut msg3_buf)?;

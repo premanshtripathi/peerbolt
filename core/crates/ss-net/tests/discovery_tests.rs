@@ -107,6 +107,7 @@ async fn test_peer_table_multi_source_deduplication() {
     let p_beacon = DiscoveredPeer {
         token,
         display_name: Some("Bob".to_string()),
+        device_class: None,
         addresses: vec![t2_addr],
         tcp_port: 53330,
         source: DiscoverySource::T2UdpBeacon,
@@ -115,6 +116,7 @@ async fn test_peer_table_multi_source_deduplication() {
         is_busy: false,
         epoch: 1,
         last_seen: SystemTime::now(),
+        device_os: None,
     };
 
     let (_, is_new1) = table.write().await.upsert(p_beacon);
@@ -124,6 +126,7 @@ async fn test_peer_table_multi_source_deduplication() {
     let p_mdns = DiscoveredPeer {
         token,
         display_name: Some("Bob".to_string()),
+        device_class: None,
         addresses: vec![t1_addr],
         tcp_port: 53330,
         source: DiscoverySource::T1Mdns,
@@ -132,6 +135,7 @@ async fn test_peer_table_multi_source_deduplication() {
         is_busy: false,
         epoch: 1,
         last_seen: SystemTime::now(),
+        device_os: None,
     };
 
     let (merged, is_new2) = table.write().await.upsert(p_mdns);

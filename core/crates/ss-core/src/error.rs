@@ -121,7 +121,14 @@ impl From<TransferError> for CoreError {
                 retryable: false,
             },
             TransferError::Cancelled => CoreError::Cancelled,
-            other => CoreError::Transfer(other.to_string()),
+            other => {
+                let code = other.to_wire_code();
+                CoreError::Wire {
+                    code,
+                    message: other.to_string(),
+                    retryable: matches!(code, WireErrorCode::Io | WireErrorCode::Timeout),
+                }
+            }
         }
     }
 }

@@ -1,6 +1,7 @@
 import 'dart:io';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/engine_controller.dart';
 import '../../native_channels/platform_channels.dart';
@@ -84,112 +85,317 @@ class _ActivityHubScreenState extends ConsumerState<ActivityHubScreen>
   }
 }
 
-class _TransferHistoryTab extends ConsumerWidget {
+class _TransferHistoryTab extends ConsumerStatefulWidget {
   const _TransferHistoryTab();
 
-  void _showRecordDetails(BuildContext context, TransferRecord rec) {
+  @override
+  ConsumerState<_TransferHistoryTab> createState() => _TransferHistoryTabState();
+}
+
+class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
+  bool _selectionMode = false;
+  final Set<String> _selectedIds = <String>{};
+
+  void _toggleSelection(String id) {
+    setState(() {
+      if (_selectedIds.contains(id)) {
+        _selectedIds.remove(id);
+        if (_selectedIds.isEmpty) {
+          _selectionMode = false;
+        }
+      } else {
+        _selectionMode = true;
+        _selectedIds.add(id);
+      }
+    });
+  }
+
+  void _exitSelectionMode() {
+    setState(() {
+      _selectionMode = false;
+      _selectedIds.clear();
+    });
+  }
+
+  void _showJsonExportSheet(BuildContext context, List<TransferRecord> records) {
+    if (records.isEmpty) return;
+    bool anonymized = true;
+
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  rec.direction == TransferDirection.sent
-                      ? Icons.upload_rounded
-                      : Icons.download_rounded,
-                  color: Theme.of(ctx).colorScheme.primary,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    '${rec.direction == TransferDirection.sent ? "Sent to" : "Received from"} ${rec.peerName}',
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final jsonText = exportHistoryRecordsJson(records, anonymized: anonymized);
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.data_object_rounded, color: Theme.of(ctx).colorScheme.primary),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Export ${records.length} Transfer Record${records.length == 1 ? '' : 's'} (JSON)',
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close),
+                        onPressed: () => Navigator.pop(ctx),
+                      ),
+                    ],
                   ),
-                ),
-              ],
-            ),
-            const Divider(height: 20),
-            Wrap(
-              spacing: 12,
-              runSpacing: 8,
-              children: [
-                _MetricPill(label: 'Size', value: formatTransferBytes(rec.bytesTransferred)),
-                _MetricPill(label: 'Duration', value: formatDurationMs(rec.durationMs)),
-                _MetricPill(label: 'Avg Speed', value: '${rec.avgSpeedMBps.toStringAsFixed(1)} MB/s'),
-                _MetricPill(label: 'Peak Speed', value: '${rec.peakSpeedMBps.toStringAsFixed(1)} MB/s'),
-                _MetricPill(label: 'Files', value: '${rec.fileCount}'),
-                _MetricPill(label: 'Status', value: rec.status.name.toUpperCase()),
-              ],
-            ),
-            if (rec.destDir != null && rec.destDir!.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Text(
-                'Saved to: ${rec.destDir}',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: Theme.of(ctx).colorScheme.onSurfaceVariant,
-                ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: const Text(
+                      'Anonymized (Privacy-Safe)',
+                      style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                    ),
+                    subtitle: Text(
+                      anonymized
+                          ? 'Redacts peer names, IPs, filenames, and local paths while keeping full metrics.'
+                          : 'Includes full peer names, filenames, and local receive paths.',
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                    value: anonymized,
+                    onChanged: (val) => setModalState(() => anonymized = val),
+                  ),
+                  const SizedBox(height: 8),
+                  Container(
+                    width: double.infinity,
+                    constraints: const BoxConstraints(maxHeight: 280),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Theme.of(ctx).colorScheme.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: SingleChildScrollView(
+                      child: SelectableText(
+                        jsonText,
+                        style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: const Text('Close'),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton.icon(
+                        icon: const Icon(Icons.copy_rounded, size: 18),
+                        label: Text(anonymized ? 'Copy Anonymized JSON' : 'Copy Full JSON'),
+                        onPressed: () async {
+                          final messenger = ScaffoldMessenger.of(context);
+                          await Clipboard.setData(ClipboardData(text: jsonText));
+                          if (ctx.mounted) {
+                            Navigator.pop(ctx);
+                          }
+                          if (mounted) {
+                            messenger.showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  'Copied ${records.length} ${anonymized ? "anonymized " : ""}record${records.length == 1 ? "" : "s"} as JSON.',
+                                ),
+                              ),
+                            );
+                          }
+                        },
+                      ),
+                    ],
+                  ),
+                ],
               ),
-            ],
-            if (rec.fileNames.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              const Text('Files:', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-              const SizedBox(height: 4),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 160),
-                child: ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: rec.fileNames.length,
-                  itemBuilder: (_, i) => Text(
-                    '• ${rec.fileNames[i]}',
-                    style: const TextStyle(fontSize: 12),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ),
-            ],
-            const SizedBox(height: 14),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  void _showRecordDetails(BuildContext context, TransferRecord rec) {
+    final filesLabel = (rec.filesTotal != null &&
+            rec.filesCompleted != null &&
+            rec.filesTotal! > 0 &&
+            rec.filesCompleted != rec.filesTotal)
+        ? '${rec.filesCompleted} / ${rec.filesTotal}'
+        : '${rec.filesTotal ?? rec.fileCount}';
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (rec.destDir != null && rec.destDir!.isNotEmpty)
-                  FilledButton.tonalIcon(
-                    icon: const Icon(Icons.folder_open),
-                    label: const Text('Open Folder'),
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      SecureSharePlatformChannel.openFolder(rec.destDir!);
-                    },
+                Row(
+                  children: [
+                    Icon(
+                      rec.direction == TransferDirection.sent
+                          ? Icons.upload_rounded
+                          : Icons.download_rounded,
+                      color: Theme.of(ctx).colorScheme.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '${rec.direction == TransferDirection.sent ? "Sent to" : "Received from"} ${rec.peerName}',
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                      ),
+                    ),
+                  ],
+                ),
+                const Divider(height: 20),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  children: [
+                    _MetricPill(label: 'Status', value: rec.status.name.toUpperCase()),
+                    _MetricPill(
+                      label: 'Size',
+                      value: rec.totalBytes > 0 && rec.bytesTransferred != rec.totalBytes
+                          ? '${formatTransferBytes(rec.bytesTransferred)} / ${formatTransferBytes(rec.totalBytes)}'
+                          : formatTransferBytes(rec.bytesTransferred),
+                    ),
+                    _MetricPill(label: 'Duration', value: formatDurationMs(rec.durationMs)),
+                    _MetricPill(label: 'Avg Speed', value: '${rec.avgSpeedMBps.toStringAsFixed(1)} MB/s'),
+                    _MetricPill(label: 'Peak Speed', value: '${rec.peakSpeedMBps.toStringAsFixed(1)} MB/s'),
+                    _MetricPill(label: 'Files', value: filesLabel),
+                    if (rec.transferMethod != null)
+                      _MetricPill(label: 'Method', value: rec.transferMethod!),
+                    if (rec.discoveredMedium != null)
+                      _MetricPill(label: 'Link', value: rec.discoveredMedium!),
+                    if (rec.transportMedium != null && rec.transportMedium != rec.discoveredMedium)
+                      _MetricPill(label: 'Active Path', value: rec.transportMedium!),
+                    if (rec.connectionCount != null)
+                      _MetricPill(label: 'Streams', value: '${rec.connectionCount} TCP'),
+                    if (rec.rttMs != null)
+                      _MetricPill(label: 'RTT', value: '${rec.rttMs} ms'),
+                    if (rec.collisionPolicy != null)
+                      _MetricPill(
+                        label: 'Collision',
+                        value: formatCollisionPolicyLabel(rec.collisionPolicy!),
+                      ),
+                    if (rec.peerDeviceOs != null)
+                      _MetricPill(label: 'Peer OS', value: rec.peerDeviceOs!.toUpperCase()),
+                    if (rec.localPlatform != null)
+                      _MetricPill(label: 'Platform', value: rec.localPlatform!.toUpperCase()),
+                  ],
+                ),
+                if (rec.errorCode != null || rec.errorDetail != null) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Colors.red.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      '${rec.errorCode ?? "Error"}'
+                      '${rec.wireErrorCode != null ? " (0x${rec.wireErrorCode!.toRadixString(16).padLeft(2, "0")})" : ""}'
+                      '${rec.errorDetail != null ? ": ${rec.errorDetail}" : ""}',
+                      style: const TextStyle(fontSize: 12, color: Colors.redAccent),
+                    ),
                   ),
-                const SizedBox(width: 8),
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('Close'),
+                ],
+                if (rec.destDir != null && rec.destDir!.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    'Saved to: ${rec.destDir}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+                if (rec.fileNames.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  const Text('Items:', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                  const SizedBox(height: 4),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 140),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: rec.fileNames.length,
+                      itemBuilder: (_, i) => Text(
+                        '• ${rec.fileNames[i]}',
+                        style: const TextStyle(fontSize: 12),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.end,
+                  children: [
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.data_object_rounded, size: 18),
+                      label: const Text('Export JSON'),
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _showJsonExportSheet(context, [rec]);
+                      },
+                    ),
+                    if (rec.destDir != null && rec.destDir!.isNotEmpty)
+                      FilledButton.tonalIcon(
+                        icon: const Icon(Icons.folder_open, size: 18),
+                        label: const Text('Open Folder'),
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          SecureSharePlatformChannel.openFolder(rec.destDir!);
+                        },
+                      ),
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: const Text('Close'),
+                    ),
+                  ],
                 ),
               ],
             ),
-          ],
+          ),
         ),
       ),
     );
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final history = ref.watch(transferHistoryProvider);
+    final validIds = history.map((r) => r.id).toSet();
+    _selectedIds.removeWhere((id) => !validIds.contains(id));
+
     final totalBytes = history
         .where((r) => r.status == TransferStatus.completed)
         .fold<int>(0, (sum, r) => sum + r.bytesTransferred);
     final completedCount =
         history.where((r) => r.status == TransferStatus.completed).length;
+
+    final selectedRecords =
+        history.where((r) => _selectedIds.contains(r.id)).toList();
 
     return Column(
       children: [
@@ -197,59 +403,105 @@ class _TransferHistoryTab extends ConsumerWidget {
           padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
           child: Card(
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              child: Row(
-                children: [
-                  const Icon(Icons.speed_rounded, color: Colors.blue),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: _selectionMode
+                  ? Row(
                       children: [
-                        Text(
-                          '$completedCount completed · ${formatTransferBytes(totalBytes)} total',
-                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                        IconButton(
+                          icon: const Icon(Icons.close),
+                          tooltip: 'Cancel selection',
+                          onPressed: _exitSelectionMode,
                         ),
-                        Text(
-                          '${history.length} total recorded transfer${history.length == 1 ? '' : 's'}',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        Expanded(
+                          child: Text(
+                            '${selectedRecords.length} selected',
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
                           ),
                         ),
+                        TextButton(
+                          onPressed: () {
+                            setState(() {
+                              if (_selectedIds.length == history.length) {
+                                _selectedIds.clear();
+                              } else {
+                                _selectedIds
+                                  ..clear()
+                                  ..addAll(history.map((r) => r.id));
+                              }
+                            });
+                          },
+                          child: Text(
+                            _selectedIds.length == history.length ? 'None' : 'All',
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        FilledButton.icon(
+                          icon: const Icon(Icons.data_object_rounded, size: 16),
+                          label: const Text('JSON'),
+                          onPressed: selectedRecords.isEmpty
+                              ? null
+                              : () => _showJsonExportSheet(context, selectedRecords),
+                        ),
                       ],
-                    ),
-                  ),
-                  if (history.isNotEmpty)
-                    TextButton(
-                      onPressed: () async {
-                        final ok = await showDialog<bool>(
-                          context: context,
-                          builder: (ctx) => AlertDialog(
-                            title: const Text('Clear Transfer History?'),
-                            content: const Text(
-                              'This only clears the transfer log. Your received files on disk will not be deleted.',
-                            ),
-                            actions: [
-                              TextButton(
-                                onPressed: () => Navigator.pop(ctx, false),
-                                child: const Text('Cancel'),
+                    )
+                  : Row(
+                      children: [
+                        const Icon(Icons.speed_rounded, color: Colors.blue),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '$completedCount completed · ${formatTransferBytes(totalBytes)} total',
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
                               ),
-                              FilledButton(
-                                onPressed: () => Navigator.pop(ctx, true),
-                                child: const Text('Clear Log'),
+                              Text(
+                                '${history.length} total recorded transfer${history.length == 1 ? '' : 's'}',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                ),
                               ),
                             ],
                           ),
-                        );
-                        if (ok == true) {
-                          await ref.read(transferHistoryProvider.notifier).clearAll();
-                        }
-                      },
-                      child: const Text('Clear'),
+                        ),
+                        if (history.isNotEmpty) ...[
+                          TextButton.icon(
+                            icon: const Icon(Icons.checklist_rounded, size: 18),
+                            label: const Text('Select'),
+                            onPressed: () => setState(() => _selectionMode = true),
+                          ),
+                          TextButton(
+                            onPressed: () async {
+                              final ok = await showDialog<bool>(
+                                context: context,
+                                builder: (ctx) => AlertDialog(
+                                  title: const Text('Clear Transfer History?'),
+                                  content: const Text(
+                                    'This only clears the transfer log. Your received files on disk will not be deleted.',
+                                  ),
+                                  actions: [
+                                    TextButton(
+                                      onPressed: () => Navigator.pop(ctx, false),
+                                      child: const Text('Cancel'),
+                                    ),
+                                    FilledButton(
+                                      onPressed: () => Navigator.pop(ctx, true),
+                                      child: const Text('Clear Log'),
+                                    ),
+                                  ],
+                                ),
+                              );
+                              if (ok == true) {
+                                await ref.read(transferHistoryProvider.notifier).clearAll();
+                              }
+                            },
+                            child: const Text('Clear'),
+                          ),
+                        ],
+                      ],
                     ),
-                ],
-              ),
             ),
           ),
         ),
@@ -272,19 +524,37 @@ class _TransferHistoryTab extends ConsumerWidget {
                   itemBuilder: (ctx, idx) {
                     final rec = history[idx];
                     final isSent = rec.direction == TransferDirection.sent;
+                    final isSelected = _selectedIds.contains(rec.id);
                     final (Color statusColor, IconData statusIcon) = switch (rec.status) {
-                      TransferStatus.completed => (Colors.green, isSent ? Icons.upload_rounded : Icons.download_rounded),
+                      TransferStatus.completed => (
+                          Colors.green,
+                          isSent ? Icons.upload_rounded : Icons.download_rounded
+                        ),
                       TransferStatus.paused => (Colors.orange, Icons.pause_circle_outline),
                       TransferStatus.cancelled => (Colors.orange.shade800, Icons.cancel_outlined),
                       TransferStatus.failed => (Colors.red, Icons.error_outline),
                     };
+                    final metaLine = rec.metadataSummary;
 
                     return ListTile(
-                      onTap: () => _showRecordDetails(ctx, rec),
-                      leading: CircleAvatar(
-                        backgroundColor: statusColor.withValues(alpha: 0.14),
-                        child: Icon(statusIcon, color: statusColor),
-                      ),
+                      selected: isSelected,
+                      onLongPress: () => _toggleSelection(rec.id),
+                      onTap: () {
+                        if (_selectionMode) {
+                          _toggleSelection(rec.id);
+                        } else {
+                          _showRecordDetails(ctx, rec);
+                        }
+                      },
+                      leading: _selectionMode
+                          ? Checkbox(
+                              value: isSelected,
+                              onChanged: (_) => _toggleSelection(rec.id),
+                            )
+                          : CircleAvatar(
+                              backgroundColor: statusColor.withValues(alpha: 0.14),
+                              child: Icon(statusIcon, color: statusColor),
+                            ),
                       title: Text(
                         rec.primaryLabel,
                         maxLines: 1,
@@ -298,6 +568,18 @@ class _TransferHistoryTab extends ConsumerWidget {
                             '${isSent ? "To" : "From"} ${rec.peerName} · ${formatRelativeTime(rec.timestamp)}',
                             style: const TextStyle(fontSize: 12),
                           ),
+                          if (metaLine.isNotEmpty) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              metaLine,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: Theme.of(ctx).colorScheme.primary,
+                              ),
+                            ),
+                          ],
                           const SizedBox(height: 2),
                           Text(
                             '${formatTransferBytes(rec.bytesTransferred)} · '
@@ -312,12 +594,14 @@ class _TransferHistoryTab extends ConsumerWidget {
                         ],
                       ),
                       isThreeLine: true,
-                      trailing: IconButton(
-                        icon: const Icon(Icons.close, size: 18),
-                        tooltip: 'Remove from history',
-                        onPressed: () =>
-                            ref.read(transferHistoryProvider.notifier).deleteById(rec.id),
-                      ),
+                      trailing: _selectionMode
+                          ? null
+                          : IconButton(
+                              icon: const Icon(Icons.close, size: 18),
+                              tooltip: 'Remove from history',
+                              onPressed: () =>
+                                  ref.read(transferHistoryProvider.notifier).deleteById(rec.id),
+                            ),
                     );
                   },
                 ),

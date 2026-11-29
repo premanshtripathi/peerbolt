@@ -1,7 +1,40 @@
+import 'dart:convert';
+
 /// Persisted transfer history record and formatting helpers.
 enum TransferDirection { sent, received }
 
 enum TransferStatus { completed, paused, cancelled, failed }
+
+/// Snapshot of an active physical transport path recorded during a session.
+class TransferPathSnapshot {
+  final String linkClass;
+  final int connections;
+  final int rttMs;
+  final int speedBps;
+
+  const TransferPathSnapshot({
+    required this.linkClass,
+    required this.connections,
+    required this.rttMs,
+    required this.speedBps,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'linkClass': linkClass,
+        'connections': connections,
+        'rttMs': rttMs,
+        'speedBps': speedBps,
+      };
+
+  factory TransferPathSnapshot.fromJson(Map<String, dynamic> json) {
+    return TransferPathSnapshot(
+      linkClass: (json['linkClass'] as String?) ?? 'Unknown',
+      connections: (json['connections'] as num?)?.toInt() ?? 1,
+      rttMs: (json['rttMs'] as num?)?.toInt() ?? 0,
+      speedBps: (json['speedBps'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
 
 class TransferRecord {
   final String id;
@@ -19,6 +52,25 @@ class TransferRecord {
   final String? destDir;
   final DateTime timestamp;
 
+  // Extended telemetry & transfer metadata
+  final String? transferMethod;
+  final String? transportMedium;
+  final String? discoveredMedium;
+  final int? connectionCount;
+  final int? rttMs;
+  final List<TransferPathSnapshot> paths;
+  final String? collisionPolicy;
+  final String? peerDeviceClass;
+  final String? peerDeviceOs;
+  final String? peerIdShort;
+  final String? localPlatform;
+  final int? filesCompleted;
+  final int? filesTotal;
+  final bool? hasExecutables;
+  final String? errorCode;
+  final int? wireErrorCode;
+  final String? errorDetail;
+
   const TransferRecord({
     required this.id,
     required this.session,
@@ -34,17 +86,57 @@ class TransferRecord {
     required this.peakSpeedMBps,
     this.destDir,
     required this.timestamp,
+    this.transferMethod,
+    this.transportMedium,
+    this.discoveredMedium,
+    this.connectionCount,
+    this.rttMs,
+    this.paths = const <TransferPathSnapshot>[],
+    this.collisionPolicy,
+    this.peerDeviceClass,
+    this.peerDeviceOs,
+    this.peerIdShort,
+    this.localPlatform,
+    this.filesCompleted,
+    this.filesTotal,
+    this.hasExecutables,
+    this.errorCode,
+    this.wireErrorCode,
+    this.errorDetail,
   });
 
   String get primaryLabel {
+    final effectiveCount = (filesTotal != null && filesTotal! > fileCount)
+        ? filesTotal!
+        : fileCount;
     if (fileNames.isEmpty) {
-      return fileCount == 1 ? '1 file' : '$fileCount files';
+      return effectiveCount == 1 ? '1 file' : '$effectiveCount files';
     }
-    if (fileNames.length == 1 && fileCount <= 1) {
+    if (fileNames.length == 1 && effectiveCount <= 1) {
       return fileNames.first;
     }
-    final remaining = (fileCount > fileNames.length ? fileCount : fileNames.length) - 1;
+    final remaining =
+        (effectiveCount > fileNames.length ? effectiveCount : fileNames.length) - 1;
     return '${fileNames.first} + $remaining more';
+  }
+
+  /// Compact one-line summary of method, transport, and policy for list tiles.
+  String get metadataSummary {
+    final parts = <String>[];
+    if (transferMethod != null && transferMethod!.isNotEmpty) {
+      parts.add(transferMethod!);
+    }
+    final medium = discoveredMedium ?? transportMedium;
+    if (medium != null && medium.isNotEmpty) {
+      parts.add(medium);
+    }
+    if (connectionCount != null && connectionCount! > 0) {
+      parts.add('$connectionCount conn${connectionCount == 1 ? '' : 's'}');
+    }
+    if (collisionPolicy != null && collisionPolicy!.isNotEmpty) {
+      parts.add(formatCollisionPolicyLabel(collisionPolicy!));
+    }
+    return parts.join(' · ');
   }
 
   Map<String, dynamic> toJson() => {
@@ -55,21 +147,92 @@ class TransferRecord {
         'peerName': peerName,
         'fileNames': fileNames,
         'fileCount': fileCount,
+        'filesCompleted': filesCompleted ?? fileCount,
+        'filesTotal': filesTotal ?? fileCount,
         'bytesTransferred': bytesTransferred,
         'totalBytes': totalBytes,
         'durationMs': durationMs,
-        'avgSpeedMBps': avgSpeedMBps,
-        'peakSpeedMBps': peakSpeedMBps,
+        'avgSpeedMBps': double.parse(avgSpeedMBps.toStringAsFixed(3)),
+        'peakSpeedMBps': double.parse(peakSpeedMBps.toStringAsFixed(3)),
         'destDir': destDir,
         'timestamp': timestamp.toIso8601String(),
+        if (transferMethod != null) 'transferMethod': transferMethod,
+        if (transportMedium != null) 'transportMedium': transportMedium,
+        if (discoveredMedium != null) 'discoveredMedium': discoveredMedium,
+        if (connectionCount != null) 'connectionCount': connectionCount,
+        if (rttMs != null) 'rttMs': rttMs,
+        if (paths.isNotEmpty) 'paths': paths.map((p) => p.toJson()).toList(),
+        if (collisionPolicy != null) 'collisionPolicy': collisionPolicy,
+        if (peerDeviceClass != null) 'peerDeviceClass': peerDeviceClass,
+        if (peerDeviceOs != null) 'peerDeviceOS': peerDeviceOs,
+        if (peerIdShort != null) 'peerIdShort': peerIdShort,
+        if (localPlatform != null) 'localPlatform': localPlatform,
+        if (hasExecutables != null) 'hasExecutables': hasExecutables,
+        if (errorCode != null) 'errorCode': errorCode,
+        if (wireErrorCode != null) 'wireErrorCode': wireErrorCode,
+        if (errorDetail != null) 'errorDetail': errorDetail,
       };
+
+  /// Privacy-safe export representation: strips peer names, IPs, filenames, and local paths
+  /// while retaining full transfer telemetry, link stats, extension breakdown, and error codes.
+  Map<String, dynamic> toAnonymizedJson() {
+    final peerToken = (peerIdShort != null && peerIdShort!.isNotEmpty)
+        ? 'peer_${peerIdShort!.toLowerCase()}'
+        : 'peer_${_fnv1aShort(peerName)}';
+
+    final extCounts = <String, int>{};
+    for (final name in fileNames) {
+      final dot = name.lastIndexOf('.');
+      final ext = (dot > 0 && dot < name.length - 1)
+          ? name.substring(dot).toLowerCase()
+          : '(no_ext_or_folder)';
+      extCounts[ext] = (extCounts[ext] ?? 0) + 1;
+    }
+
+    return {
+      'id': id,
+      'session': session,
+      'direction': direction.name,
+      'status': status.name,
+      'peerAnonId': peerToken,
+      if (peerDeviceClass != null) 'peerDeviceClass': peerDeviceClass,
+      if (peerDeviceOs != null) 'peerDeviceOS': peerDeviceOs,
+      if (localPlatform != null) 'localPlatform': localPlatform,
+      'transferMethod': transferMethod ?? 'Unknown',
+      if (discoveredMedium != null) 'discoveredMedium': discoveredMedium,
+      if (transportMedium != null) 'transportMedium': transportMedium,
+      if (connectionCount != null) 'connectionCount': connectionCount,
+      if (rttMs != null) 'rttMs': rttMs,
+      if (paths.isNotEmpty) 'paths': paths.map((p) => p.toJson()).toList(),
+      if (collisionPolicy != null) 'collisionPolicy': collisionPolicy,
+      'fileCount': fileCount,
+      'filesCompleted': filesCompleted ?? fileCount,
+      'filesTotal': filesTotal ?? fileCount,
+      if (extCounts.isNotEmpty) 'rootItemTypes': extCounts,
+      if (hasExecutables != null) 'hasExecutables': hasExecutables,
+      'bytesTransferred': bytesTransferred,
+      'totalBytes': totalBytes,
+      'completionRatio': totalBytes > 0
+          ? double.parse((bytesTransferred / totalBytes).clamp(0.0, 1.0).toStringAsFixed(4))
+          : 0.0,
+      'durationMs': durationMs,
+      'avgSpeedMBps': double.parse(avgSpeedMBps.toStringAsFixed(3)),
+      'peakSpeedMBps': double.parse(peakSpeedMBps.toStringAsFixed(3)),
+      if (errorCode != null) 'errorCode': errorCode,
+      if (wireErrorCode != null) 'wireErrorCode': wireErrorCode,
+      if (errorDetail != null) 'errorDetail': _redactSensitiveTokens(errorDetail!),
+      'timestamp': timestamp.toIso8601String(),
+    };
+  }
 
   factory TransferRecord.fromJson(Map<String, dynamic> json) {
     final dirStr = (json['direction'] as String?) ?? 'received';
     final statusStr = (json['status'] as String?) ?? 'completed';
     final rawFiles = (json['fileNames'] as List?) ?? const [];
+    final rawPaths = (json['paths'] as List?) ?? const [];
     return TransferRecord(
-      id: (json['id'] as String?) ?? '${json['timestamp'] ?? DateTime.now().millisecondsSinceEpoch}',
+      id: (json['id'] as String?) ??
+          '${json['timestamp'] ?? DateTime.now().millisecondsSinceEpoch}',
       session: (json['session'] as num?)?.toInt() ?? 0,
       direction: dirStr == 'sent' ? TransferDirection.sent : TransferDirection.received,
       status: TransferStatus.values.firstWhere(
@@ -86,7 +249,79 @@ class TransferRecord {
       peakSpeedMBps: (json['peakSpeedMBps'] as num?)?.toDouble() ?? 0.0,
       destDir: json['destDir'] as String?,
       timestamp: DateTime.tryParse((json['timestamp'] as String?) ?? '') ?? DateTime.now(),
+      transferMethod: json['transferMethod'] as String?,
+      transportMedium: json['transportMedium'] as String?,
+      discoveredMedium: json['discoveredMedium'] as String?,
+      connectionCount: (json['connectionCount'] as num?)?.toInt(),
+      rttMs: (json['rttMs'] as num?)?.toInt(),
+      paths: [
+        for (final item in rawPaths)
+          if (item is Map)
+            TransferPathSnapshot.fromJson(Map.from(item)),
+      ],
+      collisionPolicy: json['collisionPolicy'] as String?,
+      peerDeviceClass: json['peerDeviceClass'] as String?,
+      peerIdShort: json['peerIdShort'] as String?,
+      localPlatform: json['localPlatform'] as String?,
+      filesCompleted: (json['filesCompleted'] as num?)?.toInt(),
+      filesTotal: (json['filesTotal'] as num?)?.toInt(),
+      hasExecutables: json['hasExecutables'] as bool?,
+      errorCode: json['errorCode'] as String?,
+      wireErrorCode: (json['wireErrorCode'] as num?)?.toInt(),
+      errorDetail: json['errorDetail'] as String?,
     );
+  }
+}
+
+/// Serializes selected transfer records into a structured JSON envelope.
+String exportHistoryRecordsJson(
+  List<TransferRecord> records, {
+  bool anonymized = true,
+}) {
+  final payload = {
+    'schema_version': 1,
+    'exported_at': DateTime.now().toIso8601String(),
+    'anonymized': anonymized,
+    'record_count': records.length,
+    'records': records
+        .map((r) => anonymized ? r.toAnonymizedJson() : r.toJson())
+        .toList(),
+  };
+  return const JsonEncoder.withIndent('  ').convert(payload);
+}
+
+String _fnv1aShort(String input) {
+  var hash = 0x811c9dc5;
+  for (final codeUnit in input.codeUnits) {
+    hash ^= codeUnit;
+    hash = (hash * 0x01000193) & 0xffffffff;
+  }
+  return hash.toRadixString(16).padLeft(8, '0').substring(0, 8);
+}
+
+String _redactSensitiveTokens(String input) {
+  var out = input.replaceAll(
+    RegExp(r'\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b'),
+    '<ip>',
+  );
+  out = out.replaceAll(
+    RegExp(r'(?:/home/|/Users/|C:\\Users\\)[^\s/\\]+'),
+    '<home>',
+  );
+  return out;
+}
+
+String formatCollisionPolicyLabel(String raw) {
+  switch (raw.toLowerCase()) {
+    case 'autorename':
+    case 'auto_rename':
+      return 'Auto-Rename';
+    case 'overwrite':
+      return 'Overwrite';
+    case 'skip':
+      return 'Skip';
+    default:
+      return raw;
   }
 }
 

@@ -225,26 +225,26 @@ impl WorkQueue {
             }
         }
 
-        // 2. Process pack descriptors
+        // 2. Process pack descriptors, retaining only active (New/Resume) members so
+        // sender file completion counters match the receiver's written_members count.
         for pack in packs {
-            let mut all_skipped_or_rejected = true;
-            for &member_id in &pack.members {
-                if let Some(disp) = disp_map.get(&member_id) {
-                    if matches!(
-                        disp,
-                        EntryDisposition::New | EntryDisposition::Resume { .. }
-                    ) {
-                        all_skipped_or_rejected = false;
-                        break;
-                    }
-                }
-            }
+            let active_members: Vec<u32> = pack
+                .members
+                .iter()
+                .copied()
+                .filter(|member_id| {
+                    matches!(
+                        disp_map.get(member_id),
+                        Some(EntryDisposition::New | EntryDisposition::Resume { .. })
+                    )
+                })
+                .collect();
 
-            if !all_skipped_or_rejected {
+            if !active_members.is_empty() {
                 units_to_add.push(WorkUnit::Pack {
                     pack_id: pack.pack_id,
                     total_bytes: pack.total_bytes,
-                    members: pack.members.clone(),
+                    members: active_members,
                 });
             }
         }
@@ -731,5 +731,62 @@ mod tests {
             ParallelismAction::Decrease
         );
         assert_eq!(ctrl.current_connections(), 3);
+    }
+
+    #[tokio::test]
+    async fn test_work_queue_pack_excludes_skipped_and_rejected_members() {
+        let q = WorkQueue::new(1);
+        let packs = vec![
+            PackDesc {
+                pack_id: 10,
+                total_bytes: 300,
+                members: vec![1, 2, 3, 4],
+            },
+            PackDesc {
+                pack_id: 11,
+                total_bytes: 100,
+                members: vec![5],
+            },
+        ];
+        let ack = ManifestAckPayload {
+            page_no: 0,
+            dispositions: vec![
+                PerEntryDisposition {
+                    entry_id: 1,
+                    disposition: EntryDisposition::New,
+                },
+                PerEntryDisposition {
+                    entry_id: 2,
+                    disposition: EntryDisposition::Skip(ss_proto::messages::SkipReason::Identical),
+                },
+                PerEntryDisposition {
+                    entry_id: 3,
+                    disposition: EntryDisposition::Reject(WireErrorCode::Unsupported),
+                },
+                PerEntryDisposition {
+                    entry_id: 4,
+                    disposition: EntryDisposition::Resume { bitmap: vec![0] },
+                },
+                PerEntryDisposition {
+                    entry_id: 5,
+                    disposition: EntryDisposition::Skip(ss_proto::messages::SkipReason::Identical),
+                },
+            ],
+        };
+
+        q.enqueue_page(&[], &packs, &ack).await;
+        q.mark_manifest_finished().await;
+
+        match q.next_unit(0).await.unwrap() {
+            Some(WorkUnit::Pack {
+                pack_id, members, ..
+            }) => {
+                assert_eq!(pack_id, 10);
+                assert_eq!(members, vec![1, 4]);
+            }
+            other => panic!("Expected Pack 10 with active members [1, 4], got {other:?}"),
+        }
+        q.mark_completed(&WorkUnitKey::Pack { pack_id: 10 }).await;
+        assert!(q.next_unit(0).await.unwrap().is_none());
     }
 }

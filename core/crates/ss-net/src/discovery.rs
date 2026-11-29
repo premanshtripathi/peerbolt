@@ -87,6 +87,12 @@ pub struct DiscoveredPeer {
     pub token: [u8; 16],
     /// Human-readable display name if advertised.
     pub display_name: Option<String>,
+    /// Advertised device class (e.g. "phone", "tablet", "desktop") if known.
+    #[serde(default)]
+    pub device_class: Option<String>,
+    /// Advertised operating system family (e.g. "linux", "android", "windows", "macos") if known.
+    #[serde(default)]
+    pub device_os: Option<String>,
     /// Resolved reachable IP addresses and ports.
     pub addresses: Vec<SocketAddr>,
     /// Advertised listener TCP port.
@@ -110,6 +116,8 @@ pub struct DiscoveredPeer {
 pub struct DiscoveryConfig {
     /// Local display name (e.g. "Alice's Laptop").
     pub display_name: String,
+    /// Local device class (e.g. "phone", "tablet", "desktop").
+    pub device_class: String,
     /// Listener TCP port for incoming transfers.
     pub tcp_port: u16,
     /// Ephemeral 16-byte discovery token.
@@ -138,6 +146,7 @@ impl Default for DiscoveryConfig {
     fn default() -> Self {
         Self {
             display_name: "SecureShare Node".to_string(),
+            device_class: "desktop".to_string(),
             tcp_port: 53330,
             token: [0xaa; 16],
             epoch: 1,
@@ -172,6 +181,16 @@ impl PeerTable {
             }
             if incoming.display_name.is_some() && existing.display_name.is_none() {
                 existing.display_name = incoming.display_name;
+            }
+            if let Some(dc) = incoming.device_class {
+                if !dc.is_empty() {
+                    existing.device_class = Some(dc);
+                }
+            }
+            if let Some(os) = incoming.device_os {
+                if !os.is_empty() {
+                    existing.device_os = Some(os);
+                }
             }
             existing.tcp_port = incoming.tcp_port;
             existing.cipher_caps |= incoming.cipher_caps;
@@ -234,9 +253,14 @@ impl DiscoveryEngine {
                         ("m", m_val),
                     ];
                     let name_str = config.display_name.clone();
+                    let class_str = config.device_class.clone();
                     if !config.contacts_only {
                         properties.push(("n", &name_str));
                     }
+                    if !class_str.is_empty() {
+                        properties.push(("d", &class_str));
+                    }
+                    properties.push(("o", std::env::consts::OS));
 
                     // Register mDNS service
                     let ifaces = scan_interfaces(&InterfaceFilterPolicy::default());
@@ -294,6 +318,14 @@ impl DiscoveryEngine {
 
                                         let display_name =
                                             info.get_property_val_str("n").map(|s| s.to_string());
+                                        let device_class = info
+                                            .get_property_val_str("d")
+                                            .filter(|s| !s.is_empty())
+                                            .map(|s| s.to_string());
+                                        let device_os = info
+                                            .get_property_val_str("o")
+                                            .filter(|s| !s.is_empty())
+                                            .map(|s| s.to_string());
                                         let cipher_caps = info
                                             .get_property_val_str("c")
                                             .and_then(|s| u8::from_str_radix(s, 16).ok())
@@ -323,6 +355,8 @@ impl DiscoveryEngine {
                                         let peer = DiscoveredPeer {
                                             token,
                                             display_name,
+                                            device_class,
+                                            device_os,
                                             addresses: addrs,
                                             tcp_port: info.get_port(),
                                             source: DiscoverySource::T1Mdns,
@@ -471,6 +505,7 @@ impl DiscoveryEngine {
                                         } else {
                                             Some(beacon.display_name)
                                         },
+                                        device_class: None,
                                         addresses: vec![target_addr],
                                         tcp_port: beacon.tcp_port,
                                         source: DiscoverySource::T2UdpBeacon,
@@ -479,6 +514,7 @@ impl DiscoveryEngine {
                                         is_busy: beacon.flags.is_busy(),
                                         epoch: beacon.epoch,
                                         last_seen: SystemTime::now(),
+                                        device_os: None,
                                     };
 
                                     let (updated, _) = table_clone.write().await.upsert(peer);
@@ -615,6 +651,7 @@ async fn sweep_subnet(
             let peer = DiscoveredPeer {
                 token: pseudo_token,
                 display_name: None,
+                device_class: None,
                 addresses: vec![target_addr],
                 tcp_port: port,
                 source: DiscoverySource::T3NeighbourSweep,
@@ -623,6 +660,7 @@ async fn sweep_subnet(
                 is_busy: false,
                 epoch: 1,
                 last_seen: SystemTime::now(),
+                device_os: None,
             };
 
             let (updated, _) = table.write().await.upsert(peer);
@@ -658,6 +696,7 @@ mod tests {
         let p1 = DiscoveredPeer {
             token,
             display_name: Some("Alice".to_string()),
+            device_class: None,
             addresses: vec![addr1],
             tcp_port: 53330,
             source: DiscoverySource::T2UdpBeacon,
@@ -666,6 +705,7 @@ mod tests {
             is_busy: false,
             epoch: 1,
             last_seen: SystemTime::now(),
+            device_os: None,
         };
 
         let (_, is_new) = table.upsert(p1);
@@ -676,6 +716,7 @@ mod tests {
         let p2 = DiscoveredPeer {
             token,
             display_name: Some("Alice".to_string()),
+            device_class: None,
             addresses: vec![addr2],
             tcp_port: 53330,
             source: DiscoverySource::T1Mdns,
@@ -684,6 +725,7 @@ mod tests {
             is_busy: false,
             epoch: 1,
             last_seen: SystemTime::now(),
+            device_os: None,
         };
 
         let (updated, is_new2) = table.upsert(p2);

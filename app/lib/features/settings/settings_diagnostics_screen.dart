@@ -488,6 +488,33 @@ class _SettingsDiagnosticsScreenState
                 .update(unredactedLogging: val),
           ),
           const SizedBox(height: 12),
+          Builder(
+            builder: (context) {
+              final engine = ref.read(engineServiceProvider);
+              final hwActive = engine.hardwareKeyWrapActive;
+              final hasWrapped = engine.hasWrappedIdentityKeyFile;
+              return Card(
+                child: ListTile(
+                  leading: Icon(
+                    hwActive ? Icons.verified_user_rounded : Icons.vpn_key_outlined,
+                    color: hwActive ? Colors.green : Colors.blueGrey,
+                  ),
+                  title: const Text('Identity Key Protection'),
+                  subtitle: Text(
+                    hwActive
+                        ? 'Hardware KeyWrap active (${Platform.isAndroid ? "Android Keystore AES-256-GCM" : "OS Keychain/DPAPI"})'
+                        : hasWrapped
+                            ? 'Wrapped key file present (software fallback)'
+                            : 'Software key storage (no OS hardware keystore on this platform)',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: _showDiagnosticsModal,
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 12),
           OutlinedButton.icon(
             icon: const Icon(Icons.analytics_outlined),
             label: const Text('View Redacted Diagnostics Export'),

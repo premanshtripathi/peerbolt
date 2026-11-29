@@ -217,12 +217,14 @@ pub async fn write_hello<S: AsyncWrite + Unpin>(
 }
 
 /// Performs the initiator (dialer) side of the Noise XX control handshake (§5.3).
+#[allow(clippy::too_many_arguments)]
 pub async fn run_dialer_control_handshake<S: AsyncRead + AsyncWrite + Unpin>(
     stream: &mut S,
     identity: &IdentityKeyPair,
     dialer_hello: &Hello,
     listener_hello: &Hello,
     display_name: &str,
+    device_class: &str,
     nonce_i: [u8; 16],
     pair_nonce: Option<[u8; 16]>,
 ) -> Result<ControlHandshakeOutcome, CoreError> {
@@ -245,8 +247,9 @@ pub async fn run_dialer_control_handshake<S: AsyncRead + AsyncWrite + Unpin>(
         nonce_i,
         pair_nonce,
         app_ver: "1.0.0".to_string(),
-        device_class: "desktop".to_string(),
+        device_class: device_class.to_string(),
         display_name: display_name.to_string(),
+        os: Some(std::env::consts::OS.to_string()),
     };
     let mut msg3_buf = [0u8; MAX_HANDSHAKE_MSG_LEN];
     let (len3, outcome) = handshake.write_msg3(&msg3_payload, &mut msg3_buf)?;
@@ -261,7 +264,8 @@ pub async fn run_listener_control_handshake<S: AsyncRead + AsyncWrite + Unpin>(
     identity: &IdentityKeyPair,
     dialer_hello: &Hello,
     listener_hello: &Hello,
-) -> Result<ControlHandshakeOutcome, CoreError> {
+    device_class: &str,
+) -> Result<(ControlHandshakeOutcome, Duration), CoreError> {
     let negotiated = negotiate(dialer_hello, listener_hello)?;
     let prologue = control_prologue(&dialer_hello.encode(), &listener_hello.encode());
     let mut handshake = ControlListenerHandshake::new(
@@ -282,21 +286,30 @@ pub async fn run_listener_control_handshake<S: AsyncRead + AsyncWrite + Unpin>(
         nonce_r,
         session_id,
         app_ver: "1.0.0".to_string(),
-        device_class: "desktop".to_string(),
+        device_class: device_class.to_string(),
+        os: Some(std::env::consts::OS.to_string()),
     };
     let mut msg2_buf = [0u8; MAX_HANDSHAKE_MSG_LEN];
     let len2 = handshake.write_msg2(&msg2_payload, &mut msg2_buf)?;
+    let rtt_start = Instant::now();
     write_handshake_msg(stream, &msg2_buf[..len2]).await?;
 
     // Msg3: <- s, se + payload
     let msg3_bytes = read_handshake_msg(stream, WHOLE_HANDSHAKE_TIMEOUT).await?;
+    let measured_rtt = rtt_start.elapsed();
     let outcome = handshake.read_msg3(&msg3_bytes)?;
 
-    Ok(outcome)
+    Ok((outcome, measured_rtt))
 }
 
 /// Cache of recently accepted offers for auto-resume without re-prompting (§6.12).
 pub type RecentOffersCache = Arc<Mutex<HashMap<(PeerId, [u8; 16]), Instant>>>;
+
+/// Shared per-session active path telemetry `(LinkClass, rtt_ms, connections)`.
+pub type SessionPathStatsMap = Arc<Mutex<HashMap<u32, (ss_net::scoring::LinkClass, u16, u8)>>>;
+
+/// Shared per-session final `(files_total, bytes_total)` snapshot.
+pub type SessionTotalsMap = Arc<Mutex<HashMap<u32, (u32, u64)>>>;
 
 /// Context passed to session executor containing engine shared components.
 pub struct SessionContext {
@@ -332,6 +345,16 @@ pub struct SessionContext {
     pub recent_accepted_offers: RecentOffersCache,
     /// Disk sync durability policy.
     pub durability: ss_storage::sink::DurabilityMode,
+    /// Local device class string sent in Noise XX handshake payloads.
+    pub local_device_class: String,
+    /// Shared per-session active path telemetry `(LinkClass, rtt_ms, connections)`.
+    pub session_path_stats: SessionPathStatsMap,
+    /// Shared per-session verified remote peer `device_class` from Noise XX handshake.
+    pub session_peer_device_class: Arc<Mutex<HashMap<u32, String>>>,
+    /// Shared per-session verified remote peer `os` from Noise XX handshake.
+    pub session_peer_device_os: Arc<Mutex<HashMap<u32, String>>>,
+    /// Shared per-session final `(files_total, bytes_total)` snapshot.
+    pub session_totals: SessionTotalsMap,
 }
 
 impl SessionContext {
@@ -410,21 +433,28 @@ pub async fn execute_session(
         None,
     );
 
+    let detected_link_class = ss_net::scoring::infer_link_class_for_addrs(
+        primary_link.stream.local_addr().ok(),
+        &[primary_link.candidate.remote_addr],
+    );
+
     // 1. Run Noise XX Control Handshake
-    let outcome = match transport_role {
+    let (outcome, measured_rtt) = match transport_role {
         TransportRole::Dialer => {
             let n_i = nonce_i.unwrap_or_else(rand::random);
             let pair_nonce = qr_payload.as_ref().map(|q| q.pair_nonce);
-            run_dialer_control_handshake(
+            let out = run_dialer_control_handshake(
                 &mut primary_link.stream,
                 &ctx.identity,
                 &local_hello,
                 &primary_link.peer_hello,
                 &display_name,
+                &ctx.local_device_class,
                 n_i,
                 pair_nonce,
             )
-            .await?
+            .await?;
+            (out, primary_link.rtt)
         }
         TransportRole::Listener => {
             let dialer_hello = primary_link.peer_hello;
@@ -433,10 +463,45 @@ pub async fn execute_session(
                 &ctx.identity,
                 &dialer_hello,
                 &local_hello,
+                &ctx.local_device_class,
             )
             .await?
         }
     };
+
+    let measured_rtt_ms = measured_rtt.as_millis().clamp(1, u16::MAX as u128) as u16;
+    let remote_device_class = match transport_role {
+        TransportRole::Dialer => outcome.msg2.device_class.clone(),
+        TransportRole::Listener => outcome.msg3.device_class.clone(),
+    };
+    {
+        let mut dc_map = ctx.session_peer_device_class.lock().unwrap();
+        if dc_map.len() >= 64 {
+            if let Some(&oldest_key) = dc_map.keys().min() {
+                dc_map.remove(&oldest_key);
+            }
+        }
+        if !remote_device_class.is_empty() {
+            dc_map.insert(session_handle, remote_device_class.clone());
+        }
+    }
+    let remote_device_os = match transport_role {
+        TransportRole::Dialer => outcome.msg2.os.clone(),
+        TransportRole::Listener => outcome.msg3.os.clone(),
+    };
+    if let Some(os) = remote_device_os.filter(|s| !s.is_empty()) {
+        let mut os_map = ctx.session_peer_device_os.lock().unwrap();
+        if os_map.len() >= 64 {
+            if let Some(&oldest_key) = os_map.keys().min() {
+                os_map.remove(&oldest_key);
+            }
+        }
+        os_map.insert(session_handle, os);
+    }
+    ctx.session_path_stats
+        .lock()
+        .unwrap()
+        .insert(session_handle, (detected_link_class, measured_rtt_ms, 1));
 
     let remote_static_pub = outcome.remote_static_pub;
     let remote_peer_id = PeerId::from_public_key(&remote_static_pub);
@@ -576,13 +641,37 @@ pub async fn execute_session(
             .take()
             .ok_or_else(|| CoreError::InvalidState("Missing SAS receiver channel".into()))?;
 
-        match tokio::time::timeout(Duration::from_secs(120), rx).await {
+        let peer_disconnected = async {
+            let mut peek_buf = [0u8; 1];
+            match primary_link.stream.peek(&mut peek_buf).await {
+                Ok(0) | Err(_) => true,
+                Ok(_) => {
+                    // Peer sent encrypted application bytes (e.g. already trusted us and sent Offer);
+                    // stop peeking and wait for the local SAS decision.
+                    std::future::pending::<bool>().await
+                }
+            }
+        };
+
+        let sas_decision = tokio::select! {
+            res = tokio::time::timeout(Duration::from_secs(120), rx) => Some(res),
+            _ = peer_disconnected => None,
+        };
+
+        let Some(sas_res) = sas_decision else {
+            return Err(CoreError::Cancelled);
+        };
+
+        match sas_res {
             Ok(Ok(true)) => {
                 let now = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .unwrap()
                     .as_secs();
                 let mut store = ctx.trust_store.lock().unwrap();
+                if key_changed_warning {
+                    store.remove_by_display_name_except(&peer_name, &remote_peer_id);
+                }
                 store.insert(PeerRecord {
                     peer_id: remote_peer_id,
                     static_pub: remote_static_pub,
@@ -758,6 +847,15 @@ pub async fn execute_session(
         }
     };
 
+    ctx.session_path_stats.lock().unwrap().insert(
+        session_handle,
+        (
+            detected_link_class,
+            measured_rtt_ms,
+            data_streams.len().clamp(1, u8::MAX as usize) as u8,
+        ),
+    );
+
     // 5. Run Transfer Pipeline (Sender or Receiver §6.6)
     match data_role {
         DataRole::Sender => {
@@ -770,7 +868,7 @@ pub async fn execute_session(
                 compression_level: 3,
                 enable_compression: true,
                 corrupt_segment_once: None,
-                offer_id: explicit_offer_id,
+                offer_id: Some(explicit_offer_id.unwrap_or_else(rand::random)),
             };
 
             let outcome_res = run_sender_session(
@@ -795,6 +893,18 @@ pub async fn execute_session(
                 }
             };
 
+            {
+                let snap =
+                    ctx.telemetry
+                        .tick(session_handle, ss_transfer::SessionState::Finish, true);
+                let mut totals = ctx.session_totals.lock().unwrap();
+                if totals.len() >= 64 {
+                    if let Some(&oldest_key) = totals.keys().min() {
+                        totals.remove(&oldest_key);
+                    }
+                }
+                totals.insert(session_handle, (snap.files_total, snap.bytes_total));
+            }
             let _ = ctx.event_tx.send(EngineEvent::SessionCompleted {
                 session: session_handle,
                 files: outcome.files_transferred,
@@ -951,6 +1061,18 @@ pub async fn execute_session(
                 crate::engine::cleanup_orphan_journal_if_no_parts(&final_dest);
             }
 
+            {
+                let snap =
+                    ctx.telemetry
+                        .tick(session_handle, ss_transfer::SessionState::Finish, true);
+                let mut totals = ctx.session_totals.lock().unwrap();
+                if totals.len() >= 64 {
+                    if let Some(&oldest_key) = totals.keys().min() {
+                        totals.remove(&oldest_key);
+                    }
+                }
+                totals.insert(session_handle, (snap.files_total, snap.bytes_total));
+            }
             let _ = ctx.event_tx.send(EngineEvent::SessionCompleted {
                 session: session_handle,
                 files: outcome.files_transferred,

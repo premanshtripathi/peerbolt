@@ -304,6 +304,20 @@ class SecureShareEngineService {
   final Map<int, String> _sessionPeerNames = <int, String>{};
   final Map<int, List<String>> _sessionFileNames = <int, List<String>>{};
   final Map<int, String> _sessionDestDirs = <int, String>{};
+  final Map<int, String> _sessionTransferMethod = <int, String>{};
+  final Map<int, String> _sessionTransportMedium = <int, String>{};
+  final Map<int, String> _sessionDiscoveredMedium = <int, String>{};
+  final Map<int, int> _sessionConnectionCount = <int, int>{};
+  final Map<int, int> _sessionRttMs = <int, int>{};
+  final Map<int, List<TransferPathSnapshot>> _sessionPaths = <int, List<TransferPathSnapshot>>{};
+  final Map<int, String> _sessionCollisionPolicy = <int, String>{};
+  final Map<int, String> _sessionPeerDeviceClass = <int, String>{};
+  final Map<int, String> _sessionPeerDeviceOs = <int, String>{};
+  final Map<int, String> _sessionPeerIdShort = <int, String>{};
+  final Map<int, bool> _sessionHasExecutables = <int, bool>{};
+  final Map<int, FfiCoreError> _sessionErrors = <int, FfiCoreError>{};
+  final Map<String, FfiPeerInfo> _peersByAddr = <String, FfiPeerInfo>{};
+  final Map<String, FfiPeerInfo> _peersByName = <String, FfiPeerInfo>{};
   final Set<int> _recordedHistorySessions = <int>{};
   final Map<int, TransferRecord> _completedRecordsBySession = <int, TransferRecord>{};
 
@@ -329,8 +343,21 @@ class SecureShareEngineService {
     _sessionPeerNames.clear();
     _sessionFileNames.clear();
     _sessionDestDirs.clear();
+    _sessionTransferMethod.clear();
+    _sessionTransportMedium.clear();
+    _sessionDiscoveredMedium.clear();
+    _sessionConnectionCount.clear();
+    _sessionRttMs.clear();
+    _sessionPaths.clear();
+    _sessionCollisionPolicy.clear();
+    _sessionPeerDeviceClass.clear();
+    _sessionPeerDeviceOs.clear();
+    _sessionPeerIdShort.clear();
+    _sessionHasExecutables.clear();
+    _sessionErrors.clear();
     _recordedHistorySessions.clear();
     _completedRecordsBySession.clear();
+    _syncTransferKeepAlive();
     _engineRestartController.add(_engineEpoch);
   }
 
@@ -402,22 +429,30 @@ class SecureShareEngineService {
     final finalDurationMs =
         (durationMs != null && durationMs > 0) ? durationMs : wallMs;
 
-    final bytes = (bytesTransferred != null && bytesTransferred > 0)
-        ? bytesTransferred
-        : (_sessionLastBytes[session] ?? 0);
+    final bytes = bytesTransferred ?? (_sessionLastBytes[session] ?? 0);
     final totalBytes = _sessionTotalBytes[session] ?? bytes;
-    final files = (filesTransferred != null && filesTransferred > 0)
-        ? filesTransferred
-        : (_sessionFilesDone[session] ?? _sessionFilesTotal[session] ?? 0);
+    final filesDone = filesTransferred ?? (_sessionFilesDone[session] ?? 0);
 
     final durationSecs = finalDurationMs / 1000.0;
-    final avgMBps = (bytes > 0 && durationSecs > 0.05)
-        ? (bytes / (1024.0 * 1024.0)) / durationSecs
-        : (_sessionPeakSpeedMBps[session] ?? 0.0);
+    final avgMBps = bytes == 0
+        ? 0.0
+        : ((durationSecs > 0.05)
+            ? (bytes / (1024.0 * 1024.0)) / durationSecs
+            : (_sessionPeakSpeedMBps[session] ?? 0.0));
     final peakRaw = _sessionPeakSpeedMBps[session] ?? 0.0;
     final peakMBps = peakRaw > avgMBps ? peakRaw : avgMBps;
 
     final isRecv = _receiveSessions.contains(session);
+    final filesTotal = _sessionFilesTotal[session] ??
+        (filesDone > 0 ? filesDone : (_sessionFileNames[session]?.length ?? 0));
+    final err = status == TransferStatus.failed
+        ? (_sessionErrors[session] ?? _lastError)
+        : null;
+    final method = _sessionTransferMethod[session] ??
+        (isRecv ? 'Auto-Accepted' : 'Direct Transfer');
+    final policy = _sessionCollisionPolicy[session] ??
+        (isRecv ? _defaultCollisionPolicy.name : null);
+
     final record = TransferRecord(
       id: '${DateTime.now().millisecondsSinceEpoch}_$session',
       session: session,
@@ -425,7 +460,9 @@ class SecureShareEngineService {
       status: status,
       peerName: _sessionPeerNames[session] ?? 'Peer device',
       fileNames: _sessionFileNames[session] ?? const <String>[],
-      fileCount: files > 0 ? files : (_sessionFileNames[session]?.length ?? 0),
+      fileCount: filesTransferred != null
+          ? filesDone
+          : (filesDone > 0 ? filesDone : (_sessionFileNames[session]?.length ?? 0)),
       bytesTransferred: bytes,
       totalBytes: totalBytes > 0 ? totalBytes : bytes,
       durationMs: finalDurationMs,
@@ -433,6 +470,23 @@ class SecureShareEngineService {
       peakSpeedMBps: peakMBps,
       destDir: isRecv ? (_sessionDestDirs[session] ?? _activeDownloadDir) : null,
       timestamp: DateTime.now(),
+      transferMethod: method,
+      transportMedium: _sessionTransportMedium[session],
+      discoveredMedium: _sessionDiscoveredMedium[session],
+      connectionCount: _sessionConnectionCount[session],
+      rttMs: _sessionRttMs[session],
+      paths: _sessionPaths[session] ?? const <TransferPathSnapshot>[],
+      collisionPolicy: policy,
+      peerDeviceClass: _sessionPeerDeviceClass[session],
+      peerDeviceOs: _sessionPeerDeviceOs[session],
+      peerIdShort: _sessionPeerIdShort[session],
+      localPlatform: Platform.operatingSystem,
+      filesCompleted: filesDone,
+      filesTotal: filesTotal,
+      hasExecutables: _sessionHasExecutables[session],
+      errorCode: err?.code,
+      wireErrorCode: err?.wireCode,
+      errorDetail: err?.detail,
     );
 
     _completedRecordsBySession[session] = record;
@@ -693,8 +747,8 @@ class SecureShareEngineService {
       defaultCollisionPolicy: _defaultCollisionPolicy,
       identityKeyHex: _identityKeyHex,
     );
-    _resetSessionTracking();
     final peerId = init(config: cfg);
+    _resetSessionTracking();
     try {
       startDiscovery();
     } catch (e) {
@@ -840,17 +894,65 @@ class SecureShareEngineService {
 
   final Set<int> _activeTransferSessions = <int>{};
   bool _transferKeepAliveActive = false;
+  Timer? _androidFgsStartTimer;
+  bool _androidFgsStarted = false;
+
+  void _cacheDiscoveredPeer(FfiPeerInfo peer) {
+    for (final addr in peer.addresses) {
+      _peersByAddr[addr] = peer;
+      final host = addr.split(':').first;
+      if (host.isNotEmpty) {
+        _peersByAddr[host] = peer;
+      }
+    }
+    if (peer.displayName.trim().isNotEmpty) {
+      _peersByName[peer.displayName.trim().toLowerCase()] = peer;
+    }
+  }
 
   void _handleTransferLifecycle(FfiEngineEvent event) {
-    if (event is ErrorEvent) {
+    if (event is PeerFoundEvent) {
+      _cacheDiscoveredPeer(event.peer);
+    } else if (event is PeerUpdatedEvent) {
+      _cacheDiscoveredPeer(event.peer);
+    } else if (event is ErrorEvent) {
       _lastError = event.error;
+      for (final activeSession in _activeTransferSessions) {
+        _sessionErrors[activeSession] = event.error;
+      }
+    } else if (event is SasReadyEvent) {
+      if (event.peerName.trim().isNotEmpty) {
+        _sessionPeerNames[event.session] = event.peerName.trim();
+      }
+      if (event.peerId.length >= 8) {
+        _sessionPeerIdShort[event.session] = event.peerId.substring(0, 8);
+      }
     } else if (event is IncomingOfferEvent) {
       _receiveSessions.add(event.session);
       _sessionPeerNames[event.session] = event.senderName;
       _sessionFileNames[event.session] = event.roots;
       _sessionTotalBytes[event.session] = event.totalBytes;
       _sessionFilesTotal[event.session] = event.totalFiles;
+      _sessionTransferMethod[event.session] = 'Incoming Offer';
+      _sessionHasExecutables[event.session] = event.hasExecutables;
+      final knownPeer = _peersByName[event.senderName.trim().toLowerCase()];
+      if (knownPeer != null) {
+        _sessionDiscoveredMedium[event.session] = knownPeer.linkClass.displayName;
+        _sessionPeerDeviceClass[event.session] = knownPeer.deviceClass;
+        if (knownPeer.deviceOs != null && knownPeer.deviceOs!.isNotEmpty) {
+          _sessionPeerDeviceOs[event.session] = knownPeer.deviceOs!;
+        }
+        if (knownPeer.peerIdHex.length >= 8) {
+          _sessionPeerIdShort[event.session] = knownPeer.peerIdHex.substring(0, 8);
+        }
+      }
     } else if (event is SessionStateEvent) {
+      if (event.peerDeviceClass != null && event.peerDeviceClass!.isNotEmpty) {
+        _sessionPeerDeviceClass[event.session] = event.peerDeviceClass!;
+      }
+      if (event.peerDeviceOs != null && event.peerDeviceOs!.isNotEmpty) {
+        _sessionPeerDeviceOs[event.session] = event.peerDeviceOs!;
+      }
       switch (event.state) {
         case FfiSessionState.manifest:
         case FfiSessionState.streaming:
@@ -885,6 +987,18 @@ class SecureShareEngineService {
           break;
       }
     } else if (event is SessionCompletedEvent) {
+      if (event.peerDeviceClass != null && event.peerDeviceClass!.isNotEmpty) {
+        _sessionPeerDeviceClass[event.session] = event.peerDeviceClass!;
+      }
+      if (event.peerDeviceOs != null && event.peerDeviceOs!.isNotEmpty) {
+        _sessionPeerDeviceOs[event.session] = event.peerDeviceOs!;
+      }
+      if (event.filesTotal != null && event.filesTotal! > 0) {
+        _sessionFilesTotal[event.session] = event.filesTotal!;
+      }
+      if (event.bytesTotal != null && event.bytesTotal! > 0) {
+        _sessionTotalBytes[event.session] = event.bytesTotal!;
+      }
       _activeTransferSessions.remove(event.session);
       _syncTransferKeepAlive();
       _recordSessionHistory(
@@ -909,16 +1023,24 @@ class SecureShareEngineService {
     if (shouldBeActive) {
       unawaited(WakelockPlus.enable().catchError((_) {}));
       if (Platform.isAndroid) {
-        unawaited(
-          SecureSharePlatformChannel.startForegroundTransferService(
-            title: 'SecureShare Transfer Active',
-            content: 'Transferring files...',
-          ),
-        );
+        _androidFgsStartTimer?.cancel();
+        _androidFgsStartTimer = Timer(const Duration(milliseconds: 400), () {
+          if (!_transferKeepAliveActive || _androidFgsStarted) return;
+          _androidFgsStarted = true;
+          unawaited(
+            SecureSharePlatformChannel.startForegroundTransferService(
+              title: 'SecureShare Transfer Active',
+              content: 'Transferring files...',
+            ),
+          );
+        });
       }
     } else {
+      _androidFgsStartTimer?.cancel();
+      _androidFgsStartTimer = null;
       unawaited(WakelockPlus.disable().catchError((_) {}));
-      if (Platform.isAndroid) {
+      if (Platform.isAndroid && _androidFgsStarted) {
+        _androidFgsStarted = false;
         unawaited(SecureSharePlatformChannel.stopForegroundTransferService());
       }
     }
@@ -960,6 +1082,27 @@ class SecureShareEngineService {
         if (spd > prevPeak) {
           _sessionPeakSpeedMBps[tick.session] = spd;
         }
+        if (tick.paths.isNotEmpty) {
+          final totalConns =
+              tick.paths.fold<int>(0, (sum, p) => sum + p.connections);
+          _sessionConnectionCount[tick.session] = totalConns;
+          _sessionTransportMedium[tick.session] = tick.paths.first.class_.displayName;
+          final rtts = tick.paths.map((p) => p.rttMs).where((r) => r >= 0).toList();
+          if (rtts.isNotEmpty) {
+            rtts.sort();
+            _sessionRttMs[tick.session] = rtts.first;
+          }
+          _sessionPaths[tick.session] = tick.paths
+              .map(
+                (p) => TransferPathSnapshot(
+                  linkClass: p.class_.displayName,
+                  connections: p.connections,
+                  rttMs: p.rttMs,
+                  speedBps: p.speedBps,
+                ),
+              )
+              .toList();
+        }
         _progressTickController.add(tick);
       }
     } catch (e) {
@@ -987,10 +1130,31 @@ class SecureShareEngineService {
       sourcePaths: paths,
       qrUri: qrUri,
     );
+    FfiPeerInfo? matchedPeer;
+    for (final addr in targetAddrs) {
+      matchedPeer = _peersByAddr[addr] ?? _peersByAddr[addr.split(':').first];
+      if (matchedPeer != null) break;
+    }
+
     _sessionStartTimes[session] = DateTime.now();
     _sessionPeerNames[session] = (peerName != null && peerName.trim().isNotEmpty)
         ? peerName.trim()
-        : (targetAddrs.isNotEmpty ? targetAddrs.first.split(':').first : 'Peer device');
+        : (matchedPeer != null && matchedPeer.displayName.trim().isNotEmpty
+            ? matchedPeer.displayName.trim()
+            : (targetAddrs.isNotEmpty ? targetAddrs.first.split(':').first : 'Peer device'));
+    _sessionTransferMethod[session] = (qrUri != null && qrUri.trim().isNotEmpty)
+        ? 'QR Code'
+        : (matchedPeer != null ? 'Nearby Discovery' : 'Manual IP');
+    if (matchedPeer != null) {
+      _sessionDiscoveredMedium[session] = matchedPeer.linkClass.displayName;
+      _sessionPeerDeviceClass[session] = matchedPeer.deviceClass;
+      if (matchedPeer.deviceOs != null && matchedPeer.deviceOs!.isNotEmpty) {
+        _sessionPeerDeviceOs[session] = matchedPeer.deviceOs!;
+      }
+      if (matchedPeer.peerIdHex.length >= 8) {
+        _sessionPeerIdShort[session] = matchedPeer.peerIdHex.substring(0, 8);
+      }
+    }
     _sessionFileNames[session] = paths
         .map((p) => p.split(Platform.pathSeparator).last)
         .toList();
@@ -1112,6 +1276,7 @@ class SecureShareEngineService {
   }) {
     _receiveSessions.add(session);
     _sessionStartTimes.putIfAbsent(session, () => DateTime.now());
+    _sessionCollisionPolicy[session] = policy.name;
     if (destDir != null && destDir.isNotEmpty) {
       _sessionDestDirs[session] = destDir;
     }
@@ -1177,10 +1342,33 @@ final engineServiceProvider = Provider<SecureShareEngineService>((ref) {
   return service;
 });
 
-/// Decoupled 10 Hz progress stream provider.
-final progressTickProvider = StreamProvider.autoDispose<FfiProgressTick>((ref) {
+/// Holds the latest 10 Hz progress tick and clears synchronously on engine restart.
+class ProgressTickNotifier extends StateNotifier<FfiProgressTick?> {
+  StreamSubscription<FfiProgressTick>? _tickSub;
+  StreamSubscription<int>? _restartSub;
+
+  ProgressTickNotifier(SecureShareEngineService engine) : super(null) {
+    _restartSub = engine.engineRestartStream.listen((_) {
+      state = null;
+    });
+    _tickSub = engine.progressStream.listen((tick) {
+      state = tick;
+    });
+  }
+
+  @override
+  void dispose() {
+    _tickSub?.cancel();
+    _restartSub?.cancel();
+    super.dispose();
+  }
+}
+
+/// Decoupled 10 Hz progress tick provider (null whenever engine restarts).
+final progressTickProvider =
+    StateNotifierProvider<ProgressTickNotifier, FfiProgressTick?>((ref) {
   final engine = ref.watch(engineServiceProvider);
-  return engine.progressStream;
+  return ProgressTickNotifier(engine);
 });
 
 /// Discrete low-frequency events stream provider.
@@ -1236,6 +1424,7 @@ class PeersNotifier extends StateNotifier<List<FfiPeerInfo>> {
           deviceClass: (incomingUnknown && existingNamed)
               ? existing.deviceClass
               : incoming.deviceClass,
+          deviceOs: incoming.deviceOs ?? existing.deviceOs,
           addresses: <String>{...existing.addresses, ...incoming.addresses}.toList(),
           linkClass: incoming.linkClass,
           lastSeenEpochMs: incoming.lastSeenEpochMs >= existing.lastSeenEpochMs

@@ -180,7 +180,7 @@ async fn recv_frame_with_liveness<S: AsyncRead + AsyncWrite + Unpin + Send>(
 ) -> Result<(FrameHeader, Vec<u8>), TransferError> {
     loop {
         let (hdr, payload) =
-            match tokio::time::timeout(Duration::from_secs(10), stream.recv_frame()).await {
+            match tokio::time::timeout(Duration::from_secs(30), stream.recv_frame()).await {
                 Ok(Ok(Some(pair))) => pair,
                 Ok(Ok(None)) => return Err(TransferError::SessionEnded),
                 Ok(Err(e)) => return Err(e),
@@ -230,6 +230,14 @@ where
     let num_data = data_streams.len().max(1);
     let work_queue = WorkQueue::new(num_data);
 
+    let total_files = scan_result
+        .entries
+        .iter()
+        .filter(|e| e.kind == EntryKind::File)
+        .count() as u32;
+    telemetry.set_files_total(total_files);
+    telemetry.set_bytes_total(scan_result.summary.bytes_est);
+
     // 1. Send OFFER on control stream (§6.7)
     telemetry.set_state(SessionState::Offer);
     let offer = Offer {
@@ -266,8 +274,6 @@ where
     }
 
     let zstd_agreed = reply.features.zstd && config.enable_compression;
-    telemetry.set_files_total(scan_result.entries.len() as u32);
-    telemetry.set_bytes_total(scan_result.summary.bytes_est);
 
     // 3. Shared state and manifest exchange
     telemetry.set_state(SessionState::Manifest);
@@ -358,6 +364,8 @@ where
     let mut worker_handles = Vec::new();
     let mut worker_abort_guard = AbortHandlesGuard(Vec::new());
     let active_workers = Arc::new(AtomicUsize::new(data_streams.len().max(1)));
+    let retained_streams: Arc<Mutex<Vec<FramedRecordStream<S>>>> =
+        Arc::new(Mutex::new(Vec::with_capacity(data_streams.len())));
 
     for (conn_id, mut data_stream) in data_streams.into_iter().enumerate() {
         let q = work_queue.clone();
@@ -367,6 +375,7 @@ where
         let shared = shared_state.clone();
         let entries = entries_by_id.clone();
         let active_workers = active_workers.clone();
+        let retained = retained_streams.clone();
 
         let handle = tokio::spawn(async move {
             let worker_res: Result<(), TransferError> = async {
@@ -655,7 +664,45 @@ where
                                         offset: now_ts,
                                         len: 8,
                                     };
-                                    let _ = data_stream.send_frame(&ping_hdr, &now_ts.to_be_bytes()).await;
+                                    data_stream
+                                        .send_frame(&ping_hdr, &now_ts.to_be_bytes())
+                                        .await?;
+                                    // Consume the matching PONG so unread bytes never trigger TCP RST on close
+                                    loop {
+                                        let (resp_hdr, resp_pay) = match tokio::time::timeout(
+                                            Duration::from_secs(10),
+                                            data_stream.recv_frame(),
+                                        )
+                                        .await
+                                        {
+                                            Ok(Ok(Some(pair))) => pair,
+                                            Ok(Ok(None)) => return Err(TransferError::SessionEnded),
+                                            Ok(Err(e)) => return Err(e),
+                                            Err(_) => {
+                                                return Err(TransferError::Wire(
+                                                    WireErrorCode::Timeout,
+                                                ))
+                                            }
+                                        };
+                                        match resp_hdr.ty {
+                                            FrameType::Pong => break,
+                                            FrameType::Ping => {
+                                                let pong_hdr = FrameHeader {
+                                                    ty: FrameType::Pong,
+                                                    flags: FrameFlags::empty(),
+                                                    unit_id: resp_hdr.unit_id,
+                                                    offset: resp_hdr.offset,
+                                                    len: resp_pay.len() as u32,
+                                                };
+                                                data_stream.send_frame(&pong_hdr, &resp_pay).await?;
+                                            }
+                                            other => {
+                                                return Err(TransferError::Protocol(format!(
+                                                    "Unexpected frame while awaiting PONG: {other:?}"
+                                                )));
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         };
@@ -688,6 +735,8 @@ where
                     Err(e)
                 }
             } else {
+                // Keep data stream open until SessionEnd completes on the control stream
+                retained.lock().await.push(data_stream);
                 let _ = active_workers.fetch_sub(1, Ordering::SeqCst);
                 Ok(())
             }
@@ -727,6 +776,7 @@ where
         return Err(TransferError::Wire(WireErrorCode::Protocol));
     }
 
+    drop(retained_streams);
     telemetry.set_state(SessionState::Finish);
 
     Ok(SenderOutcome {
@@ -1034,20 +1084,36 @@ where
     let mut _destination_root = destination_root;
 
     if let Some(ref gate) = config.offer_gate {
-        let decision = match gate(offer.clone()).await {
-            Ok(d) => d,
-            Err(code) => {
-                let reply = OfferReply {
-                    accept: false,
-                    reject_reason: Some(code),
-                    dest: None,
-                    limits: None,
-                    features: OfferReplyFeatures { zstd: false },
-                };
-                let _ = control_stream
-                    .send_cbor(FrameType::OfferReply, 0, 0, &reply)
-                    .await;
-                return Err(TransferError::OfferRejected(Some(code)));
+        let decision = tokio::select! {
+            gate_res = gate(offer.clone()) => {
+                match gate_res {
+                    Ok(d) => d,
+                    Err(code) => {
+                        let reply = OfferReply {
+                            accept: false,
+                            reject_reason: Some(code),
+                            dest: None,
+                            limits: None,
+                            features: OfferReplyFeatures { zstd: false },
+                        };
+                        let _ = control_stream
+                            .send_cbor(FrameType::OfferReply, 0, 0, &reply)
+                            .await;
+                        return Err(TransferError::OfferRejected(Some(code)));
+                    }
+                }
+            }
+            remote_res = control_stream.recv_frame() => {
+                match remote_res {
+                    Ok(None) | Err(_) => return Err(TransferError::Cancelled),
+                    Ok(Some((hdr, _)))
+                        if hdr.ty == FrameType::SessionEnd
+                            || hdr.ty == FrameType::Error =>
+                    {
+                        return Err(TransferError::Cancelled);
+                    }
+                    Ok(Some(_)) => return Err(TransferError::Wire(WireErrorCode::Protocol)),
+                }
             }
         };
         if !decision.accept {

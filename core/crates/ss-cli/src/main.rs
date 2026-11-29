@@ -793,6 +793,7 @@ fn measure_noise_resolver_speed(
         session_id: [0xcc; 16],
         app_ver: "1.0.0".into(),
         device_class: "desktop".into(),
+        os: None,
     };
     let mut msg2_buf = [0u8; 2048];
     let len2 = listener.write_msg2(&msg2_payload, &mut msg2_buf)?;
@@ -805,6 +806,7 @@ fn measure_noise_resolver_speed(
         app_ver: "1.0.0".into(),
         device_class: "desktop".into(),
         display_name: "CLI".into(),
+        os: None,
     };
     let mut msg3_buf = [0u8; 2048];
     let (len3, dialer_outcome) = dialer.write_msg3(&msg3_payload, &mut msg3_buf)?;

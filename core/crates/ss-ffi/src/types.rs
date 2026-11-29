@@ -521,6 +521,10 @@ impl From<FfiCollisionPolicy> for CollisionPolicy {
     }
 }
 
+fn default_peer_device_class() -> String {
+    "desktop".to_string()
+}
+
 /// Discovered peer candidate DTO (§9.1).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FfiPeerInfo {
@@ -528,6 +532,12 @@ pub struct FfiPeerInfo {
     pub peer_id_hex: String,
     /// Human-readable advertised device name.
     pub display_name: String,
+    /// Advertised device class (e.g. "phone", "tablet", "desktop").
+    #[serde(default = "default_peer_device_class")]
+    pub device_class: String,
+    /// Advertised operating system family (e.g. "linux", "android", "windows", "macos").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_os: Option<String>,
     /// Candidate socket addresses (`ip:port`).
     pub addresses: Vec<String>,
     /// Best estimated link hardware class.
@@ -543,12 +553,16 @@ impl From<DiscoveredPeer> for FfiPeerInfo {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
+        let best_link_class =
+            ss_net::scoring::infer_link_class_for_addrs(None, &p.addresses).into();
 
         Self {
             peer_id_hex: to_hex(&p.token),
             display_name: p.display_name.unwrap_or_else(|| "Unknown Peer".into()),
+            device_class: p.device_class.unwrap_or_else(default_peer_device_class),
+            device_os: p.device_os,
             addresses: p.addresses.iter().map(|a| a.to_string()).collect(),
-            best_link_class: FfiLinkClass::Wifi5or6GHz,
+            best_link_class,
             last_seen_epoch_ms,
         }
     }
@@ -610,6 +624,12 @@ pub enum FfiEngineEvent {
         state: FfiSessionState,
         /// Optional human-readable or redacted transition detail.
         detail: Option<String>,
+        /// Authenticated remote peer device class observed during handshake.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        peer_device_class: Option<String>,
+        /// Authenticated remote peer OS family observed during handshake.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        peer_device_os: Option<String>,
     },
     /// Transfer session successfully completed and verified.
     SessionCompleted {
@@ -619,6 +639,18 @@ pub enum FfiEngineEvent {
         files: u64,
         /// Total bytes transferred.
         bytes: u64,
+        /// Total files in the session manifest (including skipped files).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        files_total: Option<u32>,
+        /// Total bytes in the session manifest (including skipped files).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bytes_total: Option<u64>,
+        /// Authenticated remote peer device class observed during handshake.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        peer_device_class: Option<String>,
+        /// Authenticated remote peer OS family observed during handshake.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        peer_device_os: Option<String>,
     },
     /// Non-fatal operational warning.
     Warning {
@@ -679,6 +711,8 @@ impl From<EngineEvent> for FfiEngineEvent {
                 session,
                 state: state.into(),
                 detail,
+                peer_device_class: None,
+                peer_device_os: None,
             },
             EngineEvent::SessionCompleted {
                 session,
@@ -688,6 +722,10 @@ impl From<EngineEvent> for FfiEngineEvent {
                 session,
                 files,
                 bytes,
+                files_total: None,
+                bytes_total: None,
+                peer_device_class: None,
+                peer_device_os: None,
             },
             EngineEvent::Warning { session, message } => {
                 FfiEngineEvent::Warning { session, message }

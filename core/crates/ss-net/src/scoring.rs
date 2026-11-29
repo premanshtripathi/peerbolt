@@ -141,6 +141,11 @@ pub fn classify_link(
         || lower_name.contains("aware")
         || lower_name.contains("wfd")
         || lower_name.starts_with("awdl")
+        || lower_name.starts_with("swlan")
+        || lower_name.starts_with("softap")
+        || lower_name.starts_with("ap_br")
+        || lower_name == "ap0"
+        || lower_name == "ap1"
     {
         return LinkClass::WifiDirectOrP2p;
     }
@@ -189,6 +194,8 @@ pub fn classify_link(
         if let Some(speed) = speed_bps {
             if speed >= 150_000_000 {
                 return LinkClass::Wifi5or6GHz;
+            } else if speed > 0 {
+                return LinkClass::Wifi2_4GHzOrFastEthernet;
             }
         }
         return LinkClass::Wifi5or6GHz;
@@ -204,6 +211,139 @@ pub fn classify_link(
     } else {
         LinkClass::Wifi2_4GHzOrFastEthernet
     }
+}
+
+/// Probes whether a local wireless interface is currently operating on 5/6 GHz (`Some(true)`)
+/// or 2.4 GHz (`Some(false)`). Returns `None` on non-Linux targets or if frequency is unavailable.
+#[must_use]
+pub fn probe_wifi_is_5ghz(if_name: &str, if_type: &str) -> Option<bool> {
+    #[cfg(target_os = "linux")]
+    {
+        let lower_name = if_name.to_ascii_lowercase();
+        let lower_type = if_type.to_ascii_lowercase();
+        let looks_wireless = lower_name.starts_with("wl")
+            || lower_name.starts_with("wlan")
+            || lower_type.contains("wireless")
+            || lower_type.contains("802.11");
+        if !looks_wireless {
+            return None;
+        }
+
+        fn parse_mhz(text: &str) -> Option<u32> {
+            // Matches `channel 11 (2462 MHz)` from `iw dev <if> info`
+            if let Some(pos) = text.find(" MHz)") {
+                let prefix = &text[..pos];
+                if let Some(open) = prefix.rfind('(') {
+                    if let Ok(mhz) = prefix[open + 1..].trim().parse::<u32>() {
+                        return Some(mhz);
+                    }
+                }
+            }
+            // Matches `freq: 2462` or `freq: 5180.0` from `iw dev <if> link`
+            for line in text.lines() {
+                let trimmed = line.trim();
+                if let Some(rest) = trimmed.strip_prefix("freq:") {
+                    let token = rest.split_whitespace().next().unwrap_or("");
+                    let int_part = token.split('.').next().unwrap_or("");
+                    if let Ok(mhz) = int_part.parse::<u32>() {
+                        return Some(mhz);
+                    }
+                }
+            }
+            None
+        }
+
+        for bin in ["iw", "/usr/sbin/iw", "/sbin/iw"] {
+            for subcmd in ["info", "link"] {
+                if let Ok(out) = std::process::Command::new(bin)
+                    .args(["dev", if_name, subcmd])
+                    .output()
+                {
+                    if out.status.success() {
+                        let stdout = String::from_utf8_lossy(&out.stdout);
+                        if let Some(mhz) = parse_mhz(&stdout) {
+                            if mhz >= 4900 {
+                                return Some(true);
+                            } else if (2400..2500).contains(&mhz) {
+                                return Some(false);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (if_name, if_type);
+        None
+    }
+}
+
+/// Infers the active local [`LinkClass`] for a socket or peer candidate list by matching
+/// the bound local IP (preferred) or remote IPv4 subnet against local OS interfaces.
+#[must_use]
+pub fn infer_link_class_for_addrs(
+    local_addr: Option<std::net::SocketAddr>,
+    remote_addrs: &[std::net::SocketAddr],
+) -> LinkClass {
+    if local_addr.is_some_and(|a| a.ip().is_loopback())
+        || (!remote_addrs.is_empty() && remote_addrs.iter().all(|a| a.ip().is_loopback()))
+    {
+        return LinkClass::WiredEthernet1G;
+    }
+
+    let policy = crate::interfaces::InterfaceFilterPolicy::default();
+    let ifaces = crate::interfaces::scan_interfaces(&policy);
+
+    if let Some(laddr) = local_addr {
+        let lip = laddr.ip();
+        for iface in &ifaces {
+            let matched = match lip {
+                std::net::IpAddr::V4(v4) => iface.ipv4.iter().any(|n| n.addr == v4),
+                std::net::IpAddr::V6(v6) => iface.ipv6.iter().any(|n| n.addr == v6),
+            };
+            if matched {
+                let is_5g = probe_wifi_is_5ghz(&iface.name, &iface.if_type);
+                return classify_link(
+                    &iface.name,
+                    iface.description.as_deref(),
+                    &iface.if_type,
+                    iface.transmit_speed_bps,
+                    is_5g,
+                );
+            }
+        }
+    }
+
+    let mut best: Option<LinkClass> = None;
+    for raddr in remote_addrs {
+        if let std::net::IpAddr::V4(r4) = raddr.ip() {
+            let r_u32 = u32::from(r4);
+            for iface in &ifaces {
+                for v4 in &iface.ipv4 {
+                    let mask = u32::from(v4.netmask);
+                    if mask != 0 && (r_u32 & mask) == (u32::from(v4.addr) & mask) {
+                        let is_5g = probe_wifi_is_5ghz(&iface.name, &iface.if_type);
+                        let cls = classify_link(
+                            &iface.name,
+                            iface.description.as_deref(),
+                            &iface.if_type,
+                            iface.transmit_speed_bps,
+                            is_5g,
+                        );
+                        best = Some(match best {
+                            Some(prev) => prev.min(cls),
+                            None => cls,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    best.unwrap_or(LinkClass::Wifi5or6GHz)
 }
 
 #[cfg(test)]

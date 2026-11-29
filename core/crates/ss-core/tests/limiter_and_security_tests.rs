@@ -479,3 +479,154 @@ async fn test_offer_spam_admission_caps_and_clean_journal_removal() {
     sender.shutdown();
     receiver.shutdown();
 }
+
+#[test]
+fn test_tofu_evicts_replaced_key_by_display_name() {
+    let old_id = ss_crypto::identity::IdentityKeyPair::generate().unwrap();
+    let old_pid = ss_crypto::identity::PeerId::from_public_key(&old_id.static_pub);
+    let new_id = ss_crypto::identity::IdentityKeyPair::generate().unwrap();
+    let new_pid = ss_crypto::identity::PeerId::from_public_key(&new_id.static_pub);
+
+    let mut store = ss_crypto::trust::TrustStore::new();
+    store.insert(ss_crypto::trust::PeerRecord {
+        peer_id: old_pid,
+        static_pub: old_id.static_pub,
+        first_seen: 100,
+        last_seen: 100,
+        last_display_name: "SharedHostName".into(),
+        level: ss_crypto::trust::TrustLevel::Verified,
+        auto_accept_policy: None,
+        pair_secret: None,
+    });
+
+    store.remove_by_display_name_except("SharedHostName", &new_pid);
+    store.insert(ss_crypto::trust::PeerRecord {
+        peer_id: new_pid,
+        static_pub: new_id.static_pub,
+        first_seen: 200,
+        last_seen: 200,
+        last_display_name: "SharedHostName".into(),
+        level: ss_crypto::trust::TrustLevel::Verified,
+        auto_accept_policy: None,
+        pair_secret: None,
+    });
+
+    assert!(
+        matches!(
+            store.check_peer(&old_pid, &old_id.static_pub, Some("SharedHostName")),
+            ss_crypto::trust::PeerVerificationResult::KeyChanged { .. }
+        ),
+        "Evicted old key must trigger KeyChanged if re-presented"
+    );
+}
+
+#[tokio::test]
+async fn test_remote_sender_cancel_dismisses_pending_receiver_offer_immediately() {
+    let dir = tempfile::tempdir().unwrap();
+    let src_dir = dir.path().join("src");
+    let dst_dir = dir.path().join("dst");
+    std::fs::create_dir_all(&src_dir).unwrap();
+    std::fs::create_dir_all(&dst_dir).unwrap();
+
+    let src_file = src_dir.join("cancel_me.bin");
+    std::fs::write(&src_file, vec![0x42u8; 64 * 1024]).unwrap();
+
+    let sender_id = ss_crypto::identity::IdentityKeyPair::generate().unwrap();
+    let recv_id = ss_crypto::identity::IdentityKeyPair::generate().unwrap();
+    let sender_pid = ss_crypto::identity::PeerId::from_public_key(&sender_id.static_pub);
+    let recv_pid = ss_crypto::identity::PeerId::from_public_key(&recv_id.static_pub);
+
+    let mut sender_trust = ss_crypto::trust::TrustStore::new();
+    sender_trust.insert(ss_crypto::trust::PeerRecord {
+        peer_id: recv_pid,
+        static_pub: recv_id.static_pub,
+        first_seen: 100,
+        last_seen: 100,
+        last_display_name: "CancelReceiver".into(),
+        level: ss_crypto::trust::TrustLevel::Verified,
+        auto_accept_policy: None,
+        pair_secret: None,
+    });
+    let mut recv_trust = ss_crypto::trust::TrustStore::new();
+    recv_trust.insert(ss_crypto::trust::PeerRecord {
+        peer_id: sender_pid,
+        static_pub: sender_id.static_pub,
+        first_seen: 100,
+        last_seen: 100,
+        last_display_name: "CancelSender".into(),
+        level: ss_crypto::trust::TrustLevel::Verified,
+        auto_accept_policy: None,
+        pair_secret: None,
+    });
+
+    let recv_engine = ss_core::SecureShareEngine::start_with_state(
+        ss_core::EngineConfig {
+            display_name: "CancelReceiver".into(),
+            default_dest_dir: dst_dir,
+            ..Default::default()
+        },
+        recv_id,
+        recv_trust,
+    )
+    .await
+    .unwrap();
+    let sender_engine = ss_core::SecureShareEngine::start_with_state(
+        ss_core::EngineConfig {
+            display_name: "CancelSender".into(),
+            default_dest_dir: dir.path().join("sender_dst"),
+            ..Default::default()
+        },
+        sender_id,
+        sender_trust,
+    )
+    .await
+    .unwrap();
+
+    let mut recv_events = recv_engine.subscribe_events();
+    let addr: std::net::SocketAddr = format!("127.0.0.1:{}", recv_engine.local_port())
+        .parse()
+        .unwrap();
+    let candidate = ss_net::race::CandidateAddr {
+        local_if_index: None,
+        local_if_name: None,
+        local_addr: None,
+        remote_addr: addr,
+        link_class: ss_net::LinkClass::WiredEthernet1G,
+        est_bps: 1_000_000_000,
+    };
+    let sender_session = sender_engine
+        .send_files(vec![candidate], vec![src_file], None)
+        .await
+        .unwrap();
+
+    let offer_session = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if let Ok(ss_core::EngineEvent::IncomingOffer { session, .. }) =
+                recv_events.recv().await
+            {
+                return session;
+            }
+        }
+    })
+    .await
+    .expect("Receiver must emit IncomingOffer");
+
+    sender_engine.cancel_session(sender_session, false).unwrap();
+
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        loop {
+            if let Ok(ss_core::EngineEvent::SessionStateChanged { session, state, .. }) =
+                recv_events.recv().await
+            {
+                if session == offer_session && state == ss_core::SessionState::Cancelled {
+                    return;
+                }
+            }
+        }
+    })
+    .await
+    .expect("Receiver pending offer must cancel immediately when sender disconnects");
+
+    sender_engine.shutdown();
+    recv_engine.shutdown();
+}

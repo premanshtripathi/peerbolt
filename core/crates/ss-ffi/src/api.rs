@@ -166,6 +166,7 @@ impl FfiEngine {
             SecureShareEngine::start_with_state(engine_config, identity, trust_store),
         )
         .map_err(FfiCoreError::from)?;
+        core_engine.set_local_device_class(config.device_class.clone());
 
         let (cancel_tx, _) = tokio::sync::watch::channel(false);
         let event_queue = Arc::new(Mutex::new(VecDeque::new()));
@@ -184,6 +185,7 @@ impl FfiEngine {
         let peers_clone = Arc::clone(&session_peers);
         let trust_clone = core_engine.trust_store();
         let data_dir_evt = data_dir.clone();
+        let core_evt_engine = core_engine.clone();
 
         runtime.spawn(async move {
             loop {
@@ -210,7 +212,44 @@ impl FfiEngine {
                                     _ => {}
                                 }
 
-                                let ffi_evt = FfiEngineEvent::from(core_evt);
+                                let mut ffi_evt = FfiEngineEvent::from(core_evt);
+                                match &mut ffi_evt {
+                                    FfiEngineEvent::SessionState {
+                                        session,
+                                        peer_device_class,
+                                        peer_device_os,
+                                        ..
+                                    } => {
+                                        *peer_device_class =
+                                            core_evt_engine.session_peer_device_class(*session);
+                                        *peer_device_os =
+                                            core_evt_engine.session_peer_device_os(*session);
+                                    }
+                                    FfiEngineEvent::SessionCompleted {
+                                        session,
+                                        files_total,
+                                        bytes_total,
+                                        peer_device_class,
+                                        peer_device_os,
+                                        ..
+                                    } => {
+                                        *peer_device_class =
+                                            core_evt_engine.session_peer_device_class(*session);
+                                        *peer_device_os =
+                                            core_evt_engine.session_peer_device_os(*session);
+                                        if let Some((ft, bt)) =
+                                            core_evt_engine.session_totals(*session)
+                                        {
+                                            if ft > 0 {
+                                                *files_total = Some(ft);
+                                            }
+                                            if bt > 0 {
+                                                *bytes_total = Some(bt);
+                                            }
+                                        }
+                                    }
+                                    _ => {}
+                                }
                                 {
                                     let mut q = queue_clone.lock().unwrap();
                                     if q.len() >= 1000 {
@@ -341,6 +380,7 @@ impl FfiEngine {
             let vis = *self.visibility.lock().unwrap();
             let disc_config = DiscoveryConfig {
                 display_name: self.config.device_name.clone(),
+                device_class: self.config.device_class.clone(),
                 tcp_port: self.core_engine.local_port(),
                 token: rand::random(),
                 epoch: 1,
@@ -1032,12 +1072,13 @@ pub fn scan_local_interfaces() -> Result<Vec<FfiInterfaceInfo>, FfiCoreError> {
     let ifaces = ss_net::interfaces::scan_interfaces(&policy);
     let mut out = Vec::new();
     for iface in ifaces {
+        let is_5g = ss_net::scoring::probe_wifi_is_5ghz(&iface.name, &iface.if_type);
         let link_class = ss_net::scoring::classify_link(
             &iface.name,
             iface.description.as_deref(),
             &iface.if_type,
             iface.transmit_speed_bps,
-            None,
+            is_5g,
         );
         let mut addrs = Vec::new();
         for v4 in &iface.ipv4 {

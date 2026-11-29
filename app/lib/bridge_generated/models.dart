@@ -117,11 +117,13 @@ enum FfiLinkClass {
       return FfiLinkClass.wiredEthernet2_5GPlus;
     } else if (s.contains('1g') || s.contains('gigabit')) {
       return FfiLinkClass.wiredEthernet1G;
-    } else if (s.contains('tether')) {
+    } else if (s.contains('2_4ghz') || s.contains('2.4ghz') || s.contains('fastethernet')) {
+      return FfiLinkClass.wifi2_4GHzOrFastEthernet;
+    } else if (s.contains('usbtether') || s.contains('usb_tether') || s.contains('tether')) {
       return FfiLinkClass.usbTether;
     } else if (s.contains('direct') || s.contains('p2p') || s.contains('awdl')) {
       return FfiLinkClass.wifiDirectOrP2p;
-    } else if (s.contains('5ghz') || s.contains('6ghz')) {
+    } else if (s.contains('5ghz') || s.contains('6ghz') || s.contains('5or6')) {
       return FfiLinkClass.wifi5or6GHz;
     } else {
       return FfiLinkClass.wifi2_4GHzOrFastEthernet;
@@ -417,6 +419,7 @@ class FfiPeerInfo {
   final String peerIdHex;
   final String displayName;
   final String deviceClass;
+  final String? deviceOs;
   final List<String> addresses;
   final FfiLinkClass linkClass;
   final int lastSeenEpochMs;
@@ -425,6 +428,7 @@ class FfiPeerInfo {
     required this.peerIdHex,
     required this.displayName,
     required this.deviceClass,
+    this.deviceOs,
     required this.addresses,
     required this.linkClass,
     required this.lastSeenEpochMs,
@@ -435,6 +439,7 @@ class FfiPeerInfo {
       peerIdHex: json['peer_id_hex'] as String? ?? '',
       displayName: json['display_name'] as String? ?? 'Unknown Peer',
       deviceClass: json['device_class'] as String? ?? 'desktop',
+      deviceOs: json['device_os'] as String?,
       addresses: (json['addresses'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? const [],
       linkClass: FfiLinkClass.fromJson(json['best_link_class'] ?? json['link_class']),
       lastSeenEpochMs: (json['last_seen_epoch_ms'] as num?)?.toInt() ?? 0,
@@ -492,6 +497,8 @@ abstract class FfiEngineEvent {
       return SessionStateEvent(
         session: (st['session'] as num).toInt(),
         state: FfiSessionState.fromJson(st['state']),
+        peerDeviceClass: st['peer_device_class'] as String?,
+        peerDeviceOs: st['peer_device_os'] as String?,
       );
     } else if (json.containsKey('SessionCompleted')) {
       final c = json['SessionCompleted'] as Map<String, dynamic>;
@@ -500,7 +507,11 @@ abstract class FfiEngineEvent {
         success: c['success'] as bool? ?? true,
         bytesTransferred: ((c['bytes'] ?? c['bytes_transferred']) as num?)?.toInt() ?? 0,
         filesTransferred: ((c['files'] ?? c['files_transferred']) as num?)?.toInt() ?? 0,
+        filesTotal: (c['files_total'] as num?)?.toInt(),
+        bytesTotal: (c['bytes_total'] as num?)?.toInt(),
         durationMs: (c['duration_ms'] as num?)?.toInt() ?? 0,
+        peerDeviceClass: c['peer_device_class'] as String?,
+        peerDeviceOs: c['peer_device_os'] as String?,
       );
     } else if (json.containsKey('Warning')) {
       final w = json['Warning'] as Map<String, dynamic>;
@@ -571,10 +582,14 @@ class SasReadyEvent extends FfiEngineEvent {
 class SessionStateEvent extends FfiEngineEvent {
   final int session;
   final FfiSessionState state;
+  final String? peerDeviceClass;
+  final String? peerDeviceOs;
 
   const SessionStateEvent({
     required this.session,
     required this.state,
+    this.peerDeviceClass,
+    this.peerDeviceOs,
   });
 }
 
@@ -583,14 +598,22 @@ class SessionCompletedEvent extends FfiEngineEvent {
   final bool success;
   final int bytesTransferred;
   final int filesTransferred;
+  final int? filesTotal;
+  final int? bytesTotal;
   final int durationMs;
+  final String? peerDeviceClass;
+  final String? peerDeviceOs;
 
   const SessionCompletedEvent({
     required this.session,
     required this.success,
     required this.bytesTransferred,
     required this.filesTransferred,
+    this.filesTotal,
+    this.bytesTotal,
     required this.durationMs,
+    this.peerDeviceClass,
+    this.peerDeviceOs,
   });
 }
 

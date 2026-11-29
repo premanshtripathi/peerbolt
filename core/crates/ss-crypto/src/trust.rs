@@ -164,6 +164,16 @@ impl TrustStore {
         self.peers.remove(peer_id)
     }
 
+    /// Removes stale peer records that share `display_name` with a different `PeerId`
+    /// when a user explicitly approves a TOFU key replacement (§5.5).
+    pub fn remove_by_display_name_except(&mut self, display_name: &str, keep_peer_id: &PeerId) {
+        if display_name.is_empty() {
+            return;
+        }
+        self.peers
+            .retain(|pid, rec| pid == keep_peer_id || rec.last_display_name != display_name);
+    }
+
     /// Finds a peer record by exact display name.
     pub fn find_by_display_name(&self, display_name: &str) -> Option<&PeerRecord> {
         self.peers

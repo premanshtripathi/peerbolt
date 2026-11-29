@@ -33,40 +33,72 @@ class TransferService : Service() {
         const val EXTRA_CONTENT = "extra_content"
     }
 
+    private var isForegroundStarted = false
+
+    private fun ensureForeground(title: String, content: String) {
+        val notification = buildNotification(title, content)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            }
+            try {
+                startForeground(NOTIFICATION_ID, notification, fgsType)
+            } catch (_: SecurityException) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                )
+            }
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+        isForegroundStarted = true
+    }
+
+    private fun exitForeground() {
+        if (!isForegroundStarted) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } else {
+            @Suppress("DEPRECATION")
+            stopForeground(true)
+        }
+        isForegroundStarted = false
+    }
+
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        // Immediately promote in onCreate so a rapid stopService() before onStartCommand()
+        // can never trigger ForegroundServiceDidNotStartInTimeException.
+        ensureForeground("SecureShare Active", "Preparing transfer...")
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                } else {
-                    @Suppress("DEPRECATION")
-                    stopForeground(true)
+                if (!isForegroundStarted) {
+                    ensureForeground("SecureShare", "Finishing transfer...")
                 }
+                exitForeground()
                 stopSelf(startId)
                 return START_NOT_STICKY
             }
             ACTION_START, null -> {
                 val title = intent?.getStringExtra(EXTRA_TITLE) ?: "SecureShare Active"
                 val content = intent?.getStringExtra(EXTRA_CONTENT) ?: "File transfer in progress..."
-                val notification = buildNotification(title, content)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
-                    } else {
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-                    }
-                    startForeground(NOTIFICATION_ID, notification, fgsType)
-                } else {
-                    startForeground(NOTIFICATION_ID, notification)
-                }
+                ensureForeground(title, content)
             }
         }
         return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        exitForeground()
+        super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

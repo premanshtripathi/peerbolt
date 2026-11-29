@@ -225,12 +225,22 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton.icon(
+            icon: const Icon(Icons.drive_folder_upload_outlined, size: 18),
+            label: const Text('Folder'),
+            onPressed: () {
+              final addr = controller.text.trim();
+              Navigator.pop(ctx);
+              if (addr.isNotEmpty) _pickAndSendFolder(targetAddrs: [addr]);
+            },
+          ),
           ElevatedButton(
             onPressed: () {
+              final addr = controller.text.trim();
               Navigator.pop(ctx);
-              _pickAndSendFiles(targetAddrs: [controller.text.trim()]);
+              if (addr.isNotEmpty) _pickAndSendFiles(targetAddrs: [addr]);
             },
-            child: const Text('Connect & Send'),
+            child: const Text('Send Files'),
           ),
         ],
       ),
@@ -263,6 +273,35 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Failed to initiate transfer: $e'), backgroundColor: Colors.red),
+        );
+      }
+    }
+  }
+
+  Future<void> _pickAndSendFolder({required List<String> targetAddrs}) async {
+    String? pickedDir;
+    if (Platform.isAndroid) {
+      pickedDir = await SecureSharePlatformChannel.pickDirectoryZeroCopy();
+    } else {
+      pickedDir = await FilePicker.platform.getDirectoryPath();
+    }
+    if (pickedDir == null || pickedDir.isEmpty) return;
+
+    final engine = ref.read(engineServiceProvider);
+    try {
+      final session = engine.sendFiles(
+        targetAddrs: targetAddrs,
+        paths: [pickedDir],
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Starting folder transfer session #$session...')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to initiate folder transfer: $e'), backgroundColor: Colors.red),
         );
       }
     }
@@ -385,10 +424,20 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                             ),
                           ],
                         ),
-                        trailing: ElevatedButton.icon(
-                          icon: const Icon(Icons.send, size: 16),
-                          label: const Text('Send'),
-                          onPressed: () => _pickAndSendFiles(targetAddrs: peer.addresses),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              icon: const Icon(Icons.drive_folder_upload_outlined),
+                              tooltip: 'Send Folder',
+                              onPressed: () => _pickAndSendFolder(targetAddrs: peer.addresses),
+                            ),
+                            ElevatedButton.icon(
+                              icon: const Icon(Icons.send, size: 16),
+                              label: const Text('Send'),
+                              onPressed: () => _pickAndSendFiles(targetAddrs: peer.addresses),
+                            ),
+                          ],
                         ),
                       );
                     },

@@ -20,8 +20,7 @@ class TransferProgressCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final activeSession = ref.watch(
-      progressTickProvider.select((val) {
-        final tick = val.valueOrNull;
+      progressTickProvider.select((tick) {
         if (tick == null) return null;
         if (tick.bytesTotal > 0) return tick.session;
         return !_isTerminalState(tick.state) ? tick.session : null;
@@ -67,7 +66,7 @@ class _HeaderRow extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final (session, tickState) = ref.watch(
       progressTickProvider.select(
-        (t) => (t.valueOrNull?.session, t.valueOrNull?.state ?? FfiSessionState.streaming),
+        (t) => (t?.session, t?.state ?? FfiSessionState.streaming),
       ),
     );
     final outcome = session == null
@@ -129,7 +128,7 @@ class _SpeedBadge extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final speedMBps = ref.watch(
-      progressTickProvider.select((t) => t.valueOrNull?.speedMBps ?? 0.0),
+      progressTickProvider.select((t) => t?.speedMBps ?? 0.0),
     );
 
     return Container(
@@ -185,9 +184,9 @@ class _AnimatedProgressBarState extends ConsumerState<_AnimatedProgressBar>
     final (session, rawFraction, tickState) = ref.watch(
       progressTickProvider.select(
         (t) => (
-          t.valueOrNull?.session,
-          t.valueOrNull?.fraction ?? 0.0,
-          t.valueOrNull?.state ?? FfiSessionState.streaming,
+          t?.session,
+          t?.fraction ?? 0.0,
+          t?.state ?? FfiSessionState.streaming,
         ),
       ),
     );
@@ -233,8 +232,7 @@ class _StatsRow extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final (session, bytesDone, bytesTotal, filesDone, filesTotal, eta, tickState) = ref.watch(
-      progressTickProvider.select((t) {
-        final tick = t.valueOrNull;
+      progressTickProvider.select((tick) {
         return (
           tick?.session,
           tick?.bytesDone ?? 0,
@@ -305,7 +303,7 @@ class _ActivePathsRow extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final paths = ref.watch(
-      progressTickProvider.select((t) => t.valueOrNull?.paths ?? const <FfiPathStat>[]),
+      progressTickProvider.select((t) => t?.paths ?? const <FfiPathStat>[]),
     );
 
     if (paths.isEmpty) return const SizedBox.shrink();
@@ -336,7 +334,7 @@ class _ControlsRow extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final (session, tickState) = ref.watch(
       progressTickProvider.select(
-        (t) => (t.valueOrNull?.session ?? 0, t.valueOrNull?.state ?? FfiSessionState.streaming),
+        (t) => (t?.session ?? 0, t?.state ?? FfiSessionState.streaming),
       ),
     );
     final outcome = ref.watch(sessionOutcomesProvider.select((m) => m[session]));

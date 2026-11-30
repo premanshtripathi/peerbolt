@@ -292,6 +292,9 @@ class SecureShareEngineService {
   String _activeDeviceName = 'SecureShare Device';
   String _linkPreference = 'all';
   bool _unredactedLogging = false;
+  bool _dimScreenWhileTransferring = false;
+  String _androidThermalStatus = 'none';
+  Timer? _androidThermalTimer;
   FfiCoreError? _lastError;
   final Set<int> _declinedSessions = <int>{};
   final Map<int, bool> _userCancelledSessions = <int, bool>{};
@@ -546,6 +549,13 @@ class SecureShareEngineService {
   String get linkPreference => _linkPreference;
   FfiCollisionPolicy get defaultCollisionPolicy => _defaultCollisionPolicy;
   bool get unredactedLogging => _unredactedLogging;
+  bool get dimScreenWhileTransferring => _dimScreenWhileTransferring;
+  String get androidThermalStatus => _androidThermalStatus;
+  bool get isThermalThrottling =>
+      _androidThermalStatus == 'severe' ||
+      _androidThermalStatus == 'critical' ||
+      _androidThermalStatus == 'emergency' ||
+      _androidThermalStatus == 'shutdown';
   bool get hardwareKeyWrapActive =>
       _identityKeyHex != null && _identityKeyHex!.length == 64;
   bool get hasWrappedIdentityKeyFile =>
@@ -568,6 +578,7 @@ class SecureShareEngineService {
         collisionPolicy: _defaultCollisionPolicy,
         linkPreference: _linkPreference,
         unredactedLogging: _unredactedLogging,
+        dimScreenWhileTransferring: _dimScreenWhileTransferring,
       );
 
   File get _settingsFile => File('$_dataDir/settings.json');
@@ -597,6 +608,7 @@ class SecureShareEngineService {
         'collisionPolicy': _defaultCollisionPolicy.toJson(),
         'linkPreference': _linkPreference,
         'unredactedLogging': _unredactedLogging,
+        'dimScreenWhileTransferring': _dimScreenWhileTransferring,
       });
       await _settingsFile.writeAsString(payload, flush: true);
     } catch (e) {
@@ -820,6 +832,7 @@ class SecureShareEngineService {
     );
     _linkPreference = (saved['linkPreference'] as String?) ?? 'all';
     _unredactedLogging = (saved['unredactedLogging'] as bool?) ?? false;
+    _dimScreenWhileTransferring = (saved['dimScreenWhileTransferring'] as bool?) ?? false;
 
     if (Platform.isAndroid) {
       await SecureSharePlatformChannel.acquireMulticastLock();
@@ -841,6 +854,7 @@ class SecureShareEngineService {
     FfiCollisionPolicy? collisionPolicy,
     String? linkPreference,
     bool? unredactedLogging,
+    bool? dimScreenWhileTransferring,
   }) async {
     bool needsEngineRestart = false;
 
@@ -877,6 +891,14 @@ class SecureShareEngineService {
     }
     if (unredactedLogging != null) {
       _unredactedLogging = unredactedLogging;
+    }
+    if (dimScreenWhileTransferring != null) {
+      _dimScreenWhileTransferring = dimScreenWhileTransferring;
+      if (Platform.isAndroid && _transferKeepAliveActive) {
+        unawaited(SecureSharePlatformChannel.setAndroidScreenDimmed(_dimScreenWhileTransferring));
+      } else if (Platform.isAndroid && !_dimScreenWhileTransferring) {
+        unawaited(SecureSharePlatformChannel.setAndroidScreenDimmed(false));
+      }
     }
 
     await _writePersistedSettings();
@@ -1018,12 +1040,34 @@ class SecureShareEngineService {
     _transferKeepAliveActive = shouldBeActive;
 
     if (!shouldBeActive && Platform.isAndroid) {
+      _androidThermalTimer?.cancel();
+      _androidThermalTimer = null;
+      _androidThermalStatus = 'none';
+      unawaited(SecureSharePlatformChannel.setAndroidScreenDimmed(false));
       unawaited(SecureSharePlatformChannel.clearPickerCache());
     }
 
     if (shouldBeActive) {
       unawaited(WakelockPlus.enable().catchError((_) {}));
       if (Platform.isAndroid) {
+        if (_dimScreenWhileTransferring) {
+          unawaited(SecureSharePlatformChannel.setAndroidScreenDimmed(true));
+        }
+        _androidThermalTimer?.cancel();
+        _androidThermalTimer = Timer.periodic(const Duration(seconds: 5), (_) async {
+          final status = await SecureSharePlatformChannel.getAndroidThermalStatus();
+          if (status != _androidThermalStatus) {
+            _androidThermalStatus = status;
+            if (isThermalThrottling) {
+              _engineEventsController.add(
+                WarningEvent(
+                  message:
+                      'Device temperature is $status — slowing transfer to protect battery and thermals.',
+                ),
+              );
+            }
+          }
+        });
         _androidFgsStartTimer?.cancel();
         _androidFgsStartTimer = Timer(const Duration(milliseconds: 400), () {
           if (!_transferKeepAliveActive || _androidFgsStarted) return;
@@ -1848,6 +1892,7 @@ class AppSettings {
   final FfiCollisionPolicy collisionPolicy;
   final String linkPreference;
   final bool unredactedLogging;
+  final bool dimScreenWhileTransferring;
 
   const AppSettings({
     required this.deviceName,
@@ -1856,6 +1901,7 @@ class AppSettings {
     this.collisionPolicy = FfiCollisionPolicy.autoRename,
     this.linkPreference = 'all',
     this.unredactedLogging = false,
+    this.dimScreenWhileTransferring = false,
   });
 }
 
@@ -1882,6 +1928,7 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
     FfiCollisionPolicy? collisionPolicy,
     String? linkPreference,
     bool? unredactedLogging,
+    bool? dimScreenWhileTransferring,
   }) async {
     final appliedImmediately = await _engine.updateSettings(
       deviceName: deviceName,
@@ -1891,6 +1938,7 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
       collisionPolicy: collisionPolicy,
       linkPreference: linkPreference,
       unredactedLogging: unredactedLogging,
+      dimScreenWhileTransferring: dimScreenWhileTransferring,
     );
     state = _engine.currentSettings;
     return appliedImmediately;

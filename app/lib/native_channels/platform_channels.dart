@@ -159,6 +159,28 @@ class SecureSharePlatformChannel {
     }
   }
 
+  /// Reads Android `PowerManager.getCurrentThermalStatus()` (API 29+, `#17`).
+  static Future<String> getAndroidThermalStatus() async {
+    if (!Platform.isAndroid) return 'none';
+    try {
+      final res = await _channel.invokeMethod<String>('getThermalStatus');
+      return res ?? 'none';
+    } catch (_) {
+      return 'none';
+    }
+  }
+
+  /// Dims the Android activity window while keeping the screen awake during multi-GB transfers (`#17`).
+  static Future<bool> setAndroidScreenDimmed(bool dim) async {
+    if (!Platform.isAndroid) return false;
+    try {
+      final res = await _channel.invokeMethod<bool>('setScreenDimmed', {'dim': dim});
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Creates a 5 GHz Wi-Fi Direct group owner on supported devices (API 29+).
   static Future<Map<String, dynamic>?> createWifiDirect5GhzGroup() async {
     try {

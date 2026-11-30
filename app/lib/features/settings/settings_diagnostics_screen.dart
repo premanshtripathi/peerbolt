@@ -478,6 +478,17 @@ class _SettingsDiagnosticsScreenState
                 .titleMedium
                 ?.copyWith(fontWeight: FontWeight.bold),
           ),
+          if (Platform.isAndroid)
+            SwitchListTile(
+              title: const Text('Keep Screen Dimmed During Transfers'),
+              subtitle: const Text(
+                'Dims screen brightness while awake to save battery and reduce heat on multi-GB transfers.',
+              ),
+              value: settings.dimScreenWhileTransferring,
+              onChanged: (val) => ref
+                  .read(appSettingsProvider.notifier)
+                  .update(dimScreenWhileTransferring: val),
+            ),
           SwitchListTile(
             title: const Text('Unredacted Debug Logging'),
             subtitle: const Text(

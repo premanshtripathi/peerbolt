@@ -15,6 +15,8 @@ import android.net.wifi.p2p.WifiP2pManager
 import android.os.Build
 import android.os.Environment
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
+import android.view.WindowManager
 import android.provider.MediaStore
 import android.content.ContentUris
 import android.provider.DocumentsContract
@@ -22,6 +24,7 @@ import android.provider.OpenableColumns
 import io.flutter.plugin.common.PluginRegistry
 import android.Manifest
 import android.app.Activity
+import android.app.ForegroundServiceStartNotAllowedException
 import android.content.pm.PackageManager
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
@@ -128,6 +131,11 @@ class TransferPlatformPlugin : FlutterPlugin, MethodCallHandler, ActivityAware, 
                 startForegroundService(title, content, result)
             }
             "stopForegroundTransferService" -> stopForegroundService(result)
+            "getThermalStatus" -> result.success(getThermalStatusInternal())
+            "setScreenDimmed" -> {
+                val dim = call.argument<Boolean>("dim") ?: false
+                setScreenDimmedInternal(dim, result)
+            }
             "createWifiDirect5GhzGroup" -> createWifiDirect5GhzGroupInternal(result)
             "getActiveNetworkHandle" -> {
                 val handle = getActiveNetworkHandleInternal()
@@ -635,7 +643,12 @@ class TransferPlatformPlugin : FlutterPlugin, MethodCallHandler, ActivityAware, 
             }
             result.success(true)
         } catch (e: Exception) {
-            result.error("FGS_START_ERROR", e.message, null)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && e is ForegroundServiceStartNotAllowedException) {
+                // Background FGS start restricted on API 31+; degrade gracefully instead of crashing
+                result.success(false)
+            } else {
+                result.error("FGS_START_ERROR", e.message, null)
+            }
         }
     }
 
@@ -685,6 +698,45 @@ class TransferPlatformPlugin : FlutterPlugin, MethodCallHandler, ActivityAware, 
                     result.error("P2P_GROUP_FAILED", "Failed with reason: $reason", null)
                 }
             })
+        }
+    }
+
+    private fun getThermalStatusInternal(): String {
+        val ctx = context ?: return "none"
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return "none"
+        val pm = ctx.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            ?: return "none"
+        return when (pm.currentThermalStatus) {
+            PowerManager.THERMAL_STATUS_NONE -> "none"
+            PowerManager.THERMAL_STATUS_LIGHT -> "light"
+            PowerManager.THERMAL_STATUS_MODERATE -> "moderate"
+            PowerManager.THERMAL_STATUS_SEVERE -> "severe"
+            PowerManager.THERMAL_STATUS_CRITICAL -> "critical"
+            PowerManager.THERMAL_STATUS_EMERGENCY -> "emergency"
+            PowerManager.THERMAL_STATUS_SHUTDOWN -> "shutdown"
+            else -> "none"
+        }
+    }
+
+    private fun setScreenDimmedInternal(dim: Boolean, result: Result) {
+        val act = activity
+        if (act == null) {
+            result.success(false)
+            return
+        }
+        act.runOnUiThread {
+            try {
+                val attrs = act.window.attributes
+                attrs.screenBrightness = if (dim) {
+                    0.02f
+                } else {
+                    WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                }
+                act.window.attributes = attrs
+                result.success(true)
+            } catch (_: Exception) {
+                result.success(false)
+            }
         }
     }
 

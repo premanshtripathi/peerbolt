@@ -409,7 +409,7 @@ impl FfiEngine {
                 // 1) Graceful close / Visibility Off -> instant (<300 ms) via mDNS ServiceRemoved.
                 // 2) Hard crash / out-of-range -> 8 s for UDP-beaconing peers (2 s interval,
                 //    absorbs 2 dropped Wi-Fi beacons + jitter) or 45 s fallback for mDNS-only peers.
-                const UDP_STALE_TIMEOUT: Duration = Duration::from_secs(8);
+                const UDP_STALE_TIMEOUT: Duration = Duration::from_secs(16);
                 const MDNS_ONLY_STALE_TIMEOUT: Duration = Duration::from_secs(45);
 
                 struct SeenPeerState {

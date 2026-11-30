@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../../core/linux_firewall_helper.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -400,6 +402,67 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                           label: const Text('Show QR code to pair'),
                           onPressed: _showQrModal,
                         ),
+                        if (Platform.isLinux) ...[
+                          const SizedBox(height: 16),
+                          Builder(
+                            builder: (ctx) {
+                              final hint = LinuxFirewallHint.detectPreferred();
+                              return ConstrainedBox(
+                                constraints: const BoxConstraints(maxWidth: 460),
+                                child: Card(
+                                  margin: const EdgeInsets.symmetric(horizontal: 16),
+                                  color: Theme.of(ctx).colorScheme.surfaceContainerHighest,
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(12),
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            const Icon(Icons.shield_outlined, size: 16),
+                                            const SizedBox(width: 6),
+                                            Expanded(
+                                              child: Text(
+                                                'Linux firewall blocking discovery? (${hint.toolName})',
+                                                style: const TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.bold,
+                                                ),
+                                              ),
+                                            ),
+                                            IconButton(
+                                              icon: const Icon(Icons.copy, size: 16),
+                                              tooltip: 'Copy firewall command',
+                                              visualDensity: VisualDensity.compact,
+                                              onPressed: () {
+                                                Clipboard.setData(
+                                                  ClipboardData(text: hint.command),
+                                                );
+                                                ScaffoldMessenger.of(ctx).showSnackBar(
+                                                  const SnackBar(
+                                                    content: Text('Firewall command copied to clipboard'),
+                                                  ),
+                                                );
+                                              },
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 4),
+                                        SelectableText(
+                                          hint.command,
+                                          style: const TextStyle(
+                                            fontFamily: 'monospace',
+                                            fontSize: 11,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        ],
                       ],
                     ),
                   )

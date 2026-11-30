@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../bridge_generated/models.dart';
 import '../../core/engine_controller.dart';
+import '../../core/linux_firewall_helper.dart';
 import '../../native_channels/platform_channels.dart';
 
 /// Settings, Device Identity, Receive Folder, and Diagnostics Screen (§9.5, §10.2).
@@ -514,6 +515,60 @@ class _SettingsDiagnosticsScreenState
               );
             },
           ),
+          if (Platform.isLinux) ...[
+            const SizedBox(height: 12),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Row(
+                      children: [
+                        Icon(Icons.shield_outlined, size: 18),
+                        SizedBox(width: 8),
+                        Text(
+                          'Linux Firewall Rules (53330–53349/tcp, 53318 & 5353/udp)',
+                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    for (final hint in LinuxFirewallHint.allHints()) ...[
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              hint.toolName,
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.copy, size: 16),
+                            tooltip: 'Copy ${hint.toolName} command',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () {
+                              Clipboard.setData(ClipboardData(text: hint.command));
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('Copied ${hint.toolName} command'),
+                                ),
+                              );
+                            },
+                          ),
+                        ],
+                      ),
+                      SelectableText(
+                        hint.command,
+                        style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+                      ),
+                      const SizedBox(height: 6),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
           OutlinedButton.icon(
             icon: const Icon(Icons.analytics_outlined),

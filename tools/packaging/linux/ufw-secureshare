@@ -1,5 +1,4 @@
 [SecureShare]
 title=SecureShare
-description=Direct device-to-device file transfer
-ports=53330/tcp|53318/udp|5353/udp
-
+description=Direct device-to-device LAN file transfer
+ports=53330:53349/tcp|53318/udp|5353/udp

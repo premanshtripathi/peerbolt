@@ -691,8 +691,13 @@ class FfiInterfaceInfo {
       friendlyName: json['friendly_name'] as String? ?? '',
       linkClass: FfiLinkClass.fromJson(json['link_class']),
       speedBps: (json['speed_bps'] as num?)?.toInt() ?? 0,
-      ipAddresses: (json['ip_addresses'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? const [],
-      isExcluded: json['is_excluded'] as bool? ?? false,
+      ipAddresses: ((json['addrs'] ?? json['ip_addresses']) as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          const [],
+      isExcluded: json.containsKey('is_up')
+          ? !(json['is_up'] as bool? ?? true)
+          : (json['is_excluded'] as bool? ?? false),
     );
   }
 }

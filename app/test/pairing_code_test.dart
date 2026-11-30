@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:secureshare/bridge_generated/models.dart';
 import 'package:secureshare/core/pairing_code.dart';
 
 void main() {
@@ -58,5 +59,17 @@ void main() {
       localIpv4Addrs: const [],
     );
     expect(qr?.qrUri, 'ss1://j?v=1&ip=192.168.1.99&p=53330');
+  });
+
+  test('FfiInterfaceInfo.fromJson parses Rust addrs and is_up keys', () {
+    final info = FfiInterfaceInfo.fromJson({
+      'name': 'wlan0',
+      'friendly_name': 'Wi-Fi',
+      'link_class': 'Wifi5or6GHz',
+      'addrs': ['192.168.1.42', 'fe80::1'],
+      'is_up': true,
+    });
+    expect(info.ipAddresses, ['192.168.1.42', 'fe80::1']);
+    expect(info.isExcluded, isFalse);
   });
 }

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/linux_firewall_helper.dart';
 import '../../core/pairing_code.dart';
+import 'qr_scanner_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -168,6 +169,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
         return StatefulBuilder(
           builder: (ctx, setModalState) {
             final activeQr = showWifiHotspot
+                // ignore: dead_code
                 ? 'WIFI:S:SecureShare_Direct;T:WPA;P:secureshare_pass;;'
                 : qrData;
 
@@ -177,12 +179,14 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
+                    // ignore: dead_code
                     showWifiHotspot ? 'Direct Wi-Fi Hotspot' : 'Pair Device with QR',
                     style: Theme.of(ctx).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 8),
                   Text(
                     showWifiHotspot
+                        // ignore: dead_code
                         ? 'Scan to join the temporary 5 GHz network directly'
                         : 'Single-use QR code expires in 5 minutes (auto-verifies)',
                     style: const TextStyle(color: Colors.grey),
@@ -261,10 +265,13 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      const Text('Standard Wi-Fi toggle: '),
+                      const Text(
+                        'Direct Wi-Fi hotspot (coming soon): ',
+                        style: TextStyle(color: Colors.grey),
+                      ),
                       Switch(
                         value: showWifiHotspot,
-                        onChanged: (val) => setModalState(() => showWifiHotspot = val),
+                        onChanged: null,
                       ),
                     ],
                   ),
@@ -283,6 +290,82 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
         );
       },
     );
+  }
+
+  Future<void> _openQrScanner() async {
+    final scanned = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => const QrScannerScreen()),
+    );
+    if (!mounted || scanned == null || scanned.trim().isEmpty) return;
+
+    final raw = scanned.trim();
+    if (raw.toUpperCase().startsWith('WIFI:')) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'That is a Wi-Fi network QR code — scan it with your phone\'s Camera app to join the Wi-Fi first.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    final engine = ref.read(engineServiceProvider);
+    final resolved = PairingCode.resolveInput(
+      raw,
+      localIpv4Addrs: _localIpv4Addresses(engine),
+    );
+    if (resolved == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Unrecognized QR code. Scan a SecureShare pairing QR.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
+    final targetLabel = resolved.qrUri != null
+        ? 'SecureShare Pairing QR'
+        : resolved.targetAddrs.join(', ');
+
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Pairing QR Scanned'),
+        content: Text('Ready to send to $targetLabel. Choose what to send:'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          TextButton.icon(
+            onPressed: () => Navigator.pop(ctx, 'folder'),
+            icon: const Icon(Icons.folder_outlined),
+            label: const Text('Folder'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, 'files'),
+            child: const Text('Send Files'),
+          ),
+        ],
+      ),
+    );
+
+    if (!mounted || choice == null) return;
+    if (resolved.qrUri != null) {
+      if (choice == 'folder') {
+        await _pickAndSendFolder(targetAddrs: const [], qrUri: resolved.qrUri);
+      } else {
+        await _pickAndSendFiles(targetAddrs: const [], qrUri: resolved.qrUri);
+      }
+    } else {
+      if (choice == 'folder') {
+        await _pickAndSendFolder(targetAddrs: resolved.targetAddrs);
+      } else {
+        await _pickAndSendFiles(targetAddrs: resolved.targetAddrs);
+      }
+    }
   }
 
   void _showManualConnectDialog() {
@@ -440,6 +523,12 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
       appBar: AppBar(
         title: const Text('Nearby Devices', style: TextStyle(fontWeight: FontWeight.bold)),
         actions: [
+          if (Platform.isAndroid)
+            IconButton(
+              icon: const Icon(Icons.qr_code_scanner),
+              tooltip: 'Scan Pairing QR',
+              onPressed: _openQrScanner,
+            ),
           IconButton(
             icon: const Icon(Icons.qr_code_2),
             tooltip: 'Show Pairing QR',

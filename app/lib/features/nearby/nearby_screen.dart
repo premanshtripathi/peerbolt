@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/linux_firewall_helper.dart';
+import '../../core/windows_firewall_helper.dart';
 import '../../core/pairing_code.dart';
 import 'qr_scanner_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -26,6 +27,9 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
   FfiVisibilityMode _visibility = FfiVisibilityMode.everyone;
   Timer? _visibilityRevertTimer;
   int _visibilitySecondsRemaining = 0;
+  WindowsFirewallStatus _windowsFirewallStatus = WindowsFirewallStatus.notApplicable;
+  bool _dismissedFirewallBanner = false;
+  bool _applyingFirewallRules = false;
 
   @override
   void initState() {
@@ -33,7 +37,36 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final eng = ref.read(engineServiceProvider);
       if (eng.isInitialized) eng.startDiscovery();
+      _checkWindowsFirewall();
     });
+  }
+
+  Future<void> _checkWindowsFirewall() async {
+    if (!Platform.isWindows) return;
+    final status = await WindowsFirewallHelper.checkStatus();
+    if (!mounted) return;
+    setState(() => _windowsFirewallStatus = status);
+  }
+
+  Future<void> _fixWindowsFirewall() async {
+    if (_applyingFirewallRules) return;
+    setState(() => _applyingFirewallRules = true);
+    final ok = await WindowsFirewallHelper.addFirewallRulesElevated();
+    final status = await WindowsFirewallHelper.checkStatus();
+    if (!mounted) return;
+    setState(() {
+      _applyingFirewallRules = false;
+      _windowsFirewallStatus = status;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          ok && status == WindowsFirewallStatus.allowed
+              ? 'Windows Defender Firewall rules added for SecureShare.'
+              : 'Could not verify firewall rules. Try copying the netsh command into an Administrator prompt.',
+        ),
+      ),
+    );
   }
 
   void _setVisibility(FfiVisibilityMode mode) {
@@ -543,6 +576,91 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
       ),
       body: Column(
         children: [
+          if (Platform.isWindows &&
+              !_dismissedFirewallBanner &&
+              (_windowsFirewallStatus == WindowsFirewallStatus.missing ||
+                  _windowsFirewallStatus == WindowsFirewallStatus.blocked))
+            Card(
+              margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+              color: Theme.of(context).colorScheme.errorContainer,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.shield_outlined,
+                          size: 18,
+                          color: Theme.of(context).colorScheme.onErrorContainer,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _windowsFirewallStatus == WindowsFirewallStatus.blocked
+                                ? 'Windows Defender Firewall is blocking SecureShare ports'
+                                : 'Windows Defender Firewall rules missing for SecureShare',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              color: Theme.of(context).colorScheme.onErrorContainer,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close, size: 18),
+                          tooltip: 'Dismiss',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => setState(() => _dismissedFirewallBanner = true),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Allow TCP 53330-53349 and UDP 53318/5353 on Private networks so nearby devices can discover and connect to this PC.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Theme.of(context).colorScheme.onErrorContainer,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        FilledButton.icon(
+                          onPressed: _applyingFirewallRules ? null : _fixWindowsFirewall,
+                          icon: _applyingFirewallRules
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : const Icon(Icons.admin_panel_settings, size: 16),
+                          label: const Text('Allow Ports'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () {
+                            Clipboard.setData(
+                              const ClipboardData(
+                                text: WindowsFirewallHelper.manualNetshCommand,
+                              ),
+                            );
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Copied netsh firewall command to clipboard'),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.copy, size: 16),
+                          label: const Text('Copy netsh Command'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
           // Visibility Mode Selector Card
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),

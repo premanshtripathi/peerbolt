@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/linux_firewall_helper.dart';
+import '../../core/pairing_code.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -117,9 +118,32 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     );
   }
 
+  List<String> _localIpv4Addresses(SecureShareEngineService engine) {
+    try {
+      final ifaces = engine.scanInterfaces();
+      final out = <String>[];
+      for (final iface in ifaces) {
+        if (iface.isExcluded) continue;
+        for (final addr in iface.ipAddresses) {
+          if (addr.contains('.') && !addr.startsWith('127.')) {
+            out.add(addr);
+          }
+        }
+      }
+      return out;
+    } catch (_) {
+      return const [];
+    }
+  }
+
   void _showQrModal() {
     final engine = ref.read(engineServiceProvider);
     bool showWifiHotspot = false;
+    final localIps = _localIpv4Addresses(engine);
+    final primaryIp = localIps.isNotEmpty ? localIps.first : '127.0.0.1';
+    final listenPort = engine.localPort > 0 ? engine.localPort : PairingCode.basePort;
+    final sixDigitPin = PairingCode.encodeSixDigitPin(primaryIp, listenPort);
+    final compactCode = PairingCode.encodeCompactCode(primaryIp, listenPort);
     String qrData = '';
 
     try {
@@ -127,11 +151,11 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
         ssid: 'SecureShare_Direct',
         psk: 'secureshare_pass',
         sec: 'wpa2',
-        ip: '192.168.49.1',
+        ip: primaryIp,
         ttlSecs: 300,
       );
     } catch (_) {
-      qrData = 'ss1://j?v=1&ip=127.0.0.1&port=53330';
+      qrData = 'ss1://j?v=1&ip=$primaryIp&p=$listenPort';
     }
 
     showModalBottomSheet(
@@ -184,6 +208,56 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                     ),
                   ),
                   const SizedBox(height: 16),
+                  if (!showWifiHotspot && (sixDigitPin != null || compactCode != null))
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: Theme.of(ctx).colorScheme.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Pairing Code (no camera needed)',
+                                  style: TextStyle(fontSize: 11, color: Colors.grey),
+                                ),
+                                const SizedBox(height: 2),
+                                SelectableText(
+                                  sixDigitPin ?? compactCode ?? '',
+                                  style: const TextStyle(
+                                    fontFamily: 'monospace',
+                                    fontSize: 22,
+                                    fontWeight: FontWeight.bold,
+                                    letterSpacing: 2,
+                                  ),
+                                ),
+                                Text(
+                                  '$primaryIp:$listenPort',
+                                  style: const TextStyle(fontSize: 11, color: Colors.grey),
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.copy),
+                            tooltip: 'Copy pairing code',
+                            onPressed: () {
+                              final code = sixDigitPin ?? compactCode ?? '';
+                              Clipboard.setData(ClipboardData(text: code));
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('Copied pairing code $code')),
+                              );
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  const SizedBox(height: 12),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
@@ -212,44 +286,89 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
   }
 
   void _showManualConnectDialog() {
-    final controller = TextEditingController(text: '192.168.1.');
+    final controller = TextEditingController();
+    final engine = ref.read(engineServiceProvider);
+    final localIps = _localIpv4Addresses(engine);
+    String? errorText;
+
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Connect to IP Address'),
-        content: TextField(
-          controller: controller,
-          decoration: const InputDecoration(
-            labelText: 'Target Address (ip:port)',
-            hintText: '192.168.1.100:53330',
-          ),
-          keyboardType: TextInputType.url,
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          TextButton.icon(
-            icon: const Icon(Icons.drive_folder_upload_outlined, size: 18),
-            label: const Text('Folder'),
-            onPressed: () {
-              final addr = controller.text.trim();
-              Navigator.pop(ctx);
-              if (addr.isNotEmpty) _pickAndSendFolder(targetAddrs: [addr]);
-            },
-          ),
-          ElevatedButton(
-            onPressed: () {
-              final addr = controller.text.trim();
-              Navigator.pop(ctx);
-              if (addr.isNotEmpty) _pickAndSendFiles(targetAddrs: [addr]);
-            },
-            child: const Text('Send Files'),
-          ),
-        ],
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          void submit({required bool folder}) {
+            final resolved = PairingCode.resolveInput(
+              controller.text,
+              localIpv4Addrs: localIps,
+            );
+            if (resolved == null) {
+              setDialogState(() {
+                errorText = 'Enter a valid 6-digit PIN (e.g. 084-073), SS- code, or ip:port.';
+              });
+              return;
+            }
+            Navigator.pop(ctx);
+            if (resolved.qrUri != null) {
+              if (folder) {
+                _pickAndSendFolder(targetAddrs: const [], qrUri: resolved.qrUri);
+              } else {
+                _pickAndSendFiles(targetAddrs: const [], qrUri: resolved.qrUri);
+              }
+            } else if (resolved.targetAddrs.isNotEmpty) {
+              if (folder) {
+                _pickAndSendFolder(targetAddrs: resolved.targetAddrs);
+              } else {
+                _pickAndSendFiles(targetAddrs: resolved.targetAddrs);
+              }
+            }
+          }
+
+          return AlertDialog(
+            title: const Text('Connect by Code or IP'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: controller,
+                  autofocus: true,
+                  decoration: InputDecoration(
+                    labelText: '6-digit PIN, SS- code, or ip:port',
+                    hintText: '084-073 or 192.168.1.100:53330',
+                    errorText: errorText,
+                  ),
+                  keyboardType: TextInputType.url,
+                  onChanged: (_) {
+                    if (errorText != null) {
+                      setDialogState(() => errorText = null);
+                    }
+                  },
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Tip: Open "Show Pairing QR" on the receiving device to see its 6-digit code.',
+                  style: TextStyle(fontSize: 11, color: Colors.grey),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+              TextButton.icon(
+                icon: const Icon(Icons.drive_folder_upload_outlined, size: 18),
+                label: const Text('Folder'),
+                onPressed: () => submit(folder: true),
+              ),
+              ElevatedButton(
+                onPressed: () => submit(folder: false),
+                child: const Text('Send Files'),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
 
-  Future<void> _pickAndSendFiles({required List<String> targetAddrs}) async {
+  Future<void> _pickAndSendFiles({required List<String> targetAddrs, String? qrUri}) async {
     List<String> validPaths;
     if (Platform.isAndroid) {
       validPaths = await SecureSharePlatformChannel.pickFilesZeroCopy();
@@ -265,6 +384,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
       final session = engine.sendFiles(
         targetAddrs: targetAddrs,
         paths: validPaths,
+        qrUri: qrUri,
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -280,7 +400,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     }
   }
 
-  Future<void> _pickAndSendFolder({required List<String> targetAddrs}) async {
+  Future<void> _pickAndSendFolder({required List<String> targetAddrs, String? qrUri}) async {
     String? pickedDir;
     if (Platform.isAndroid) {
       pickedDir = await SecureSharePlatformChannel.pickDirectoryZeroCopy();
@@ -294,6 +414,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
       final session = engine.sendFiles(
         targetAddrs: targetAddrs,
         paths: [pickedDir],
+        qrUri: qrUri,
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

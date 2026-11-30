@@ -202,6 +202,7 @@ class SecureShareEngineService {
 
   SsFfiBindings get bindings => _bindings;
   bool get isInitialized => _initialized;
+  int get localPort => _initialized ? _bindings.engineLocalPort() : 0;
 
   /// Idempotent engine initialization safe across Dart hot restart (§9.1, §9.3).
   String init({FfiEngineConfig? config}) {

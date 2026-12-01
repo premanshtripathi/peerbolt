@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 /// Result of checking Windows Defender Firewall rules for SecureShare (#13).
 enum WindowsFirewallStatus {
@@ -24,10 +26,17 @@ class WindowsFirewallHelper {
   static const String udpDiscoveryRuleName = 'SecureShare UDP Discovery (53318)';
   static const String mdnsRuleName = 'SecureShare mDNS (5353)';
 
-  /// Copyable elevated Command Prompt one-liner to allow all SecureShare ports.
+  static const List<String> _netshRuleCommands = [
+    'netsh advfirewall firewall add rule name="$tcpRuleName" dir=in action=allow protocol=TCP localport=53330-53349 profile=private,domain',
+    'netsh advfirewall firewall add rule name="$udpDiscoveryRuleName" dir=in action=allow protocol=UDP localport=53318 profile=private,domain',
+    'netsh advfirewall firewall add rule name="$mdnsRuleName" dir=in action=allow protocol=UDP localport=5353 profile=private,domain',
+  ];
+
+  /// Copyable elevated prompt commands (newline-separated for PowerShell 5.1,
+  /// PowerShell 7, and Command Prompt compatibility).
   static const String manualNetshCommand =
-      'netsh advfirewall firewall add rule name="$tcpRuleName" dir=in action=allow protocol=TCP localport=53330-53349 profile=private,domain && '
-      'netsh advfirewall firewall add rule name="$udpDiscoveryRuleName" dir=in action=allow protocol=UDP localport=53318 profile=private,domain && '
+      'netsh advfirewall firewall add rule name="$tcpRuleName" dir=in action=allow protocol=TCP localport=53330-53349 profile=private,domain\n'
+      'netsh advfirewall firewall add rule name="$udpDiscoveryRuleName" dir=in action=allow protocol=UDP localport=53318 profile=private,domain\n'
       'netsh advfirewall firewall add rule name="$mdnsRuleName" dir=in action=allow protocol=UDP localport=5353 profile=private,domain';
 
   static Future<ProcessResult> _defaultRunner(
@@ -37,11 +46,23 @@ class WindowsFirewallHelper {
     return Process.run(executable, arguments, runInShell: false);
   }
 
-  /// Checks whether Windows Defender Firewall has enabled Allow rules for
-  /// SecureShare's TCP listener and UDP discovery ports.
+  /// Encodes a PowerShell script as UTF-16LE Base64 for `-EncodedCommand`.
+  static String encodePowerShellCommand(String script) {
+    final units = script.codeUnits;
+    final bytes = Uint8List(units.length * 2);
+    for (var i = 0; i < units.length; i++) {
+      bytes[i * 2] = units[i] & 0xFF;
+      bytes[i * 2 + 1] = (units[i] >> 8) & 0xFF;
+    }
+    return base64Encode(bytes);
+  }
+
+  /// Checks whether Windows Defender Firewall has enabled inbound Allow rules
+  /// for SecureShare's ports or for the currently running executable.
   static Future<WindowsFirewallStatus> checkStatus({
     FirewallProcessRunner? runProcess,
     bool? isWindowsOverride,
+    String? executablePathOverride,
   }) async {
     final isWin = isWindowsOverride ?? Platform.isWindows;
     if (!isWin) return WindowsFirewallStatus.notApplicable;
@@ -74,10 +95,53 @@ class WindowsFirewallHelper {
           udpStatus == WindowsFirewallStatus.allowed) {
         return WindowsFirewallStatus.allowed;
       }
+
+      final exePath = executablePathOverride ?? Platform.resolvedExecutable;
+      final appRuleStatus = await _checkExecutableRule(runner, exePath);
+      if (appRuleStatus == WindowsFirewallStatus.allowed ||
+          appRuleStatus == WindowsFirewallStatus.blocked) {
+        return appRuleStatus;
+      }
+
       if (tcpStatus == WindowsFirewallStatus.missing ||
           udpStatus == WindowsFirewallStatus.missing) {
         return WindowsFirewallStatus.missing;
       }
+      return WindowsFirewallStatus.unknown;
+    } catch (_) {
+      return WindowsFirewallStatus.unknown;
+    }
+  }
+
+  /// Checks whether Windows already has an enabled inbound Allow/Block rule
+  /// bound to the current executable path on Private/Domain/Any profiles.
+  static Future<WindowsFirewallStatus> _checkExecutableRule(
+    FirewallProcessRunner runner,
+    String exePath,
+  ) async {
+    if (exePath.trim().isEmpty) return WindowsFirewallStatus.unknown;
+
+    final escapedPath = exePath.replaceAll("'", "''");
+    final script =
+        "\$exe = [Environment]::ExpandEnvironmentVariables('$escapedPath')\n"
+        r"$rules = Get-NetFirewallApplicationFilter | Where-Object { $_.Program -and ([Environment]::ExpandEnvironmentVariables($_.Program) -ieq $exe) } | Get-NetFirewallRule | Where-Object { $_.Direction -eq 'Inbound' -and $_.Enabled -eq 'True' -and ($_.Profile -match 'Private|Domain|Any') }"
+        '\n'
+        r"if ($rules | Where-Object { $_.Action -eq 'Block' }) { Write-Output 'BLOCKED' } "
+        r"elseif ($rules | Where-Object { $_.Action -eq 'Allow' }) { Write-Output 'ALLOWED' } "
+        r"else { Write-Output 'MISSING' }";
+
+    try {
+      final res = await runner('powershell', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-EncodedCommand',
+        encodePowerShellCommand(script),
+      ]);
+      if (res.exitCode != 0) return WindowsFirewallStatus.unknown;
+      final out = (res.stdout ?? '').toString().trim().toUpperCase();
+      if (out.contains('BLOCKED')) return WindowsFirewallStatus.blocked;
+      if (out.contains('ALLOWED')) return WindowsFirewallStatus.allowed;
+      if (out.contains('MISSING')) return WindowsFirewallStatus.missing;
       return WindowsFirewallStatus.unknown;
     } catch (_) {
       return WindowsFirewallStatus.unknown;
@@ -115,9 +179,8 @@ class WindowsFirewallHelper {
     return WindowsFirewallStatus.unknown;
   }
 
-  /// Launches an elevated `cmd.exe` via PowerShell UAC prompt to add the
-  /// inbound Windows Defender Firewall rules. Returns true if the elevated
-  /// command exited with code 0.
+  /// Launches an elevated PowerShell process via UAC using Base64-encoded
+  /// commands to add the inbound Windows Defender Firewall rules.
   static Future<bool> addFirewallRulesElevated({
     FirewallProcessRunner? runProcess,
     bool? isWindowsOverride,
@@ -126,13 +189,20 @@ class WindowsFirewallHelper {
     if (!isWin) return false;
 
     final runner = runProcess ?? _defaultRunner;
-    final escapedCmd = manualNetshCommand.replaceAll('"', '\\"');
+    final elevatedBody = _netshRuleCommands
+        .map((cmd) => '$cmd\nif (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }')
+        .join('\n');
+    final encodedBody = encodePowerShellCommand(elevatedBody);
+    final launcherScript =
+        "\$p = Start-Process -FilePath powershell.exe -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile -NonInteractive -EncodedCommand $encodedBody'\n"
+        'exit \$p.ExitCode';
+
     try {
       final res = await runner('powershell', [
         '-NoProfile',
         '-NonInteractive',
-        '-Command',
-        'Start-Process cmd -Verb RunAs -Wait -ArgumentList "/c $escapedCmd"',
+        '-EncodedCommand',
+        encodePowerShellCommand(launcherScript),
       ]);
       return res.exitCode == 0;
     } catch (_) {

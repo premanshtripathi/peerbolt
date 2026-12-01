@@ -36,6 +36,8 @@
 	<array>
 		<string>_secureshare._tcp</string>
 	</array>
+	<key>NSHighResolutionCapable</key>
+	<true/>
 </dict>
 </plist>
 

@@ -1506,13 +1506,36 @@ where
                             // Keepalive pong received
                         }
                         FrameType::FileChunk => {
+                            let seg_offset = (hdr.offset / SEGMENT_LEN) * SEGMENT_LEN;
+                            let entry_size = {
+                                let s = shared.lock().await;
+                                s.entries
+                                    .get(&hdr.unit_id)
+                                    .ok_or(TransferError::Wire(WireErrorCode::Protocol))?
+                                    .size
+                            };
+                            if hdr.offset > entry_size || seg_offset > entry_size {
+                                return Err(TransferError::Wire(WireErrorCode::Protocol));
+                            }
+                            let expected_seg_len =
+                                std::cmp::min(SEGMENT_LEN, entry_size - seg_offset) as usize;
+                            let already_buffered = segment_buffers
+                                .get(&(hdr.unit_id, seg_offset))
+                                .map_or(0, Vec::len);
+                            let remaining_in_seg =
+                                expected_seg_len
+                                    .checked_sub(already_buffered)
+                                    .ok_or(TransferError::Wire(WireErrorCode::Limit))?;
+
                             let uncomp_bytes = if hdr.flags.is_zstd() {
-                                decompress_bounded(&payload, 4 * 1024 * 1024)?
+                                decompress_bounded(&payload, remaining_in_seg)?
                             } else {
+                                if payload.len() > remaining_in_seg {
+                                    return Err(TransferError::Wire(WireErrorCode::Limit));
+                                }
                                 payload.to_vec()
                             };
 
-                            let seg_offset = (hdr.offset / SEGMENT_LEN) * SEGMENT_LEN;
                             segment_buffers
                                 .entry((hdr.unit_id, seg_offset))
                                 .or_default()
@@ -1530,11 +1553,12 @@ where
                                 .remove(&(hdr.unit_id, seg_offset))
                                 .unwrap_or_default();
 
-                            let seg_index = (seg_offset / SEGMENT_LEN) as u32;
-
-                            let (_entry_size, total_segments) = {
+                            let (entry_size, total_segments) = {
                                 let s = shared.lock().await;
-                                let entry = s.entries.get(&hdr.unit_id).unwrap();
+                                let entry = s
+                                    .entries
+                                    .get(&hdr.unit_id)
+                                    .ok_or(TransferError::Wire(WireErrorCode::Protocol))?;
                                 (
                                     entry.size,
                                     if entry.size == 0 {
@@ -1544,6 +1568,17 @@ where
                                     },
                                 )
                             };
+
+                            if seg_offset % SEGMENT_LEN != 0 || seg_offset > entry_size {
+                                return Err(TransferError::Wire(WireErrorCode::Protocol));
+                            }
+                            let expected_seg_len =
+                                std::cmp::min(SEGMENT_LEN, entry_size - seg_offset) as usize;
+                            if seg_bytes.len() != expected_seg_len {
+                                return Err(TransferError::Wire(WireErrorCode::Protocol));
+                            }
+
+                            let seg_index = (seg_offset / SEGMENT_LEN) as u32;
 
                             let computed_cv = if total_segments <= 1 {
                                 *blake3::hash(&seg_bytes).as_bytes()
@@ -1566,13 +1601,18 @@ where
                             }
 
                             // Write to disk in spawn_blocking without fsync bottleneck
-                            let sink_arc = {
+                            let (sink_arc, file_key) = {
                                 let s = shared.lock().await;
-                                s.sinks.get(&hdr.unit_id).unwrap().clone()
-                            };
-                            let file_key = {
-                                let s = shared.lock().await;
-                                *s.file_keys.get(&hdr.unit_id).unwrap()
+                                let sink = s
+                                    .sinks
+                                    .get(&hdr.unit_id)
+                                    .ok_or(TransferError::Wire(WireErrorCode::Protocol))?
+                                    .clone();
+                                let key = *s
+                                    .file_keys
+                                    .get(&hdr.unit_id)
+                                    .ok_or(TransferError::Wire(WireErrorCode::Protocol))?;
+                                (sink, key)
                             };
 
                             let seg_len = seg_bytes.len();
@@ -1726,9 +1766,29 @@ where
                             telem.inc_files_done();
                         }
                         FrameType::PackBlock => {
+                            let expected_pack_len = {
+                                let s = shared.lock().await;
+                                s.packs
+                                    .get(&hdr.unit_id)
+                                    .ok_or(TransferError::Wire(WireErrorCode::Protocol))?
+                                    .total_bytes
+                            };
+                            if expected_pack_len > 12 * 1024 * 1024 {
+                                return Err(TransferError::Wire(WireErrorCode::Limit));
+                            }
+                            let expected_pack_len = expected_pack_len as usize;
+                            let already_buffered =
+                                pack_buffers.get(&hdr.unit_id).map_or(0, Vec::len);
+                            let remaining_in_pack = expected_pack_len
+                                .checked_sub(already_buffered)
+                                .ok_or(TransferError::Wire(WireErrorCode::Limit))?;
+
                             let uncomp_bytes = if hdr.flags.is_zstd() {
-                                decompress_bounded(&payload, 12 * 1024 * 1024)?
+                                decompress_bounded(&payload, remaining_in_pack)?
                             } else {
+                                if payload.len() > remaining_in_pack {
+                                    return Err(TransferError::Wire(WireErrorCode::Limit));
+                                }
                                 payload.to_vec()
                             };
 
@@ -1744,7 +1804,21 @@ where
                                 .try_into()
                                 .map_err(|_| TransferError::Wire(WireErrorCode::Protocol))?;
 
+                            let pack_desc = {
+                                let s = shared.lock().await;
+                                s.packs
+                                    .get(&hdr.unit_id)
+                                    .ok_or(TransferError::Wire(WireErrorCode::Protocol))?
+                                    .clone()
+                            };
+
                             let pack_bytes = pack_buffers.remove(&hdr.unit_id).unwrap_or_default();
+                            if hdr.offset != pack_desc.total_bytes
+                                || pack_bytes.len() as u64 != pack_desc.total_bytes
+                            {
+                                return Err(TransferError::Wire(WireErrorCode::Protocol));
+                            }
+
                             let computed_hash = *blake3::hash(&pack_bytes).as_bytes();
 
                             if computed_hash != expected_hash {
@@ -1757,11 +1831,6 @@ where
                             // Flush pending segment commits before pack finalization
                             flush_group_commit_if_needed(&shared, &journal, durability, true)
                                 .await?;
-
-                            let pack_desc = {
-                                let s = shared.lock().await;
-                                s.packs.get(&hdr.unit_id).unwrap().clone()
-                            };
 
                             let (entries_map, paths_map, keys_map) = {
                                 let s = shared.lock().await;

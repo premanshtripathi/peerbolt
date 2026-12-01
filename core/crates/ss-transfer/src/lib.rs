@@ -20,7 +20,7 @@ pub mod wire;
 // Re-exports for convenient top-level usage
 pub use compress::{
     decompress_bounded, is_known_compressed_extension, is_known_compressed_path,
-    maybe_compress_unit, KNOWN_COMPRESSED_EXTENSIONS,
+    maybe_compress_unit, KNOWN_COMPRESSED_EXTENSIONS, MAX_ZSTD_WINDOW_LOG,
 };
 pub use error::TransferError;
 pub use pipeline::{

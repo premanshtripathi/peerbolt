@@ -571,16 +571,19 @@ fn test_zstd_compression_and_bomb_rejection() {
         assert_eq!(e.to_wire_code(), WireErrorCode::Limit);
     }
 
-    // 4. Decompression bomb rejection: 1,000:1 ratio cap
-    // 100 bytes compressed expanding to 2 MiB (> 20,000:1 ratio)
-    let big_bomb = vec![0u8; 2 * 1024 * 1024];
-    let big_comp = zstd::encode_all(&big_bomb[..], 3).unwrap();
-    let res_ratio = decompress_bounded(&big_comp, 10 * 1024 * 1024);
+    // 4. Legitimate high-compression zero-filled payload (e.g., .iso / sparse .bin)
+    // must round-trip cleanly when within declared expected length, and reject at expected - 1.
+    let zero_chunk = vec![0u8; 2 * 1024 * 1024];
+    let zero_comp = zstd::encode_all(&zero_chunk[..], 3).unwrap();
+    let decomp_zeros = decompress_bounded(&zero_comp, zero_chunk.len()).unwrap();
+    assert_eq!(decomp_zeros.len(), zero_chunk.len());
+
+    let res_plus_one = decompress_bounded(&zero_comp, zero_chunk.len() - 1);
     assert!(matches!(
-        res_ratio,
+        res_plus_one,
         Err(TransferError::DecompressionBomb { .. })
     ));
-    if let Err(e) = res_ratio {
+    if let Err(e) = res_plus_one {
         assert_eq!(e.to_wire_code(), WireErrorCode::Limit);
     }
 }

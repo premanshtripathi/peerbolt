@@ -522,7 +522,6 @@ where
                                 data_stream
                                     .send_frame(&chunk_hdr, payload_slice)
                                     .await?;
-                                telem.add_bytes(conn_id, cur_chunk_len as u64);
 
                                 chunk_offset += cur_chunk_len as u64;
                                 sent_in_seg += cur_chunk_len;
@@ -540,6 +539,7 @@ where
                             pending_acks.push_back(PendingSegAck {
                                 file_id,
                                 seg_index,
+                                seg_len: bytes_to_send.len() as u64,
                                 cv,
                                 total_segments,
                             });
@@ -551,6 +551,8 @@ where
                                     &mut ready_files,
                                     &q,
                                     &shared,
+                                    conn_id,
+                                    &telem,
                                     &hash_retries_c,
                                 )
                                 .await?;
@@ -565,6 +567,7 @@ where
                                     &shared,
                                     &entries,
                                     &telem,
+                                    conn_id,
                                     &hash_retries_c,
                                 )
                                 .await?;
@@ -584,6 +587,7 @@ where
                                     &shared,
                                     &entries,
                                     &telem,
+                                    conn_id,
                                     &hash_retries_c,
                                 )
                                 .await?;
@@ -640,7 +644,6 @@ where
                                 data_stream
                                     .send_frame(&block_hdr, &payload_to_send)
                                     .await?;
-                                telem.add_bytes(conn_id, cur_len as u64);
 
                                 block_offset += cur_len as u64;
                                 sent_in_pack += cur_len;
@@ -665,6 +668,7 @@ where
                             }
 
                             q.mark_completed(&WorkUnitKey::Pack { pack_id }).await;
+                            telem.add_bytes(conn_id, pack_bytes.len() as u64);
                             for _ in &members {
                                 telem.inc_files_done();
                             }
@@ -687,6 +691,7 @@ where
                                 &shared,
                                 &entries,
                                 &telem,
+                                    conn_id,
                                     &hash_retries_c,
                             )
                             .await?;
@@ -837,16 +842,20 @@ where
 struct PendingSegAck {
     file_id: u32,
     seg_index: u32,
+    seg_len: u64,
     cv: [u8; 32],
     total_segments: u32,
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn recv_one_seg_ack<S>(
     data_stream: &mut FramedRecordStream<S>,
     pending_acks: &mut std::collections::VecDeque<PendingSegAck>,
     ready_files: &mut Vec<(u32, [u8; 32], u32)>,
     q: &WorkQueue,
     shared: &Arc<Mutex<SenderSharedState>>,
+    conn_id: usize,
+    telem: &TransferTelemetry,
     hash_retries: &AtomicU32,
 ) -> Result<(), TransferError>
 where
@@ -877,8 +886,11 @@ where
             let mut st = shared.lock().await;
             let map = st.completed_segments.entry(ack.file_id).or_default();
             let inserted = map.insert(ack.seg_index, ack.cv).is_none();
-            if inserted && map.len() as u32 == ack.total_segments {
-                ready_files.push((ack.file_id, ack.cv, ack.total_segments));
+            if inserted {
+                telem.add_bytes(conn_id, ack.seg_len);
+                if map.len() as u32 == ack.total_segments {
+                    ready_files.push((ack.file_id, ack.cv, ack.total_segments));
+                }
             }
         }
         other => {
@@ -899,6 +911,7 @@ async fn drain_pending_and_verify<S>(
     shared: &Arc<Mutex<SenderSharedState>>,
     entries: &HashMap<u32, Entry>,
     telem: &TransferTelemetry,
+    conn_id: usize,
     hash_retries: &AtomicU32,
 ) -> Result<(), TransferError>
 where
@@ -911,6 +924,8 @@ where
             ready_files,
             q,
             shared,
+            conn_id,
+            telem,
             hash_retries,
         )
         .await?;
@@ -1670,6 +1685,7 @@ where
                             };
 
                             if computed_cv != expected_cv {
+                                telem.sub_bytes(conn_id, seg_bytes.len() as u64);
                                 hash_retries_r.fetch_add(1, Ordering::Relaxed);
                                 let nack_hdr = FrameHeader {
                                     ty: FrameType::SegmentNack,

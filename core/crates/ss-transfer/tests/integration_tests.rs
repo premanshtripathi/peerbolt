@@ -376,6 +376,8 @@ async fn test_corrupted_segment_nack_and_retry() {
         receiver_cfg,
     ));
 
+    let expected_total_bytes = scan_result.summary.bytes_est;
+
     let sender_task = tokio::spawn(run_sender_session(
         c_send,
         sender_data_streams,
@@ -387,8 +389,22 @@ async fn test_corrupted_segment_nack_and_retry() {
     ));
 
     let (sender_res, receiver_res) = tokio::join!(sender_task, receiver_task);
-    assert!(sender_res.unwrap().is_ok());
-    assert!(receiver_res.unwrap().is_ok());
+    let sender_outcome = sender_res
+        .unwrap()
+        .expect("sender should recover from NACK");
+    let receiver_outcome = receiver_res
+        .unwrap()
+        .expect("receiver should recover from NACK");
+    assert_eq!(sender_outcome.hash_retries, 1);
+    assert_eq!(receiver_outcome.hash_retries, 1);
+    assert_eq!(
+        sender_outcome.bytes_transferred, expected_total_bytes,
+        "sender must not double-count NACKed segment bytes"
+    );
+    assert_eq!(
+        receiver_outcome.bytes_transferred, expected_total_bytes,
+        "receiver must not double-count NACKed segment bytes"
+    );
 
     // File must be verified and 100% identical on disk
     let received_root = dst_dir.join(src_dir.file_name().unwrap());

@@ -34,8 +34,9 @@ use ss_storage::journal::Journal;
 use ss_storage::sink::LocalDirStorageProvider;
 use ss_storage::source::{SourceReader, SourceScanner};
 use ss_transfer::pipeline::{
-    run_receiver_session, run_sender_session, OfferDecision, ReceiverConfig, ReceiverOutcome,
-    SenderConfig, SenderOutcome,
+    run_receiver_session_adaptive, run_sender_session_adaptive, ActiveConnsChangedFn,
+    DialDataStreamFn, OfferDecision, ReceiverAdaptiveHooks, ReceiverConfig, ReceiverOutcome,
+    SenderAdaptiveHooks, SenderConfig, SenderOutcome,
 };
 use ss_transfer::telemetry::TransferTelemetry;
 use ss_transfer::wire::FramedRecordStream;
@@ -123,6 +124,126 @@ impl ActiveSessionRegistry {
     pub fn remove(&self, session_id: &[u8; 16]) {
         self.sessions.lock().unwrap().remove(session_id);
     }
+}
+
+/// RAII drop guard keeping a Listener session registered in `ActiveSessionRegistry` so
+/// mid-transfer adaptive `JoinData` connections can authenticate until the session finishes (#21).
+struct ActiveSessionRegGuard {
+    registry: Arc<ActiveSessionRegistry>,
+    session_id: [u8; 16],
+}
+
+impl Drop for ActiveSessionRegGuard {
+    fn drop(&mut self) {
+        self.registry.remove(&self.session_id);
+    }
+}
+
+fn to_transfer_link_class(class: ss_net::scoring::LinkClass) -> ss_transfer::LinkClass {
+    match class {
+        ss_net::scoring::LinkClass::ThunderboltOrUsb4 => ss_transfer::LinkClass::ThunderboltOrUsb4,
+        ss_net::scoring::LinkClass::WiredEthernet2_5GPlus => {
+            ss_transfer::LinkClass::WiredEthernet2_5GPlus
+        }
+        ss_net::scoring::LinkClass::WiredEthernet1G => ss_transfer::LinkClass::WiredEthernet1G,
+        ss_net::scoring::LinkClass::UsbTether => ss_transfer::LinkClass::UsbTether,
+        ss_net::scoring::LinkClass::WifiDirectOrP2p => ss_transfer::LinkClass::WifiDirectOrP2p,
+        ss_net::scoring::LinkClass::Wifi5or6GHz => ss_transfer::LinkClass::Wifi5or6GHz,
+        ss_net::scoring::LinkClass::Wifi2_4GHzOrFastEthernet => {
+            ss_transfer::LinkClass::Wifi2_4GHzOrFastEthernet
+        }
+    }
+}
+
+/// Dials a single auxiliary TCP data connection and binds it to an active session via `Noise_NNpsk0` (§5.4).
+async fn dial_one_data_stream(
+    remote_addr: std::net::SocketAddr,
+    session_id: [u8; 16],
+    handshake_hash: [u8; 32],
+    negotiated_suite: CipherSuite,
+    conn_index: u8,
+    max_attempts: u32,
+) -> Result<FramedRecordStream<TcpStream>, CoreError> {
+    let dialer_h = Hello {
+        proto_min: 1,
+        proto_max: 1,
+        role: TransportRole::Dialer,
+        cipher_caps: CIPHER_AES_GCM_HW | CIPHER_CHACHA20_POLY1305,
+        feature_bits: FEATURE_MULTIPATH,
+        intent: HelloIntent::JoinData,
+        sas_commit: [0u8; 32],
+        hint: session_id,
+    };
+
+    let mut joined = None;
+    let mut last_err = None;
+    for attempt in 0..max_attempts.max(1) {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        let mut s =
+            match tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(remote_addr))
+                .await
+            {
+                Ok(Ok(s)) => s,
+                Ok(Err(e)) => {
+                    last_err = Some(CoreError::Connection(e.to_string()));
+                    continue;
+                }
+                Err(_) => {
+                    last_err = Some(CoreError::Connection("JoinData connect timeout".into()));
+                    continue;
+                }
+            };
+        if let Err(e) = write_hello(&mut s, &dialer_h).await {
+            last_err = Some(e);
+            continue;
+        }
+        match read_hello(&mut s, HELLO_TIMEOUT).await {
+            Ok(lh) => {
+                joined = Some((s, lh));
+                break;
+            }
+            Err(e) => {
+                last_err = Some(e);
+                continue;
+            }
+        }
+    }
+
+    let (mut d_stream, listener_h) = match joined {
+        Some(pair) => pair,
+        None => {
+            return Err(last_err.unwrap_or_else(|| {
+                CoreError::Connection(format!("Failed to join data stream {conn_index}"))
+            }));
+        }
+    };
+    if listener_h.intent != HelloIntent::JoinData || listener_h.hint != session_id {
+        return Err(CoreError::Handshake("Invalid data listener Hello".into()));
+    }
+
+    let dt_prologue = data_prologue(&dialer_h.encode(), &listener_h.encode());
+    let psk = data_psk(&handshake_hash, &session_id, conn_index as u32);
+    let mut d_handshake = DataDialerHandshake::new(negotiated_suite, &psk, &dt_prologue)?;
+
+    let join = JoinPayload {
+        conn_index,
+        path_hint: "tcp".to_string(),
+    };
+    let mut msg1_buf = [0u8; MAX_HANDSHAKE_MSG_LEN];
+    let len1 = d_handshake.write_msg1(&join, &mut msg1_buf)?;
+    write_handshake_msg(&mut d_stream, &msg1_buf[..len1]).await?;
+
+    let msg2_bytes = read_handshake_msg(&mut d_stream, WHOLE_HANDSHAKE_TIMEOUT).await?;
+    let (ack, rec_session) = d_handshake.read_msg2(&msg2_bytes)?;
+    if !ack.ok {
+        return Err(CoreError::Handshake(
+            "Data join rejected by listener".into(),
+        ));
+    }
+
+    Ok(FramedRecordStream::new(d_stream, rec_session))
 }
 
 /// Reads a length-prefixed Noise handshake message (u16 BE prefix, <= 2 KiB).
@@ -690,16 +811,27 @@ pub async fn execute_session(
             },
         );
     }
-    let target_data_conns = num_data_conns.clamp(1, 8);
+    let transfer_link_class = to_transfer_link_class(detected_link_class);
+    // `num_data_conns == 0` enables live AdaptiveParallelismController (§7.3, #21);
+    // explicit `1..=8` keeps deterministic fixed parallelism for tests and CLI benchmarks.
+    let (initial_data_conns, max_data_conns) = if num_data_conns == 0 {
+        (
+            transfer_link_class.initial_connections() as usize,
+            transfer_link_class.max_connections() as usize,
+        )
+    } else {
+        let fixed = num_data_conns.clamp(1, 8);
+        (fixed, fixed)
+    };
 
-    // Pre-register active session for Listener so data connections can join without race (§5.4)
-    let (data_tx, mut data_rx) =
-        tokio::sync::mpsc::channel::<FramedRecordStream<TcpStream>>(target_data_conns);
+    // Pre-register active session for Listener with RAII cleanup so mid-transfer adaptive
+    // JoinData streams can bind at any point during the session (§5.4, #21).
+    let (data_tx, mut data_rx) = tokio::sync::mpsc::channel::<FramedRecordStream<TcpStream>>(16);
     let (rejoin_tx, _rejoin_rx) = tokio::sync::mpsc::channel::<FramedRecordStream<TcpStream>>(2);
     let used_indices = Arc::new(Mutex::new(HashSet::new()));
     let rejoin_count = Arc::new(Mutex::new(0));
 
-    if transport_role == TransportRole::Listener {
+    let _active_reg_guard = if transport_role == TransportRole::Listener {
         ctx.active_registry.register(
             session_id,
             RegisteredSession {
@@ -711,7 +843,13 @@ pub async fn execute_session(
                 rejoin_control_tx: rejoin_tx,
             },
         );
-    }
+        Some(ActiveSessionRegGuard {
+            registry: Arc::clone(&ctx.active_registry),
+            session_id,
+        })
+    } else {
+        None
+    };
 
     // 2. Check blocked keys (10-minute penalty §5.5)
     {
@@ -891,140 +1029,58 @@ pub async fn execute_session(
 
     let control_stream = FramedRecordStream::new(primary_link.stream, outcome.record_session);
 
-    // 4. Data Connection Binding (NNpsk0 Multiplexer §5.4)
+    // 4. Data Connection Binding (NNpsk0 Multiplexer §5.4, #21)
     let negotiated_suite = primary_link.negotiated.cipher_suite;
     let handshake_hash = outcome.handshake_hash;
-    let target_data_conns = num_data_conns.clamp(1, 8);
+    let remote_addr = primary_link.candidate.remote_addr;
 
-    let data_streams: Vec<FramedRecordStream<TcpStream>> = match transport_role {
+    let (data_streams, listener_extra_rx): (
+        Vec<FramedRecordStream<TcpStream>>,
+        Option<tokio::sync::mpsc::Receiver<FramedRecordStream<TcpStream>>>,
+    ) = match transport_role {
         TransportRole::Dialer => {
-            // Dialer initiates auxiliary TCP connections to listener
-            let remote_addr = primary_link.candidate.remote_addr;
-            let mut conns = Vec::with_capacity(target_data_conns);
-
-            for conn_index in 1..=(target_data_conns as u8) {
-                let dialer_h = Hello {
-                    proto_min: 1,
-                    proto_max: 1,
-                    role: TransportRole::Dialer,
-                    cipher_caps: CIPHER_AES_GCM_HW | CIPHER_CHACHA20_POLY1305,
-                    feature_bits: FEATURE_MULTIPATH,
-                    intent: HelloIntent::JoinData,
-                    sas_commit: [0u8; 32],
-                    hint: session_id,
-                };
-                let mut joined = None;
-                let mut last_err = None;
+            let mut conns = Vec::with_capacity(initial_data_conns);
+            for conn_index in 1..=(initial_data_conns as u8) {
                 let max_attempts: u32 = if conns.is_empty() { 8 } else { 3 };
-                for attempt in 0..max_attempts {
-                    if attempt > 0 {
-                        tokio::time::sleep(Duration::from_millis(250)).await;
-                    }
-                    let mut s = match tokio::time::timeout(
-                        Duration::from_secs(5),
-                        TcpStream::connect(remote_addr),
-                    )
-                    .await
-                    {
-                        Ok(Ok(s)) => s,
-                        Ok(Err(e)) => {
-                            last_err = Some(CoreError::Connection(e.to_string()));
-                            continue;
-                        }
-                        Err(_) => {
-                            last_err =
-                                Some(CoreError::Connection("JoinData connect timeout".into()));
-                            continue;
-                        }
-                    };
-                    if let Err(e) = write_hello(&mut s, &dialer_h).await {
-                        last_err = Some(e);
-                        continue;
-                    }
-                    match read_hello(&mut s, HELLO_TIMEOUT).await {
-                        Ok(lh) => {
-                            joined = Some((s, lh));
-                            break;
-                        }
-                        Err(e) => {
-                            last_err = Some(e);
-                            continue;
-                        }
-                    }
-                }
-                let (mut d_stream, listener_h) = match joined {
-                    Some(pair) => pair,
-                    None if !conns.is_empty() => break,
-                    None => {
-                        return Err(last_err.unwrap_or_else(|| {
-                            CoreError::Connection(format!(
-                                "Failed to join data stream {conn_index}"
-                            ))
-                        }));
-                    }
-                };
-                if listener_h.intent != HelloIntent::JoinData || listener_h.hint != session_id {
-                    return Err(CoreError::Handshake("Invalid data listener Hello".into()));
-                }
-
-                let dt_prologue = data_prologue(&dialer_h.encode(), &listener_h.encode());
-                let psk = data_psk(&handshake_hash, &session_id, conn_index as u32);
-                let mut d_handshake =
-                    DataDialerHandshake::new(negotiated_suite, &psk, &dt_prologue)?;
-
-                let join = JoinPayload {
+                match dial_one_data_stream(
+                    remote_addr,
+                    session_id,
+                    handshake_hash,
+                    negotiated_suite,
                     conn_index,
-                    path_hint: "tcp".to_string(),
-                };
-                let mut msg1_buf = [0u8; MAX_HANDSHAKE_MSG_LEN];
-                let len1 = d_handshake.write_msg1(&join, &mut msg1_buf)?;
-                write_handshake_msg(&mut d_stream, &msg1_buf[..len1]).await?;
-
-                let msg2_bytes = read_handshake_msg(&mut d_stream, WHOLE_HANDSHAKE_TIMEOUT).await?;
-                let (ack, rec_session) = d_handshake.read_msg2(&msg2_bytes)?;
-                if !ack.ok {
-                    return Err(CoreError::Handshake(
-                        "Data join rejected by listener".into(),
-                    ));
+                    max_attempts,
+                )
+                .await
+                {
+                    Ok(stream) => conns.push(stream),
+                    Err(_) if !conns.is_empty() => break,
+                    Err(e) => return Err(e),
                 }
-
-                conns.push(FramedRecordStream::new(d_stream, rec_session));
             }
-            conns
+            (conns, None)
         }
         TransportRole::Listener => {
-            // Listener collects incoming data streams from pre-registered channel
-            let mut conns = Vec::with_capacity(target_data_conns);
-            let timeout = Duration::from_secs(120);
-            let start = Instant::now();
-            let mut first_joined_at: Option<Instant> = None;
-            while conns.len() < target_data_conns && start.elapsed() < timeout {
-                if let Some(t) = first_joined_at {
-                    if t.elapsed() >= Duration::from_secs(3) {
-                        break;
-                    }
-                }
-                if let Ok(Some(stream)) =
-                    tokio::time::timeout(Duration::from_millis(250), data_rx.recv()).await
-                {
-                    if first_joined_at.is_none() {
-                        first_joined_at = Some(Instant::now());
-                    }
-                    conns.push(stream);
-                }
-            }
-            ctx.active_registry.remove(&session_id);
+            // Wait for the first authenticated JoinData stream, drain any peers already queued,
+            // and forward data_rx into the receiver pipeline so additional initial or mid-session
+            // adaptive streams join immediately with zero startup wait (#21).
+            let mut conns = Vec::with_capacity(initial_data_conns);
+            let first = tokio::time::timeout(Duration::from_secs(120), data_rx.recv())
+                .await
+                .map_err(|_| {
+                    CoreError::Handshake(
+                        "No data connections joined listener within timeout".into(),
+                    )
+                })?
+                .ok_or_else(|| {
+                    CoreError::Handshake(
+                        "No data connections joined listener within timeout".into(),
+                    )
+                })?;
+            conns.push(first);
             while let Ok(extra) = data_rx.try_recv() {
                 conns.push(extra);
             }
-            drop(data_rx);
-
-            if conns.is_empty() {
-                return Err(CoreError::Handshake(
-                    "No data connections joined listener within timeout".into(),
-                ));
-            }
-            conns
+            (conns, Some(data_rx))
         }
     };
 
@@ -1036,6 +1092,14 @@ pub async fn execute_session(
             data_streams.len().clamp(1, u8::MAX as usize) as u8,
         ),
     );
+
+    let path_stats_ref = Arc::clone(&ctx.session_path_stats);
+    let on_conns_changed: ActiveConnsChangedFn = Arc::new(move |active_conns: u8| {
+        path_stats_ref.lock().unwrap().insert(
+            session_handle,
+            (detected_link_class, measured_rtt_ms, active_conns.max(1)),
+        );
+    });
 
     // 5. Run Transfer Pipeline (Sender or Receiver §6.6)
     match data_role {
@@ -1052,7 +1116,35 @@ pub async fn execute_session(
                 offer_id: Some(explicit_offer_id.unwrap_or_else(rand::random)),
             };
 
-            let outcome_res = run_sender_session(
+            let dial_stream_fn: Option<DialDataStreamFn<TcpStream>> =
+                if transport_role == TransportRole::Dialer && max_data_conns > data_streams.len() {
+                    Some(Arc::new(move |conn_index: u8| {
+                        Box::pin(async move {
+                            dial_one_data_stream(
+                                remote_addr,
+                                session_id,
+                                handshake_hash,
+                                negotiated_suite,
+                                conn_index,
+                                2,
+                            )
+                            .await
+                            .map_err(|e| ss_transfer::TransferError::Protocol(e.to_string()))
+                        })
+                    }))
+                } else {
+                    None
+                };
+
+            let sender_adaptive = SenderAdaptiveHooks::for_link(
+                transfer_link_class,
+                max_data_conns.clamp(1, 16) as u8,
+                u32::from(measured_rtt_ms),
+                dial_stream_fn,
+                Some(on_conns_changed.clone()),
+            );
+
+            let outcome_res = run_sender_session_adaptive(
                 control_stream,
                 data_streams,
                 scan_result,
@@ -1060,6 +1152,7 @@ pub async fn execute_session(
                 PeerId::from_public_key(&ctx.identity.static_pub).0,
                 ctx.telemetry.clone(),
                 sender_config,
+                Some(sender_adaptive),
             )
             .await;
 
@@ -1228,7 +1321,12 @@ pub async fn execute_session(
                 offer_gate: Some(offer_gate),
             };
 
-            let outcome: ReceiverOutcome = run_receiver_session(
+            let receiver_adaptive = listener_extra_rx.map(|extra_data_rx| ReceiverAdaptiveHooks {
+                extra_data_rx,
+                on_active_conns_changed: Some(on_conns_changed.clone()),
+            });
+
+            let outcome: ReceiverOutcome = run_receiver_session_adaptive(
                 control_stream,
                 data_streams,
                 storage_provider,
@@ -1237,6 +1335,7 @@ pub async fn execute_session(
                 remote_peer_id.0,
                 ctx.telemetry.clone(),
                 receiver_config,
+                receiver_adaptive,
             )
             .await?;
 

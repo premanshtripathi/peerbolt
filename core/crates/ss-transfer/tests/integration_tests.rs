@@ -771,3 +771,126 @@ async fn test_collision_policies_auto_rename_skip_overwrite_and_folder_merge() {
         0x44u8
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn test_adaptive_parallelism_scales_up_mid_transfer() {
+    use ss_transfer::pipeline::{
+        run_receiver_session_adaptive, run_sender_session_adaptive, ReceiverAdaptiveHooks,
+        SenderAdaptiveHooks,
+    };
+    use ss_transfer::scheduler::LinkClass;
+    use std::sync::atomic::{AtomicU8, Ordering};
+    use std::time::Duration;
+
+    let src_temp = TempDir::new().unwrap();
+    let dst_temp = TempDir::new().unwrap();
+    let journal_temp = TempDir::new().unwrap();
+
+    // 32 MiB file (4 segments) so transfer spans multiple short evaluation intervals
+    let large_path = src_temp.path().join("adaptive_32mb.bin");
+    let mut f = File::create(&large_path).unwrap();
+    let block = vec![0xA5u8; 1024 * 1024];
+    for _ in 0..32 {
+        f.write_all(&block).unwrap();
+    }
+    f.sync_all().unwrap();
+
+    let scan_result = SourceScanner::scan(&[src_temp.path().to_path_buf()]).unwrap();
+    let source_reader = Arc::new(SourceReader::new(&scan_result));
+    let storage_provider = Arc::new(LocalDirStorageProvider::open(dst_temp.path()).unwrap());
+    let journal = Arc::new(Mutex::new(
+        Journal::open_or_create(&journal_temp.path().join("adaptive.journal")).unwrap(),
+    ));
+
+    let (c_send, c_recv) = create_stream_pair(1024 * 1024);
+    let (d_send0, d_recv0) = create_stream_pair(256 * 1024);
+    let (extra_tx, extra_rx) = tokio::sync::mpsc::channel(8);
+
+    let dialed_count = Arc::new(AtomicU8::new(0));
+    let dialed_clone = Arc::clone(&dialed_count);
+    let dial_fn: ss_transfer::DialDataStreamFn<tokio::io::DuplexStream> =
+        Arc::new(move |_conn_index: u8| {
+            let tx = extra_tx.clone();
+            let counter = Arc::clone(&dialed_clone);
+            Box::pin(async move {
+                let (s_stream, r_stream) = create_stream_pair(256 * 1024);
+                tx.send(r_stream)
+                    .await
+                    .map_err(|_| ss_transfer::TransferError::ChannelClosed)?;
+                counter.fetch_add(1, Ordering::Relaxed);
+                Ok(s_stream)
+            })
+        });
+
+    let sender_hooks = SenderAdaptiveHooks {
+        link_class: LinkClass::WiredEthernet1G,
+        max_connections: 3,
+        baseline_rtt_ms: 1,
+        max_pending_acks: 1,
+        eval_interval: Duration::from_millis(5),
+        hold_duration: Duration::from_millis(20),
+        dial_stream: Some(dial_fn),
+        on_active_conns_changed: None,
+    };
+
+    let receiver_hooks = ReceiverAdaptiveHooks {
+        extra_data_rx: extra_rx,
+        on_active_conns_changed: None,
+    };
+
+    let sender_cfg = SenderConfig {
+        chunk_size: 256 * 1024,
+        link_speed_bps: 500_000_000,
+        compression_level: 1,
+        enable_compression: false,
+        corrupt_segment_once: None,
+        offer_id: None,
+    };
+
+    let receiver_cfg = ReceiverConfig {
+        collision_policy: CollisionPolicy::AutoRename,
+        reserve_bytes: 10 * 1024 * 1024,
+        durability: DurabilityMode::Safe,
+        abort_after_committed_segments: None,
+        offer_gate: None,
+    };
+
+    let recv_task = tokio::spawn(run_receiver_session_adaptive(
+        c_recv,
+        vec![d_recv0],
+        storage_provider,
+        journal,
+        dst_temp.path().to_path_buf(),
+        [77u8; 16],
+        Arc::new(TransferTelemetry::new()),
+        receiver_cfg,
+        Some(receiver_hooks),
+    ));
+
+    let send_task = tokio::spawn(run_sender_session_adaptive(
+        c_send,
+        vec![d_send0],
+        scan_result,
+        source_reader,
+        [77u8; 16],
+        Arc::new(TransferTelemetry::new()),
+        sender_cfg,
+        Some(sender_hooks),
+    ));
+
+    let (send_res, recv_res) = tokio::join!(send_task, recv_task);
+    let send_out = send_res.unwrap().expect("adaptive sender must succeed");
+    let recv_out = recv_res.unwrap().expect("adaptive receiver must succeed");
+    assert_eq!(send_out.bytes_transferred, 32 * 1024 * 1024);
+    assert_eq!(recv_out.bytes_transferred, 32 * 1024 * 1024);
+    assert!(
+        dialed_count.load(Ordering::Relaxed) >= 1 && send_out.streams_peak >= 2,
+        "expected adaptive controller to scale up >= 2 streams (dialed={}, peak={})",
+        dialed_count.load(Ordering::Relaxed),
+        send_out.streams_peak
+    );
+    assert!(recv_out.streams_peak >= 2);
+
+    let received_root = dst_temp.path().join(src_temp.path().file_name().unwrap());
+    verify_directories_match(src_temp.path(), &received_root);
+}

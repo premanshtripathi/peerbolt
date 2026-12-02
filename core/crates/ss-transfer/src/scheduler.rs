@@ -440,7 +440,7 @@ impl LinkClass {
             Self::UsbTether => 2,
             Self::WifiDirectOrP2p => 2,
             Self::Wifi5or6GHz => 2,
-            Self::Wifi2_4GHzOrFastEthernet => 2,
+            Self::Wifi2_4GHzOrFastEthernet => 1,
         }
     }
 
@@ -476,8 +476,11 @@ pub enum ParallelismAction {
 /// by `>= 8%`, RTT did not inflate by `> 30%`, and CPU is below 85%.
 /// Drops a connection and holds for 10 seconds if goodput dropped by `> 10%`.
 pub struct AdaptiveParallelismController {
-    link_class: LinkClass,
+    min_conns: u8,
+    max_conns: u8,
     current_conns: u8,
+    eval_interval: tokio::time::Duration,
+    hold_duration: tokio::time::Duration,
     last_eval: tokio::time::Instant,
     last_goodput_bps: u64,
     last_rtt_ms: u32,
@@ -489,10 +492,25 @@ impl AdaptiveParallelismController {
     /// Creates an adaptive parallelism controller for `link_class`.
     #[must_use]
     pub fn new(link_class: LinkClass) -> Self {
-        let initial = link_class.initial_connections();
-        Self {
+        Self::new_with_bounds(
             link_class,
+            link_class.initial_connections(),
+            link_class.max_connections(),
+        )
+    }
+
+    /// Creates an adaptive parallelism controller with explicit initial and maximum connection bounds.
+    #[must_use]
+    pub fn new_with_bounds(link_class: LinkClass, initial_conns: u8, max_conns: u8) -> Self {
+        let initial = initial_conns.clamp(1, 16);
+        let max_cap = max_conns.clamp(initial, 16);
+        let min_floor = link_class.initial_connections().min(initial).clamp(1, 2);
+        Self {
+            min_conns: min_floor,
+            max_conns: max_cap,
             current_conns: initial,
+            eval_interval: tokio::time::Duration::from_secs(2),
+            hold_duration: tokio::time::Duration::from_secs(10),
             last_eval: tokio::time::Instant::now(),
             last_goodput_bps: 0,
             last_rtt_ms: 0,
@@ -501,16 +519,38 @@ impl AdaptiveParallelismController {
         }
     }
 
-    /// Current connection count.
+    /// Overrides the evaluation interval and backoff hold window (primarily for deterministic tests).
+    #[must_use]
+    pub fn with_intervals(
+        mut self,
+        eval_interval: tokio::time::Duration,
+        hold_duration: tokio::time::Duration,
+    ) -> Self {
+        self.eval_interval = eval_interval;
+        self.hold_duration = hold_duration;
+        self
+    }
+
+    /// Current target connection count.
     #[must_use]
     pub fn current_connections(&self) -> u8 {
         self.current_conns
     }
 
-    /// Maximum connection cap for the link class.
+    /// Maximum connection cap configured for this controller.
     #[must_use]
     pub fn max_connections(&self) -> u8 {
-        self.link_class.max_connections()
+        self.max_conns
+    }
+
+    /// Reverts a failed `Increase` attempt (e.g., when dialing an auxiliary stream fails)
+    /// and enters the backoff hold window so dialing does not spin.
+    pub fn revert_increase(&mut self, now: tokio::time::Instant) {
+        if self.added_at_last_step && self.current_conns > self.min_conns {
+            self.current_conns = self.current_conns.saturating_sub(1);
+        }
+        self.added_at_last_step = false;
+        self.hold_until = Some(now + self.hold_duration);
     }
 
     /// Evaluates transfer telemetry and decides parallelism adjustments.
@@ -528,7 +568,12 @@ impl AdaptiveParallelismController {
             self.hold_until = None;
         }
 
-        if now.duration_since(self.last_eval) < tokio::time::Duration::from_secs(2) {
+        if now.duration_since(self.last_eval) < self.eval_interval {
+            return ParallelismAction::Hold;
+        }
+
+        // Do not make scale decisions before any confirmed bytes have arrived.
+        if current_goodput_bps == 0 {
             return ParallelismAction::Hold;
         }
 
@@ -539,18 +584,19 @@ impl AdaptiveParallelismController {
             && self.last_goodput_bps > 0
             && (current_goodput_bps as f64) < (self.last_goodput_bps as f64 * 0.90)
         {
-            if self.current_conns > self.link_class.initial_connections().min(2) {
-                self.current_conns = self.current_conns.saturating_sub(1);
-            }
             self.added_at_last_step = false;
-            self.hold_until = Some(now + tokio::time::Duration::from_secs(10));
+            self.hold_until = Some(now + self.hold_duration);
             self.last_goodput_bps = current_goodput_bps;
             self.last_rtt_ms = current_rtt_ms;
-            return ParallelismAction::Decrease;
+            if self.current_conns > self.min_conns {
+                self.current_conns = self.current_conns.saturating_sub(1);
+                return ParallelismAction::Decrease;
+            }
+            return ParallelismAction::Hold;
         }
 
         // Add if goodput increased >= 8%, RTT not inflated > 30%, CPU < 85%
-        let can_add = self.current_conns < self.link_class.max_connections()
+        let can_add = self.current_conns < self.max_conns
             && cpu_percent < 85.0
             && (self.last_goodput_bps == 0
                 || ((current_goodput_bps as f64 >= self.last_goodput_bps as f64 * 1.08)
@@ -788,5 +834,41 @@ mod tests {
         }
         q.mark_completed(&WorkUnitKey::Pack { pack_id: 10 }).await;
         assert!(q.next_unit(0).await.unwrap().is_none());
+    }
+
+    #[test]
+    fn test_adaptive_parallelism_2_4ghz_bounds_and_zero_goodput_hold() {
+        let mut ctrl = AdaptiveParallelismController::new(LinkClass::Wifi2_4GHzOrFastEthernet);
+        assert_eq!(ctrl.current_connections(), 1);
+        assert_eq!(ctrl.max_connections(), 2);
+
+        let t0 = tokio::time::Instant::now();
+        let t1 = t0 + tokio::time::Duration::from_millis(2100);
+        // Zero goodput must hold (wait for first UnitCommit)
+        assert_eq!(ctrl.evaluate(t1, 0, 8, 20.0), ParallelismAction::Hold);
+        assert_eq!(ctrl.current_connections(), 1);
+
+        // First confirmed goodput -> probes 2nd stream
+        let t2 = t1 + tokio::time::Duration::from_millis(2100);
+        assert_eq!(
+            ctrl.evaluate(t2, 30_000_000, 8, 20.0),
+            ParallelismAction::Increase
+        );
+        assert_eq!(ctrl.current_connections(), 2);
+
+        // >10% goodput regression after adding stream 2 -> backs off to 1 and holds 10s
+        let t3 = t2 + tokio::time::Duration::from_millis(2100);
+        assert_eq!(
+            ctrl.evaluate(t3, 24_000_000, 12, 20.0),
+            ParallelismAction::Decrease
+        );
+        assert_eq!(ctrl.current_connections(), 1);
+
+        let t4 = t3 + tokio::time::Duration::from_secs(5);
+        assert_eq!(
+            ctrl.evaluate(t4, 35_000_000, 8, 20.0),
+            ParallelismAction::Hold
+        );
+        assert_eq!(ctrl.current_connections(), 1);
     }
 }

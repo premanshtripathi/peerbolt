@@ -387,3 +387,105 @@ async fn test_zero_prompt_qr_pairing_and_trusted_auto_accept() {
     engine_a.shutdown();
     engine_b.shutdown();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn test_e2e_adaptive_default_mode_zero_data_conns() {
+    let src_temp = tempdir().unwrap();
+    let dst_temp = tempdir().unwrap();
+
+    let file_path = src_temp.path().join("adaptive_e2e.bin");
+    let payload: Vec<u8> = (0..(12 * 1024 * 1024)).map(|i| (i % 251) as u8).collect();
+    std::fs::write(&file_path, &payload).unwrap();
+
+    let config_b = EngineConfig {
+        display_name: "Adaptive Receiver".to_string(),
+        listen_port: 0,
+        bind_addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
+        default_dest_dir: dst_temp.path().to_path_buf(),
+        default_collision_policy: CollisionPolicy::AutoRename,
+        num_data_connections: 0,
+        durability: ss_core::DurabilityMode::Safe,
+    };
+    let engine_b = SecureShareEngine::start(config_b).await.unwrap();
+    let b_port = engine_b.local_port();
+
+    let config_a = EngineConfig {
+        display_name: "Adaptive Sender".to_string(),
+        listen_port: 0,
+        bind_addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
+        default_dest_dir: tempdir().unwrap().path().to_path_buf(),
+        default_collision_policy: CollisionPolicy::AutoRename,
+        num_data_connections: 0,
+        durability: ss_core::DurabilityMode::Safe,
+    };
+    let engine_a = SecureShareEngine::start(config_a).await.unwrap();
+
+    let mut events_a = engine_a.subscribe_events();
+    let mut events_b = engine_b.subscribe_events();
+
+    let target = CandidateAddr {
+        local_if_index: None,
+        local_if_name: None,
+        local_addr: None,
+        remote_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), b_port),
+        link_class: LinkClass::WiredEthernet1G,
+        est_bps: 1_000_000_000,
+    };
+    let _session_a = engine_a
+        .send_files(vec![target], vec![file_path.clone()], None)
+        .await
+        .unwrap();
+
+    let engine_a_c = engine_a.clone();
+    let sas_a = tokio::spawn(async move {
+        while let Ok(ev) = events_a.recv().await {
+            match ev {
+                EngineEvent::SasReady { session, .. } => {
+                    let _ = engine_a_c.confirm_sas(session, true);
+                }
+                EngineEvent::SessionCompleted { bytes, .. } => return bytes,
+                EngineEvent::Error { message, .. } => panic!("Adaptive sender error: {message}"),
+                _ => {}
+            }
+        }
+        panic!("Sender stream ended prematurely");
+    });
+
+    let engine_b_c = engine_b.clone();
+    let dst_dir_c = dst_temp.path().to_path_buf();
+    let sas_b = tokio::spawn(async move {
+        while let Ok(ev) = events_b.recv().await {
+            match ev {
+                EngineEvent::SasReady { session, .. } => {
+                    let _ = engine_b_c.confirm_sas(session, true);
+                }
+                EngineEvent::IncomingOffer { session, .. } => {
+                    let _ = engine_b_c.respond_to_offer(
+                        session,
+                        true,
+                        Some(dst_dir_c.clone()),
+                        CollisionPolicy::AutoRename,
+                    );
+                }
+                EngineEvent::SessionCompleted { bytes, .. } => return bytes,
+                EngineEvent::Error { message, .. } => panic!("Adaptive receiver error: {message}"),
+                _ => {}
+            }
+        }
+        panic!("Receiver stream ended prematurely");
+    });
+
+    let (bytes_a, bytes_b) = tokio::time::timeout(Duration::from_secs(30), async {
+        tokio::join!(sas_a, sas_b)
+    })
+    .await
+    .expect("adaptive E2E timed out");
+    assert_eq!(bytes_a.unwrap(), payload.len() as u64);
+    assert_eq!(bytes_b.unwrap(), payload.len() as u64);
+
+    let received = std::fs::read(dst_temp.path().join("adaptive_e2e.bin")).unwrap();
+    assert_eq!(received, payload);
+
+    engine_a.shutdown();
+    engine_b.shutdown();
+}

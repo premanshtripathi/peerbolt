@@ -67,7 +67,7 @@ pub struct EngineConfig {
     pub default_dest_dir: PathBuf,
     /// Default collision resolution policy for received files.
     pub default_collision_policy: CollisionPolicy,
-    /// Target number of parallel data connections to establish per session (1..=8).
+    /// Target number of parallel data connections per session (`0` = adaptive per §7.3, `1..=8` = fixed).
     pub num_data_connections: usize,
     /// Disk sync durability policy (default DurabilityMode::Safe).
     pub durability: ss_storage::sink::DurabilityMode,
@@ -81,7 +81,7 @@ impl Default for EngineConfig {
             bind_addr: IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0)),
             default_dest_dir: std::env::temp_dir().join("SecureShareReceived"),
             default_collision_policy: CollisionPolicy::AutoRename,
-            num_data_connections: 3,
+            num_data_connections: 0,
             durability: ss_storage::sink::DurabilityMode::Safe,
         }
     }

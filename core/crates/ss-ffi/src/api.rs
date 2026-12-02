@@ -157,7 +157,7 @@ impl FfiEngine {
             listen_port: config.listen_port,
             default_dest_dir: PathBuf::from(&config.download_dir),
             default_collision_policy: config.default_collision_policy.into(),
-            num_data_connections: 3,
+            num_data_connections: 0,
             durability: ss_storage::sink::DurabilityMode::Safe,
         };
 

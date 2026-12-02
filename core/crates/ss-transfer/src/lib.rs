@@ -24,8 +24,10 @@ pub use compress::{
 };
 pub use error::TransferError;
 pub use pipeline::{
-    evaluate_manifest_entry, run_receiver_session, run_sender_session, OfferDecision,
-    OfferGateCallback, ReceiverConfig, ReceiverOutcome, SenderConfig, SenderOutcome,
+    evaluate_manifest_entry, run_receiver_session, run_receiver_session_adaptive,
+    run_sender_session, run_sender_session_adaptive, ActiveConnsChangedFn, DialDataStreamFn,
+    OfferDecision, OfferGateCallback, ReceiverAdaptiveHooks, ReceiverConfig, ReceiverOutcome,
+    SenderAdaptiveHooks, SenderConfig, SenderOutcome,
 };
 pub use scheduler::{
     AdaptiveParallelismController, LinkClass, ParallelismAction, WorkQueue, WorkUnit, WorkUnitKey,

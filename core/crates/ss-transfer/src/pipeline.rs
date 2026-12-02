@@ -2,9 +2,10 @@
 //!
 //! Defined in `docs/PLAN_V2.md` (§6.5–§6.12, §7.1, §7.2, §7.6).
 
+use futures_util::future::BoxFuture;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -28,9 +29,138 @@ use tokio::sync::{Mutex, RwLock};
 
 use crate::compress::{decompress_bounded, is_known_compressed_path, maybe_compress_unit};
 use crate::error::TransferError;
-use crate::scheduler::{WorkQueue, WorkUnit, WorkUnitKey};
+use crate::scheduler::{
+    AdaptiveParallelismController, LinkClass, ParallelismAction, WorkQueue, WorkUnit, WorkUnitKey,
+};
 use crate::telemetry::{SessionState, TransferTelemetry};
 use crate::wire::FramedRecordStream;
+
+/// Async callback used by the sender to dial an additional authenticated data stream (#21).
+pub type DialDataStreamFn<S> = Arc<
+    dyn Fn(u8) -> BoxFuture<'static, Result<FramedRecordStream<S>, TransferError>> + Send + Sync,
+>;
+
+/// Callback invoked whenever the active parallel stream count changes (#21).
+pub type ActiveConnsChangedFn = Arc<dyn Fn(u8) + Send + Sync>;
+
+/// Optional runtime hooks enabling live `AdaptiveParallelismController` scaling on the sender (#21).
+pub struct SenderAdaptiveHooks<S> {
+    /// Detected link class governing scaling thresholds.
+    pub link_class: LinkClass,
+    /// Hard upper limit on concurrent data streams (`<= 16`).
+    pub max_connections: u8,
+    /// Baseline handshake RTT in milliseconds.
+    pub baseline_rtt_ms: u32,
+    /// Maximum unacknowledged segments pipelined per data stream (`1` on 2.4 GHz, `2` on fast links).
+    pub max_pending_acks: usize,
+    /// Evaluation interval for `AdaptiveParallelismController` (default 2 s).
+    pub eval_interval: Duration,
+    /// Backoff hold window after a scale-down or failed dial (default 10 s).
+    pub hold_duration: Duration,
+    /// Callback to dial a new authenticated `JoinData` stream for `conn_index`.
+    pub dial_stream: Option<DialDataStreamFn<S>>,
+    /// Callback notified when the live stream count increases or decreases.
+    pub on_active_conns_changed: Option<ActiveConnsChangedFn>,
+}
+
+impl<S> SenderAdaptiveHooks<S> {
+    /// Builds default adaptive hooks for `link_class`.
+    #[must_use]
+    pub fn for_link(
+        link_class: LinkClass,
+        max_connections: u8,
+        baseline_rtt_ms: u32,
+        dial_stream: Option<DialDataStreamFn<S>>,
+        on_active_conns_changed: Option<ActiveConnsChangedFn>,
+    ) -> Self {
+        let max_pending_acks = if link_class == LinkClass::Wifi2_4GHzOrFastEthernet {
+            1
+        } else {
+            2
+        };
+        Self {
+            link_class,
+            max_connections: max_connections.clamp(1, 16),
+            baseline_rtt_ms: baseline_rtt_ms.max(1),
+            max_pending_acks,
+            eval_interval: Duration::from_secs(2),
+            hold_duration: Duration::from_secs(10),
+            dial_stream,
+            on_active_conns_changed,
+        }
+    }
+}
+
+/// Optional runtime hooks allowing the receiver to accept mid-transfer `JoinData` streams (#21).
+pub struct ReceiverAdaptiveHooks<S> {
+    /// Channel delivering newly authenticated `JoinData` streams after session start.
+    pub extra_data_rx: tokio::sync::mpsc::Receiver<FramedRecordStream<S>>,
+    /// Callback notified when the receiver's active stream count changes.
+    pub on_active_conns_changed: Option<ActiveConnsChangedFn>,
+}
+
+struct ProcessCpuSampler {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    last_ticks: Option<u64>,
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    last_at: tokio::time::Instant,
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    num_cpus: f64,
+}
+
+impl ProcessCpuSampler {
+    fn new() -> Self {
+        Self {
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            last_ticks: Self::read_self_ticks(),
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            last_at: tokio::time::Instant::now(),
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            num_cpus: std::thread::available_parallelism()
+                .map(|n| n.get() as f64)
+                .unwrap_or(1.0)
+                .max(1.0),
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    fn read_self_ticks() -> Option<u64> {
+        let raw = std::fs::read_to_string("/proc/self/stat").ok()?;
+        let rparen = raw.rfind(')')?;
+        let rest = raw.get(rparen + 1..)?.trim();
+        let mut fields = rest.split_whitespace();
+        let utime: u64 = fields.nth(11)?.parse().ok()?;
+        let stime: u64 = fields.next()?.parse().ok()?;
+        Some(utime.saturating_add(stime))
+    }
+
+    fn sample_percent(&mut self, now: tokio::time::Instant) -> f32 {
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            let Some(cur) = Self::read_self_ticks() else {
+                return 0.0;
+            };
+            let elapsed = now.duration_since(self.last_at).as_secs_f64();
+            let prev = self.last_ticks.replace(cur);
+            self.last_at = now;
+            let Some(prev_ticks) = prev else {
+                return 0.0;
+            };
+            if elapsed <= 0.05 {
+                return 0.0;
+            }
+            let delta_ticks = cur.saturating_sub(prev_ticks) as f64;
+            // Standard Linux USER_HZ = 100 ticks/sec across x86_64/arm64 kernels.
+            let cpu_secs = delta_ticks / 100.0;
+            ((cpu_secs / (elapsed * self.num_cpus)) * 100.0).clamp(0.0, 100.0) as f32
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        {
+            let _ = now;
+            0.0
+        }
+    }
+}
 
 /// Configuration parameters for a Sender session.
 #[derive(Clone, Debug)]
@@ -235,6 +365,33 @@ struct SenderSharedState {
 ///
 /// Communicates `OFFER` -> `MANIFEST` -> parallel chunk streaming -> `FILE_END` -> `SESSION_END`.
 pub async fn run_sender_session<S>(
+    control_stream: FramedRecordStream<S>,
+    data_streams: Vec<FramedRecordStream<S>>,
+    scan_result: SourceScanResult,
+    source_reader: Arc<SourceReader>,
+    sender_peer_id: [u8; 16],
+    telemetry: Arc<TransferTelemetry>,
+    config: SenderConfig,
+) -> Result<SenderOutcome, TransferError>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    run_sender_session_adaptive(
+        control_stream,
+        data_streams,
+        scan_result,
+        source_reader,
+        sender_peer_id,
+        telemetry,
+        config,
+        None,
+    )
+    .await
+}
+
+/// Runs a sender session driver with optional live `AdaptiveParallelismController` hooks (§7.3, #21).
+#[allow(clippy::too_many_arguments)]
+pub async fn run_sender_session_adaptive<S>(
     mut control_stream: FramedRecordStream<S>,
     data_streams: Vec<FramedRecordStream<S>>,
     scan_result: SourceScanResult,
@@ -242,6 +399,7 @@ pub async fn run_sender_session<S>(
     sender_peer_id: [u8; 16],
     telemetry: Arc<TransferTelemetry>,
     config: SenderConfig,
+    adaptive: Option<SenderAdaptiveHooks<S>>,
 ) -> Result<SenderOutcome, TransferError>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -301,7 +459,13 @@ where
     let sender_zstd_used = Arc::new(AtomicBool::new(false));
     let sender_hash_retries = Arc::new(AtomicU32::new(0));
     let mut sender_resumed_bytes: u64 = 0;
-    let sender_streams_peak: u8 = data_streams.len().clamp(1, u8::MAX as usize) as u8;
+    let initial_stream_count = data_streams.len().max(1);
+    let sender_streams_peak = Arc::new(AtomicU8::new(
+        initial_stream_count.clamp(1, u8::MAX as usize) as u8,
+    ));
+    let max_pending_acks = adaptive
+        .as_ref()
+        .map_or(2, |a| a.max_pending_acks.clamp(1, 2));
     let shared_state = Arc::new(Mutex::new(SenderSharedState {
         corrupted_once: HashSet::new(),
         completed_segments: HashMap::new(),
@@ -387,30 +551,53 @@ where
 
     telemetry.set_state(SessionState::Stream);
 
-    let mut worker_handles = Vec::new();
+    let mut join_set: tokio::task::JoinSet<Result<(), TransferError>> = tokio::task::JoinSet::new();
     let mut worker_abort_guard = AbortHandlesGuard(Vec::new());
-    let active_workers = Arc::new(AtomicUsize::new(data_streams.len().max(1)));
+    let mut worker_retire_txs: Vec<(usize, tokio::sync::watch::Sender<bool>)> = Vec::new();
+    let active_workers = Arc::new(AtomicUsize::new(initial_stream_count));
     let retained_streams: Arc<Mutex<Vec<FramedRecordStream<S>>>> =
-        Arc::new(Mutex::new(Vec::with_capacity(data_streams.len())));
+        Arc::new(Mutex::new(Vec::with_capacity(initial_stream_count)));
+    let on_conns_changed = adaptive
+        .as_ref()
+        .and_then(|a| a.on_active_conns_changed.clone());
 
-    for (conn_id, mut data_stream) in data_streams.into_iter().enumerate() {
-        let q = work_queue.clone();
-        let reader = source_reader.clone();
-        let cfg = config.clone();
-        let telem = telemetry.clone();
-        let shared = shared_state.clone();
-        let entries = entries_by_id.clone();
-        let active_workers = active_workers.clone();
-        let retained = retained_streams.clone();
-        let wire_bytes_c = Arc::clone(&sender_wire_bytes);
-        let zstd_used_c = Arc::clone(&sender_zstd_used);
-        let hash_retries_c = Arc::clone(&sender_hash_retries);
-
-        let handle = tokio::spawn(async move {
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_sender_worker<S>(
+        join_set: &mut tokio::task::JoinSet<Result<(), TransferError>>,
+        abort_guard: &mut AbortHandlesGuard,
+        conn_id: usize,
+        mut data_stream: FramedRecordStream<S>,
+        mut retire_rx: tokio::sync::watch::Receiver<bool>,
+        q: WorkQueue,
+        reader: Arc<SourceReader>,
+        cfg: SenderConfig,
+        zstd_agreed: bool,
+        max_pending_acks: usize,
+        telem: Arc<TransferTelemetry>,
+        shared: Arc<Mutex<SenderSharedState>>,
+        entries: Arc<HashMap<u32, Entry>>,
+        active_workers: Arc<AtomicUsize>,
+        retained: Arc<Mutex<Vec<FramedRecordStream<S>>>>,
+        wire_bytes_c: Arc<AtomicU64>,
+        zstd_used_c: Arc<AtomicBool>,
+        hash_retries_c: Arc<AtomicU32>,
+        on_conns_changed: Option<ActiveConnsChangedFn>,
+    ) where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        let abort_handle = join_set.spawn(async move {
+            let mut retired_early = false;
             let worker_res: Result<(), TransferError> = async {
                 let mut incompressible_files: HashSet<u32> = HashSet::new();
-                let mut pending_acks: std::collections::VecDeque<PendingSegAck> = std::collections::VecDeque::new();
+                let mut pending_acks: std::collections::VecDeque<PendingSegAck> =
+                    std::collections::VecDeque::new();
                 let mut ready_files: Vec<(u32, [u8; 32], u32)> = Vec::new();
+
+                if *retire_rx.borrow() && active_workers.load(Ordering::SeqCst) > 1 {
+                    retired_early = true;
+                    return Ok(());
+                }
+
                 let mut current_unit = match q.next_unit(conn_id).await? {
                     Some(u) => u,
                     None => return Ok(()),
@@ -418,17 +605,26 @@ where
 
                 let r_clone = reader.clone();
                 let u_clone = current_unit.clone();
-                let mut current_read = tokio::task::spawn_blocking(move || read_work_unit(&r_clone, &u_clone))
-                    .await
-                    .map_err(|e| TransferError::Protocol(e.to_string()))??;
+                let mut current_read =
+                    tokio::task::spawn_blocking(move || read_work_unit(&r_clone, &u_clone))
+                        .await
+                        .map_err(|e| TransferError::Protocol(e.to_string()))??;
 
                 loop {
+                    let should_retire_before_prefetch =
+                        *retire_rx.borrow() && active_workers.load(Ordering::SeqCst) > 1;
                     // Pre-fetch next unit non-blocking while sending current_unit in parallel
-                    let next_unit_opt = q.try_next_unit(conn_id).await;
+                    let next_unit_opt = if should_retire_before_prefetch {
+                        None
+                    } else {
+                        q.try_next_unit(conn_id).await
+                    };
                     let next_read_handle = if let Some(ref next_u) = next_unit_opt {
                         let r_clone = reader.clone();
                         let u_clone = next_u.clone();
-                        Some(tokio::task::spawn_blocking(move || read_work_unit(&r_clone, &u_clone)))
+                        Some(tokio::task::spawn_blocking(move || {
+                            read_work_unit(&r_clone, &u_clone)
+                        }))
                     } else {
                         None
                     };
@@ -475,7 +671,8 @@ where
                             while sent_in_seg < bytes_to_send.len() {
                                 let cur_chunk_len =
                                     std::cmp::min(chunk_size, bytes_to_send.len() - sent_in_seg);
-                                let raw_chunk = &bytes_to_send[sent_in_seg..sent_in_seg + cur_chunk_len];
+                                let raw_chunk =
+                                    &bytes_to_send[sent_in_seg..sent_in_seg + cur_chunk_len];
 
                                 let compressed_opt = if try_zstd {
                                     let effective_goodput_bytes_s =
@@ -549,7 +746,7 @@ where
                                 total_segments,
                             });
 
-                            if pending_acks.len() >= 2 {
+                            if pending_acks.len() >= max_pending_acks {
                                 recv_one_seg_ack(
                                     &mut data_stream,
                                     &mut pending_acks,
@@ -685,6 +882,30 @@ where
                         }
                     }
 
+                    // Graceful scale-down retirement (#21): drain in-flight ACKs and return any
+                    // prefetched unit back to the shared WorkQueue before closing this stream.
+                    if *retire_rx.borrow() && active_workers.load(Ordering::SeqCst) > 1 {
+                        if !pending_acks.is_empty() || !ready_files.is_empty() {
+                            drain_pending_and_verify(
+                                &mut data_stream,
+                                &mut pending_acks,
+                                &mut ready_files,
+                                &q,
+                                &shared,
+                                &entries,
+                                &telem,
+                                conn_id,
+                                &hash_retries_c,
+                            )
+                            .await?;
+                        }
+                        if next_unit_opt.is_some() {
+                            q.requeue_in_flight(conn_id).await;
+                        }
+                        retired_early = true;
+                        break;
+                    }
+
                     if let Some(next_u) = next_unit_opt {
                         current_unit = next_u;
                         current_read = next_read_handle
@@ -701,8 +922,8 @@ where
                                 &shared,
                                 &entries,
                                 &telem,
-                                    conn_id,
-                                    &hash_retries_c,
+                                conn_id,
+                                &hash_retries_c,
                             )
                             .await?;
                         }
@@ -710,6 +931,15 @@ where
                         let next_u = loop {
                             tokio::select! {
                                 res = q.next_unit(conn_id) => break res?,
+                                changed = retire_rx.changed() => {
+                                    if changed.is_ok()
+                                        && *retire_rx.borrow()
+                                        && active_workers.load(Ordering::SeqCst) > 1
+                                    {
+                                        retired_early = true;
+                                        break None;
+                                    }
+                                }
                                 _ = tokio::time::sleep(Duration::from_secs(1)) => {
                                     let now_ts = std::time::SystemTime::now()
                                         .duration_since(std::time::UNIX_EPOCH)
@@ -770,28 +1000,47 @@ where
                                 let r_clone = reader.clone();
                                 let u_clone = u.clone();
                                 current_unit = u;
-                                current_read = tokio::task::spawn_blocking(move || read_work_unit(&r_clone, &u_clone))
-                                    .await
-                                    .map_err(|e| TransferError::Protocol(e.to_string()))??;
+                                current_read = tokio::task::spawn_blocking(move || {
+                                    read_work_unit(&r_clone, &u_clone)
+                                })
+                                .await
+                                .map_err(|e| TransferError::Protocol(e.to_string()))??;
                             }
                             None => break,
                         }
                     }
                 }
                 Ok::<_, TransferError>(())
-            }.await;
+            }
+            .await;
 
             if let Err(e) = worker_res {
                 q.requeue_in_flight(conn_id).await;
                 let rem = active_workers
                     .fetch_sub(1, Ordering::SeqCst)
                     .saturating_sub(1);
+                q.set_active_connections(rem.max(1)).await;
+                if let Some(ref cb) = on_conns_changed {
+                    cb(rem.clamp(1, u8::MAX as usize) as u8);
+                }
                 if rem > 0 {
                     // Surviving connection(s) will finish the remaining work seamlessly (§6.12)
                     Ok(())
                 } else {
                     Err(e)
                 }
+            } else if retired_early {
+                // Drop data_stream cleanly (TCP FIN) so receiver worker exits immediately
+                // without hitting its 10s idle timeout (#21).
+                drop(data_stream);
+                let rem = active_workers
+                    .fetch_sub(1, Ordering::SeqCst)
+                    .saturating_sub(1);
+                q.set_active_connections(rem.max(1)).await;
+                if let Some(ref cb) = on_conns_changed {
+                    cb(rem.clamp(1, u8::MAX as usize) as u8);
+                }
+                Ok(())
             } else {
                 // Keep data stream open until SessionEnd completes on the control stream
                 retained.lock().await.push(data_stream);
@@ -800,14 +1049,209 @@ where
             }
         });
 
-        worker_abort_guard.0.push(handle.abort_handle());
-        worker_handles.push(handle);
+        abort_guard.0.push(abort_handle);
     }
 
-    // Wait for all workers to finish their units
-    for h in worker_handles {
-        h.await
-            .map_err(|e| TransferError::Protocol(e.to_string()))??;
+    for (conn_id, data_stream) in data_streams.into_iter().enumerate() {
+        let (retire_tx, retire_rx) = tokio::sync::watch::channel(false);
+        worker_retire_txs.push((conn_id, retire_tx));
+        spawn_sender_worker(
+            &mut join_set,
+            &mut worker_abort_guard,
+            conn_id,
+            data_stream,
+            retire_rx,
+            work_queue.clone(),
+            source_reader.clone(),
+            config.clone(),
+            zstd_agreed,
+            max_pending_acks,
+            telemetry.clone(),
+            shared_state.clone(),
+            entries_by_id.clone(),
+            active_workers.clone(),
+            retained_streams.clone(),
+            Arc::clone(&sender_wire_bytes),
+            Arc::clone(&sender_zstd_used),
+            Arc::clone(&sender_hash_retries),
+            on_conns_changed.clone(),
+        );
+    }
+
+    // Live AdaptiveParallelismController loop (§7.3, #21)
+    struct SenderAdaptiveLoopState<S> {
+        ctrl: AdaptiveParallelismController,
+        dial_fn: DialDataStreamFn<S>,
+        baseline_rtt_ms: u32,
+        eval_ticker: tokio::time::Interval,
+        last_sample_at: tokio::time::Instant,
+        last_sample_bytes: u64,
+        last_retries: u32,
+        cpu_sampler: ProcessCpuSampler,
+    }
+
+    let mut next_conn_id: usize = initial_stream_count;
+    let mut next_wire_conn_index: u8 = (initial_stream_count.clamp(1, 16) as u8).saturating_add(1);
+    let mut adaptive_state = adaptive.and_then(|hooks| {
+        let initial_u8 = initial_stream_count.clamp(1, 16) as u8;
+        let max_u8 = hooks.max_connections.clamp(initial_u8, 16);
+        let dial_fn = hooks.dial_stream?;
+        if max_u8 <= initial_u8 {
+            return None;
+        }
+        let ctrl =
+            AdaptiveParallelismController::new_with_bounds(hooks.link_class, initial_u8, max_u8)
+                .with_intervals(hooks.eval_interval, hooks.hold_duration);
+        let mut eval_ticker = tokio::time::interval(hooks.eval_interval);
+        eval_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        Some(SenderAdaptiveLoopState {
+            ctrl,
+            dial_fn,
+            baseline_rtt_ms: hooks.baseline_rtt_ms,
+            eval_ticker,
+            last_sample_at: tokio::time::Instant::now(),
+            last_sample_bytes: telemetry.bytes_done(),
+            last_retries: sender_hash_retries.load(Ordering::Relaxed),
+            cpu_sampler: ProcessCpuSampler::new(),
+        })
+    });
+    if let Some(ref mut st) = adaptive_state {
+        // Consume immediate first tick so first evaluation occurs after one full eval_interval.
+        st.eval_ticker.tick().await;
+    }
+
+    async fn wait_adaptive_tick<S>(state: &mut Option<SenderAdaptiveLoopState<S>>) {
+        match state {
+            Some(st) => {
+                st.eval_ticker.tick().await;
+            }
+            None => std::future::pending().await,
+        }
+    }
+
+    // Wait for all workers to finish while evaluating adaptive stream scaling every eval_interval
+    while !join_set.is_empty() {
+        tokio::select! {
+            Some(res) = join_set.join_next() => {
+                res.map_err(|e| TransferError::Protocol(e.to_string()))??;
+            }
+            _ = wait_adaptive_tick(&mut adaptive_state) => {
+                if work_queue.is_done().await {
+                    continue;
+                }
+                let Some(SenderAdaptiveLoopState {
+                    ctrl,
+                    dial_fn,
+                    baseline_rtt_ms,
+                    last_sample_at,
+                    last_sample_bytes,
+                    last_retries,
+                    cpu_sampler,
+                    ..
+                }) = adaptive_state.as_mut()
+                else {
+                    continue;
+                };
+                let baseline_rtt_ms = *baseline_rtt_ms;
+
+                let now = tokio::time::Instant::now();
+                let bytes_now = telemetry.bytes_done();
+                let delta_bytes = bytes_now.saturating_sub(*last_sample_bytes);
+                if delta_bytes == 0 {
+                    continue;
+                }
+                let dt_secs = now.duration_since(*last_sample_at).as_secs_f64().max(0.05);
+                let interval_goodput_bps = ((delta_bytes as f64) * 8.0 / dt_secs).round() as u64;
+                *last_sample_at = now;
+                *last_sample_bytes = bytes_now;
+
+                let retries_now = sender_hash_retries.load(Ordering::Relaxed);
+                let new_retries = retries_now.saturating_sub(*last_retries);
+                *last_retries = retries_now;
+                let effective_rtt_ms = if new_retries > 0 {
+                    baseline_rtt_ms.saturating_mul(2).max(2)
+                } else {
+                    baseline_rtt_ms
+                };
+                let cpu_pct = cpu_sampler.sample_percent(now);
+
+                match ctrl.evaluate(now, interval_goodput_bps, effective_rtt_ms, cpu_pct) {
+                    ParallelismAction::Increase => {
+                        if next_wire_conn_index <= 16 {
+                            let conn_idx = next_wire_conn_index;
+                            next_wire_conn_index = next_wire_conn_index.saturating_add(1);
+                            match dial_fn(conn_idx).await {
+                                Ok(new_stream) => {
+                                    let conn_id = next_conn_id;
+                                    next_conn_id += 1;
+                                    let cur_active =
+                                        active_workers.fetch_add(1, Ordering::SeqCst) + 1;
+                                    let cur_u8 = cur_active.clamp(1, u8::MAX as usize) as u8;
+                                    sender_streams_peak.fetch_max(cur_u8, Ordering::Relaxed);
+                                    work_queue.set_active_connections(cur_active).await;
+                                    if let Some(ref cb) = on_conns_changed {
+                                        cb(cur_u8);
+                                    }
+                                    let (retire_tx, retire_rx) =
+                                        tokio::sync::watch::channel(false);
+                                    worker_retire_txs.push((conn_id, retire_tx));
+                                    spawn_sender_worker(
+                                        &mut join_set,
+                                        &mut worker_abort_guard,
+                                        conn_id,
+                                        new_stream,
+                                        retire_rx,
+                                        work_queue.clone(),
+                                        source_reader.clone(),
+                                        config.clone(),
+                                        zstd_agreed,
+                                        max_pending_acks,
+                                        telemetry.clone(),
+                                        shared_state.clone(),
+                                        entries_by_id.clone(),
+                                        active_workers.clone(),
+                                        retained_streams.clone(),
+                                        Arc::clone(&sender_wire_bytes),
+                                        Arc::clone(&sender_zstd_used),
+                                        Arc::clone(&sender_hash_retries),
+                                        on_conns_changed.clone(),
+                                    );
+                                    tracing::info!(
+                                        "Adaptive parallelism scaled UP to {} streams (conn_index={}, goodput={} Mbps, cpu={:.1}%)",
+                                        cur_active,
+                                        conn_idx,
+                                        interval_goodput_bps / 1_000_000,
+                                        cpu_pct
+                                    );
+                                }
+                                Err(e) => {
+                                    tracing::warn!(
+                                        "Adaptive stream scale-up dial (conn_index={}) failed; holding: {}",
+                                        conn_idx,
+                                        e
+                                    );
+                                    ctrl.revert_increase(tokio::time::Instant::now());
+                                }
+                            }
+                        }
+                    }
+                    ParallelismAction::Decrease => {
+                        if worker_retire_txs.len() > 1 && active_workers.load(Ordering::SeqCst) > 1
+                        {
+                            if let Some((retired_id, tx)) = worker_retire_txs.pop() {
+                                let _ = tx.send(true);
+                                tracing::info!(
+                                    "Adaptive parallelism scaling DOWN: retiring sender worker {} (goodput={} Mbps)",
+                                    retired_id,
+                                    interval_goodput_bps / 1_000_000
+                                );
+                            }
+                        }
+                    }
+                    ParallelismAction::Hold => {}
+                }
+            }
+        }
     }
 
     telemetry.set_state(SessionState::Verify);
@@ -845,7 +1289,7 @@ where
         zstd_used: sender_zstd_used.load(Ordering::Relaxed),
         hash_retries: sender_hash_retries.load(Ordering::Relaxed),
         resumed_bytes: sender_resumed_bytes,
-        streams_peak: sender_streams_peak,
+        streams_peak: sender_streams_peak.load(Ordering::Relaxed),
     })
 }
 
@@ -1135,14 +1579,44 @@ async fn flush_group_commit_if_needed(
 /// to writer pools via `tokio::task::spawn_blocking`, commits to journal, and replies `SESSION_END`.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_receiver_session<S>(
-    mut control_stream: FramedRecordStream<S>,
+    control_stream: FramedRecordStream<S>,
     data_streams: Vec<FramedRecordStream<S>>,
     storage_provider: Arc<LocalDirStorageProvider>,
     journal: Arc<Mutex<Journal>>,
     destination_root: PathBuf,
     sender_peer_id: [u8; 16],
     telemetry: Arc<TransferTelemetry>,
+    config: ReceiverConfig,
+) -> Result<ReceiverOutcome, TransferError>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    run_receiver_session_adaptive(
+        control_stream,
+        data_streams,
+        storage_provider,
+        journal,
+        destination_root,
+        sender_peer_id,
+        telemetry,
+        config,
+        None,
+    )
+    .await
+}
+
+/// Runs a receiver session driver with optional dynamic mid-transfer `JoinData` stream acceptance (#21).
+#[allow(clippy::too_many_arguments)]
+pub async fn run_receiver_session_adaptive<S>(
+    mut control_stream: FramedRecordStream<S>,
+    mut data_streams: Vec<FramedRecordStream<S>>,
+    storage_provider: Arc<LocalDirStorageProvider>,
+    journal: Arc<Mutex<Journal>>,
+    destination_root: PathBuf,
+    sender_peer_id: [u8; 16],
+    telemetry: Arc<TransferTelemetry>,
     mut config: ReceiverConfig,
+    adaptive: Option<ReceiverAdaptiveHooks<S>>,
 ) -> Result<ReceiverOutcome, TransferError>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -1276,7 +1750,13 @@ where
     let recv_zstd_used = Arc::new(AtomicBool::new(false));
     let recv_hash_retries = Arc::new(AtomicU32::new(0));
     let mut recv_resumed_bytes: u64 = 0;
-    let recv_streams_peak: u8 = data_streams.len().clamp(1, u8::MAX as usize) as u8;
+    let recv_streams_peak = Arc::new(AtomicU8::new(
+        data_streams.len().clamp(1, u8::MAX as usize) as u8
+    ));
+    let (mut extra_data_rx, on_recv_conns_changed) = match adaptive {
+        Some(h) => (Some(h.extra_data_rx), h.on_active_conns_changed),
+        None => (None, None),
+    };
     let shared = Arc::new(Mutex::new(ReceiverSharedState {
         entries: HashMap::new(),
         packs: HashMap::new(),
@@ -1555,27 +2035,44 @@ where
 
     telemetry.set_state(SessionState::Stream);
 
-    // 3. Multi-stream data workers
+    // 3. Multi-stream data workers (drain any streams joined during Offer/Manifest first)
+    if let Some(ref mut rx) = extra_data_rx {
+        while let Ok(extra) = rx.try_recv() {
+            data_streams.push(extra);
+        }
+    }
     let mut worker_handles = Vec::new();
     let mut worker_abort_guard = AbortHandlesGuard(Vec::new());
     let (err_tx, mut err_rx) = tokio::sync::mpsc::channel::<TransferError>(1);
     let durability = config.durability;
     let num_data = data_streams.len().max(1);
     let active_workers = Arc::new(AtomicUsize::new(num_data));
+    recv_streams_peak.fetch_max(num_data.clamp(1, u8::MAX as usize) as u8, Ordering::Relaxed);
+    if let Some(ref cb) = on_recv_conns_changed {
+        cb(num_data.clamp(1, u8::MAX as usize) as u8);
+    }
 
-    for (conn_id, mut data_stream) in data_streams.into_iter().enumerate() {
-        let shared = shared.clone();
-        let journal = journal.clone();
-        let prov = storage_provider.clone();
-        let telem = telemetry.clone();
-        let abort_cap = config.abort_after_committed_segments;
-        let worker_err_tx = err_tx.clone();
-        let active_workers = active_workers.clone();
-        let wire_bytes_r = Arc::clone(&recv_wire_bytes);
-        let zstd_used_r = Arc::clone(&recv_zstd_used);
-        let hash_retries_r = Arc::clone(&recv_hash_retries);
-
-        let handle = tokio::spawn(async move {
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_receiver_worker<S>(
+        conn_id: usize,
+        mut data_stream: FramedRecordStream<S>,
+        shared: Arc<Mutex<ReceiverSharedState>>,
+        journal: Arc<Mutex<Journal>>,
+        prov: Arc<LocalDirStorageProvider>,
+        telem: Arc<TransferTelemetry>,
+        durability: DurabilityMode,
+        abort_cap: Option<usize>,
+        worker_err_tx: tokio::sync::mpsc::Sender<TransferError>,
+        active_workers: Arc<AtomicUsize>,
+        wire_bytes_r: Arc<AtomicU64>,
+        zstd_used_r: Arc<AtomicBool>,
+        hash_retries_r: Arc<AtomicU32>,
+        on_conns_changed: Option<ActiveConnsChangedFn>,
+    ) -> tokio::task::JoinHandle<()>
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        tokio::spawn(async move {
             let res: Result<(), TransferError> = async {
                 let mut segment_buffers: HashMap<(u32, u64), Vec<u8>> = HashMap::new();
                 let mut pack_buffers: HashMap<u32, Vec<u8>> = HashMap::new();
@@ -2054,28 +2551,107 @@ where
                     );
                 }
             } else {
-                let _ = active_workers.fetch_sub(1, Ordering::SeqCst);
+                let rem = active_workers
+                    .fetch_sub(1, Ordering::SeqCst)
+                    .saturating_sub(1);
+                if let Some(ref cb) = on_conns_changed {
+                    if rem > 0 {
+                        cb(rem.clamp(1, u8::MAX as usize) as u8);
+                    }
+                }
             }
-        });
+        })
+    }
 
+    let mut next_recv_conn_id: usize = 0;
+    for data_stream in data_streams {
+        let conn_id = next_recv_conn_id;
+        next_recv_conn_id += 1;
+        let handle = spawn_receiver_worker(
+            conn_id,
+            data_stream,
+            shared.clone(),
+            journal.clone(),
+            storage_provider.clone(),
+            telemetry.clone(),
+            durability,
+            config.abort_after_committed_segments,
+            err_tx.clone(),
+            active_workers.clone(),
+            Arc::clone(&recv_wire_bytes),
+            Arc::clone(&recv_zstd_used),
+            Arc::clone(&recv_hash_retries),
+            on_recv_conns_changed.clone(),
+        );
         worker_abort_guard.0.push(handle.abort_handle());
         worker_handles.push(handle);
     }
-    drop(err_tx);
 
-    // 4. Await SESSION_END on control stream or worker failure
-    let (end_hdr, _end_pay) = tokio::select! {
-        biased;
-        Some(worker_err) = err_rx.recv() => {
-            for h in worker_handles {
-                h.abort();
-            }
-            return Err(worker_err);
+    async fn recv_extra_stream<S>(
+        rx: &mut Option<tokio::sync::mpsc::Receiver<FramedRecordStream<S>>>,
+    ) -> Option<FramedRecordStream<S>> {
+        match rx {
+            Some(r) => r.recv().await,
+            None => std::future::pending().await,
         }
-        ctrl_res = control_stream.recv_cbor::<SessionEndPayload>() => {
-            ctrl_res?.ok_or(TransferError::SessionEnded)?
+    }
+
+    // 4. Await SESSION_END on control stream, worker failure, or dynamically joined data streams (#21)
+    let (end_hdr, _end_pay) = loop {
+        tokio::select! {
+            biased;
+            Some(worker_err) = err_rx.recv() => {
+                for h in worker_handles {
+                    h.abort();
+                }
+                return Err(worker_err);
+            }
+            extra_opt = recv_extra_stream(&mut extra_data_rx) => {
+                match extra_opt {
+                    Some(new_stream) => {
+                        let conn_id = next_recv_conn_id;
+                        next_recv_conn_id += 1;
+                        let cur_active = active_workers.fetch_add(1, Ordering::SeqCst) + 1;
+                        let cur_u8 = cur_active.clamp(1, u8::MAX as usize) as u8;
+                        recv_streams_peak.fetch_max(cur_u8, Ordering::Relaxed);
+                        if let Some(ref cb) = on_recv_conns_changed {
+                            cb(cur_u8);
+                        }
+                        let handle = spawn_receiver_worker(
+                            conn_id,
+                            new_stream,
+                            shared.clone(),
+                            journal.clone(),
+                            storage_provider.clone(),
+                            telemetry.clone(),
+                            durability,
+                            config.abort_after_committed_segments,
+                            err_tx.clone(),
+                            active_workers.clone(),
+                            Arc::clone(&recv_wire_bytes),
+                            Arc::clone(&recv_zstd_used),
+                            Arc::clone(&recv_hash_retries),
+                            on_recv_conns_changed.clone(),
+                        );
+                        worker_abort_guard.0.push(handle.abort_handle());
+                        worker_handles.push(handle);
+                        tracing::info!(
+                            "Receiver accepted mid-session JoinData stream (conn_id={}, active_streams={})",
+                            conn_id,
+                            cur_active
+                        );
+                    }
+                    None => {
+                        extra_data_rx = None;
+                    }
+                }
+            }
+            ctrl_res = control_stream.recv_cbor::<SessionEndPayload>() => {
+                break ctrl_res?.ok_or(TransferError::SessionEnded)?;
+            }
         }
     };
+    drop(err_tx);
 
     if end_hdr.ty != FrameType::SessionEnd {
         return Err(TransferError::Wire(WireErrorCode::Protocol));
@@ -2112,7 +2688,7 @@ where
         zstd_used: recv_zstd_used.load(Ordering::Relaxed),
         hash_retries: recv_hash_retries.load(Ordering::Relaxed),
         resumed_bytes: recv_resumed_bytes,
-        streams_peak: recv_streams_peak,
+        streams_peak: recv_streams_peak.load(Ordering::Relaxed),
     })
 }
 

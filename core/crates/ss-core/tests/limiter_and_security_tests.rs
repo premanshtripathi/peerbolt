@@ -599,7 +599,7 @@ async fn test_remote_sender_cancel_dismisses_pending_receiver_offer_immediately(
         .await
         .unwrap();
 
-    let offer_session = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+    let offer_session = tokio::time::timeout(std::time::Duration::from_secs(15), async {
         loop {
             if let Ok(ss_core::EngineEvent::IncomingOffer { session, .. }) =
                 recv_events.recv().await

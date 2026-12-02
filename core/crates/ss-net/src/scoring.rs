@@ -235,6 +235,7 @@ impl DetectedLinkInfo {
 }
 
 /// Parses frequency (MHz) from Linux `iw dev <if> link` or `iw dev <if> info` output.
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn parse_iw_freq_mhz(text: &str) -> Option<u32> {
     // Matches `channel 11 (2462 MHz)` from `iw dev <if> info`
     if let Some(pos) = text.find(" MHz)") {
@@ -260,6 +261,7 @@ pub(crate) fn parse_iw_freq_mhz(text: &str) -> Option<u32> {
 }
 
 /// Parses `tx bitrate:` (falling back to `rx bitrate:`) in bits per second from `iw dev <if> link`.
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn parse_iw_bitrate_bps(text: &str) -> Option<u64> {
     fn parse_rate_line(rest: &str) -> Option<u64> {
         let mut parts = rest.split_whitespace();

@@ -42,14 +42,14 @@ use ss_transfer::telemetry::TransferTelemetry;
 use ss_transfer::wire::FramedRecordStream;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::sync::{broadcast, oneshot};
+use tokio::sync::{broadcast, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::limiter::{ActiveSessionGuard, PreAuthLimiter};
 
 use crate::diagnostics::{DiagnosticLevel, DiagnosticsBuffer};
 use crate::error::CoreError;
-use crate::events::{EngineEvent, SessionState};
+use crate::events::{EngineEvent, PathStat, ProgressTick, SessionState};
 
 /// Timeout for reading the 64-byte pre-handshake Hello packet (§5.7).
 pub const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
@@ -155,6 +155,24 @@ fn to_transfer_link_class(class: ss_net::scoring::LinkClass) -> ss_transfer::Lin
     }
 }
 
+/// Applies normative TCP options (`TCP_NODELAY`, keepalive, and Linux/Android `TCP_USER_TIMEOUT`)
+/// to any dialed or accepted socket while deliberately preserving OS TCP receive/send-window
+/// autotuning (`SO_SNDBUF`/`SO_RCVBUF` left unset per `docs/PLAN_V2.md` §7.4, #22).
+pub(crate) fn tune_tcp_stream(stream: &TcpStream) {
+    let _ = stream.set_nodelay(true);
+    let sock = socket2::SockRef::from(stream);
+    let keepalive = socket2::TcpKeepalive::new()
+        .with_time(Duration::from_secs(5))
+        .with_interval(Duration::from_secs(2));
+    #[cfg(not(any(target_os = "openbsd", target_os = "windows")))]
+    let keepalive = keepalive.with_retries(3);
+    let _ = sock.set_tcp_keepalive(&keepalive);
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        let _ = sock.set_tcp_user_timeout(Some(Duration::from_secs(10)));
+    }
+}
+
 /// Dials a single auxiliary TCP data connection and binds it to an active session via `Noise_NNpsk0` (§5.4).
 async fn dial_one_data_stream(
     remote_addr: std::net::SocketAddr,
@@ -179,13 +197,24 @@ async fn dial_one_data_stream(
     let mut last_err = None;
     for attempt in 0..max_attempts.max(1) {
         if attempt > 0 {
-            tokio::time::sleep(Duration::from_millis(250)).await;
+            // Progressive backoff eliminates 250 ms tail stalls when concurrent JoinData
+            // streams briefly race listener session registration (#22).
+            let backoff_ms = match attempt {
+                1 => 20,
+                2 => 50,
+                3 => 100,
+                _ => 250,
+            };
+            tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
         }
         let mut s =
             match tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(remote_addr))
                 .await
             {
-                Ok(Ok(s)) => s,
+                Ok(Ok(s)) => {
+                    tune_tcp_stream(&s);
+                    s
+                }
                 Ok(Err(e)) => {
                     last_err = Some(CoreError::Connection(e.to_string()));
                     continue;
@@ -284,14 +313,15 @@ pub async fn write_handshake_msg<S: AsyncWrite + Unpin>(
             MAX_HANDSHAKE_MSG_LEN
         )));
     }
+    // Coalesce 2-byte BE length prefix and handshake payload into one write to avoid
+    // Nagle / delayed-ACK interaction on small handshake frames (#22).
+    let mut framed = Vec::with_capacity(2 + msg.len());
+    framed.extend_from_slice(&(msg.len() as u16).to_be_bytes());
+    framed.extend_from_slice(msg);
     stream
-        .write_u16(msg.len() as u16)
+        .write_all(&framed)
         .await
-        .map_err(|e| CoreError::Handshake(format!("Failed to write handshake length: {e}")))?;
-    stream
-        .write_all(msg)
-        .await
-        .map_err(|e| CoreError::Handshake(format!("Failed to write handshake payload: {e}")))?;
+        .map_err(|e| CoreError::Handshake(format!("Failed to write handshake message: {e}")))?;
     stream
         .flush()
         .await
@@ -581,6 +611,8 @@ pub struct SessionContext {
     pub blocked_keys: Arc<Mutex<HashMap<[u8; 32], Instant>>>,
     /// Event broadcast channel.
     pub event_tx: broadcast::Sender<EngineEvent>,
+    /// Progress watch channel for immediate final-tick publication on sub-100 ms transfers.
+    pub progress_tx: watch::Sender<Option<ProgressTick>>,
     /// Telemetry counter instance.
     pub telemetry: Arc<TransferTelemetry>,
     /// Session cancellation token.
@@ -1039,10 +1071,10 @@ pub async fn execute_session(
         Option<tokio::sync::mpsc::Receiver<FramedRecordStream<TcpStream>>>,
     ) = match transport_role {
         TransportRole::Dialer => {
-            let mut conns = Vec::with_capacity(initial_data_conns);
-            for conn_index in 1..=(initial_data_conns as u8) {
-                let max_attempts: u32 = if conns.is_empty() { 8 } else { 3 };
-                match dial_one_data_stream(
+            // Dial initial auxiliary data streams concurrently so startup takes 1 RTT instead of N RTTs (#22).
+            let dial_futs = (1..=(initial_data_conns as u8)).map(|conn_index| {
+                let max_attempts: u32 = if conn_index == 1 { 8 } else { 5 };
+                dial_one_data_stream(
                     remote_addr,
                     session_id,
                     handshake_hash,
@@ -1050,12 +1082,24 @@ pub async fn execute_session(
                     conn_index,
                     max_attempts,
                 )
-                .await
-                {
+            });
+            let results = futures_util::future::join_all(dial_futs).await;
+            let mut conns = Vec::with_capacity(initial_data_conns);
+            let mut first_err = None;
+            for res in results {
+                match res {
                     Ok(stream) => conns.push(stream),
-                    Err(_) if !conns.is_empty() => break,
-                    Err(e) => return Err(e),
+                    Err(e) => {
+                        if first_err.is_none() {
+                            first_err = Some(e);
+                        }
+                    }
                 }
+            }
+            if conns.is_empty() {
+                return Err(first_err.unwrap_or_else(|| {
+                    CoreError::Connection("Failed to join any data stream".into())
+                }));
             }
             (conns, None)
         }
@@ -1185,6 +1229,25 @@ pub async fn execute_session(
                 entry.streams_peak = Some(outcome.streams_peak);
                 entry.hash_retries = Some(outcome.hash_retries);
                 entry.resumed_bytes = Some(outcome.resumed_bytes);
+                let _ = ctx.progress_tx.send(Some(ProgressTick {
+                    session: session_handle,
+                    state: SessionState::Completed,
+                    bytes_done: outcome.bytes_transferred,
+                    bytes_total: snap.bytes_total.max(outcome.bytes_transferred),
+                    total_is_final: true,
+                    files_done: outcome.files_transferred.min(u32::MAX as u64) as u32,
+                    files_total: snap
+                        .files_total
+                        .max(outcome.files_transferred.min(u32::MAX as u64) as u32),
+                    speed_bps: snap.speed_bps,
+                    eta_seconds: snap.eta_seconds,
+                    paths: vec![PathStat {
+                        class: detected_link_class,
+                        speed_bps: snap.speed_bps,
+                        rtt_ms: measured_rtt_ms,
+                        connections: outcome.streams_peak.max(1),
+                    }],
+                }));
             }
             let _ = ctx.event_tx.send(EngineEvent::SessionCompleted {
                 session: session_handle,
@@ -1366,6 +1429,25 @@ pub async fn execute_session(
                 entry.streams_peak = Some(outcome.streams_peak);
                 entry.hash_retries = Some(outcome.hash_retries);
                 entry.resumed_bytes = Some(outcome.resumed_bytes);
+                let _ = ctx.progress_tx.send(Some(ProgressTick {
+                    session: session_handle,
+                    state: SessionState::Completed,
+                    bytes_done: outcome.bytes_transferred,
+                    bytes_total: snap.bytes_total.max(outcome.bytes_transferred),
+                    total_is_final: true,
+                    files_done: outcome.files_transferred.min(u32::MAX as u64) as u32,
+                    files_total: snap
+                        .files_total
+                        .max(outcome.files_transferred.min(u32::MAX as u64) as u32),
+                    speed_bps: snap.speed_bps,
+                    eta_seconds: snap.eta_seconds,
+                    paths: vec![PathStat {
+                        class: detected_link_class,
+                        speed_bps: snap.speed_bps,
+                        rtt_ms: measured_rtt_ms,
+                        connections: outcome.streams_peak.max(1),
+                    }],
+                }));
             }
             let _ = ctx.event_tx.send(EngineEvent::SessionCompleted {
                 session: session_handle,

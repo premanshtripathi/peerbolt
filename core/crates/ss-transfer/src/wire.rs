@@ -19,7 +19,7 @@ pub struct FramedRecordStream<S> {
     stream: S,
     session: RecordSession,
     plaintext_buf: BytesMut,
-    ct_buf: Vec<u8>,
+    rx_wire_buf: BytesMut,
     pt_scratch: Vec<u8>,
     tx_buf: Vec<u8>,
 }
@@ -33,10 +33,10 @@ where
         Self {
             stream,
             session,
-            plaintext_buf: BytesMut::with_capacity(65_536),
-            ct_buf: Vec::with_capacity(MAX_RECORD_CIPHERTEXT),
+            plaintext_buf: BytesMut::with_capacity(512 * 1024 + FRAME_HEADER_LEN),
+            rx_wire_buf: BytesMut::with_capacity(256 * 1024),
             pt_scratch: Vec::with_capacity(MAX_RECORD_PLAINTEXT),
-            tx_buf: Vec::with_capacity(MAX_RECORD_CIPHERTEXT + 2),
+            tx_buf: Vec::with_capacity(512 * 1024 + 16 * (2 + AEAD_TAG_LEN)),
         }
     }
 
@@ -99,28 +99,32 @@ where
             .reserve(total_pt_len + num_records * (2 + AEAD_TAG_LEN));
 
         let mut offset = 0;
-        let mut chunk_scratch = Vec::with_capacity(MAX_RECORD_PLAINTEXT);
 
         while offset < total_pt_len {
             let chunk_len = std::cmp::min(MAX_RECORD_PLAINTEXT, total_pt_len - offset);
-            chunk_scratch.clear();
 
-            // Fill chunk_scratch from header and/or payload
+            // Only record 0 spans header + initial payload and needs pt_scratch;
+            // subsequent records seal directly from `&payload[..]` with zero extra copy (#22).
             if offset < FRAME_HEADER_LEN {
+                self.pt_scratch.clear();
                 let hdr_avail = FRAME_HEADER_LEN - offset;
                 let hdr_take = std::cmp::min(chunk_len, hdr_avail);
-                chunk_scratch.extend_from_slice(&hdr_bytes[offset..offset + hdr_take]);
+                self.pt_scratch
+                    .extend_from_slice(&hdr_bytes[offset..offset + hdr_take]);
 
                 if chunk_take_remaining(chunk_len, hdr_take) > 0 {
                     let pay_take = chunk_len - hdr_take;
-                    chunk_scratch.extend_from_slice(&payload[..pay_take]);
+                    self.pt_scratch.extend_from_slice(&payload[..pay_take]);
                 }
+                self.session
+                    .seal_record(&self.pt_scratch, &mut self.tx_buf)?;
             } else {
                 let pay_offset = offset - FRAME_HEADER_LEN;
-                chunk_scratch.extend_from_slice(&payload[pay_offset..pay_offset + chunk_len]);
+                self.session.seal_record(
+                    &payload[pay_offset..pay_offset + chunk_len],
+                    &mut self.tx_buf,
+                )?;
             }
-
-            self.session.seal_record(&chunk_scratch, &mut self.tx_buf)?;
 
             offset += chunk_len;
         }
@@ -180,37 +184,43 @@ where
                 }
             }
 
-            // Need more plaintext: read an L2 Noise record from the stream
-            let mut len_prefix = [0u8; 2];
-            match self.stream.read_exact(&mut len_prefix).await {
-                Ok(_) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
-                    if self.plaintext_buf.is_empty() {
-                        return Ok(None);
-                    }
+            // Drain all complete L2 Noise records already buffered in rx_wire_buf before issuing
+            // another read syscall, cutting per-record syscall overhead dramatically (#22).
+            let mut decrypted_any = false;
+            while self.rx_wire_buf.len() >= 2 {
+                let ct_len =
+                    u16::from_be_bytes([self.rx_wire_buf[0], self.rx_wire_buf[1]]) as usize;
+                if !(AEAD_TAG_LEN..=MAX_RECORD_CIPHERTEXT).contains(&ct_len) {
                     return Err(TransferError::Wire(WireErrorCode::Protocol));
                 }
-                Err(e) => return Err(TransferError::Io(e)),
+                if self.rx_wire_buf.len() < 2 + ct_len {
+                    break;
+                }
+                self.pt_scratch.clear();
+                self.session
+                    .open_record(&self.rx_wire_buf[2..2 + ct_len], &mut self.pt_scratch)?;
+                self.rx_wire_buf.advance(2 + ct_len);
+                self.plaintext_buf.extend_from_slice(&self.pt_scratch);
+                decrypted_any = true;
+            }
+            if decrypted_any {
+                continue;
             }
 
-            let ct_len = u16::from_be_bytes(len_prefix) as usize;
-            if !(AEAD_TAG_LEN..=MAX_RECORD_CIPHERTEXT).contains(&ct_len) {
+            if self.rx_wire_buf.capacity() - self.rx_wire_buf.len() < MAX_RECORD_CIPHERTEXT + 2 {
+                self.rx_wire_buf.reserve(256 * 1024);
+            }
+            let n = self
+                .stream
+                .read_buf(&mut self.rx_wire_buf)
+                .await
+                .map_err(TransferError::Io)?;
+            if n == 0 {
+                if self.plaintext_buf.is_empty() && self.rx_wire_buf.is_empty() {
+                    return Ok(None);
+                }
                 return Err(TransferError::Wire(WireErrorCode::Protocol));
             }
-
-            self.ct_buf.resize(ct_len, 0);
-            if let Err(e) = self.stream.read_exact(&mut self.ct_buf).await {
-                if e.kind() == std::io::ErrorKind::UnexpectedEof {
-                    return Err(TransferError::Wire(WireErrorCode::Protocol));
-                }
-                return Err(TransferError::Io(e));
-            }
-
-            self.pt_scratch.clear();
-            self.session
-                .open_record(&self.ct_buf, &mut self.pt_scratch)?;
-
-            self.plaintext_buf.extend_from_slice(&self.pt_scratch);
         }
     }
 

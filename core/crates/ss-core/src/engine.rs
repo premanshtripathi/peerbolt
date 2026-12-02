@@ -373,6 +373,7 @@ impl SecureShareEngine {
                     }
                 };
 
+                crate::session::tune_tcp_stream(&stream);
                 let inner_clone = Arc::clone(&inner);
                 // Wrap incoming connection task with panic containment (§3.5)
                 tokio::spawn(async move {
@@ -738,6 +739,7 @@ impl EngineInner {
                     diagnostics: Arc::clone(&self.diagnostics),
                     blocked_keys: Arc::clone(&self.blocked_keys),
                     event_tx: self.event_tx.clone(),
+                    progress_tx: self.progress_tx.clone(),
                     telemetry,
                     cancel_token: session_cancel.clone(),
                     sas_rx: Some(sas_rx),
@@ -1255,6 +1257,7 @@ impl SecureShareEngine {
             diagnostics: Arc::clone(&self.inner.diagnostics),
             blocked_keys: Arc::clone(&self.inner.blocked_keys),
             event_tx: self.inner.event_tx.clone(),
+            progress_tx: self.inner.progress_tx.clone(),
             telemetry,
             cancel_token: session_cancel.clone(),
             sas_rx: Some(sas_rx),

@@ -2131,21 +2131,23 @@ where
                                     .ok_or(TransferError::Wire(WireErrorCode::Limit))?;
 
                             wire_bytes_r.fetch_add(payload.len() as u64, Ordering::Relaxed);
-                            let uncomp_bytes = if hdr.flags.is_zstd() {
+                            let seg_buf = segment_buffers
+                                .entry((hdr.unit_id, seg_offset))
+                                .or_insert_with(|| Vec::with_capacity(expected_seg_len));
+                            let added_len = if hdr.flags.is_zstd() {
                                 zstd_used_r.store(true, Ordering::Relaxed);
-                                decompress_bounded(&payload, remaining_in_seg)?
+                                let uncomp_bytes = decompress_bounded(&payload, remaining_in_seg)?;
+                                let len = uncomp_bytes.len();
+                                seg_buf.extend_from_slice(&uncomp_bytes);
+                                len
                             } else {
                                 if payload.len() > remaining_in_seg {
                                     return Err(TransferError::Wire(WireErrorCode::Limit));
                                 }
-                                payload.to_vec()
+                                seg_buf.extend_from_slice(&payload);
+                                payload.len()
                             };
-
-                            segment_buffers
-                                .entry((hdr.unit_id, seg_offset))
-                                .or_default()
-                                .extend_from_slice(&uncomp_bytes);
-                            telem.add_bytes(conn_id, uncomp_bytes.len() as u64);
+                            telem.add_bytes(conn_id, added_len as u64);
                         }
                         FrameType::SegmentEnd => {
                             let seg_offset = hdr.offset;
@@ -2184,30 +2186,11 @@ where
                             }
 
                             let seg_index = (seg_offset / SEGMENT_LEN) as u32;
+                            let seg_len = seg_bytes.len();
 
-                            let computed_cv = if total_segments <= 1 {
-                                *blake3::hash(&seg_bytes).as_bytes()
-                            } else {
-                                ss_crypto::hash::segment_cv(seg_index as u64, &seg_bytes)
-                            };
-
-                            if computed_cv != expected_cv {
-                                telem.sub_bytes(conn_id, seg_bytes.len() as u64);
-                                hash_retries_r.fetch_add(1, Ordering::Relaxed);
-                                let nack_hdr = FrameHeader {
-                                    ty: FrameType::SegmentNack,
-                                    flags: FrameFlags::empty(),
-                                    unit_id: hdr.unit_id,
-                                    offset: seg_offset,
-                                    len: 1,
-                                };
-                                data_stream
-                                    .send_frame(&nack_hdr, &[WireErrorCode::HashMismatch as u8])
-                                    .await?;
-                                continue;
-                            }
-
-                            // Write to disk in spawn_blocking without fsync bottleneck
+                            // Grab sink handle before offloading BLAKE3 verification + pwrite together
+                            // in one spawn_blocking task so Tokio async workers stay unblocked and
+                            // L2/L3 cache remains warm between hash and write (#22).
                             let (sink_arc, file_key) = {
                                 let s = shared.lock().await;
                                 let sink = s
@@ -2222,15 +2205,38 @@ where
                                 (sink, key)
                             };
 
-                            let seg_len = seg_bytes.len();
-                            tokio::task::spawn_blocking(move || {
+                            let verified_cv = tokio::task::spawn_blocking(move || {
+                                let computed_cv = if total_segments <= 1 {
+                                    *blake3::hash(&seg_bytes).as_bytes()
+                                } else {
+                                    ss_crypto::hash::segment_cv(seg_index as u64, &seg_bytes)
+                                };
+                                if computed_cv != expected_cv {
+                                    return Ok::<Option<[u8; 32]>, TransferError>(None);
+                                }
                                 let guard = sink_arc.blocking_read();
                                 let sink = guard.as_ref().unwrap();
                                 sink.write_at(seg_offset, &seg_bytes)?;
-                                Ok::<_, TransferError>(())
+                                Ok(Some(computed_cv))
                             })
                             .await
                             .map_err(|e| TransferError::Protocol(e.to_string()))??;
+
+                            let Some(computed_cv) = verified_cv else {
+                                telem.sub_bytes(conn_id, seg_len as u64);
+                                hash_retries_r.fetch_add(1, Ordering::Relaxed);
+                                let nack_hdr = FrameHeader {
+                                    ty: FrameType::SegmentNack,
+                                    flags: FrameFlags::empty(),
+                                    unit_id: hdr.unit_id,
+                                    offset: seg_offset,
+                                    len: 1,
+                                };
+                                data_stream
+                                    .send_frame(&nack_hdr, &[WireErrorCode::HashMismatch as u8])
+                                    .await?;
+                                continue;
+                            };
 
                             let (count, force_flush) = {
                                 let mut s = shared.lock().await;

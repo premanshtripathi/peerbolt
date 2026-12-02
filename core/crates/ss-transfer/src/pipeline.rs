@@ -478,10 +478,15 @@ where
                                 let raw_chunk = &bytes_to_send[sent_in_seg..sent_in_seg + cur_chunk_len];
 
                                 let compressed_opt = if try_zstd {
+                                    let effective_goodput_bytes_s =
+                                        match telem.current_goodput_bytes_per_sec() {
+                                            0 => cfg.link_speed_bps,
+                                            live => live,
+                                        };
                                     let (payload, is_comp) = maybe_compress_unit(
                                         raw_chunk,
                                         false,
-                                        cfg.link_speed_bps,
+                                        effective_goodput_bytes_s,
                                         cfg.compression_level,
                                     );
                                     if is_comp {
@@ -612,10 +617,15 @@ where
                                 let raw_block = &pack_bytes[sent_in_pack..sent_in_pack + cur_len];
 
                                 let (payload_to_send, is_comp) = if zstd_agreed {
+                                    let effective_goodput_bytes_s =
+                                        match telem.current_goodput_bytes_per_sec() {
+                                            0 => cfg.link_speed_bps,
+                                            live => live,
+                                        };
                                     maybe_compress_unit(
                                         raw_block,
                                         false,
-                                        cfg.link_speed_bps,
+                                        effective_goodput_bytes_s,
                                         cfg.compression_level,
                                     )
                                 } else {

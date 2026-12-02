@@ -81,6 +81,7 @@ pub struct TransferTelemetry {
     files_done: AtomicU32,
     files_total: AtomicU32,
     bytes_total: AtomicU64,
+    current_speed_bps: AtomicU64,
     ema: Mutex<EmaState>,
     state: Mutex<SessionState>,
     state_callback: Mutex<Option<StateChangeCallback>>,
@@ -101,6 +102,7 @@ impl TransferTelemetry {
             files_done: AtomicU32::new(0),
             files_total: AtomicU32::new(0),
             bytes_total: AtomicU64::new(0),
+            current_speed_bps: AtomicU64::new(0),
             ema: Mutex::new(EmaState {
                 instant_bps: 0.0,
                 eta_bps: 0.0,
@@ -209,6 +211,20 @@ impl TransferTelemetry {
         self.bytes_total.load(Ordering::Relaxed)
     }
 
+    /// Most recently ticked aggregate speed in **bits per second** (zero-lock read, #20/#21).
+    #[must_use]
+    #[inline]
+    pub fn current_speed_bps(&self) -> u64 {
+        self.current_speed_bps.load(Ordering::Relaxed)
+    }
+
+    /// Most recently ticked aggregate goodput in **bytes per second** for compression gating (#20).
+    #[must_use]
+    #[inline]
+    pub fn current_goodput_bytes_per_sec(&self) -> u64 {
+        self.current_speed_bps.load(Ordering::Relaxed) / 8
+    }
+
     /// Executes a 10 Hz ticker step, recalculating per-stream time-normalized EMAs and
     /// generating a `ProgressTick` (§9.2, #22c).
     pub fn tick(&self, session: u32, state: SessionState, total_is_final: bool) -> ProgressTick {
@@ -300,6 +316,9 @@ impl TransferTelemetry {
                 None
             };
 
+        let speed_bps = ema.instant_bps.round() as u64;
+        self.current_speed_bps.store(speed_bps, Ordering::Relaxed);
+
         ProgressTick {
             session,
             state,
@@ -308,7 +327,7 @@ impl TransferTelemetry {
             total_is_final,
             files_done: f_done,
             files_total: f_total,
-            speed_bps: ema.instant_bps.round() as u64,
+            speed_bps,
             eta_seconds,
         }
     }
@@ -421,5 +440,19 @@ mod tests {
 
         telem.add_bytes(0, 4 * 1024 * 1024);
         assert_eq!(telem.bytes_done(), 4 * 1024 * 1024);
+    }
+
+    #[test]
+    fn test_current_speed_bps_updates_on_tick() {
+        let telem = TransferTelemetry::new();
+        assert_eq!(telem.current_speed_bps(), 0);
+        assert_eq!(telem.current_goodput_bytes_per_sec(), 0);
+
+        telem.set_bytes_total(10_000_000);
+        telem.add_bytes(0, 1_000_000); // 1 MB in 100 ms = 10 MB/s = 80 Mbps
+        let tick = telem.tick(1, SessionState::Stream, true);
+        assert_eq!(telem.current_speed_bps(), tick.speed_bps);
+        assert_eq!(telem.current_goodput_bytes_per_sec(), tick.speed_bps / 8);
+        assert!(telem.current_goodput_bytes_per_sec() >= 9_000_000);
     }
 }

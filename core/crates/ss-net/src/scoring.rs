@@ -213,10 +213,93 @@ pub fn classify_link(
     }
 }
 
-/// Probes whether a local wireless interface is currently operating on 5/6 GHz (`Some(true)`)
-/// or 2.4 GHz (`Some(false)`). Returns `None` on non-Linux targets or if frequency is unavailable.
-#[must_use]
-pub fn probe_wifi_is_5ghz(if_name: &str, if_type: &str) -> Option<bool> {
+/// Detected local link classification and prior speed estimate for a session path (#20).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DetectedLinkInfo {
+    /// Priority-ranked link class.
+    pub class: LinkClass,
+    /// Physical link speed in bits per second if reported by the OS or wireless driver.
+    pub physical_speed_bps: Option<u64>,
+    /// Prior estimated goodput in bits per second (`compute_est_bps`, or high loopback estimate).
+    pub estimated_goodput_bps: u64,
+    /// Whether the socket or candidate list targets a local loopback address.
+    pub is_loopback: bool,
+}
+
+impl DetectedLinkInfo {
+    /// Returns the prior estimated goodput in **bytes per second** for compression gating (§6.13).
+    #[must_use]
+    pub const fn estimated_goodput_bytes_per_sec(&self) -> u64 {
+        self.estimated_goodput_bps / 8
+    }
+}
+
+/// Parses frequency (MHz) from Linux `iw dev <if> link` or `iw dev <if> info` output.
+pub(crate) fn parse_iw_freq_mhz(text: &str) -> Option<u32> {
+    // Matches `channel 11 (2462 MHz)` from `iw dev <if> info`
+    if let Some(pos) = text.find(" MHz)") {
+        let prefix = &text[..pos];
+        if let Some(open) = prefix.rfind('(') {
+            if let Ok(mhz) = prefix[open + 1..].trim().parse::<u32>() {
+                return Some(mhz);
+            }
+        }
+    }
+    // Matches `freq: 2462` or `freq: 5180.0` from `iw dev <if> link`
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("freq:") {
+            let token = rest.split_whitespace().next().unwrap_or("");
+            let int_part = token.split('.').next().unwrap_or("");
+            if let Ok(mhz) = int_part.parse::<u32>() {
+                return Some(mhz);
+            }
+        }
+    }
+    None
+}
+
+/// Parses `tx bitrate:` (falling back to `rx bitrate:`) in bits per second from `iw dev <if> link`.
+pub(crate) fn parse_iw_bitrate_bps(text: &str) -> Option<u64> {
+    fn parse_rate_line(rest: &str) -> Option<u64> {
+        let mut parts = rest.split_whitespace();
+        let val: f64 = parts.next()?.parse().ok()?;
+        if !val.is_finite() || val <= 0.0 {
+            return None;
+        }
+        let unit = parts.next().unwrap_or("").to_ascii_lowercase();
+        let mult = if unit.starts_with("gbit") {
+            1_000_000_000.0
+        } else if unit.starts_with("mbit") {
+            1_000_000.0
+        } else if unit.starts_with("kbit") {
+            1_000.0
+        } else if unit.starts_with("bit") {
+            1.0
+        } else {
+            return None;
+        };
+        Some((val * mult).round() as u64)
+    }
+
+    let mut rx_fallback = None;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("tx bitrate:") {
+            if let Some(bps) = parse_rate_line(rest) {
+                return Some(bps);
+            }
+        } else if rx_fallback.is_none() {
+            if let Some(rest) = trimmed.strip_prefix("rx bitrate:") {
+                rx_fallback = parse_rate_line(rest);
+            }
+        }
+    }
+    rx_fallback
+}
+
+/// Probes wireless band (`is_5ghz`) and physical bitrate (`bps`) on Linux via `iw`.
+fn probe_wifi_link_metrics(if_name: &str, if_type: &str) -> (Option<bool>, Option<u64>) {
     #[cfg(target_os = "linux")]
     {
         let lower_name = if_name.to_ascii_lowercase();
@@ -226,72 +309,135 @@ pub fn probe_wifi_is_5ghz(if_name: &str, if_type: &str) -> Option<bool> {
             || lower_type.contains("wireless")
             || lower_type.contains("802.11");
         if !looks_wireless {
-            return None;
+            return (None, None);
         }
 
-        fn parse_mhz(text: &str) -> Option<u32> {
-            // Matches `channel 11 (2462 MHz)` from `iw dev <if> info`
-            if let Some(pos) = text.find(" MHz)") {
-                let prefix = &text[..pos];
-                if let Some(open) = prefix.rfind('(') {
-                    if let Ok(mhz) = prefix[open + 1..].trim().parse::<u32>() {
-                        return Some(mhz);
-                    }
-                }
-            }
-            // Matches `freq: 2462` or `freq: 5180.0` from `iw dev <if> link`
-            for line in text.lines() {
-                let trimmed = line.trim();
-                if let Some(rest) = trimmed.strip_prefix("freq:") {
-                    let token = rest.split_whitespace().next().unwrap_or("");
-                    let int_part = token.split('.').next().unwrap_or("");
-                    if let Ok(mhz) = int_part.parse::<u32>() {
-                        return Some(mhz);
-                    }
-                }
-            }
-            None
-        }
+        let mut is_5g: Option<bool> = None;
+        let mut bitrate_bps: Option<u64> = None;
 
         for bin in ["iw", "/usr/sbin/iw", "/sbin/iw"] {
-            for subcmd in ["info", "link"] {
+            // Try `link` first — returns both `freq:` and `tx bitrate:` in one subprocess call.
+            if let Ok(out) = std::process::Command::new(bin)
+                .args(["dev", if_name, "link"])
+                .output()
+            {
+                if out.status.success() {
+                    let stdout = String::from_utf8_lossy(&out.stdout);
+                    if is_5g.is_none() {
+                        if let Some(mhz) = parse_iw_freq_mhz(&stdout) {
+                            if mhz >= 4900 {
+                                is_5g = Some(true);
+                            } else if (2400..2500).contains(&mhz) {
+                                is_5g = Some(false);
+                            }
+                        }
+                    }
+                    if bitrate_bps.is_none() {
+                        bitrate_bps = parse_iw_bitrate_bps(&stdout);
+                    }
+                }
+            }
+
+            // Fallback to `info` for AP/hotspot interfaces where `link` reports "Not connected."
+            if is_5g.is_none() {
                 if let Ok(out) = std::process::Command::new(bin)
-                    .args(["dev", if_name, subcmd])
+                    .args(["dev", if_name, "info"])
                     .output()
                 {
                     if out.status.success() {
                         let stdout = String::from_utf8_lossy(&out.stdout);
-                        if let Some(mhz) = parse_mhz(&stdout) {
+                        if let Some(mhz) = parse_iw_freq_mhz(&stdout) {
                             if mhz >= 4900 {
-                                return Some(true);
+                                is_5g = Some(true);
                             } else if (2400..2500).contains(&mhz) {
-                                return Some(false);
+                                is_5g = Some(false);
                             }
                         }
                     }
                 }
             }
+
+            if is_5g.is_some() || bitrate_bps.is_some() {
+                break;
+            }
         }
-        None
+        (is_5g, bitrate_bps)
     }
     #[cfg(not(target_os = "linux"))]
     {
         let _ = (if_name, if_type);
+        (None, None)
+    }
+}
+
+/// Reads `/sys/class/net/<if>/speed` (in Mbps) on Linux when `netdev` omits wired NIC speed.
+fn probe_wired_sysfs_speed_bps(if_name: &str) -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        let path = format!("/sys/class/net/{if_name}/speed");
+        let raw = std::fs::read_to_string(path).ok()?;
+        let mbps: i64 = raw.trim().parse().ok()?;
+        if mbps > 0 {
+            Some((mbps as u64).saturating_mul(1_000_000))
+        } else {
+            None
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = if_name;
         None
     }
 }
 
-/// Infers the active local [`LinkClass`] for a socket or peer candidate list by matching
-/// the bound local IP (preferred) or remote IPv4 subnet against local OS interfaces.
+/// Probes whether a local wireless interface is currently operating on 5/6 GHz (`Some(true)`)
+/// or 2.4 GHz (`Some(false)`). Returns `None` on non-Linux targets or if frequency is unavailable.
 #[must_use]
-pub fn infer_link_class_for_addrs(
+pub fn probe_wifi_is_5ghz(if_name: &str, if_type: &str) -> Option<bool> {
+    probe_wifi_link_metrics(if_name, if_type).0
+}
+
+fn build_detected_link_info(iface: &crate::interfaces::NetworkInterface) -> DetectedLinkInfo {
+    let (is_5g, wifi_bitrate_bps) = probe_wifi_link_metrics(&iface.name, &iface.if_type);
+    let physical_speed_bps = iface
+        .transmit_speed_bps
+        .filter(|&s| s > 0)
+        .or(wifi_bitrate_bps)
+        .or_else(|| probe_wired_sysfs_speed_bps(&iface.name));
+    let class = classify_link(
+        &iface.name,
+        iface.description.as_deref(),
+        &iface.if_type,
+        physical_speed_bps,
+        is_5g,
+    );
+    let estimated_goodput_bps = compute_est_bps(class, physical_speed_bps, None);
+    DetectedLinkInfo {
+        class,
+        physical_speed_bps,
+        estimated_goodput_bps,
+        is_loopback: false,
+    }
+}
+
+/// Probes the active local [`DetectedLinkInfo`] (class, physical link speed, and prior goodput)
+/// for a socket or peer candidate list by matching the bound local IP or remote IPv4 subnet (#20).
+#[must_use]
+pub fn probe_link_info_for_addrs(
     local_addr: Option<std::net::SocketAddr>,
     remote_addrs: &[std::net::SocketAddr],
-) -> LinkClass {
+) -> DetectedLinkInfo {
     if local_addr.is_some_and(|a| a.ip().is_loopback())
         || (!remote_addrs.is_empty() && remote_addrs.iter().all(|a| a.ip().is_loopback()))
     {
-        return LinkClass::WiredEthernet1G;
+        // Loopback operates at memory speed (> 300 MB/s Zstd bypass threshold, §6.13) while
+        // preserving WiredEthernet1G as the display class.
+        return DetectedLinkInfo {
+            class: LinkClass::WiredEthernet1G,
+            physical_speed_bps: Some(10_000_000_000),
+            estimated_goodput_bps: 4_000_000_000, // 500 MB/s
+            is_loopback: true,
+        };
     }
 
     let policy = crate::interfaces::InterfaceFilterPolicy::default();
@@ -305,19 +451,12 @@ pub fn infer_link_class_for_addrs(
                 std::net::IpAddr::V6(v6) => iface.ipv6.iter().any(|n| n.addr == v6),
             };
             if matched {
-                let is_5g = probe_wifi_is_5ghz(&iface.name, &iface.if_type);
-                return classify_link(
-                    &iface.name,
-                    iface.description.as_deref(),
-                    &iface.if_type,
-                    iface.transmit_speed_bps,
-                    is_5g,
-                );
+                return build_detected_link_info(iface);
             }
         }
     }
 
-    let mut best: Option<LinkClass> = None;
+    let mut best: Option<DetectedLinkInfo> = None;
     for raddr in remote_addrs {
         if let std::net::IpAddr::V4(r4) = raddr.ip() {
             let r_u32 = u32::from(r4);
@@ -325,17 +464,10 @@ pub fn infer_link_class_for_addrs(
                 for v4 in &iface.ipv4 {
                     let mask = u32::from(v4.netmask);
                     if mask != 0 && (r_u32 & mask) == (u32::from(v4.addr) & mask) {
-                        let is_5g = probe_wifi_is_5ghz(&iface.name, &iface.if_type);
-                        let cls = classify_link(
-                            &iface.name,
-                            iface.description.as_deref(),
-                            &iface.if_type,
-                            iface.transmit_speed_bps,
-                            is_5g,
-                        );
+                        let info = build_detected_link_info(iface);
                         best = Some(match best {
-                            Some(prev) => prev.min(cls),
-                            None => cls,
+                            Some(prev) if prev.class <= info.class => prev,
+                            _ => info,
                         });
                     }
                 }
@@ -343,7 +475,25 @@ pub fn infer_link_class_for_addrs(
         }
     }
 
-    best.unwrap_or(LinkClass::Wifi5or6GHz)
+    best.unwrap_or_else(|| {
+        let class = LinkClass::Wifi5or6GHz;
+        DetectedLinkInfo {
+            class,
+            physical_speed_bps: None,
+            estimated_goodput_bps: compute_est_bps(class, None, None),
+            is_loopback: false,
+        }
+    })
+}
+
+/// Infers the active local [`LinkClass`] for a socket or peer candidate list by matching
+/// the bound local IP (preferred) or remote IPv4 subnet against local OS interfaces.
+#[must_use]
+pub fn infer_link_class_for_addrs(
+    local_addr: Option<std::net::SocketAddr>,
+    remote_addrs: &[std::net::SocketAddr],
+) -> LinkClass {
+    probe_link_info_for_addrs(local_addr, remote_addrs).class
 }
 
 #[cfg(test)]
@@ -443,6 +593,36 @@ mod tests {
         assert_eq!(
             classify_link("wlan0", None, "Wireless80211", None, Some(false)),
             LinkClass::Wifi2_4GHzOrFastEthernet
+        );
+    }
+
+    #[test]
+    fn test_parse_iw_freq_and_bitrate() {
+        let wifi6 = "Connected to aa:bb:cc:dd:ee:ff (on wlp0s20f3)\n\tfreq: 5180.0\n\ttx bitrate: 866.7 MBit/s VHT-MCS 9 80MHz short GI VHT-NSS 2\n\trx bitrate: 433.3 MBit/s";
+        assert_eq!(parse_iw_freq_mhz(wifi6), Some(5180));
+        assert_eq!(parse_iw_bitrate_bps(wifi6), Some(866_700_000));
+
+        let wifi24 = "Connected to 11:22:33:44:55:66 (on wlan0)\n\tfreq: 2462\n\ttx bitrate: 65.0 MBit/s MCS 7";
+        assert_eq!(parse_iw_freq_mhz(wifi24), Some(2462));
+        assert_eq!(parse_iw_bitrate_bps(wifi24), Some(65_000_000));
+
+        let rx_only = "\trx bitrate: 1.2 GBit/s EHT-MCS 11";
+        assert_eq!(parse_iw_bitrate_bps(rx_only), Some(1_200_000_000));
+
+        let info_ap = "Interface ap0\n\tchannel 11 (2462 MHz), width: 20 MHz";
+        assert_eq!(parse_iw_freq_mhz(info_ap), Some(2462));
+        assert_eq!(parse_iw_bitrate_bps(info_ap), None);
+    }
+
+    #[test]
+    fn test_probe_link_info_loopback_bypasses_zstd_threshold() {
+        let lo: std::net::SocketAddr = "127.0.0.1:53330".parse().unwrap();
+        let info = probe_link_info_for_addrs(Some(lo), &[lo]);
+        assert!(info.is_loopback);
+        assert_eq!(info.class, LinkClass::WiredEthernet1G);
+        assert!(
+            info.estimated_goodput_bytes_per_sec() >= 300_000_000,
+            "loopback prior goodput should exceed 300 MB/s Zstd bypass threshold"
         );
     }
 }

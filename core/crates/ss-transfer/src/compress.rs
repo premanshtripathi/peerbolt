@@ -17,7 +17,7 @@ pub const KNOWN_COMPRESSED_EXTENSIONS: &[&str] = &[
 /// Minimum payload length in bytes required to consider compression.
 pub const MIN_COMPRESS_BYTES: usize = 4096;
 
-/// Threshold goodput in bytes per second (300 MB/s = 300,000,000 bps) above which compression is bypassed.
+/// Threshold goodput in bytes per second (300 MB/s = 300,000,000 B/s) above which compression is bypassed (§6.13).
 pub const SPEED_BYPASS_COMPRESSION_BPS: u64 = 300_000_000;
 
 /// Maximum Zstandard decoder window log (`2^22 = 4 MiB`), matching `MAX_FRAME_PAYLOAD`

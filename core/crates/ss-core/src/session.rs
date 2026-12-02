@@ -564,9 +564,24 @@ pub async fn execute_session(
         None,
     );
 
-    let detected_link_class = ss_net::scoring::infer_link_class_for_addrs(
+    let detected_link_info = ss_net::scoring::probe_link_info_for_addrs(
         primary_link.stream.local_addr().ok(),
         &[primary_link.candidate.remote_addr],
+    );
+    let detected_link_class = detected_link_info.class;
+    ctx.diagnostics.record(
+        DiagnosticLevel::Info,
+        Some(session_handle),
+        "link_speed_detected",
+        Some(format!(
+            "class={:?} loopback={} phys_bps={} est_goodput_Bps={}",
+            detected_link_info.class,
+            detected_link_info.is_loopback,
+            detected_link_info
+                .physical_speed_bps
+                .map_or_else(|| "unknown".to_string(), |v| v.to_string()),
+            detected_link_info.estimated_goodput_bytes_per_sec(),
+        )),
     );
 
     // 1. Run Noise XX Control Handshake
@@ -1030,7 +1045,7 @@ pub async fn execute_session(
 
             let sender_config = SenderConfig {
                 chunk_size: 512 * 1024,
-                link_speed_bps: 100_000_000,
+                link_speed_bps: detected_link_info.estimated_goodput_bytes_per_sec().max(1),
                 compression_level: 3,
                 enable_compression: true,
                 corrupt_segment_once: None,

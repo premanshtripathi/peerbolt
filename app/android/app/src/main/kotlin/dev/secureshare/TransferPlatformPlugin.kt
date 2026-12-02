@@ -124,6 +124,7 @@ class TransferPlatformPlugin : FlutterPlugin, MethodCallHandler, ActivityAware, 
                 result.success(true)
             }
             "getDeviceName" -> result.success(getDeviceNameInternal())
+            "getOsVersion" -> result.success(getOsVersionInternal())
             "releaseMulticastLock" -> releaseMulticastLockInternal(result)
             "startForegroundTransferService" -> {
                 val title = call.argument<String>("title") ?: "SecureShare Active"
@@ -827,6 +828,11 @@ class TransferPlatformPlugin : FlutterPlugin, MethodCallHandler, ActivityAware, 
             return model
         }
         return "Android Device"
+    }
+
+    private fun getOsVersionInternal(): String {
+        val release = (Build.VERSION.RELEASE ?: "").trim()
+        return if (release.isNotEmpty()) "Android $release" else "Android"
     }
 
     private fun pickDirectoryZeroCopyInternal(result: Result) {

@@ -79,6 +79,16 @@ class SecureSharePlatformChannel {
     }
   }
 
+  /// Reads the coarse Android release string (e.g. "Android 13") without build numbers.
+  static Future<String?> getOsVersion() async {
+    try {
+      final ver = await _channel.invokeMethod<String>('getOsVersion');
+      return (ver != null && ver.trim().isNotEmpty) ? ver.trim() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Returns public Downloads/SecureShare path on Android and sandboxed macOS.
   static Future<String?> getPublicDownloadsDir() async {
     try {

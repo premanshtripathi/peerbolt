@@ -194,12 +194,14 @@ class _SettingsDiagnosticsScreenState
       diagData = {'error': e.toString()};
     }
 
+    final cryptoBackend = engine.parseCryptoBackendSummary(diagData);
     final report = <String, dynamic>{
       'security': {
         'hardware_keywrap_active': engine.hardwareKeyWrapActive,
         'wrapped_identity_key_file': engine.hasWrappedIdentityKeyFile,
         'plaintext_identity_key_file': engine.hasPlaintextIdentityKeyFile,
         'default_collision_policy': engine.defaultCollisionPolicy.toJson(),
+        if (cryptoBackend != null) 'crypto_backend': cryptoBackend,
       },
       'engine_diagnostics': diagData,
     };
@@ -518,6 +520,34 @@ class _SettingsDiagnosticsScreenState
                         : hasWrapped
                             ? 'Wrapped key file present (software fallback)'
                             : 'Software key storage (no OS hardware keystore on this platform)',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: _showDiagnosticsModal,
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 8),
+          Builder(
+            builder: (context) {
+              final engine = ref.read(engineServiceProvider);
+              Map<String, String>? crypto;
+              try {
+                crypto = engine.parseCryptoBackendSummary(engine.getDiagnostics());
+              } catch (_) {}
+              final resolver = crypto?['resolver'] ?? 'RingResolver+DefaultFallback';
+              final preferred = crypto?['preferred_cipher'] ?? 'AES-256-GCM / ChaCha20-Poly1305';
+              final hwAes = crypto?['hardware_aes_gcm'] == 'true';
+              return Card(
+                child: ListTile(
+                  leading: Icon(
+                    hwAes ? Icons.bolt_rounded : Icons.lock_outline_rounded,
+                    color: hwAes ? Colors.teal : Colors.blueGrey,
+                  ),
+                  title: const Text('Transport Crypto Backend'),
+                  subtitle: Text(
+                    '$resolver · $preferred${hwAes ? " (HW AES-NI / ARMv8)" : ""}',
                     style: const TextStyle(fontSize: 12),
                   ),
                   trailing: const Icon(Icons.chevron_right),

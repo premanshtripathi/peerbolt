@@ -375,6 +375,7 @@ class FfiEngineConfig {
   final FfiVisibilityMode visibility;
   final FfiCollisionPolicy defaultCollisionPolicy;
   final String? identityKeyHex;
+  final String? localOsVersion;
 
   const FfiEngineConfig({
     this.listenPort = 0,
@@ -385,6 +386,7 @@ class FfiEngineConfig {
     this.visibility = FfiVisibilityMode.everyone,
     this.defaultCollisionPolicy = FfiCollisionPolicy.autoRename,
     this.identityKeyHex,
+    this.localOsVersion,
   });
 
   Map<String, dynamic> toJson() => {
@@ -397,6 +399,8 @@ class FfiEngineConfig {
     'default_collision_policy': defaultCollisionPolicy.toJson(),
     if (identityKeyHex != null && identityKeyHex!.isNotEmpty)
       'identity_key_hex': identityKeyHex,
+    if (localOsVersion != null && localOsVersion!.isNotEmpty)
+      'local_os_version': localOsVersion,
   };
 
   factory FfiEngineConfig.fromJson(Map<String, dynamic> json) {
@@ -410,6 +414,7 @@ class FfiEngineConfig {
       defaultCollisionPolicy: FfiCollisionPolicy.fromJson(
         json['default_collision_policy'],
       ),
+      localOsVersion: json['local_os_version'] as String?,
     );
   }
 }
@@ -513,6 +518,15 @@ abstract class FfiEngineEvent {
         durationMs: (c['duration_ms'] as num?)?.toInt() ?? 0,
         peerDeviceClass: c['peer_device_class'] as String?,
         peerDeviceOs: c['peer_device_os'] as String?,
+        peerOsVersion: c['peer_os_version'] as String?,
+        peerAppVersion: c['peer_app_version'] as String?,
+        cipherSuite: c['cipher_suite'] as String?,
+        cryptoResolver: c['crypto_resolver'] as String?,
+        zstdUsed: c['zstd_used'] as bool?,
+        wireBytes: (c['wire_bytes'] as num?)?.toInt(),
+        streamsPeak: (c['streams_peak'] as num?)?.toInt(),
+        hashRetries: (c['hash_retries'] as num?)?.toInt(),
+        resumedBytes: (c['resumed_bytes'] as num?)?.toInt(),
       );
     } else if (json.containsKey('Warning')) {
       final w = json['Warning'] as Map<String, dynamic>;
@@ -606,6 +620,15 @@ class SessionCompletedEvent extends FfiEngineEvent {
   final int durationMs;
   final String? peerDeviceClass;
   final String? peerDeviceOs;
+  final String? peerOsVersion;
+  final String? peerAppVersion;
+  final String? cipherSuite;
+  final String? cryptoResolver;
+  final bool? zstdUsed;
+  final int? wireBytes;
+  final int? streamsPeak;
+  final int? hashRetries;
+  final int? resumedBytes;
 
   const SessionCompletedEvent({
     required this.session,
@@ -617,6 +640,15 @@ class SessionCompletedEvent extends FfiEngineEvent {
     required this.durationMs,
     this.peerDeviceClass,
     this.peerDeviceOs,
+    this.peerOsVersion,
+    this.peerAppVersion,
+    this.cipherSuite,
+    this.cryptoResolver,
+    this.zstdUsed,
+    this.wireBytes,
+    this.streamsPeak,
+    this.hashRetries,
+    this.resumedBytes,
   });
 }
 

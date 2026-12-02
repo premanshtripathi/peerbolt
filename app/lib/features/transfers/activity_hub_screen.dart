@@ -295,10 +295,39 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                         label: 'Collision',
                         value: formatCollisionPolicyLabel(rec.collisionPolicy!),
                       ),
-                    if (rec.peerDeviceOs != null)
-                      _MetricPill(label: 'Peer OS', value: rec.peerDeviceOs!.toUpperCase()),
-                    if (rec.localPlatform != null)
-                      _MetricPill(label: 'Platform', value: rec.localPlatform!.toUpperCase()),
+                    if (rec.streamsPeak != null && rec.streamsPeak != rec.connectionCount)
+                      _MetricPill(label: 'Peak Streams', value: '${rec.streamsPeak} TCP'),
+                    if (rec.cipherSuite != null)
+                      _MetricPill(label: 'Cipher', value: rec.cipherSuite!),
+                    if (rec.cryptoResolver != null)
+                      _MetricPill(label: 'Crypto Backend', value: rec.cryptoResolver!),
+                    if (rec.zstdUsed == true && rec.wireBytes != null && rec.bytesTransferred > 0)
+                      _MetricPill(
+                        label: 'Compression',
+                        value:
+                            'Zstd (${formatTransferBytes(rec.wireBytes!)} wire)',
+                      )
+                    else if (rec.zstdUsed == false)
+                      const _MetricPill(label: 'Compression', value: 'Raw'),
+                    if (rec.wasResumed)
+                      _MetricPill(
+                        label: 'Resumed',
+                        value: '${formatTransferBytes(rec.resumedBytes!)} reused',
+                      ),
+                    if ((rec.hashRetries ?? 0) > 0)
+                      _MetricPill(label: 'Hash Retries', value: '${rec.hashRetries}'),
+                    if (rec.peerOsVersion != null || rec.peerDeviceOs != null)
+                      _MetricPill(
+                        label: 'Peer OS',
+                        value: rec.peerOsVersion ?? rec.peerDeviceOs!.toUpperCase(),
+                      ),
+                    if (rec.peerAppVersion != null)
+                      _MetricPill(label: 'Peer App', value: 'v${rec.peerAppVersion}'),
+                    if (rec.localOsVersion != null || rec.localPlatform != null)
+                      _MetricPill(
+                        label: 'Platform',
+                        value: rec.localOsVersion ?? rec.localPlatform!.toUpperCase(),
+                      ),
                   ],
                 ),
                 if (rec.errorCode != null || rec.errorDetail != null) ...[
@@ -555,11 +584,35 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                               backgroundColor: statusColor.withValues(alpha: 0.14),
                               child: Icon(statusIcon, color: statusColor),
                             ),
-                      title: Text(
-                        rec.primaryLabel,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      title: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              rec.primaryLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                          if (rec.wasResumed) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: Colors.teal.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: const Text(
+                                'Resumed',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.teal,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                       subtitle: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,

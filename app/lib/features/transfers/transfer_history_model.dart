@@ -62,8 +62,19 @@ class TransferRecord {
   final String? collisionPolicy;
   final String? peerDeviceClass;
   final String? peerDeviceOs;
+  final String? peerOsVersion;
+  final String? peerAppVersion;
   final String? peerIdShort;
   final String? localPlatform;
+  final String? localOsVersion;
+  final String? localAppVersion;
+  final String? cipherSuite;
+  final String? cryptoResolver;
+  final bool? zstdUsed;
+  final int? wireBytes;
+  final int? streamsPeak;
+  final int? hashRetries;
+  final int? resumedBytes;
   final int? filesCompleted;
   final int? filesTotal;
   final bool? hasExecutables;
@@ -95,8 +106,19 @@ class TransferRecord {
     this.collisionPolicy,
     this.peerDeviceClass,
     this.peerDeviceOs,
+    this.peerOsVersion,
+    this.peerAppVersion,
     this.peerIdShort,
     this.localPlatform,
+    this.localOsVersion,
+    this.localAppVersion,
+    this.cipherSuite,
+    this.cryptoResolver,
+    this.zstdUsed,
+    this.wireBytes,
+    this.streamsPeak,
+    this.hashRetries,
+    this.resumedBytes,
     this.filesCompleted,
     this.filesTotal,
     this.hasExecutables,
@@ -104,6 +126,9 @@ class TransferRecord {
     this.wireErrorCode,
     this.errorDetail,
   });
+
+  /// True when at least one segment was restored from an existing `.part` file on resume.
+  bool get wasResumed => (resumedBytes ?? 0) > 0;
 
   String get primaryLabel {
     final effectiveCount = (filesTotal != null && filesTotal! > fileCount)
@@ -165,8 +190,20 @@ class TransferRecord {
         if (collisionPolicy != null) 'collisionPolicy': collisionPolicy,
         if (peerDeviceClass != null) 'peerDeviceClass': peerDeviceClass,
         if (peerDeviceOs != null) 'peerDeviceOS': peerDeviceOs,
+        if (peerOsVersion != null) 'peerOsVersion': peerOsVersion,
+        if (peerAppVersion != null) 'peerAppVersion': peerAppVersion,
         if (peerIdShort != null) 'peerIdShort': peerIdShort,
         if (localPlatform != null) 'localPlatform': localPlatform,
+        if (localOsVersion != null) 'localOsVersion': localOsVersion,
+        if (localAppVersion != null) 'localAppVersion': localAppVersion,
+        if (cipherSuite != null) 'cipherSuite': cipherSuite,
+        if (cryptoResolver != null) 'cryptoResolver': cryptoResolver,
+        if (zstdUsed != null) 'zstdUsed': zstdUsed,
+        if (wireBytes != null) 'wireBytes': wireBytes,
+        if (streamsPeak != null) 'streamsPeak': streamsPeak,
+        if (hashRetries != null) 'hashRetries': hashRetries,
+        if (resumedBytes != null) 'resumedBytes': resumedBytes,
+        if (wasResumed) 'wasResumed': true,
         if (hasExecutables != null) 'hasExecutables': hasExecutables,
         if (errorCode != null) 'errorCode': errorCode,
         if (wireErrorCode != null) 'wireErrorCode': wireErrorCode,
@@ -197,7 +234,19 @@ class TransferRecord {
       'peerAnonId': peerToken,
       if (peerDeviceClass != null) 'peerDeviceClass': peerDeviceClass,
       if (peerDeviceOs != null) 'peerDeviceOS': peerDeviceOs,
+      if (peerOsVersion != null) 'peerOsBucket': coarseOsBucket(peerOsVersion!),
+      if (peerAppVersion != null) 'peerAppVersion': peerAppVersion,
       if (localPlatform != null) 'localPlatform': localPlatform,
+      if (localOsVersion != null) 'localOsBucket': coarseOsBucket(localOsVersion!),
+      if (localAppVersion != null) 'localAppVersion': localAppVersion,
+      if (cipherSuite != null) 'cipherSuite': cipherSuite,
+      if (cryptoResolver != null) 'cryptoResolver': cryptoResolver,
+      if (zstdUsed != null) 'zstdUsed': zstdUsed,
+      if (wireBytes != null) 'wireBytes': wireBytes,
+      if (streamsPeak != null) 'streamsPeak': streamsPeak,
+      if (hashRetries != null) 'hashRetries': hashRetries,
+      if (resumedBytes != null) 'resumedBytes': resumedBytes,
+      if (wasResumed) 'wasResumed': true,
       'transferMethod': transferMethod ?? 'Unknown',
       if (discoveredMedium != null) 'discoveredMedium': discoveredMedium,
       if (transportMedium != null) 'transportMedium': transportMedium,
@@ -261,8 +310,20 @@ class TransferRecord {
       ],
       collisionPolicy: json['collisionPolicy'] as String?,
       peerDeviceClass: json['peerDeviceClass'] as String?,
+      peerDeviceOs: (json['peerDeviceOS'] ?? json['peerDeviceOs']) as String?,
+      peerOsVersion: json['peerOsVersion'] as String?,
+      peerAppVersion: json['peerAppVersion'] as String?,
       peerIdShort: json['peerIdShort'] as String?,
       localPlatform: json['localPlatform'] as String?,
+      localOsVersion: json['localOsVersion'] as String?,
+      localAppVersion: json['localAppVersion'] as String?,
+      cipherSuite: json['cipherSuite'] as String?,
+      cryptoResolver: json['cryptoResolver'] as String?,
+      zstdUsed: json['zstdUsed'] as bool?,
+      wireBytes: (json['wireBytes'] as num?)?.toInt(),
+      streamsPeak: (json['streamsPeak'] as num?)?.toInt(),
+      hashRetries: (json['hashRetries'] as num?)?.toInt(),
+      resumedBytes: (json['resumedBytes'] as num?)?.toInt(),
       filesCompleted: (json['filesCompleted'] as num?)?.toInt(),
       filesTotal: (json['filesTotal'] as num?)?.toInt(),
       hasExecutables: json['hasExecutables'] as bool?,
@@ -297,6 +358,18 @@ String _fnv1aShort(String input) {
     hash = (hash * 0x01000193) & 0xffffffff;
   }
   return hash.toRadixString(16).padLeft(8, '0').substring(0, 8);
+}
+
+/// Normalizes a coarse OS version into a privacy-safe anonymized bucket (e.g. "ubuntu-26.04",
+/// "android-13", "windows-11", "macos-15") while stripping build or kernel suffixes.
+String coarseOsBucket(String raw) {
+  final trimmed = raw.trim().toLowerCase();
+  if (trimmed.isEmpty) return 'unknown';
+  final match = RegExp(r'^([a-z]+)(?:\s+(\d+(?:\.\d+)?))?').firstMatch(trimmed);
+  if (match == null) return 'unknown';
+  final family = match.group(1)!;
+  final ver = match.group(2);
+  return (ver != null && ver.isNotEmpty) ? '$family-$ver' : family;
 }
 
 String _redactSensitiveTokens(String input) {

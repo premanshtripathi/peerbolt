@@ -288,7 +288,9 @@ class SecureShareEngineService {
     }
     return cleanSaved;
   }
+  static const String localAppVersion = '0.0.1-dev';
   String? _identityKeyHex;
+  String? _localOsVersion;
   String _activeDeviceName = 'SecureShare Device';
   String _linkPreference = 'all';
   bool _unredactedLogging = false;
@@ -422,6 +424,7 @@ class SecureShareEngineService {
     int? bytesTransferred,
     int? filesTransferred,
     int? durationMs,
+    SessionCompletedEvent? completed,
   }) {
     if (!_recordedHistorySessions.add(session)) return;
     if (_declinedSessions.contains(session)) return;
@@ -483,8 +486,19 @@ class SecureShareEngineService {
       collisionPolicy: policy,
       peerDeviceClass: _sessionPeerDeviceClass[session],
       peerDeviceOs: _sessionPeerDeviceOs[session],
+      peerOsVersion: completed?.peerOsVersion,
+      peerAppVersion: completed?.peerAppVersion,
       peerIdShort: _sessionPeerIdShort[session],
       localPlatform: Platform.operatingSystem,
+      localOsVersion: _localOsVersion,
+      localAppVersion: localAppVersion,
+      cipherSuite: completed?.cipherSuite,
+      cryptoResolver: completed?.cryptoResolver,
+      zstdUsed: completed?.zstdUsed,
+      wireBytes: completed?.wireBytes,
+      streamsPeak: completed?.streamsPeak,
+      hashRetries: completed?.hashRetries,
+      resumedBytes: completed?.resumedBytes,
       filesCompleted: filesDone,
       filesTotal: filesTotal,
       hasExecutables: _sessionHasExecutables[session],
@@ -733,6 +747,70 @@ class SecureShareEngineService {
     }
   }
 
+  Future<String?> _resolveLocalOsVersion() async {
+    try {
+      if (Platform.isAndroid) {
+        return await SecureSharePlatformChannel.getOsVersion() ?? 'Android';
+      }
+      if (Platform.isWindows) {
+        final raw = Platform.operatingSystemVersion;
+        final buildMatch = RegExp(r'Build\s+(\d+)', caseSensitive: false).firstMatch(raw);
+        final build = buildMatch != null ? int.tryParse(buildMatch.group(1)!) : null;
+        if (build != null) {
+          return build >= 22000 ? 'Windows 11' : 'Windows 10';
+        }
+        return 'Windows';
+      }
+      if (Platform.isMacOS) {
+        final raw = Platform.operatingSystemVersion;
+        final verMatch = RegExp(r'Version\s+(\d+)', caseSensitive: false).firstMatch(raw);
+        if (verMatch != null) {
+          return 'macOS ${verMatch.group(1)}';
+        }
+        return 'macOS';
+      }
+      if (Platform.isLinux) {
+        final f = File('/etc/os-release');
+        if (await f.exists()) {
+          String? name;
+          String? versionId;
+          for (final line in await f.readAsLines()) {
+            if (line.startsWith('NAME=')) {
+              name = line.substring(5).replaceAll('"', '').trim();
+            } else if (line.startsWith('VERSION_ID=')) {
+              versionId = line.substring(11).replaceAll('"', '').trim();
+            }
+          }
+          if (name != null && name.isNotEmpty) {
+            return (versionId != null && versionId.isNotEmpty) ? '$name $versionId' : name;
+          }
+        }
+        return 'Linux';
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// Parses the active Noise crypto backend summary logged by the Rust engine at startup (#19).
+  Map<String, String>? parseCryptoBackendSummary(dynamic diagData) {
+    if (diagData is! List) return null;
+    for (final item in diagData.reversed) {
+      if (item is Map && item['message'] == 'crypto_backend') {
+        final detail = item['detail'] as String?;
+        if (detail == null || detail.isEmpty) continue;
+        final out = <String, String>{};
+        for (final token in detail.split(RegExp(r'\s+'))) {
+          final eq = token.indexOf('=');
+          if (eq > 0 && eq < token.length - 1) {
+            out[token.substring(0, eq)] = token.substring(eq + 1);
+          }
+        }
+        if (out.isNotEmpty) return out;
+      }
+    }
+    return null;
+  }
+
   Future<String> _resolveDefaultDeviceName() async {
     if (Platform.isAndroid) {
       final nativeName = await SecureSharePlatformChannel.getDeviceName();
@@ -759,6 +837,7 @@ class SecureShareEngineService {
       visibility: FfiVisibilityMode.everyone,
       defaultCollisionPolicy: _defaultCollisionPolicy,
       identityKeyHex: _identityKeyHex,
+      localOsVersion: _localOsVersion,
     );
     final peerId = init(config: cfg);
     _resetSessionTracking();
@@ -838,6 +917,7 @@ class SecureShareEngineService {
       await SecureSharePlatformChannel.acquireMulticastLock();
     }
 
+    _localOsVersion = await _resolveLocalOsVersion();
     _identityKeyHex = await _loadOrCreateHardwareWrappedIdentityKey();
     await _writePersistedSettings();
     await _loadTransferHistory();
@@ -1030,6 +1110,7 @@ class SecureShareEngineService {
         bytesTransferred: event.bytesTransferred,
         filesTransferred: event.filesTransferred,
         durationMs: event.durationMs,
+        completed: event,
       );
     }
   }

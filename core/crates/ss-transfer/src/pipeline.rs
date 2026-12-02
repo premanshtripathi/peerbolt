@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -67,10 +67,20 @@ impl Default for SenderConfig {
 pub struct SenderOutcome {
     /// Count of files successfully transferred.
     pub files_transferred: u64,
-    /// Total bytes successfully transferred.
+    /// Total logical bytes successfully transferred.
     pub bytes_transferred: u64,
     /// Count of failed files.
     pub failures: u64,
+    /// Actual payload bytes sent on the wire (compressed when Zstd was applied).
+    pub wire_bytes: u64,
+    /// Whether at least one chunk/block used Zstd compression.
+    pub zstd_used: bool,
+    /// Number of segment NACK / hash retries during the session.
+    pub hash_retries: u32,
+    /// Logical bytes skipped because they were already resumed on the receiver.
+    pub resumed_bytes: u64,
+    /// Peak concurrent data streams active in this session.
+    pub streams_peak: u8,
 }
 
 /// Decision returned by an offer gate callback.
@@ -138,10 +148,20 @@ impl Default for ReceiverConfig {
 pub struct ReceiverOutcome {
     /// Count of files successfully verified and stored.
     pub files_transferred: u64,
-    /// Total bytes successfully stored.
+    /// Total logical bytes successfully stored.
     pub bytes_transferred: u64,
     /// Count of failed files.
     pub failures: u64,
+    /// Actual payload bytes received on the wire (compressed when Zstd was applied).
+    pub wire_bytes: u64,
+    /// Whether at least one received chunk/block was Zstd-compressed.
+    pub zstd_used: bool,
+    /// Number of segment NACKs issued due to hash mismatch.
+    pub hash_retries: u32,
+    /// Logical bytes restored from existing partial `.part` files on resume.
+    pub resumed_bytes: u64,
+    /// Peak concurrent data streams active in this session.
+    pub streams_peak: u8,
 }
 
 enum ReadUnitData {
@@ -277,6 +297,11 @@ where
 
     // 3. Shared state and manifest exchange
     telemetry.set_state(SessionState::Manifest);
+    let sender_wire_bytes = Arc::new(AtomicU64::new(0));
+    let sender_zstd_used = Arc::new(AtomicBool::new(false));
+    let sender_hash_retries = Arc::new(AtomicU32::new(0));
+    let mut sender_resumed_bytes: u64 = 0;
+    let sender_streams_peak: u8 = data_streams.len().clamp(1, u8::MAX as usize) as u8;
     let shared_state = Arc::new(Mutex::new(SenderSharedState {
         corrupted_once: HashSet::new(),
         completed_segments: HashMap::new(),
@@ -318,13 +343,14 @@ where
                         if ss_storage::is_segment_complete(bitmap, seg_idx) {
                             let reader = source_reader.clone();
                             let fid = entry.id;
-                            let (cv, _) = tokio::task::spawn_blocking(move || {
+                            let (cv, seg_len) = tokio::task::spawn_blocking(move || {
                                 let mut buf = Vec::new();
                                 let h = reader.read_segment(fid, seg_idx as u64, &mut buf)?;
-                                Ok::<_, TransferError>((h, buf))
+                                Ok::<_, TransferError>((h, buf.len() as u64))
                             })
                             .await
                             .map_err(|e| TransferError::Protocol(e.to_string()))??;
+                            sender_resumed_bytes = sender_resumed_bytes.saturating_add(seg_len);
 
                             shared_state
                                 .lock()
@@ -376,6 +402,9 @@ where
         let entries = entries_by_id.clone();
         let active_workers = active_workers.clone();
         let retained = retained_streams.clone();
+        let wire_bytes_c = Arc::clone(&sender_wire_bytes);
+        let zstd_used_c = Arc::clone(&sender_zstd_used);
+        let hash_retries_c = Arc::clone(&sender_hash_retries);
 
         let handle = tokio::spawn(async move {
             let worker_res: Result<(), TransferError> = async {
@@ -485,6 +514,11 @@ where
                                     len: payload_slice.len() as u32,
                                 };
 
+                                if flags.is_zstd() {
+                                    zstd_used_c.store(true, Ordering::Relaxed);
+                                }
+                                wire_bytes_c
+                                    .fetch_add(payload_slice.len() as u64, Ordering::Relaxed);
                                 data_stream
                                     .send_frame(&chunk_hdr, payload_slice)
                                     .await?;
@@ -517,6 +551,7 @@ where
                                     &mut ready_files,
                                     &q,
                                     &shared,
+                                    &hash_retries_c,
                                 )
                                 .await?;
                             }
@@ -530,6 +565,7 @@ where
                                     &shared,
                                     &entries,
                                     &telem,
+                                    &hash_retries_c,
                                 )
                                 .await?;
                             }
@@ -548,6 +584,7 @@ where
                                     &shared,
                                     &entries,
                                     &telem,
+                                    &hash_retries_c,
                                 )
                                 .await?;
                             }
@@ -595,6 +632,11 @@ where
                                     len: payload_to_send.len() as u32,
                                 };
 
+                                if is_comp {
+                                    zstd_used_c.store(true, Ordering::Relaxed);
+                                }
+                                wire_bytes_c
+                                    .fetch_add(payload_to_send.len() as u64, Ordering::Relaxed);
                                 data_stream
                                     .send_frame(&block_hdr, &payload_to_send)
                                     .await?;
@@ -645,6 +687,7 @@ where
                                 &shared,
                                 &entries,
                                 &telem,
+                                    &hash_retries_c,
                             )
                             .await?;
                         }
@@ -783,6 +826,11 @@ where
         files_transferred: total_done_files,
         bytes_transferred: total_done_bytes,
         failures: recv_end.failures,
+        wire_bytes: sender_wire_bytes.load(Ordering::Relaxed),
+        zstd_used: sender_zstd_used.load(Ordering::Relaxed),
+        hash_retries: sender_hash_retries.load(Ordering::Relaxed),
+        resumed_bytes: sender_resumed_bytes,
+        streams_peak: sender_streams_peak,
     })
 }
 
@@ -799,6 +847,7 @@ async fn recv_one_seg_ack<S>(
     ready_files: &mut Vec<(u32, [u8; 32], u32)>,
     q: &WorkQueue,
     shared: &Arc<Mutex<SenderSharedState>>,
+    hash_retries: &AtomicU32,
 ) -> Result<(), TransferError>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
@@ -811,6 +860,7 @@ where
     let (resp_hdr, _) = recv_frame_with_liveness(data_stream).await?;
     match resp_hdr.ty {
         FrameType::SegmentNack => {
+            hash_retries.fetch_add(1, Ordering::Relaxed);
             q.requeue_unit_on_nack(&WorkUnitKey::Segment {
                 file_id: ack.file_id,
                 seg_index: ack.seg_index,
@@ -840,6 +890,7 @@ where
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn drain_pending_and_verify<S>(
     data_stream: &mut FramedRecordStream<S>,
     pending_acks: &mut std::collections::VecDeque<PendingSegAck>,
@@ -848,12 +899,21 @@ async fn drain_pending_and_verify<S>(
     shared: &Arc<Mutex<SenderSharedState>>,
     entries: &HashMap<u32, Entry>,
     telem: &TransferTelemetry,
+    hash_retries: &AtomicU32,
 ) -> Result<(), TransferError>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
     while !pending_acks.is_empty() {
-        recv_one_seg_ack(data_stream, pending_acks, ready_files, q, shared).await?;
+        recv_one_seg_ack(
+            data_stream,
+            pending_acks,
+            ready_files,
+            q,
+            shared,
+            hash_retries,
+        )
+        .await?;
     }
 
     for (file_id, last_cv, total_segments) in ready_files.drain(..) {
@@ -1187,6 +1247,11 @@ where
     telemetry.set_state(SessionState::Manifest);
 
     // 2. Process MANIFEST_PAGEs until MANIFEST_END (§6.8)
+    let recv_wire_bytes = Arc::new(AtomicU64::new(0));
+    let recv_zstd_used = Arc::new(AtomicBool::new(false));
+    let recv_hash_retries = Arc::new(AtomicU32::new(0));
+    let mut recv_resumed_bytes: u64 = 0;
+    let recv_streams_peak: u8 = data_streams.len().clamp(1, u8::MAX as usize) as u8;
     let shared = Arc::new(Mutex::new(ReceiverSharedState {
         entries: HashMap::new(),
         packs: HashMap::new(),
@@ -1421,6 +1486,19 @@ where
             }
 
             if let Some(bitmap) = resume_bitmap {
+                let total_segs = if entry.size == 0 {
+                    0
+                } else {
+                    entry.size.div_ceil(SEGMENT_LEN) as u32
+                };
+                for seg_idx in 0..total_segs {
+                    if is_segment_complete(&bitmap, seg_idx) {
+                        let seg_start = seg_idx as u64 * SEGMENT_LEN;
+                        let seg_len =
+                            std::cmp::min(SEGMENT_LEN, entry.size.saturating_sub(seg_start));
+                        recv_resumed_bytes = recv_resumed_bytes.saturating_add(seg_len);
+                    }
+                }
                 dispositions.push(PerEntryDisposition {
                     entry_id: entry.id,
                     disposition: EntryDisposition::Resume { bitmap },
@@ -1468,6 +1546,9 @@ where
         let abort_cap = config.abort_after_committed_segments;
         let worker_err_tx = err_tx.clone();
         let active_workers = active_workers.clone();
+        let wire_bytes_r = Arc::clone(&recv_wire_bytes);
+        let zstd_used_r = Arc::clone(&recv_zstd_used);
+        let hash_retries_r = Arc::clone(&recv_hash_retries);
 
         let handle = tokio::spawn(async move {
             let res: Result<(), TransferError> = async {
@@ -1527,7 +1608,9 @@ where
                                     .checked_sub(already_buffered)
                                     .ok_or(TransferError::Wire(WireErrorCode::Limit))?;
 
+                            wire_bytes_r.fetch_add(payload.len() as u64, Ordering::Relaxed);
                             let uncomp_bytes = if hdr.flags.is_zstd() {
+                                zstd_used_r.store(true, Ordering::Relaxed);
                                 decompress_bounded(&payload, remaining_in_seg)?
                             } else {
                                 if payload.len() > remaining_in_seg {
@@ -1587,6 +1670,7 @@ where
                             };
 
                             if computed_cv != expected_cv {
+                                hash_retries_r.fetch_add(1, Ordering::Relaxed);
                                 let nack_hdr = FrameHeader {
                                     ty: FrameType::SegmentNack,
                                     flags: FrameFlags::empty(),
@@ -1783,7 +1867,9 @@ where
                                 .checked_sub(already_buffered)
                                 .ok_or(TransferError::Wire(WireErrorCode::Limit))?;
 
+                            wire_bytes_r.fetch_add(payload.len() as u64, Ordering::Relaxed);
                             let uncomp_bytes = if hdr.flags.is_zstd() {
+                                zstd_used_r.store(true, Ordering::Relaxed);
                                 decompress_bounded(&payload, remaining_in_pack)?
                             } else {
                                 if payload.len() > remaining_in_pack {
@@ -1996,6 +2082,11 @@ where
         files_transferred: final_files,
         bytes_transferred: final_bytes,
         failures: 0,
+        wire_bytes: recv_wire_bytes.load(Ordering::Relaxed),
+        zstd_used: recv_zstd_used.load(Ordering::Relaxed),
+        hash_retries: recv_hash_retries.load(Ordering::Relaxed),
+        resumed_bytes: recv_resumed_bytes,
+        streams_peak: recv_streams_peak,
     })
 }
 

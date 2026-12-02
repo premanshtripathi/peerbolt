@@ -167,6 +167,7 @@ impl FfiEngine {
         )
         .map_err(FfiCoreError::from)?;
         core_engine.set_local_device_class(config.device_class.clone());
+        core_engine.set_local_os_version(config.local_os_version.clone());
 
         let (cancel_tx, _) = tokio::sync::watch::channel(false);
         let event_queue = Arc::new(Mutex::new(VecDeque::new()));
@@ -231,6 +232,15 @@ impl FfiEngine {
                                         bytes_total,
                                         peer_device_class,
                                         peer_device_os,
+                                        peer_os_version,
+                                        peer_app_version,
+                                        cipher_suite,
+                                        crypto_resolver,
+                                        zstd_used,
+                                        wire_bytes,
+                                        streams_peak,
+                                        hash_retries,
+                                        resumed_bytes,
                                         ..
                                     } => {
                                         *peer_device_class =
@@ -246,6 +256,19 @@ impl FfiEngine {
                                             if bt > 0 {
                                                 *bytes_total = Some(bt);
                                             }
+                                        }
+                                        if let Some(meta) =
+                                            core_evt_engine.session_telemetry_meta(*session)
+                                        {
+                                            *peer_os_version = meta.peer_os_version;
+                                            *peer_app_version = meta.peer_app_version;
+                                            *cipher_suite = meta.cipher_suite;
+                                            *crypto_resolver = meta.crypto_resolver;
+                                            *zstd_used = meta.zstd_used;
+                                            *wire_bytes = meta.wire_bytes;
+                                            *streams_peak = meta.streams_peak;
+                                            *hash_retries = meta.hash_retries;
+                                            *resumed_bytes = meta.resumed_bytes;
                                         }
                                     }
                                     _ => {}

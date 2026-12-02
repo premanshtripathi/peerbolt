@@ -68,6 +68,7 @@ fn test_full_end_to_end_transfer_driven_exclusively_via_ss_ffi() {
         visibility: FfiVisibilityMode::Everyone,
         default_collision_policy: ss_ffi::types::FfiCollisionPolicy::AutoRename,
         identity_key_hex: None,
+        local_os_version: None,
     };
     let receiver = FfiEngine::new(rt, rx_config).expect("Receiver FfiEngine must initialize");
 
@@ -97,6 +98,7 @@ fn test_full_end_to_end_transfer_driven_exclusively_via_ss_ffi() {
         visibility: FfiVisibilityMode::Everyone,
         default_collision_policy: ss_ffi::types::FfiCollisionPolicy::AutoRename,
         identity_key_hex: None,
+        local_os_version: None,
     };
     let sender = FfiEngine::new(rt, tx_config).expect("Sender FfiEngine must initialize");
 

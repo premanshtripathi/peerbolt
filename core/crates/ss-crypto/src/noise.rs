@@ -81,6 +81,32 @@ pub fn pure_default_noise_resolver() -> Box<dyn CryptoResolver + Send> {
     Box::new(DefaultResolver)
 }
 
+/// Summary of the active Noise cryptographic backend and CPU acceleration capabilities (#19).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CryptoBackendInfo {
+    /// Active Snow crypto resolver stack.
+    pub resolver: &'static str,
+    /// Whether runtime CPU detection confirmed hardware AES-GCM + carryless multiply.
+    pub hardware_aes_gcm: bool,
+    /// Preferred cipher suite when paired with a peer supporting the same capability.
+    pub preferred_cipher: &'static str,
+}
+
+/// Returns the active Noise cryptographic backend summary for diagnostics and telemetry (#19).
+#[must_use]
+pub fn active_crypto_backend_info() -> CryptoBackendInfo {
+    let hw_aes = has_hw_aes();
+    CryptoBackendInfo {
+        resolver: "RingResolver+DefaultFallback",
+        hardware_aes_gcm: hw_aes,
+        preferred_cipher: if hw_aes {
+            "AES-256-GCM"
+        } else {
+            "ChaCha20-Poly1305"
+        },
+    }
+}
+
 /// CBOR payload exchanged in Message 2 of the control Noise `XX` handshake.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HandshakeMsg2Payload {
@@ -95,6 +121,9 @@ pub struct HandshakeMsg2Payload {
     /// Operating system family (e.g. "linux", "android", "windows", "macos", "ios").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os: Option<String>,
+    /// Optional coarse OS version (e.g. "Ubuntu 26.04", "Android 13", "Windows 11", "macOS 15").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os_version: Option<String>,
 }
 
 /// CBOR payload exchanged in Message 3 of the control Noise `XX` handshake.
@@ -113,6 +142,9 @@ pub struct HandshakeMsg3Payload {
     /// Operating system family (e.g. "linux", "android", "windows", "macos", "ios").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os: Option<String>,
+    /// Optional coarse OS version (e.g. "Ubuntu 26.04", "Android 13", "Windows 11", "macOS 15").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os_version: Option<String>,
 }
 
 /// CBOR payload sent in Message 1 of an auxiliary data connection handshake (`NNpsk0`).
@@ -741,6 +773,7 @@ mod tests {
             app_ver: "1.0.0".into(),
             device_class: "desktop".into(),
             os: None,
+            os_version: None,
         };
 
         let mut msg2_buf = [0u8; 2048];
@@ -757,6 +790,7 @@ mod tests {
             device_class: "mobile".into(),
             display_name: "Test Phone".into(),
             os: None,
+            os_version: None,
         };
 
         let mut msg3_buf = [0u8; 2048];
@@ -790,5 +824,34 @@ mod tests {
             .open_record(&ct_frame[2..], &mut decrypted)
             .unwrap();
         assert_eq!(decrypted, plaintext);
+    }
+
+    #[test]
+    fn test_crypto_backend_info_and_os_version_compat() {
+        let info = active_crypto_backend_info();
+        assert_eq!(info.resolver, "RingResolver+DefaultFallback");
+        assert!(
+            info.preferred_cipher == "AES-256-GCM" || info.preferred_cipher == "ChaCha20-Poly1305"
+        );
+
+        #[derive(Serialize)]
+        struct LegacyMsg2 {
+            nonce_r: [u8; 16],
+            session_id: [u8; 16],
+            app_ver: String,
+            device_class: String,
+            os: Option<String>,
+        }
+        let legacy = LegacyMsg2 {
+            nonce_r: [1u8; 16],
+            session_id: [2u8; 16],
+            app_ver: "0.0.1-dev".into(),
+            device_class: "desktop".into(),
+            os: Some("linux".into()),
+        };
+        let encoded = encode_cbor_payload(&legacy).unwrap();
+        let decoded: HandshakeMsg2Payload = decode_cbor_payload(&encoded).unwrap();
+        assert_eq!(decoded.os.as_deref(), Some("linux"));
+        assert_eq!(decoded.os_version, None);
     }
 }

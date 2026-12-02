@@ -98,6 +98,8 @@ struct EngineConfigInput {
     pub default_collision_policy: FfiCollisionPolicy,
     #[serde(default)]
     identity_key_hex: Option<String>,
+    #[serde(default)]
+    local_os_version: Option<String>,
 }
 
 impl From<EngineConfigInput> for FfiEngineConfig {
@@ -124,6 +126,7 @@ impl From<EngineConfigInput> for FfiEngineConfig {
             visibility: input.visibility,
             default_collision_policy: input.default_collision_policy,
             identity_key_hex: input.identity_key_hex,
+            local_os_version: input.local_os_version,
         }
     }
 }

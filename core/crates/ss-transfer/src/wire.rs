@@ -282,6 +282,7 @@ mod tests {
             app_ver: "1.0.0".into(),
             device_class: "desktop".into(),
             os: None,
+            os_version: None,
         };
 
         let mut msg2_buf = [0u8; 2048];
@@ -295,6 +296,7 @@ mod tests {
             device_class: "desktop".into(),
             display_name: "test".into(),
             os: None,
+            os_version: None,
         };
 
         let mut msg3_buf = [0u8; 2048];

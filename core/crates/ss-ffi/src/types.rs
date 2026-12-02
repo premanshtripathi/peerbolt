@@ -254,6 +254,9 @@ pub struct FfiEngineConfig {
     /// Optional 64-char hex 32-byte identity secret unwrapped by platform hardware keystore.
     #[serde(default, skip_serializing)]
     pub identity_key_hex: Option<String>,
+    /// Optional coarse local OS version string (e.g. "Android 13", "Windows 11", "Ubuntu 26.04").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_os_version: Option<String>,
 }
 
 impl Default for FfiEngineConfig {
@@ -267,6 +270,7 @@ impl Default for FfiEngineConfig {
             visibility: FfiVisibilityMode::Everyone,
             default_collision_policy: FfiCollisionPolicy::AutoRename,
             identity_key_hex: None,
+            local_os_version: None,
         }
     }
 }
@@ -651,6 +655,33 @@ pub enum FfiEngineEvent {
         /// Authenticated remote peer OS family observed during handshake.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         peer_device_os: Option<String>,
+        /// Coarse remote peer OS version from encrypted Noise XX handshake.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        peer_os_version: Option<String>,
+        /// Remote peer application version from encrypted Noise XX handshake.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        peer_app_version: Option<String>,
+        /// Negotiated Noise cipher suite ("AES-256-GCM" or "ChaCha20-Poly1305").
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cipher_suite: Option<String>,
+        /// Active Snow crypto resolver stack.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        crypto_resolver: Option<String>,
+        /// Whether Zstd compression was applied during the session.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        zstd_used: Option<bool>,
+        /// Actual payload bytes transferred on the wire.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        wire_bytes: Option<u64>,
+        /// Peak concurrent data streams used in this session.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        streams_peak: Option<u8>,
+        /// Number of hash retries (`SEGMENT_NACK`) during the session.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hash_retries: Option<u32>,
+        /// Logical bytes restored from existing partial files on resume.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resumed_bytes: Option<u64>,
     },
     /// Non-fatal operational warning.
     Warning {
@@ -726,6 +757,15 @@ impl From<EngineEvent> for FfiEngineEvent {
                 bytes_total: None,
                 peer_device_class: None,
                 peer_device_os: None,
+                peer_os_version: None,
+                peer_app_version: None,
+                cipher_suite: None,
+                crypto_resolver: None,
+                zstd_used: None,
+                wire_bytes: None,
+                streams_peak: None,
+                hash_retries: None,
+                resumed_bytes: None,
             },
             EngineEvent::Warning { session, message } => {
                 FfiEngineEvent::Warning { session, message }

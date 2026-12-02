@@ -16,9 +16,9 @@ use futures_util::future::BoxFuture;
 use ss_crypto::identity::{IdentityKeyPair, PeerId};
 use ss_crypto::kdf::data_psk;
 use ss_crypto::noise::{
-    control_prologue, data_prologue, ControlDialerHandshake, ControlHandshakeOutcome,
-    ControlListenerHandshake, DataDialerHandshake, HandshakeMsg2Payload, HandshakeMsg3Payload,
-    JoinPayload, MAX_HANDSHAKE_MSG_LEN,
+    active_crypto_backend_info, control_prologue, data_prologue, ControlDialerHandshake,
+    ControlHandshakeOutcome, ControlListenerHandshake, DataDialerHandshake, HandshakeMsg2Payload,
+    HandshakeMsg3Payload, JoinPayload, MAX_HANDSHAKE_MSG_LEN,
 };
 use ss_crypto::qr::{QrNonceRegistry, QrPairingPayload};
 use ss_crypto::trust::{PeerRecord, PeerVerificationResult, TrustLevel, TrustStore};
@@ -216,6 +216,56 @@ pub async fn write_hello<S: AsyncWrite + Unpin>(
     Ok(())
 }
 
+/// Detects a coarse, privacy-safe local OS version string (no build numbers or serials).
+#[must_use]
+pub fn detect_coarse_os_version() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(content) = std::fs::read_to_string("/etc/os-release") {
+            let mut name: Option<String> = None;
+            let mut version_id: Option<String> = None;
+            for line in content.lines() {
+                if let Some(rest) = line.strip_prefix("NAME=") {
+                    name = Some(rest.trim_matches('"').to_string());
+                } else if let Some(rest) = line.strip_prefix("VERSION_ID=") {
+                    version_id = Some(rest.trim_matches('"').to_string());
+                }
+            }
+            match (name, version_id) {
+                (Some(n), Some(v)) if !n.is_empty() && !v.is_empty() => {
+                    return Some(format!("{n} {v}"));
+                }
+                (Some(n), _) if !n.is_empty() => return Some(n),
+                _ => {}
+            }
+        }
+        Some("Linux".to_string())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = std::process::Command::new("sw_vers")
+            .arg("-productVersion")
+            .output()
+        {
+            if out.status.success() {
+                let raw = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if let Some(major) = raw.split('.').next().filter(|s| !s.is_empty()) {
+                    return Some(format!("macOS {major}"));
+                }
+            }
+        }
+        Some("macOS".to_string())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Some("Windows".to_string())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        None
+    }
+}
+
 /// Performs the initiator (dialer) side of the Noise XX control handshake (§5.3).
 #[allow(clippy::too_many_arguments)]
 pub async fn run_dialer_control_handshake<S: AsyncRead + AsyncWrite + Unpin>(
@@ -225,6 +275,34 @@ pub async fn run_dialer_control_handshake<S: AsyncRead + AsyncWrite + Unpin>(
     listener_hello: &Hello,
     display_name: &str,
     device_class: &str,
+    nonce_i: [u8; 16],
+    pair_nonce: Option<[u8; 16]>,
+) -> Result<ControlHandshakeOutcome, CoreError> {
+    let os_ver = detect_coarse_os_version();
+    run_dialer_control_handshake_with_os(
+        stream,
+        identity,
+        dialer_hello,
+        listener_hello,
+        display_name,
+        device_class,
+        os_ver.as_deref(),
+        nonce_i,
+        pair_nonce,
+    )
+    .await
+}
+
+/// Performs the initiator (dialer) side of the Noise XX control handshake with an explicit coarse OS version.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_dialer_control_handshake_with_os<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: &mut S,
+    identity: &IdentityKeyPair,
+    dialer_hello: &Hello,
+    listener_hello: &Hello,
+    display_name: &str,
+    device_class: &str,
+    os_version: Option<&str>,
     nonce_i: [u8; 16],
     pair_nonce: Option<[u8; 16]>,
 ) -> Result<ControlHandshakeOutcome, CoreError> {
@@ -246,10 +324,11 @@ pub async fn run_dialer_control_handshake<S: AsyncRead + AsyncWrite + Unpin>(
     let msg3_payload = HandshakeMsg3Payload {
         nonce_i,
         pair_nonce,
-        app_ver: "1.0.0".to_string(),
+        app_ver: env!("CARGO_PKG_VERSION").to_string(),
         device_class: device_class.to_string(),
         display_name: display_name.to_string(),
         os: Some(std::env::consts::OS.to_string()),
+        os_version: os_version.map(ToString::to_string),
     };
     let mut msg3_buf = [0u8; MAX_HANDSHAKE_MSG_LEN];
     let (len3, outcome) = handshake.write_msg3(&msg3_payload, &mut msg3_buf)?;
@@ -265,6 +344,27 @@ pub async fn run_listener_control_handshake<S: AsyncRead + AsyncWrite + Unpin>(
     dialer_hello: &Hello,
     listener_hello: &Hello,
     device_class: &str,
+) -> Result<(ControlHandshakeOutcome, Duration), CoreError> {
+    let os_ver = detect_coarse_os_version();
+    run_listener_control_handshake_with_os(
+        stream,
+        identity,
+        dialer_hello,
+        listener_hello,
+        device_class,
+        os_ver.as_deref(),
+    )
+    .await
+}
+
+/// Performs the responder (listener) side of the Noise XX control handshake with an explicit coarse OS version.
+pub async fn run_listener_control_handshake_with_os<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: &mut S,
+    identity: &IdentityKeyPair,
+    dialer_hello: &Hello,
+    listener_hello: &Hello,
+    device_class: &str,
+    os_version: Option<&str>,
 ) -> Result<(ControlHandshakeOutcome, Duration), CoreError> {
     let negotiated = negotiate(dialer_hello, listener_hello)?;
     let prologue = control_prologue(&dialer_hello.encode(), &listener_hello.encode());
@@ -285,9 +385,10 @@ pub async fn run_listener_control_handshake<S: AsyncRead + AsyncWrite + Unpin>(
     let msg2_payload = HandshakeMsg2Payload {
         nonce_r,
         session_id,
-        app_ver: "1.0.0".to_string(),
+        app_ver: env!("CARGO_PKG_VERSION").to_string(),
         device_class: device_class.to_string(),
         os: Some(std::env::consts::OS.to_string()),
+        os_version: os_version.map(ToString::to_string),
     };
     let mut msg2_buf = [0u8; MAX_HANDSHAKE_MSG_LEN];
     let len2 = handshake.write_msg2(&msg2_payload, &mut msg2_buf)?;
@@ -310,6 +411,32 @@ pub type SessionPathStatsMap = Arc<Mutex<HashMap<u32, (ss_net::scoring::LinkClas
 
 /// Shared per-session final `(files_total, bytes_total)` snapshot.
 pub type SessionTotalsMap = Arc<Mutex<HashMap<u32, (u32, u64)>>>;
+
+/// Rich per-session cryptographic, peer, and transfer telemetry snapshot (#19, #23b, #24b).
+#[derive(Clone, Debug, Default)]
+pub struct SessionTelemetryMeta {
+    /// Coarse remote OS version from encrypted Noise XX handshake.
+    pub peer_os_version: Option<String>,
+    /// Remote application version from encrypted Noise XX handshake.
+    pub peer_app_version: Option<String>,
+    /// Negotiated Noise cipher suite ("AES-256-GCM" or "ChaCha20-Poly1305").
+    pub cipher_suite: Option<String>,
+    /// Active Snow crypto resolver stack.
+    pub crypto_resolver: Option<String>,
+    /// Whether Zstd compression was applied on at least one chunk/block.
+    pub zstd_used: Option<bool>,
+    /// Actual payload bytes transferred on the wire.
+    pub wire_bytes: Option<u64>,
+    /// Peak concurrent data streams used.
+    pub streams_peak: Option<u8>,
+    /// Number of hash retries (`SEGMENT_NACK`).
+    pub hash_retries: Option<u32>,
+    /// Logical bytes restored from existing partial files on resume.
+    pub resumed_bytes: Option<u64>,
+}
+
+/// Shared per-session rich telemetry metadata map.
+pub type SessionTelemetryMetaMap = Arc<Mutex<HashMap<u32, SessionTelemetryMeta>>>;
 
 /// Context passed to session executor containing engine shared components.
 pub struct SessionContext {
@@ -347,6 +474,8 @@ pub struct SessionContext {
     pub durability: ss_storage::sink::DurabilityMode,
     /// Local device class string sent in Noise XX handshake payloads.
     pub local_device_class: String,
+    /// Optional coarse local OS version sent in encrypted Noise XX handshake payloads.
+    pub local_os_version: Option<String>,
     /// Shared per-session active path telemetry `(LinkClass, rtt_ms, connections)`.
     pub session_path_stats: SessionPathStatsMap,
     /// Shared per-session verified remote peer `device_class` from Noise XX handshake.
@@ -355,6 +484,8 @@ pub struct SessionContext {
     pub session_peer_device_os: Arc<Mutex<HashMap<u32, String>>>,
     /// Shared per-session final `(files_total, bytes_total)` snapshot.
     pub session_totals: SessionTotalsMap,
+    /// Shared per-session rich crypto & transfer telemetry metadata.
+    pub session_telemetry_meta: SessionTelemetryMetaMap,
 }
 
 impl SessionContext {
@@ -443,13 +574,14 @@ pub async fn execute_session(
         TransportRole::Dialer => {
             let n_i = nonce_i.unwrap_or_else(rand::random);
             let pair_nonce = qr_payload.as_ref().map(|q| q.pair_nonce);
-            let out = run_dialer_control_handshake(
+            let out = run_dialer_control_handshake_with_os(
                 &mut primary_link.stream,
                 &ctx.identity,
                 &local_hello,
                 &primary_link.peer_hello,
                 &display_name,
                 &ctx.local_device_class,
+                ctx.local_os_version.as_deref(),
                 n_i,
                 pair_nonce,
             )
@@ -458,12 +590,13 @@ pub async fn execute_session(
         }
         TransportRole::Listener => {
             let dialer_hello = primary_link.peer_hello;
-            run_listener_control_handshake(
+            run_listener_control_handshake_with_os(
                 &mut primary_link.stream,
                 &ctx.identity,
                 &dialer_hello,
                 &local_hello,
                 &ctx.local_device_class,
+                ctx.local_os_version.as_deref(),
             )
             .await?
         }
@@ -509,6 +642,39 @@ pub async fn execute_session(
     let peer_name = outcome.msg3.display_name.clone();
     let negotiated_suite = primary_link.negotiated.cipher_suite;
     let handshake_hash = outcome.handshake_hash;
+    let (remote_os_version, remote_app_version) = match transport_role {
+        TransportRole::Dialer => (
+            outcome.msg2.os_version.clone(),
+            Some(outcome.msg2.app_ver.clone()),
+        ),
+        TransportRole::Listener => (
+            outcome.msg3.os_version.clone(),
+            Some(outcome.msg3.app_ver.clone()),
+        ),
+    };
+    let cipher_suite_label = match negotiated_suite {
+        CipherSuite::Aes256Gcm => "AES-256-GCM".to_string(),
+        CipherSuite::ChaCha20Poly1305 => "ChaCha20-Poly1305".to_string(),
+    };
+    let crypto_resolver_label = active_crypto_backend_info().resolver.to_string();
+    {
+        let mut meta_map = ctx.session_telemetry_meta.lock().unwrap();
+        if meta_map.len() >= 64 {
+            if let Some(&oldest_key) = meta_map.keys().min() {
+                meta_map.remove(&oldest_key);
+            }
+        }
+        meta_map.insert(
+            session_handle,
+            SessionTelemetryMeta {
+                peer_os_version: remote_os_version.filter(|s| !s.is_empty()),
+                peer_app_version: remote_app_version.filter(|s| !s.is_empty()),
+                cipher_suite: Some(cipher_suite_label),
+                crypto_resolver: Some(crypto_resolver_label),
+                ..SessionTelemetryMeta::default()
+            },
+        );
+    }
     let target_data_conns = num_data_conns.clamp(1, 8);
 
     // Pre-register active session for Listener so data connections can join without race (§5.4)
@@ -904,6 +1070,13 @@ pub async fn execute_session(
                     }
                 }
                 totals.insert(session_handle, (snap.files_total, snap.bytes_total));
+                let mut meta_map = ctx.session_telemetry_meta.lock().unwrap();
+                let entry = meta_map.entry(session_handle).or_default();
+                entry.zstd_used = Some(outcome.zstd_used);
+                entry.wire_bytes = Some(outcome.wire_bytes);
+                entry.streams_peak = Some(outcome.streams_peak);
+                entry.hash_retries = Some(outcome.hash_retries);
+                entry.resumed_bytes = Some(outcome.resumed_bytes);
             }
             let _ = ctx.event_tx.send(EngineEvent::SessionCompleted {
                 session: session_handle,
@@ -1072,6 +1245,13 @@ pub async fn execute_session(
                     }
                 }
                 totals.insert(session_handle, (snap.files_total, snap.bytes_total));
+                let mut meta_map = ctx.session_telemetry_meta.lock().unwrap();
+                let entry = meta_map.entry(session_handle).or_default();
+                entry.zstd_used = Some(outcome.zstd_used);
+                entry.wire_bytes = Some(outcome.wire_bytes);
+                entry.streams_peak = Some(outcome.streams_peak);
+                entry.hash_retries = Some(outcome.hash_retries);
+                entry.resumed_bytes = Some(outcome.resumed_bytes);
             }
             let _ = ctx.event_tx.send(EngineEvent::SessionCompleted {
                 session: session_handle,

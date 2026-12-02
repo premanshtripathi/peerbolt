@@ -49,6 +49,7 @@ fn create_record_session_pair() -> (RecordSession, RecordSession) {
         app_ver: "1.0.0".into(),
         device_class: "desktop".into(),
         os: None,
+        os_version: None,
     };
 
     let mut msg2_buf = [0u8; 2048];
@@ -62,6 +63,7 @@ fn create_record_session_pair() -> (RecordSession, RecordSession) {
         device_class: "desktop".into(),
         display_name: "test".into(),
         os: None,
+        os_version: None,
     };
 
     let mut msg3_buf = [0u8; 2048];

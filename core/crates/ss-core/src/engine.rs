@@ -48,9 +48,10 @@ use crate::error::CoreError;
 use crate::events::{EngineEvent, PathStat, ProgressTick, SessionState};
 use crate::limiter::PreAuthLimiter;
 use crate::session::{
-    execute_session, read_handshake_msg, read_hello, write_handshake_msg, write_hello,
-    ActiveSessionRegistry, DataRole, RecentOffersCache, SessionContext, SessionPathStatsMap,
-    SessionTotalsMap, HELLO_TIMEOUT, WHOLE_HANDSHAKE_TIMEOUT,
+    detect_coarse_os_version, execute_session, read_handshake_msg, read_hello, write_handshake_msg,
+    write_hello, ActiveSessionRegistry, DataRole, RecentOffersCache, SessionContext,
+    SessionPathStatsMap, SessionTelemetryMeta, SessionTelemetryMetaMap, SessionTotalsMap,
+    HELLO_TIMEOUT, WHOLE_HANDSHAKE_TIMEOUT,
 };
 
 /// Engine configuration parameters.
@@ -109,10 +110,12 @@ struct EngineInner {
     recent_accepted_offers: RecentOffersCache,
     session_states: Arc<Mutex<HashMap<u32, Arc<Mutex<SessionState>>>>>,
     local_device_class: Mutex<String>,
+    local_os_version: Mutex<Option<String>>,
     session_path_stats: SessionPathStatsMap,
     session_peer_device_class: Arc<Mutex<HashMap<u32, String>>>,
     session_peer_device_os: Arc<Mutex<HashMap<u32, String>>>,
     session_totals: SessionTotalsMap,
+    session_telemetry_meta: SessionTelemetryMetaMap,
     accept_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
@@ -256,12 +259,26 @@ impl SecureShareEngine {
             recent_accepted_offers: Arc::new(Mutex::new(HashMap::new())),
             session_states: Arc::new(Mutex::new(HashMap::new())),
             local_device_class: Mutex::new("desktop".to_string()),
+            local_os_version: Mutex::new(detect_coarse_os_version()),
             session_path_stats: Arc::new(Mutex::new(HashMap::new())),
             session_peer_device_class: Arc::new(Mutex::new(HashMap::new())),
             session_peer_device_os: Arc::new(Mutex::new(HashMap::new())),
             session_totals: Arc::new(Mutex::new(HashMap::new())),
+            session_telemetry_meta: Arc::new(Mutex::new(HashMap::new())),
             accept_task: Mutex::new(None),
         });
+
+        // 0. Record active Noise crypto backend into diagnostics (#19)
+        let crypto_info = ss_crypto::noise::active_crypto_backend_info();
+        inner.diagnostics.record(
+            DiagnosticLevel::Info,
+            None,
+            "crypto_backend",
+            Some(format!(
+                "resolver={} hardware_aes_gcm={} preferred_cipher={}",
+                crypto_info.resolver, crypto_info.hardware_aes_gcm, crypto_info.preferred_cipher
+            )),
+        );
 
         // 1. Spawn Accept Loop
         let accept_handle = Self::spawn_accept_loop(Arc::clone(&inner), listener);
@@ -728,10 +745,12 @@ impl EngineInner {
                     recent_accepted_offers: Arc::clone(&self.recent_accepted_offers),
                     durability: self.config.durability,
                     local_device_class: self.local_device_class.lock().unwrap().clone(),
+                    local_os_version: self.local_os_version.lock().unwrap().clone(),
                     session_path_stats: Arc::clone(&self.session_path_stats),
                     session_peer_device_class: Arc::clone(&self.session_peer_device_class),
                     session_peer_device_os: Arc::clone(&self.session_peer_device_os),
                     session_totals: Arc::clone(&self.session_totals),
+                    session_telemetry_meta: Arc::clone(&self.session_telemetry_meta),
                 };
 
                 let default_dest = self.config.default_dest_dir.clone();
@@ -1025,6 +1044,23 @@ impl SecureShareEngine {
             .cloned()
     }
 
+    /// Updates the coarse local OS version advertised in encrypted Noise XX handshakes.
+    pub fn set_local_os_version(&self, os_version: Option<String>) {
+        if let Some(v) = os_version.filter(|s| !s.trim().is_empty()) {
+            *self.inner.local_os_version.lock().unwrap() = Some(v);
+        }
+    }
+
+    /// Returns the rich per-session telemetry metadata snapshot recorded during handshake & transfer.
+    pub fn session_telemetry_meta(&self, session_handle: u32) -> Option<SessionTelemetryMeta> {
+        self.inner
+            .session_telemetry_meta
+            .lock()
+            .unwrap()
+            .get(&session_handle)
+            .cloned()
+    }
+
     /// Returns the final `(files_total, bytes_total)` snapshot recorded when a session completes.
     pub fn session_totals(&self, session_handle: u32) -> Option<(u32, u64)> {
         self.inner
@@ -1226,10 +1262,12 @@ impl SecureShareEngine {
             recent_accepted_offers: Arc::clone(&self.inner.recent_accepted_offers),
             durability: self.inner.config.durability,
             local_device_class: self.inner.local_device_class.lock().unwrap().clone(),
+            local_os_version: self.inner.local_os_version.lock().unwrap().clone(),
             session_path_stats: Arc::clone(&self.inner.session_path_stats),
             session_peer_device_class: Arc::clone(&self.inner.session_peer_device_class),
             session_peer_device_os: Arc::clone(&self.inner.session_peer_device_os),
             session_totals: Arc::clone(&self.inner.session_totals),
+            session_telemetry_meta: Arc::clone(&self.inner.session_telemetry_meta),
         };
 
         let display_name = self.inner.config.display_name.clone();

@@ -15,6 +15,7 @@ fn test_idempotent_lifecycle_and_hot_restart_safety() {
         visibility: FfiVisibilityMode::Everyone,
         default_collision_policy: ss_ffi::types::FfiCollisionPolicy::AutoRename,
         identity_key_hex: None,
+        local_os_version: None,
     };
 
     // 1. Initial engine start
@@ -33,6 +34,7 @@ fn test_idempotent_lifecycle_and_hot_restart_safety() {
         visibility: FfiVisibilityMode::Contacts,
         default_collision_policy: ss_ffi::types::FfiCollisionPolicy::AutoRename,
         identity_key_hex: None,
+        local_os_version: None,
     };
 
     let peer_id2 =
@@ -85,6 +87,7 @@ fn test_nested_partial_list_delete_and_journal_cleanup() {
             visibility: FfiVisibilityMode::Everyone,
             default_collision_policy: FfiCollisionPolicy::AutoRename,
             identity_key_hex: None,
+            local_os_version: None,
         },
     )
     .unwrap();

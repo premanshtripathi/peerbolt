@@ -19,6 +19,7 @@ use ss_net::scoring::LinkClass;
 use ss_proto::limits::SEGMENT_LEN;
 use ss_proto::messages::CollisionPolicy;
 use ss_storage::journal::{compute_file_key, Journal, JournalRecord, JournalRecordType};
+use ss_storage::SourceInput;
 
 use crate::types::{
     parse_peer_id, to_hex, FfiCollisionPolicy, FfiCoreError, FfiEngineConfig, FfiEngineEvent,
@@ -553,6 +554,20 @@ impl FfiEngine {
         source_paths: Vec<String>,
         qr_uri: Option<String>,
     ) -> Result<u32, FfiCoreError> {
+        let inputs: Vec<SourceInput> = source_paths
+            .into_iter()
+            .map(|p| SourceInput::Path(PathBuf::from(p)))
+            .collect();
+        self.send_inputs_to_peer(target_addrs, inputs, qr_uri)
+    }
+
+    /// Initiates a zero-copy transfer session from mixed paths, owned Unix FDs, and memory blobs.
+    pub fn send_inputs_to_peer(
+        &self,
+        target_addrs: Vec<String>,
+        source_inputs: Vec<SourceInput>,
+        qr_uri: Option<String>,
+    ) -> Result<u32, FfiCoreError> {
         let mut candidates = Vec::new();
         for addr_str in target_addrs {
             if let Ok(remote_addr) = addr_str.parse::<SocketAddr>() {
@@ -581,7 +596,15 @@ impl FfiEngine {
             });
         }
 
-        let source_roots: Vec<PathBuf> = source_paths.into_iter().map(PathBuf::from).collect();
+        if source_inputs.is_empty() {
+            return Err(FfiCoreError {
+                code: "EMPTY_SOURCE_INPUTS".into(),
+                wire_code: None,
+                retryable: false,
+                message_key: "error.source.empty".into(),
+                detail: Some("No files, file descriptors, or memory payloads provided".into()),
+            });
+        }
 
         let qr_payload = match qr_uri {
             Some(uri) => Some(QrPairingPayload::parse_uri(&uri).map_err(|e| FfiCoreError {
@@ -597,7 +620,7 @@ impl FfiEngine {
         let session_handle = run_async(
             self.runtime,
             self.core_engine
-                .send_files(candidates, source_roots, qr_payload),
+                .send_inputs(candidates, source_inputs, qr_payload),
         )
         .map_err(FfiCoreError::from)?;
 
@@ -1213,6 +1236,16 @@ pub fn send_to_peer(
 ) -> Result<u32, FfiCoreError> {
     let engine = get_active_engine()?;
     engine.send_to_peer(target_addrs, source_paths, qr_uri)
+}
+
+/// Initiates an outgoing zero-copy file transfer session from mixed [`SourceInput`] items.
+pub fn send_inputs_to_peer(
+    target_addrs: Vec<String>,
+    source_inputs: Vec<SourceInput>,
+    qr_uri: Option<String>,
+) -> Result<u32, FfiCoreError> {
+    let engine = get_active_engine()?;
+    engine.send_inputs_to_peer(target_addrs, source_inputs, qr_uri)
 }
 
 /// Accepts an incoming file transfer offer.

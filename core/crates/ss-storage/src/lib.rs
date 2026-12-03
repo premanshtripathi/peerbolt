@@ -29,6 +29,6 @@ pub use sanitize::{
 pub use sink::RawFdFileSink;
 pub use sink::{DurabilityMode, FileSink, LocalDirStorageProvider, LocalFileSink};
 pub use source::{
-    get_mtime_ns, is_ignored_filename, PackReadOutcome, SourceReader, SourceScanResult,
-    SourceScanner, DEFAULT_IGNORE_NAMES,
+    get_mtime_ns, is_ignored_filename, sanitize_virtual_filename, PackReadOutcome, SourceBacking,
+    SourceInput, SourceReader, SourceScanResult, SourceScanner, DEFAULT_IGNORE_NAMES,
 };

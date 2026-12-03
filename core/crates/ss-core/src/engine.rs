@@ -35,6 +35,7 @@ use ss_proto::hello::{
     FEATURE_MULTIPATH, FEATURE_ZSTD,
 };
 use ss_proto::messages::CollisionPolicy;
+use ss_storage::source::SourceInput;
 use ss_transfer::pipeline::OfferDecision;
 use ss_transfer::telemetry::TransferTelemetry;
 use ss_transfer::wire::FramedRecordStream;
@@ -1173,16 +1174,41 @@ impl SecureShareEngine {
             .await
     }
 
+    /// Starts an asynchronous sender session from heterogeneous zero-copy inputs
+    /// (local paths, owned Unix file descriptors, and in-memory blobs).
+    pub async fn send_inputs(
+        &self,
+        candidates: Vec<CandidateAddr>,
+        source_inputs: Vec<SourceInput>,
+        qr_payload: Option<QrPairingPayload>,
+    ) -> Result<u32, CoreError> {
+        self.send_inputs_with_offer_id(candidates, source_inputs, qr_payload, None)
+            .await
+    }
+
     /// Starts an asynchronous sender session with an optional explicit offer ID for reconnect-as-resume (§6.12).
     pub async fn send_files_with_offer_id(
         &self,
-        mut candidates: Vec<CandidateAddr>,
+        candidates: Vec<CandidateAddr>,
         source_roots: Vec<PathBuf>,
         qr_payload: Option<QrPairingPayload>,
         offer_id: Option<[u8; 16]>,
     ) -> Result<u32, CoreError> {
-        if source_roots.is_empty() {
-            return Err(CoreError::Other("Source roots cannot be empty".into()));
+        let inputs = source_roots.into_iter().map(SourceInput::Path).collect();
+        self.send_inputs_with_offer_id(candidates, inputs, qr_payload, offer_id)
+            .await
+    }
+
+    /// Starts an asynchronous sender session from zero-copy [`SourceInput`] items with an optional explicit offer ID.
+    pub async fn send_inputs_with_offer_id(
+        &self,
+        mut candidates: Vec<CandidateAddr>,
+        source_inputs: Vec<SourceInput>,
+        qr_payload: Option<QrPairingPayload>,
+        offer_id: Option<[u8; 16]>,
+    ) -> Result<u32, CoreError> {
+        if source_inputs.is_empty() {
+            return Err(CoreError::Other("Source inputs cannot be empty".into()));
         }
 
         if candidates.is_empty() {
@@ -1321,7 +1347,7 @@ impl SecureShareEngine {
                     dialer_hello,
                     Some(nonce_i),
                     qr_payload,
-                    source_roots,
+                    source_inputs,
                     PathBuf::new(),
                     CollisionPolicy::AutoRename,
                     display_name,

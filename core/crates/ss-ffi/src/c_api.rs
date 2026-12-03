@@ -9,8 +9,11 @@
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 use std::panic::catch_unwind;
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use serde::Deserialize;
+use ss_storage::SourceInput;
 
 use crate::api;
 use crate::types::{
@@ -139,11 +142,34 @@ enum TargetAddrsHelper {
 }
 
 #[derive(Deserialize)]
+struct FfiFdSourceItem {
+    fd: i32,
+    name: String,
+    #[serde(default)]
+    size: u64,
+    #[serde(default)]
+    mtime_ns: i64,
+}
+
+#[derive(Deserialize)]
 struct SendRequest {
     #[serde(default, alias = "targets", alias = "target")]
     target_addrs: Option<TargetAddrsHelper>,
-    #[serde(alias = "paths", alias = "files")]
+    #[serde(default, alias = "paths", alias = "files")]
     source_paths: Vec<String>,
+    #[serde(default)]
+    fd_items: Vec<FfiFdSourceItem>,
+    #[serde(default)]
+    qr_uri: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SendMemoryBlobRequest {
+    #[serde(default, alias = "targets", alias = "target")]
+    target_addrs: Option<TargetAddrsHelper>,
+    name: String,
+    #[serde(default)]
+    mtime_ns: i64,
     #[serde(default)]
     qr_uri: Option<String>,
 }
@@ -399,7 +425,140 @@ pub unsafe extern "C" fn ss_ffi_send_to_peer(request_json: *const c_char) -> *mu
             None => Vec::new(),
         };
 
-        match api::send_to_peer(target_addrs, req.source_paths, req.qr_uri) {
+        // Take ownership of all detached Unix FDs IMMEDIATELY so any subsequent validation
+        // or engine error drops and closes every FD cleanly with zero descriptor leaks.
+        let mut inputs: Vec<SourceInput> =
+            Vec::with_capacity(req.source_paths.len().saturating_add(req.fd_items.len()));
+        for p in req.source_paths {
+            inputs.push(SourceInput::Path(PathBuf::from(p)));
+        }
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::FromRawFd;
+            let mut invalid_fd: Option<i32> = None;
+            for item in req.fd_items {
+                if item.fd < 0 {
+                    invalid_fd = Some(item.fd);
+                    continue;
+                }
+                // SAFETY: Caller detached exclusive ownership of `item.fd` via `detachFd()`.
+                // Wrapping immediately into `Arc<File>` guarantees deterministic close on drop.
+                let file = unsafe { std::fs::File::from_raw_fd(item.fd) };
+                inputs.push(SourceInput::RawFd {
+                    file: Arc::new(file),
+                    name: item.name,
+                    size_hint: item.size,
+                    mtime_ns: item.mtime_ns,
+                });
+            }
+            if let Some(bad) = invalid_fd {
+                drop(inputs);
+                return to_json_c_string(&serde_json::json!({
+                    "err": FfiCoreError {
+                        code: "INVALID_RAW_FD".into(),
+                        wire_code: None,
+                        retryable: false,
+                        message_key: "error.source.invalid_fd".into(),
+                        detail: Some(format!("Invalid negative file descriptor: {bad}")),
+                    }
+                }));
+            }
+        }
+
+        #[cfg(not(unix))]
+        if !req.fd_items.is_empty() {
+            return to_json_c_string(&serde_json::json!({
+                "err": FfiCoreError {
+                    code: "UNSUPPORTED_RAW_FD".into(),
+                    wire_code: None,
+                    retryable: false,
+                    message_key: "error.source.unsupported_fd".into(),
+                    detail: Some(
+                        "Raw file descriptor sending is only supported on Unix/Android".into(),
+                    ),
+                }
+            }));
+        }
+
+        match api::send_inputs_to_peer(target_addrs, inputs, req.qr_uri) {
+            Ok(handle) => to_json_c_string(&serde_json::json!({ "ok": handle })),
+            Err(err) => to_json_c_string(&serde_json::json!({ "err": err })),
+        }
+    });
+
+    result.unwrap_or_else(|_| panic_error_json())
+}
+
+/// Initiates an outgoing zero-copy transfer directly from an in-memory byte buffer
+/// (e.g., Quick Text or clipboard screenshot) without creating any temporary file on disk.
+///
+/// Expects JSON metadata: `{"target_addrs": ["..."], "name": "...", "mtime_ns": 0, "qr_uri": null}`.
+/// Returns a JSON string: `{"ok": session_handle}` or `{"err": FfiCoreError}`.
+///
+/// # Safety
+///
+/// `meta_json` must point to a valid null-terminated UTF-8 C string.
+/// When `data_len > 0`, `data_ptr` must be valid for reads of `data_len` bytes.
+/// The returned pointer must be freed with [`ss_ffi_free_string`].
+#[no_mangle]
+pub unsafe extern "C" fn ss_ffi_send_memory_blob(
+    meta_json: *const c_char,
+    data_ptr: *const u8,
+    data_len: usize,
+) -> *mut c_char {
+    let result = catch_unwind(|| {
+        let json_str = match parse_c_str(meta_json) {
+            Ok(s) => s,
+            Err(e) => return to_json_c_string(&serde_json::json!({ "err": e })),
+        };
+
+        let req: SendMemoryBlobRequest = match serde_json::from_str(json_str) {
+            Ok(r) => r,
+            Err(e) => {
+                return to_json_c_string(&serde_json::json!({
+                    "err": FfiCoreError {
+                        code: "REQUEST_PARSE_FAILED".into(),
+                        wire_code: None,
+                        retryable: false,
+                        message_key: "error.request.parse".into(),
+                        detail: Some(format!("Failed to parse SendMemoryBlobRequest: {e}")),
+                    }
+                }))
+            }
+        };
+
+        let payload: Arc<[u8]> = if data_len == 0 {
+            Arc::from([])
+        } else if data_ptr.is_null() {
+            return to_json_c_string(&serde_json::json!({
+                "err": FfiCoreError {
+                    code: "NULL_DATA_PTR".into(),
+                    wire_code: None,
+                    retryable: false,
+                    message_key: "error.request.null_data".into(),
+                    detail: Some("Non-zero data_len passed with null data_ptr".into()),
+                }
+            }));
+        } else {
+            // SAFETY: Caller guarantees `data_ptr` is valid for `data_len` bytes for this call.
+            let slice = unsafe { std::slice::from_raw_parts(data_ptr, data_len) };
+            Arc::from(slice)
+        };
+
+        let target_addrs = match req.target_addrs {
+            Some(TargetAddrsHelper::Single(s)) => vec![s],
+            Some(TargetAddrsHelper::Multiple(v)) => v,
+            None => Vec::new(),
+        };
+
+        let inputs = vec![SourceInput::Memory {
+            name: req.name,
+            data: payload,
+            mtime_ns: req.mtime_ns,
+        }];
+
+        match api::send_inputs_to_peer(target_addrs, inputs, req.qr_uri) {
             Ok(handle) => to_json_c_string(&serde_json::json!({ "ok": handle })),
             Err(err) => to_json_c_string(&serde_json::json!({ "err": err })),
         }

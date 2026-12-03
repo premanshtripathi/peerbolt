@@ -4,9 +4,10 @@
 //! bundles small files into bounded pack units, chunks entries into manifest pages,
 //! and provides thread-safe positional reads with byte clamping and concurrent mutation detection.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use ss_proto::limits::{
     MAX_MANIFEST_PAGE_ENTRIES, MAX_PACK_MEMBERS, PACK_HARD_CAP_LEN, PACK_TARGET_LEN,
@@ -25,7 +26,112 @@ pub fn is_ignored_filename(name: &str) -> bool {
     DEFAULT_IGNORE_NAMES.contains(&name) || name.starts_with("._")
 }
 
-/// Outcome of scanning one or more source paths.
+/// Input source passed to [`SourceScanner::scan_inputs`] for zero-copy sending.
+#[derive(Clone, Debug)]
+pub enum SourceInput {
+    /// Local filesystem file or directory path.
+    Path(PathBuf),
+    /// Owned seekable Unix/Android file descriptor (e.g., detached `content://` FD).
+    #[cfg(unix)]
+    RawFd {
+        /// Owned file handle wrapped from `detachFd()`.
+        file: Arc<File>,
+        /// Suggested display filename from the provider.
+        name: String,
+        /// Optional fallback size if `fstat` reports 0.
+        size_hint: u64,
+        /// Optional modification time in nanoseconds since Unix epoch.
+        mtime_ns: i64,
+    },
+    /// In-memory byte payload (e.g., Quick Text or clipboard screenshot) with zero disk writes.
+    Memory {
+        /// Suggested display filename.
+        name: String,
+        /// Shared immutable byte buffer.
+        data: Arc<[u8]>,
+        /// Modification time in nanoseconds since Unix epoch.
+        mtime_ns: i64,
+    },
+}
+
+/// Backing storage handle for a scanned manifest file entry.
+#[derive(Clone, Debug)]
+pub enum SourceBacking {
+    /// Regular filesystem path read on demand.
+    Path(PathBuf),
+    /// Owned seekable Unix/Android file descriptor read via concurrent `pread`.
+    #[cfg(unix)]
+    RawFd(Arc<File>),
+    /// Immutable in-memory byte slice.
+    Memory(Arc<[u8]>),
+}
+
+/// Sanitizes an untrusted single-component filename (from `content://` or clipboard)
+/// so it is always a valid single wire path component.
+#[must_use]
+pub fn sanitize_virtual_filename(raw: &str, fallback_prefix: &str) -> String {
+    let trimmed = raw.trim();
+    // Take only the last path segment if a provider accidentally passed a path
+    let base = trimmed.rsplit(['/', '\\']).next().unwrap_or("").trim();
+
+    let mut cleaned = String::with_capacity(base.len());
+    for ch in base.chars() {
+        if ch < ' ' || ch == '\u{7f}' || ch == '/' || ch == '\\' || ch == ':' {
+            cleaned.push('_');
+        } else {
+            cleaned.push(ch);
+        }
+    }
+    let cleaned = cleaned.trim().trim_matches('.');
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+        return format!("{fallback_prefix}.bin");
+    }
+
+    // Enforce 255-byte UTF-8 component limit while preserving extension if possible
+    if cleaned.len() <= 255 {
+        return cleaned.to_string();
+    }
+    let mut out = String::new();
+    for ch in cleaned.chars() {
+        if out.len() + ch.len_utf8() > 255 {
+            break;
+        }
+        out.push(ch);
+    }
+    if out.is_empty() {
+        format!("{fallback_prefix}.bin")
+    } else {
+        out
+    }
+}
+
+fn deduplicate_root_name(candidate: String, used_lower: &mut HashSet<String>) -> String {
+    if used_lower.insert(candidate.to_lowercase()) {
+        return candidate;
+    }
+    let (stem, ext) = match candidate.rfind('.') {
+        Some(idx) if idx > 0 && idx < candidate.len() - 1 => (&candidate[..idx], &candidate[idx..]),
+        _ => (candidate.as_str(), ""),
+    };
+    for n in 1u32..=10_000 {
+        let suffix = format!(" ({n}){ext}");
+        let max_stem_bytes = 255usize.saturating_sub(suffix.len());
+        let mut trunc_stem = String::new();
+        for ch in stem.chars() {
+            if trunc_stem.len() + ch.len_utf8() > max_stem_bytes {
+                break;
+            }
+            trunc_stem.push(ch);
+        }
+        let next = format!("{trunc_stem}{suffix}");
+        if used_lower.insert(next.to_lowercase()) {
+            return next;
+        }
+    }
+    candidate
+}
+
+/// Outcome of scanning one or more source paths or zero-copy virtual sources.
 #[derive(Clone, Debug)]
 pub struct SourceScanResult {
     /// Ordered list of manifest entries.
@@ -38,8 +144,10 @@ pub struct SourceScanResult {
     pub summary: OfferSummary,
     /// Number of symlinks encountered and skipped (§7.8).
     pub skipped_symlinks: u64,
-    /// Mapping from entry ID to source filesystem path.
+    /// Mapping from entry ID to source filesystem path (for path-backed entries).
     pub entry_paths: HashMap<u32, PathBuf>,
+    /// Mapping from entry ID to unified source backing (Path, RawFd, or Memory).
+    pub entry_sources: HashMap<u32, SourceBacking>,
 }
 
 /// Scanner that deterministically traverses directories and produces manifest pages and packs.
@@ -51,46 +159,143 @@ impl SourceScanner {
     /// # Errors
     /// Returns `StorageError::Io` on unrecoverable filesystem failure.
     pub fn scan(source_paths: &[PathBuf]) -> Result<SourceScanResult, StorageError> {
+        let inputs: Vec<SourceInput> = source_paths
+            .iter()
+            .cloned()
+            .map(SourceInput::Path)
+            .collect();
+        Self::scan_inputs(&inputs)
+    }
+
+    /// Scans a heterogeneous slice of paths, owned Unix file descriptors, and in-memory blobs.
+    ///
+    /// # Errors
+    /// Returns `StorageError::Io` on unrecoverable filesystem or descriptor failure.
+    pub fn scan_inputs(inputs: &[SourceInput]) -> Result<SourceScanResult, StorageError> {
         let mut entries = Vec::new();
         let mut entry_paths = HashMap::new();
+        let mut entry_sources = HashMap::new();
         let mut skipped_symlinks = 0u64;
         let mut id_counter = 0u32;
         let mut root_names = Vec::new();
+        let mut used_root_names: HashSet<String> = HashSet::new();
 
-        for source_path in source_paths {
-            if !source_path.exists() {
-                continue;
-            }
+        for input in inputs {
+            match input {
+                SourceInput::Path(source_path) => {
+                    if !source_path.exists() {
+                        continue;
+                    }
 
-            let file_name = source_path
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| "root".to_string());
+                    let raw_name = source_path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "root".to_string());
+                    let file_name = deduplicate_root_name(raw_name, &mut used_root_names);
 
-            if root_names.len() < 64 && !root_names.contains(&file_name) {
-                root_names.push(file_name.clone());
-            }
+                    if root_names.len() < 64 && !root_names.contains(&file_name) {
+                        root_names.push(file_name.clone());
+                    }
 
-            let meta = std::fs::symlink_metadata(source_path)?;
-            if meta.file_type().is_symlink() {
-                skipped_symlinks = skipped_symlinks.saturating_add(1);
-                continue;
-            }
+                    let meta = std::fs::symlink_metadata(source_path)?;
+                    if meta.file_type().is_symlink() {
+                        skipped_symlinks = skipped_symlinks.saturating_add(1);
+                        continue;
+                    }
 
-            if meta.is_dir() {
-                Self::walk_dir(
-                    source_path,
-                    &file_name,
-                    &mut entries,
-                    &mut entry_paths,
-                    &mut skipped_symlinks,
-                    &mut id_counter,
-                )?;
-            } else if meta.is_file() {
-                let entry = Self::build_file_entry(id_counter, file_name, source_path, &meta);
-                entry_paths.insert(id_counter, source_path.clone());
-                entries.push(entry);
-                id_counter = id_counter.saturating_add(1);
+                    if meta.is_dir() {
+                        Self::walk_dir(
+                            source_path,
+                            &file_name,
+                            &mut entries,
+                            &mut entry_paths,
+                            &mut entry_sources,
+                            &mut skipped_symlinks,
+                            &mut id_counter,
+                        )?;
+                    } else if meta.is_file() {
+                        let entry =
+                            Self::build_file_entry(id_counter, file_name, source_path, &meta);
+                        entry_paths.insert(id_counter, source_path.clone());
+                        entry_sources.insert(id_counter, SourceBacking::Path(source_path.clone()));
+                        entries.push(entry);
+                        id_counter = id_counter.saturating_add(1);
+                    }
+                }
+                #[cfg(unix)]
+                SourceInput::RawFd {
+                    file,
+                    name,
+                    size_hint,
+                    mtime_ns,
+                } => {
+                    let meta = file.metadata()?;
+                    let size = if meta.len() > 0 {
+                        meta.len()
+                    } else {
+                        *size_hint
+                    };
+                    let effective_mtime = if *mtime_ns != 0 {
+                        *mtime_ns
+                    } else {
+                        get_mtime_ns(&meta)
+                    };
+                    let safe_name = deduplicate_root_name(
+                        sanitize_virtual_filename(name, "shared_file"),
+                        &mut used_root_names,
+                    );
+                    if root_names.len() < 64 && !root_names.contains(&safe_name) {
+                        root_names.push(safe_name.clone());
+                    }
+                    let lane = if size < PACK_THRESHOLD_LEN {
+                        Lane::Pack
+                    } else {
+                        Lane::Segmented
+                    };
+                    let entry = Entry {
+                        id: id_counter,
+                        kind: EntryKind::File,
+                        path: safe_name,
+                        size,
+                        mtime_ns: effective_mtime,
+                        mode_flags: 0,
+                        lane,
+                    };
+                    entry_sources.insert(id_counter, SourceBacking::RawFd(Arc::clone(file)));
+                    entries.push(entry);
+                    id_counter = id_counter.saturating_add(1);
+                }
+                SourceInput::Memory {
+                    name,
+                    data,
+                    mtime_ns,
+                } => {
+                    let size = data.len() as u64;
+                    let safe_name = deduplicate_root_name(
+                        sanitize_virtual_filename(name, "clipboard_item"),
+                        &mut used_root_names,
+                    );
+                    if root_names.len() < 64 && !root_names.contains(&safe_name) {
+                        root_names.push(safe_name.clone());
+                    }
+                    let lane = if size < PACK_THRESHOLD_LEN {
+                        Lane::Pack
+                    } else {
+                        Lane::Segmented
+                    };
+                    let entry = Entry {
+                        id: id_counter,
+                        kind: EntryKind::File,
+                        path: safe_name,
+                        size,
+                        mtime_ns: *mtime_ns,
+                        mode_flags: 0,
+                        lane,
+                    };
+                    entry_sources.insert(id_counter, SourceBacking::Memory(Arc::clone(data)));
+                    entries.push(entry);
+                    id_counter = id_counter.saturating_add(1);
+                }
             }
         }
 
@@ -137,6 +342,7 @@ impl SourceScanner {
             summary,
             skipped_symlinks,
             entry_paths,
+            entry_sources,
         })
     }
 
@@ -146,6 +352,7 @@ impl SourceScanner {
         rel_prefix: &str,
         entries: &mut Vec<Entry>,
         entry_paths: &mut HashMap<u32, PathBuf>,
+        entry_sources: &mut HashMap<u32, SourceBacking>,
         skipped_symlinks: &mut u64,
         id_counter: &mut u32,
     ) -> Result<(), StorageError> {
@@ -162,6 +369,7 @@ impl SourceScanner {
             lane: Lane::Segmented,
         };
         entry_paths.insert(*id_counter, dir_path.to_path_buf());
+        entry_sources.insert(*id_counter, SourceBacking::Path(dir_path.to_path_buf()));
         entries.push(dir_entry);
         *id_counter = id_counter.saturating_add(1);
 
@@ -193,13 +401,15 @@ impl SourceScanner {
                     &child_rel,
                     entries,
                     entry_paths,
+                    entry_sources,
                     skipped_symlinks,
                     id_counter,
                 )?;
             } else if child_meta.is_file() {
                 let file_entry =
                     Self::build_file_entry(*id_counter, child_rel, &child_path, &child_meta);
-                entry_paths.insert(*id_counter, child_path);
+                entry_paths.insert(*id_counter, child_path.clone());
+                entry_sources.insert(*id_counter, SourceBacking::Path(child_path));
                 entries.push(file_entry);
                 *id_counter = id_counter.saturating_add(1);
             }
@@ -359,7 +569,7 @@ pub struct PackReadOutcome {
 /// Reader pool worker for reading segments and small-file packs with byte clamping (§7.1).
 pub struct SourceReader {
     entries: HashMap<u32, Entry>,
-    entry_paths: HashMap<u32, PathBuf>,
+    entry_sources: HashMap<u32, SourceBacking>,
     packs: HashMap<u32, PackDesc>,
 }
 
@@ -377,9 +587,16 @@ impl SourceReader {
             packs.insert(p.pack_id, p.clone());
         }
 
+        let mut entry_sources = scan_result.entry_sources.clone();
+        for (id, path) in &scan_result.entry_paths {
+            entry_sources
+                .entry(*id)
+                .or_insert_with(|| SourceBacking::Path(path.clone()));
+        }
+
         Self {
             entries,
-            entry_paths: scan_result.entry_paths.clone(),
+            entry_sources,
             packs,
         }
     }
@@ -399,14 +616,9 @@ impl SourceReader {
             .entries
             .get(&entry_id)
             .ok_or_else(|| StorageError::NotFound(format!("entry {entry_id} not found")))?;
-        let path = self.entry_paths.get(&entry_id).ok_or_else(|| {
-            StorageError::NotFound(format!("path for entry {entry_id} not found"))
+        let source = self.entry_sources.get(&entry_id).ok_or_else(|| {
+            StorageError::NotFound(format!("source for entry {entry_id} not found"))
         })?;
-
-        let meta = std::fs::metadata(path)?;
-        if meta.len() != entry.size || get_mtime_ns(&meta) != entry.mtime_ns {
-            return Err(StorageError::SourceChanged(entry_id));
-        }
 
         let offset = seg_index.saturating_mul(SEGMENT_LEN);
         if offset >= entry.size && entry.size > 0 {
@@ -419,36 +631,32 @@ impl SourceReader {
         let seg_len = std::cmp::min(SEGMENT_LEN, entry.size.saturating_sub(offset)) as usize;
         buf.resize(seg_len, 0);
 
-        let file = File::open(path)?;
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::FileExt;
-            file.read_exact_at(buf, offset)?;
-        }
-
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::FileExt;
-            let mut read_bytes = 0;
-            while read_bytes < seg_len {
-                let n = file.seek_read(
-                    &mut buf[read_bytes..],
-                    offset.saturating_add(read_bytes as u64),
-                )?;
-                if n == 0 {
-                    return Err(StorageError::Io(std::io::ErrorKind::UnexpectedEof.into()));
+        match source {
+            SourceBacking::Path(path) => {
+                let meta = std::fs::metadata(path)?;
+                if meta.len() != entry.size || get_mtime_ns(&meta) != entry.mtime_ns {
+                    return Err(StorageError::SourceChanged(entry_id));
                 }
-                read_bytes += n;
+                let file = File::open(path)?;
+                Self::read_exact_positional(&file, offset, buf)?;
             }
-        }
-
-        #[cfg(not(any(unix, windows)))]
-        {
-            use std::io::{Read, Seek, SeekFrom};
-            let mut file_ref = file;
-            file_ref.seek(SeekFrom::Start(offset))?;
-            file_ref.read_exact(buf)?;
+            #[cfg(unix)]
+            SourceBacking::RawFd(file) => {
+                if let Ok(meta) = file.metadata() {
+                    if meta.len() > 0 && meta.len() != entry.size {
+                        return Err(StorageError::SourceChanged(entry_id));
+                    }
+                }
+                Self::read_exact_positional(file, offset, buf)?;
+            }
+            SourceBacking::Memory(data) => {
+                let start = offset as usize;
+                let end = start.saturating_add(seg_len);
+                if end > data.len() {
+                    return Err(StorageError::SourceChanged(entry_id));
+                }
+                buf.copy_from_slice(&data[start..end]);
+            }
         }
 
         let total_segments = if entry.size == 0 {
@@ -466,6 +674,45 @@ impl SourceReader {
         };
 
         Ok(hash)
+    }
+
+    fn read_exact_positional(file: &File, offset: u64, buf: &mut [u8]) -> Result<(), StorageError> {
+        if buf.is_empty() {
+            return Ok(());
+        }
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::FileExt;
+            file.read_exact_at(buf, offset)?;
+            Ok(())
+        }
+
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::FileExt;
+            let mut read_bytes = 0;
+            while read_bytes < buf.len() {
+                let n = file.seek_read(
+                    &mut buf[read_bytes..],
+                    offset.saturating_add(read_bytes as u64),
+                )?;
+                if n == 0 {
+                    return Err(StorageError::Io(std::io::ErrorKind::UnexpectedEof.into()));
+                }
+                read_bytes += n;
+            }
+            Ok(())
+        }
+
+        #[cfg(not(any(unix, windows)))]
+        {
+            use std::io::{Read, Seek, SeekFrom};
+            let mut file_ref = file.try_clone()?;
+            file_ref.seek(SeekFrom::Start(offset))?;
+            file_ref.read_exact(buf)?;
+            Ok(())
+        }
     }
 
     /// Concatenates member file bytes for a pack in exact `members` order (§6.9).
@@ -499,30 +746,63 @@ impl SourceReader {
                 .entries
                 .get(&member_id)
                 .ok_or_else(|| StorageError::NotFound(format!("member {member_id} not found")))?;
-            let path = self.entry_paths.get(&member_id).ok_or_else(|| {
-                StorageError::NotFound(format!("path for member {member_id} not found"))
+            let source = self.entry_sources.get(&member_id).ok_or_else(|| {
+                StorageError::NotFound(format!("source for member {member_id} not found"))
             })?;
 
             let target_len = entry.size as usize;
             let mut member_bytes = vec![0u8; target_len];
 
-            let is_changed = match std::fs::metadata(path) {
-                Ok(meta) => {
-                    let changed = meta.len() != entry.size || get_mtime_ns(&meta) != entry.mtime_ns;
-                    if let Ok(mut file) = File::open(path) {
-                        use std::io::Read;
-                        let mut read_total = 0;
-                        while read_total < target_len {
-                            match file.read(&mut member_bytes[read_total..]) {
-                                Ok(0) => break, // EOF reached early
-                                Ok(n) => read_total += n,
-                                Err(_) => break,
+            let is_changed = match source {
+                SourceBacking::Path(path) => match std::fs::metadata(path) {
+                    Ok(meta) => {
+                        let changed =
+                            meta.len() != entry.size || get_mtime_ns(&meta) != entry.mtime_ns;
+                        if let Ok(mut file) = File::open(path) {
+                            use std::io::Read;
+                            let mut read_total = 0;
+                            while read_total < target_len {
+                                match file.read(&mut member_bytes[read_total..]) {
+                                    Ok(0) => break, // EOF reached early
+                                    Ok(n) => read_total += n,
+                                    Err(_) => break,
+                                }
+                            }
+                        }
+                        changed
+                    }
+                    Err(_) => true, // File missing or unreadable
+                },
+                #[cfg(unix)]
+                SourceBacking::RawFd(file) => {
+                    use std::os::unix::fs::FileExt;
+                    let mut changed = false;
+                    if let Ok(meta) = file.metadata() {
+                        if meta.len() > 0 && meta.len() != entry.size {
+                            changed = true;
+                        }
+                    }
+                    let mut read_total = 0usize;
+                    while read_total < target_len {
+                        match file.read_at(&mut member_bytes[read_total..], read_total as u64) {
+                            Ok(0) => {
+                                changed = true;
+                                break;
+                            }
+                            Ok(n) => read_total += n,
+                            Err(_) => {
+                                changed = true;
+                                break;
                             }
                         }
                     }
                     changed
                 }
-                Err(_) => true, // File missing or unreadable
+                SourceBacking::Memory(data) => {
+                    let copy_len = std::cmp::min(target_len, data.len());
+                    member_bytes[..copy_len].copy_from_slice(&data[..copy_len]);
+                    data.len() != target_len
+                }
             };
 
             if is_changed {

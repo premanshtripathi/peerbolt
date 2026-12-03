@@ -32,7 +32,7 @@ use ss_proto::limits::HELLO_LEN;
 use ss_proto::messages::{CollisionPolicy, Offer};
 use ss_storage::journal::Journal;
 use ss_storage::sink::LocalDirStorageProvider;
-use ss_storage::source::{SourceReader, SourceScanner};
+use ss_storage::source::{SourceInput, SourceReader, SourceScanner};
 use ss_transfer::pipeline::{
     run_receiver_session_adaptive, run_sender_session_adaptive, ActiveConnsChangedFn,
     DialDataStreamFn, OfferDecision, ReceiverAdaptiveHooks, ReceiverConfig, ReceiverOutcome,
@@ -664,7 +664,7 @@ pub async fn execute_session(
     local_hello: Hello,
     nonce_i: Option<[u8; 16]>,
     qr_payload: Option<QrPairingPayload>,
-    source_roots: Vec<PathBuf>,
+    source_inputs: Vec<SourceInput>,
     default_dest_dir: PathBuf,
     default_collision_policy: CollisionPolicy,
     display_name: String,
@@ -1148,7 +1148,7 @@ pub async fn execute_session(
     // 5. Run Transfer Pipeline (Sender or Receiver §6.6)
     match data_role {
         DataRole::Sender => {
-            let scan_result = SourceScanner::scan(&source_roots)?;
+            let scan_result = SourceScanner::scan_inputs(&source_inputs)?;
             let source_reader = Arc::new(SourceReader::new(&scan_result));
 
             let sender_config = SenderConfig {
@@ -1312,7 +1312,8 @@ pub async fn execute_session(
                         let (trust_level, auto_accept_policy) =
                             trust_info.unwrap_or((TrustLevel::Unknown, None));
 
-                        if trust_level == TrustLevel::Trusted && !offer.summary.has_executables_hint {
+                        if trust_level == TrustLevel::Trusted && !offer.summary.has_executables_hint
+                        {
                             let policy = auto_accept_policy.unwrap_or_default();
                             let root_refs: Vec<&str> = offer
                                 .summary

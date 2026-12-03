@@ -140,11 +140,11 @@ pub fn is_excluded_interface_name(name: &str, allow_vpn: bool) -> bool {
         return true;
     }
 
-    // 5. Apple internal (awdl*, llw*, ap*, anpi*)
+    // 5. Apple internal (awdl*, llw*, anpi*; gate `ap*` to Apple so Android hotspot `ap0` works)
     if lower.starts_with("awdl")
         || lower.starts_with("llw")
-        || lower.starts_with("ap")
         || lower.starts_with("anpi")
+        || (cfg!(any(target_os = "macos", target_os = "ios")) && lower.starts_with("ap"))
     {
         return true;
     }
@@ -261,6 +261,61 @@ pub fn scan_interfaces(policy: &InterfaceFilterPolicy) -> Vec<NetworkInterface> 
         result.push(item);
     }
 
+    // Fallback to `if_addrs` when `netdev` yields no active interfaces (e.g. restricted
+    // Android netlink environments where link queries fail but address queries succeed).
+    if result.is_empty() {
+        if let Ok(addrs) = if_addrs::get_if_addrs() {
+            let mut by_name: std::collections::BTreeMap<String, NetworkInterface> =
+                std::collections::BTreeMap::new();
+            for (idx_fallback, ifa) in addrs.into_iter().enumerate() {
+                let is_loopback = ifa.is_loopback();
+                if !policy.should_include(&ifa.name, true, is_loopback, true) {
+                    continue;
+                }
+                let entry = by_name
+                    .entry(ifa.name.clone())
+                    .or_insert_with(|| NetworkInterface {
+                        index: ifa.index.unwrap_or((idx_fallback + 1) as u32),
+                        name: ifa.name.clone(),
+                        friendly_name: None,
+                        description: None,
+                        if_type: "Unknown".to_string(),
+                        is_up: true,
+                        is_loopback,
+                        ipv4: Vec::new(),
+                        ipv6: Vec::new(),
+                        transmit_speed_bps: None,
+                        receive_speed_bps: None,
+                    });
+                match ifa.addr {
+                    if_addrs::IfAddr::V4(v4) => {
+                        let prefix_len = u32::from(v4.netmask).count_ones() as u8;
+                        let broadcast = v4
+                            .broadcast
+                            .unwrap_or_else(|| calculate_broadcast(v4.ip, prefix_len));
+                        entry.ipv4.push(Ipv4NetInfo {
+                            addr: v4.ip,
+                            prefix_len,
+                            netmask: v4.netmask,
+                            broadcast,
+                        });
+                    }
+                    if_addrs::IfAddr::V6(v6) => {
+                        let prefix_len = u128::from(v6.netmask).count_ones() as u8;
+                        let is_link_local = is_ipv6_link_local(&v6.ip);
+                        entry.ipv6.push(Ipv6NetInfo {
+                            addr: v6.ip,
+                            prefix_len,
+                            scope_id: entry.index,
+                            is_link_local,
+                        });
+                    }
+                }
+            }
+            result.extend(by_name.into_values());
+        }
+    }
+
     result
 }
 
@@ -374,6 +429,8 @@ mod tests {
         // Allowed interfaces
         assert!(!is_excluded_interface_name("eth0", false));
         assert!(!is_excluded_interface_name("wlan0", false));
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        assert!(!is_excluded_interface_name("ap0", false));
         assert!(!is_excluded_interface_name("en0", false));
         assert!(!is_excluded_interface_name("vEthernet (External)", false));
 

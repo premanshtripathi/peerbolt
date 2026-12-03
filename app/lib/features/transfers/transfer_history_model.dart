@@ -218,11 +218,13 @@ class TransferRecord {
         : 'peer_${_fnv1aShort(peerName)}';
 
     final extCounts = <String, int>{};
+    final validExt = RegExp(r'^\.[a-z0-9]{1,10}$');
     for (final name in fileNames) {
       final dot = name.lastIndexOf('.');
-      final ext = (dot > 0 && dot < name.length - 1)
+      final candidate = (dot > 0 && dot < name.length - 1)
           ? name.substring(dot).toLowerCase()
-          : '(no_ext_or_folder)';
+          : '';
+      final ext = validExt.hasMatch(candidate) ? candidate : '(no_ext_or_folder)';
       extCounts[ext] = (extCounts[ext] ?? 0) + 1;
     }
 

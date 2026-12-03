@@ -52,7 +52,10 @@ fn test_hyper_v_and_vm_filtering() {
 fn test_apple_internal_filtering() {
     assert!(is_excluded_interface_name("awdl0", false));
     assert!(is_excluded_interface_name("llw0", false));
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     assert!(is_excluded_interface_name("ap0", false));
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    assert!(!is_excluded_interface_name("ap0", false));
     assert!(is_excluded_interface_name("anpi0", false));
 }
 

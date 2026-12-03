@@ -3,7 +3,8 @@
 ///
 /// - **6-digit PIN (`XXX-XXX`):** encodes last IPv4 octet (`0..255`) + normative port
 ///   offset (`53330..53349`, `0..19`) + 2-digit checksum (`00..99`). Resolves against
-///   the sender's active local IPv4 `/24` subnet(s).
+///   the sender's active local IPv4 subnet(s) (supporting `/20`..`/24` campus/enterprise
+///   Wi-Fi pools by racing up to 16 `/24` blocks, own `/24` first).
 /// - **Compact code (`SS-XXXXXXXXXX`):** base32-encoded full 4-byte IPv4 + 2-byte port
 ///   for cross-subnet or non-standard port fallback.
 class PairingCodeResult {
@@ -33,13 +34,41 @@ class PairingCode {
     return out;
   }
 
+  /// Returns true if [ip] is a routable/LAN IPv4 address suitable for peer pairing
+  /// (rejects loopback `127.x`, unspecified `0.x`, APIPA `169.254.x`, and multicast `224+`).
+  static bool isUsableLanIpv4(String ip) {
+    final o = _parseIpv4(ip);
+    if (o == null) return false;
+    if (o[0] == 0 || o[0] == 127 || o[0] >= 224) return false;
+    if (o[0] == 169 && o[1] == 254) return false;
+    return true;
+  }
+
+  /// Parses an IPv4 address or CIDR (`ip/prefix`, defaulting to `/24`).
+  static ({List<int> octets, int prefixLen})? _parseIpv4OrCidr(String raw) {
+    final trimmed = raw.trim();
+    final slash = trimmed.indexOf('/');
+    if (slash < 0) {
+      final octets = _parseIpv4(trimmed);
+      if (octets == null) return null;
+      return (octets: octets, prefixLen: 24);
+    }
+    final ipPart = trimmed.substring(0, slash);
+    final prefixPart = int.tryParse(trimmed.substring(slash + 1));
+    final octets = _parseIpv4(ipPart);
+    if (octets == null || prefixPart == null || prefixPart < 0 || prefixPart > 32) {
+      return null;
+    }
+    return (octets: octets, prefixLen: prefixPart);
+  }
+
   static int _checksum(int payload) => ((payload * 37) + 17) % 100;
 
-  /// Generates a 6-digit PIN (`XXX-XXX`) for an IPv4 host listening on `53330..=53349`.
-  /// Returns `null` if `ip` is not IPv4 or `port` is outside `53330..=53349`.
+  /// Generates a 6-digit PIN (`XXX-XXX`) for a usable LAN IPv4 host listening on `53330..=53349`.
+  /// Returns `null` for loopback/invalid IPs or ports outside `53330..=53349`.
   static String? encodeSixDigitPin(String ip, int port) {
-    final octets = _parseIpv4(ip);
-    if (octets == null) return null;
+    if (!isUsableLanIpv4(ip)) return null;
+    final octets = _parseIpv4(ip)!;
     final offset = port - basePort;
     if (offset < 0 || offset > maxPortOffset) return null;
 
@@ -50,10 +79,11 @@ class PairingCode {
     return '${digits.substring(0, 3)}-${digits.substring(3, 6)}';
   }
 
-  /// Generates a compact cross-subnet code (`SS-...`) encoding full IPv4 + port.
+  /// Generates a compact cross-subnet code (`SS-...`) encoding full usable LAN IPv4 + port.
   static String? encodeCompactCode(String ip, int port) {
-    final octets = _parseIpv4(ip);
-    if (octets == null || port <= 0 || port > 65535) return null;
+    if (!isUsableLanIpv4(ip)) return null;
+    final octets = _parseIpv4(ip)!;
+    if (port <= 0 || port > 65535) return null;
     final bytes = <int>[
       octets[0],
       octets[1],
@@ -96,7 +126,7 @@ class PairingCode {
     return (hostOctet: hostOctet, port: port);
   }
 
-  /// Decodes a compact `SS-...` code back into `ip:port`.
+  /// Decodes a compact `SS-...` code back into `ip:port` (rejecting loopback/invalid IPs).
   static String? decodeCompactCode(String raw) {
     final cleaned = raw.trim().toUpperCase();
     if (!cleaned.startsWith('SS-')) return null;
@@ -117,13 +147,18 @@ class PairingCode {
       }
     }
     if (bytes.length < 6) return null;
+    final ip = '${bytes[0]}.${bytes[1]}.${bytes[2]}.${bytes[3]}';
     final port = (bytes[4] << 8) | bytes[5];
-    if (port <= 0) return null;
-    return '${bytes[0]}.${bytes[1]}.${bytes[2]}.${bytes[3]}:$port';
+    if (!isUsableLanIpv4(ip) || port <= 0) return null;
+    return '$ip:$port';
   }
 
   /// Resolves user input (6-digit PIN, `SS-...` compact code, `ip:port`, or `ss1://...` URI)
   /// into target socket addresses or a QR URI.
+  ///
+  /// [localIpv4Addrs] accepts either bare IPv4 strings (`192.168.1.10`) or CIDR strings
+  /// (`10.21.217.128/21`). For `/20`..`/23` subnets (up to 16 `/24` blocks), 6-digit PINs
+  /// expand across all `/24` blocks in the subnet with the local `/24` ordered first.
   static PairingCodeResult? resolveInput(
     String rawInput, {
     required List<String> localIpv4Addrs,
@@ -132,6 +167,11 @@ class PairingCode {
     if (trimmed.isEmpty) return null;
 
     if (trimmed.startsWith('ss1://')) {
+      final parsedUri = Uri.tryParse(trimmed);
+      final qrIp = parsedUri?.queryParameters['ip'];
+      if (qrIp != null && !isUsableLanIpv4(qrIp)) {
+        return null;
+      }
       return PairingCodeResult(qrUri: trimmed);
     }
 
@@ -146,30 +186,61 @@ class PairingCode {
     final pin = decodeSixDigitPin(trimmed);
     if (pin != null) {
       final targets = <String>{};
-      for (final localIp in localIpv4Addrs) {
-        final octets = _parseIpv4(localIp);
-        if (octets == null) continue;
-        if (octets[0] == 127) continue;
-        targets.add('${octets[0]}.${octets[1]}.${octets[2]}.${pin.hostOctet}:${pin.port}');
+      final ownIps = <String>{};
+      final parsedLocals = <({List<int> octets, int prefixLen})>[];
+
+      for (final localEntry in localIpv4Addrs) {
+        final parsed = _parseIpv4OrCidr(localEntry);
+        if (parsed == null) continue;
+        final ipStr =
+            '${parsed.octets[0]}.${parsed.octets[1]}.${parsed.octets[2]}.${parsed.octets[3]}';
+        if (!isUsableLanIpv4(ipStr)) continue;
+        ownIps.add(ipStr);
+        parsedLocals.add(parsed);
       }
+
+      // First pass: sender's own /24 block(s) for lowest latency
+      for (final local in parsedLocals) {
+        final candIp =
+            '${local.octets[0]}.${local.octets[1]}.${local.octets[2]}.${pin.hostOctet}';
+        if (!ownIps.contains(candIp)) {
+          targets.add('$candIp:${pin.port}');
+        }
+      }
+
+      // Second pass: expand across `/20`..`/23` subnets (2..16 `/24` blocks) for campus Wi-Fi
+      for (final local in parsedLocals) {
+        if (local.prefixLen >= 20 && local.prefixLen < 24) {
+          final blockCount = 1 << (24 - local.prefixLen); // 2..16
+          final baseThird = local.octets[2] & ~(blockCount - 1);
+          for (int offset = 0; offset < blockCount; offset++) {
+            final third = baseThird + offset;
+            final candIp = '${local.octets[0]}.${local.octets[1]}.$third.${pin.hostOctet}';
+            if (!ownIps.contains(candIp)) {
+              targets.add('$candIp:${pin.port}');
+            }
+          }
+        }
+      }
+
       if (targets.isEmpty) {
         return null;
       }
       return PairingCodeResult(targetAddrs: targets.toList());
     }
 
-    // 3. Direct IP or ip:port
+    // 3. Direct IP or ip:port (reject loopback/invalid IPs so we never self-dial 127.0.0.1)
     final colonIdx = trimmed.lastIndexOf(':');
     if (colonIdx > 0 && trimmed.indexOf(':') == colonIdx) {
       final host = trimmed.substring(0, colonIdx);
       final port = int.tryParse(trimmed.substring(colonIdx + 1));
-      if (_parseIpv4(host) != null && port != null && port > 0 && port <= 65535) {
+      if (isUsableLanIpv4(host) && port != null && port > 0 && port <= 65535) {
         return PairingCodeResult(targetAddrs: ['$host:$port']);
       }
       return null;
     }
 
-    if (_parseIpv4(trimmed) != null) {
+    if (isUsableLanIpv4(trimmed)) {
       return PairingCodeResult(targetAddrs: ['$trimmed:$basePort']);
     }
 

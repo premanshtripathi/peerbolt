@@ -814,6 +814,9 @@ pub struct FfiInterfaceInfo {
     pub link_class: FfiLinkClass,
     /// Assigned IPv4 and IPv6 addresses.
     pub addrs: Vec<String>,
+    /// Assigned IPv4 addresses with CIDR prefix lengths (e.g. `10.21.217.128/21`).
+    #[serde(default)]
+    pub ipv4_cidrs: Vec<String>,
     /// Whether interface is currently administratively and operationally UP.
     pub is_up: bool,
 }

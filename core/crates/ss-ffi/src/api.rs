@@ -1168,8 +1168,10 @@ pub fn scan_local_interfaces() -> Result<Vec<FfiInterfaceInfo>, FfiCoreError> {
             is_5g,
         );
         let mut addrs = Vec::new();
+        let mut ipv4_cidrs = Vec::new();
         for v4 in &iface.ipv4 {
             addrs.push(v4.addr.to_string());
+            ipv4_cidrs.push(format!("{}/{}", v4.addr, v4.prefix_len));
         }
         for v6 in &iface.ipv6 {
             addrs.push(v6.addr.to_string());
@@ -1179,6 +1181,7 @@ pub fn scan_local_interfaces() -> Result<Vec<FfiInterfaceInfo>, FfiCoreError> {
             friendly_name: iface.friendly_name,
             link_class: link_class.into(),
             addrs,
+            ipv4_cidrs,
             is_up: iface.is_up,
         });
     }

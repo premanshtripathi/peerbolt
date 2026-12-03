@@ -72,4 +72,34 @@ void main() {
     expect(info.ipAddresses, ['192.168.1.42', 'fe80::1']);
     expect(info.isExcluded, isFalse);
   });
+
+  test('rejects loopback 127.0.0.1 and link-local IPs in encode & resolve (prevents 002-057 bug)', () {
+    expect(PairingCode.isUsableLanIpv4('127.0.0.1'), isFalse);
+    expect(PairingCode.isUsableLanIpv4('169.254.10.20'), isFalse);
+    expect(PairingCode.isUsableLanIpv4('0.0.0.0'), isFalse);
+    expect(PairingCode.encodeSixDigitPin('127.0.0.1', 53330), isNull);
+    expect(PairingCode.encodeCompactCode('127.0.0.1', 53330), isNull);
+    expect(
+      PairingCode.resolveInput('127.0.0.1:53330', localIpv4Addrs: const ['10.21.217.128/21']),
+      isNull,
+    );
+    expect(
+      PairingCode.resolveInput('ss1://j?v=1&ip=127.0.0.1&p=53330', localIpv4Addrs: const []),
+      isNull,
+    );
+  });
+
+  test('expands 6-digit PIN across /21 campus Wi-Fi subnet with own /24 prioritized first', () {
+    final pin = PairingCode.encodeSixDigitPin('10.21.219.42', 53330)!;
+    final resolved = PairingCode.resolveInput(
+      pin,
+      localIpv4Addrs: const ['10.21.217.128/21'],
+    );
+    expect(resolved, isNotNull);
+    expect(resolved!.targetAddrs.length, 8);
+    expect(resolved.targetAddrs.first, '10.21.217.42:53330');
+    expect(resolved.targetAddrs, contains('10.21.219.42:53330'));
+    expect(resolved.targetAddrs, contains('10.21.216.42:53330'));
+    expect(resolved.targetAddrs, contains('10.21.223.42:53330'));
+  });
 }

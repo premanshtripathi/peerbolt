@@ -152,15 +152,44 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     );
   }
 
-  List<String> _localIpv4Addresses(SecureShareEngineService engine) {
+  static bool _isExcludedDartIfaceName(String name) {
+    final lower = name.toLowerCase();
+    return lower == 'lo' ||
+        lower == 'lo0' ||
+        lower.startsWith('loopback') ||
+        lower.startsWith('rmnet') ||
+        lower.startsWith('ccmni') ||
+        lower.startsWith('v4-rmnet') ||
+        lower.startsWith('pdp_ip') ||
+        lower.startsWith('tun') ||
+        lower.startsWith('utun') ||
+        lower.startsWith('ppp') ||
+        lower.startsWith('wg') ||
+        lower.startsWith('tailscale') ||
+        lower.startsWith('docker') ||
+        lower.startsWith('br-') ||
+        (lower.startsWith('veth') && !lower.startsWith('vethernet')) ||
+        lower.startsWith('virbr') ||
+        lower.startsWith('vmnet') ||
+        lower.startsWith('vboxnet') ||
+        lower.startsWith('awdl') ||
+        lower.startsWith('llw') ||
+        lower.startsWith('anpi');
+  }
+
+  /// Returns active LAN IPv4 entries as `ip/prefix` CIDRs (or bare `ip` if prefix unknown).
+  List<String> _localIpv4CidrsSync(SecureShareEngineService engine) {
     try {
       final ifaces = engine.scanInterfaces();
       final out = <String>[];
+      final seenIps = <String>{};
       for (final iface in ifaces) {
         if (iface.isExcluded) continue;
-        for (final addr in iface.ipAddresses) {
-          if (addr.contains('.') && !addr.startsWith('127.')) {
-            out.add(addr);
+        final source = iface.ipv4Cidrs.isNotEmpty ? iface.ipv4Cidrs : iface.ipAddresses;
+        for (final entry in source) {
+          final ipOnly = entry.split('/').first;
+          if (PairingCode.isUsableLanIpv4(ipOnly) && seenIps.add(ipOnly)) {
+            out.add(entry);
           }
         }
       }
@@ -170,27 +199,59 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     }
   }
 
-  void _showQrModal() {
-    final engine = ref.read(engineServiceProvider);
-    bool showWifiHotspot = false;
-    final localIps = _localIpv4Addresses(engine);
-    final primaryIp = localIps.isNotEmpty ? localIps.first : '127.0.0.1';
-    final listenPort = engine.localPort > 0 ? engine.localPort : PairingCode.basePort;
-    final sixDigitPin = PairingCode.encodeSixDigitPin(primaryIp, listenPort);
-    final compactCode = PairingCode.encodeCompactCode(primaryIp, listenPort);
-    String qrData = '';
+  /// Async resolver that falls back to `dart:io` `NetworkInterface.list` if Rust
+  /// interface scanning returned empty (e.g. during transient Android Wi-Fi bring-up).
+  Future<List<String>> _resolveLocalIpv4Cidrs(SecureShareEngineService engine) async {
+    final fromEngine = _localIpv4CidrsSync(engine);
+    if (fromEngine.isNotEmpty) return fromEngine;
 
     try {
-      qrData = engine.generateQrUri(
-        ssid: 'SecureShare_Direct',
-        psk: 'secureshare_pass',
-        sec: 'wpa2',
-        ip: primaryIp,
-        ttlSecs: 300,
+      final dartIfaces = await NetworkInterface.list(
+        includeLoopback: false,
+        includeLinkLocal: false,
+        type: InternetAddressType.IPv4,
       );
+      final out = <String>[];
+      final seen = <String>{};
+      for (final iface in dartIfaces) {
+        if (_isExcludedDartIfaceName(iface.name)) continue;
+        for (final addr in iface.addresses) {
+          final ip = addr.address;
+          if (PairingCode.isUsableLanIpv4(ip) && seen.add(ip)) {
+            out.add(ip);
+          }
+        }
+      }
+      return out;
     } catch (_) {
-      qrData = 'ss1://j?v=1&ip=$primaryIp&p=$listenPort';
+      return const [];
     }
+  }
+
+  Future<void> _showQrModal() async {
+    final engine = ref.read(engineServiceProvider);
+    List<String> localCidrs = await _resolveLocalIpv4Cidrs(engine);
+    if (!mounted) return;
+
+    int selectedIndex = 0;
+    final listenPort = engine.localPort > 0 ? engine.localPort : PairingCode.basePort;
+
+    String buildQrForIp(String ip) {
+      try {
+        return engine.generateQrUri(
+          ssid: 'SecureShare_Direct',
+          psk: 'secureshare_pass',
+          sec: 'wpa2',
+          ip: ip,
+          ttlSecs: 300,
+        );
+      } catch (_) {
+        return 'ss1://j?v=1&ip=$ip&p=$listenPort';
+      }
+    }
+
+    String? cachedIp;
+    String cachedQr = '';
 
     showModalBottomSheet(
       context: context,
@@ -201,10 +262,26 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
       builder: (ctx) {
         return StatefulBuilder(
           builder: (ctx, setModalState) {
-            final activeQr = showWifiHotspot
-                // ignore: dead_code
-                ? 'WIFI:S:SecureShare_Direct;T:WPA;P:secureshare_pass;;'
-                : qrData;
+            final hasLan = localCidrs.isNotEmpty;
+            if (selectedIndex >= localCidrs.length) selectedIndex = 0;
+            final activeEntry = hasLan ? localCidrs[selectedIndex] : null;
+            final primaryIp = activeEntry?.split('/').first;
+            final prefixLen = (activeEntry != null && activeEntry.contains('/'))
+                ? int.tryParse(activeEntry.split('/').last)
+                : null;
+            final isWideSubnet = prefixLen != null && prefixLen < 24;
+
+            if (primaryIp != null && primaryIp != cachedIp) {
+              cachedIp = primaryIp;
+              cachedQr = buildQrForIp(primaryIp);
+            }
+
+            final sixDigitPin = primaryIp != null
+                ? PairingCode.encodeSixDigitPin(primaryIp, listenPort)
+                : null;
+            final compactCode = primaryIp != null
+                ? PairingCode.encodeCompactCode(primaryIp, listenPort)
+                : null;
 
             return Padding(
               padding: const EdgeInsets.all(24.0),
@@ -212,103 +289,197 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    // ignore: dead_code
-                    showWifiHotspot ? 'Direct Wi-Fi Hotspot' : 'Pair Device with QR',
+                    'Pair Device with QR or Code',
                     style: Theme.of(ctx).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    showWifiHotspot
-                        // ignore: dead_code
-                        ? 'Scan to join the temporary 5 GHz network directly'
-                        : 'Single-use QR code expires in 5 minutes (auto-verifies)',
+                    hasLan
+                        ? 'Single-use QR code expires in 5 minutes (auto-verifies)'
+                        : 'Connect to Wi-Fi, Ethernet, or a Hotspot to generate a pairing code',
+                    textAlign: TextAlign.center,
                     style: const TextStyle(color: Colors.grey),
                   ),
-                  const SizedBox(height: 20),
-                  Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(16),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.1),
-                          blurRadius: 10,
-                          offset: const Offset(0, 4),
-                        )
-                      ],
-                    ),
-                    child: QrImageView(
-                      data: activeQr,
-                      version: QrVersions.auto,
-                      size: 220.0,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  if (!showWifiHotspot && (sixDigitPin != null || compactCode != null))
+                  const SizedBox(height: 18),
+                  if (!hasLan) ...[
                     Container(
                       width: double.infinity,
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
-                        color: Theme.of(ctx).colorScheme.surfaceContainerHighest,
-                        borderRadius: BorderRadius.circular(12),
+                        color: Colors.orange.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: Colors.orange.withValues(alpha: 0.4)),
                       ),
-                      child: Row(
+                      child: Column(
                         children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text(
-                                  'Pairing Code (no camera needed)',
-                                  style: TextStyle(fontSize: 11, color: Colors.grey),
-                                ),
-                                const SizedBox(height: 2),
-                                SelectableText(
-                                  sixDigitPin ?? compactCode ?? '',
-                                  style: const TextStyle(
-                                    fontFamily: 'monospace',
-                                    fontSize: 22,
-                                    fontWeight: FontWeight.bold,
-                                    letterSpacing: 2,
-                                  ),
-                                ),
-                                Text(
-                                  '$primaryIp:$listenPort',
-                                  style: const TextStyle(fontSize: 11, color: Colors.grey),
-                                ),
-                              ],
+                          Icon(Icons.wifi_off_rounded, size: 42, color: Colors.orange.shade800),
+                          const SizedBox(height: 10),
+                          const Text(
+                            'No Local Wi-Fi / LAN Address Detected',
+                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            'Cellular and loopback (127.0.0.1) addresses cannot be used for local transfers. '
+                            'Join the same Wi-Fi or turn on a Hotspot, then tap Refresh.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Theme.of(ctx).colorScheme.onSurfaceVariant,
                             ),
                           ),
-                          IconButton(
-                            icon: const Icon(Icons.copy),
-                            tooltip: 'Copy pairing code',
-                            onPressed: () {
-                              final code = sixDigitPin ?? compactCode ?? '';
-                              Clipboard.setData(ClipboardData(text: code));
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text('Copied pairing code $code')),
-                              );
+                          const SizedBox(height: 12),
+                          FilledButton.icon(
+                            icon: const Icon(Icons.refresh),
+                            label: const Text('Refresh Network'),
+                            onPressed: () async {
+                              final updated = await _resolveLocalIpv4Cidrs(engine);
+                              if (!ctx.mounted) return;
+                              setModalState(() {
+                                localCidrs = updated;
+                                selectedIndex = 0;
+                                cachedIp = null;
+                              });
                             },
                           ),
                         ],
                       ),
                     ),
-                  const SizedBox(height: 12),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      const Text(
-                        'Direct Wi-Fi hotspot (coming soon): ',
-                        style: TextStyle(color: Colors.grey),
+                  ] else ...[
+                    if (localCidrs.length > 1) ...[
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        alignment: WrapAlignment.center,
+                        children: [
+                          for (int i = 0; i < localCidrs.length; i++)
+                            ChoiceChip(
+                              label: Text(
+                                localCidrs[i].split('/').first,
+                                style: const TextStyle(fontSize: 11),
+                              ),
+                              selected: i == selectedIndex,
+                              onSelected: (_) => setModalState(() => selectedIndex = i),
+                            ),
+                        ],
                       ),
-                      Switch(
-                        value: showWifiHotspot,
-                        onChanged: null,
-                      ),
+                      const SizedBox(height: 12),
                     ],
-                  ),
-                  const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.1),
+                            blurRadius: 10,
+                            offset: const Offset(0, 4),
+                          )
+                        ],
+                      ),
+                      child: QrImageView(
+                        data: cachedQr,
+                        version: QrVersions.auto,
+                        size: 210.0,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    if (sixDigitPin != null || compactCode != null)
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: Theme.of(ctx).colorScheme.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        isWideSubnet
+                                            ? 'LAN PIN (same /$prefixLen Wi-Fi)'
+                                            : 'Pairing Code (no camera needed)',
+                                        style: const TextStyle(fontSize: 11, color: Colors.grey),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      SelectableText(
+                                        sixDigitPin ?? compactCode ?? '',
+                                        style: const TextStyle(
+                                          fontFamily: 'monospace',
+                                          fontSize: 22,
+                                          fontWeight: FontWeight.bold,
+                                          letterSpacing: 2,
+                                        ),
+                                      ),
+                                      Text(
+                                        '$primaryIp:$listenPort${prefixLen != null ? ' (/$prefixLen)' : ''}',
+                                        style: const TextStyle(fontSize: 11, color: Colors.grey),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.copy),
+                                  tooltip: 'Copy pairing code',
+                                  onPressed: () {
+                                    final code = sixDigitPin ?? compactCode ?? '';
+                                    Clipboard.setData(ClipboardData(text: code));
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text('Copied pairing code $code')),
+                                    );
+                                  },
+                                ),
+                              ],
+                            ),
+                            if (sixDigitPin != null && compactCode != null) ...[
+                              const Divider(height: 12),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        const Text(
+                                          'Full-IP Code (works across campus/enterprise subnets)',
+                                          style: TextStyle(fontSize: 10, color: Colors.grey),
+                                        ),
+                                        SelectableText(
+                                          compactCode,
+                                          style: const TextStyle(
+                                            fontFamily: 'monospace',
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.copy_all_outlined, size: 18),
+                                    tooltip: 'Copy full-IP code',
+                                    onPressed: () {
+                                      Clipboard.setData(ClipboardData(text: compactCode));
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(content: Text('Copied full-IP code $compactCode')),
+                                      );
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                  ],
+                  const SizedBox(height: 14),
                   SizedBox(
                     width: double.infinity,
                     child: OutlinedButton(
@@ -344,9 +515,11 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     }
 
     final engine = ref.read(engineServiceProvider);
+    final localCidrs = await _resolveLocalIpv4Cidrs(engine);
+    if (!mounted) return;
     final resolved = PairingCode.resolveInput(
       raw,
-      localIpv4Addrs: _localIpv4Addresses(engine),
+      localIpv4Addrs: localCidrs,
     );
     if (resolved == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -401,10 +574,11 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     }
   }
 
-  void _showManualConnectDialog() {
+  Future<void> _showManualConnectDialog() async {
     final controller = TextEditingController();
     final engine = ref.read(engineServiceProvider);
-    final localIps = _localIpv4Addresses(engine);
+    final localIps = await _resolveLocalIpv4Cidrs(engine);
+    if (!mounted) return;
     String? errorText;
 
     showDialog(
@@ -417,8 +591,15 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
               localIpv4Addrs: localIps,
             );
             if (resolved == null) {
+              final trimmed = controller.text.trim();
               setDialogState(() {
-                errorText = 'Enter a valid 6-digit PIN (e.g. 084-073), SS- code, or ip:port.';
+                if (trimmed.startsWith('127.')) {
+                  errorText = 'Loopback 127.0.0.1 is this device itself — use the peer\'s LAN IP or SS- code.';
+                } else if (localIps.isEmpty && PairingCode.decodeSixDigitPin(trimmed) != null) {
+                  errorText = 'No local Wi-Fi/LAN detected for 6-digit PIN — connect to Wi-Fi or enter SS- code / ip:port.';
+                } else {
+                  errorText = 'Enter a valid 6-digit PIN (e.g. 084-073), SS- code, or LAN ip:port.';
+                }
               });
               return;
             }

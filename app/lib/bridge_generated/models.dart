@@ -711,6 +711,7 @@ class FfiInterfaceInfo {
   final FfiLinkClass linkClass;
   final int speedBps;
   final List<String> ipAddresses;
+  final List<String> ipv4Cidrs;
   final bool isExcluded;
 
   const FfiInterfaceInfo({
@@ -719,6 +720,7 @@ class FfiInterfaceInfo {
     required this.linkClass,
     required this.speedBps,
     required this.ipAddresses,
+    this.ipv4Cidrs = const [],
     required this.isExcluded,
   });
 
@@ -729,6 +731,10 @@ class FfiInterfaceInfo {
       linkClass: FfiLinkClass.fromJson(json['link_class']),
       speedBps: (json['speed_bps'] as num?)?.toInt() ?? 0,
       ipAddresses: ((json['addrs'] ?? json['ip_addresses']) as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          const [],
+      ipv4Cidrs: (json['ipv4_cidrs'] as List<dynamic>?)
               ?.map((e) => e.toString())
               .toList() ??
           const [],

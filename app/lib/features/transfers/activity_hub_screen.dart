@@ -854,7 +854,23 @@ class _ReceivedFilesTabState extends ConsumerState<_ReceivedFilesTab> {
   }
 
   Future<void> _rescanGallery() async {
-    final filePaths = _entries.where((e) => !e.isDir).map((e) => e.path).toList();
+    final filePaths = <String>[];
+    for (final e in _entries) {
+      if (!e.isDir) {
+        filePaths.add(e.path);
+      } else {
+        try {
+          await for (final child
+              in Directory(e.path).list(recursive: true, followLinks: false)) {
+            if (child is File) {
+              final base = child.path.split(Platform.pathSeparator).last;
+              if (base.endsWith('.part') || base == '.secureshare.journal') continue;
+              filePaths.add(child.path);
+            }
+          }
+        } catch (_) {}
+      }
+    }
     if (filePaths.isEmpty) return;
     await SecureSharePlatformChannel.scanMediaFiles(filePaths);
     if (mounted) {

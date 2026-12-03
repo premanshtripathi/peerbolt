@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../bridge_generated/models.dart';
 import '../../core/engine_controller.dart';
+import 'transfer_history_model.dart';
 
 /// Shows the SAS Pairing Modal (§5.5, §10.2, §10.5).
 Future<void> showSasPairingModal(
@@ -226,7 +227,13 @@ Future<void> showIncomingOfferSheet(
 
       return StatefulBuilder(
         builder: (ctx, setSheetState) {
-          final totalMB = (offer.totalBytes / (1024 * 1024)).toStringAsFixed(1);
+          final formattedSize = formatTransferBytes(offer.totalBytes);
+          final isFolder = offer.isFolderTransfer;
+          final offerTitle = isFolder
+              ? (offer.roots.length == 1
+                  ? 'Incoming Folder'
+                  : 'Incoming Folders & Files')
+              : 'Incoming Transfer';
 
           return Padding(
             padding: const EdgeInsets.all(24.0),
@@ -266,7 +273,10 @@ Future<void> showIncomingOfferSheet(
                   children: [
                     CircleAvatar(
                       backgroundColor: Theme.of(ctx).colorScheme.primary,
-                      child: const Icon(Icons.download, color: Colors.white),
+                      child: Icon(
+                        isFolder ? Icons.folder_copy_rounded : Icons.download,
+                        color: Colors.white,
+                      ),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -274,7 +284,7 @@ Future<void> showIncomingOfferSheet(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Incoming Transfer',
+                            offerTitle,
                             style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
                           ),
                           Text(
@@ -289,7 +299,7 @@ Future<void> showIncomingOfferSheet(
 
                 const SizedBox(height: 16),
 
-                // Manifest Summary
+                // Manifest Summary (folder-aware #26)
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
@@ -298,13 +308,39 @@ Future<void> showIncomingOfferSheet(
                   ),
                   child: Column(
                     children: [
+                      if (isFolder && offer.roots.isNotEmpty) ...[
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.folder_rounded,
+                              size: 18,
+                              color: Theme.of(ctx).colorScheme.primary,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                offer.roots.length == 1
+                                    ? offer.roots.first
+                                    : offer.roots.join(', '),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 14,
+                                ),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const Divider(height: 16),
+                      ],
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           const Text('Total Size:'),
                           Row(
                             children: [
-                              Text('$totalMB MB', style: const TextStyle(fontWeight: FontWeight.bold)),
+                              Text(formattedSize, style: const TextStyle(fontWeight: FontWeight.bold)),
                               if (!offer.isFinal)
                                 Container(
                                   margin: const EdgeInsets.only(left: 6),
@@ -323,20 +359,27 @@ Future<void> showIncomingOfferSheet(
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Text('Files / Folders:'),
-                          Text('${offer.totalFiles}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                          Text(isFolder ? 'Contents:' : 'Files:'),
+                          Text(
+                            isFolder
+                                ? '${offer.totalFiles} ${offer.totalFiles == 1 ? 'file' : 'files'} in ${offer.totalDirs} ${offer.totalDirs == 1 ? 'folder' : 'folders'}'
+                                : '${offer.totalFiles}',
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
                         ],
                       ),
-                      const Divider(height: 16),
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          'Items: ${offer.roots.join(', ')}',
-                          style: const TextStyle(fontSize: 12, color: Colors.blueGrey),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
+                      if (!isFolder) ...[
+                        const Divider(height: 16),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            'Items: ${offer.roots.join(', ')}',
+                            style: const TextStyle(fontSize: 12, color: Colors.blueGrey),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
-                      ),
+                      ],
                     ],
                   ),
                 ),

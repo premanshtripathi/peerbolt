@@ -854,11 +854,43 @@ impl EngineInner {
         }
     }
 
+    fn prune_empty_dirs_recursive(dir: &std::path::Path, is_root: bool, depth: usize) -> bool {
+        if depth > 64 {
+            return false;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return false;
+        };
+        let mut has_remaining = false;
+        for entry in entries.flatten() {
+            let Ok(ft) = entry.file_type() else {
+                has_remaining = true;
+                continue;
+            };
+            if ft.is_symlink() {
+                has_remaining = true;
+                continue;
+            }
+            if ft.is_dir() {
+                if !Self::prune_empty_dirs_recursive(&entry.path(), false, depth + 1) {
+                    has_remaining = true;
+                }
+            } else {
+                has_remaining = true;
+            }
+        }
+        if !is_root && !has_remaining {
+            return std::fs::remove_dir(dir).is_ok();
+        }
+        false
+    }
+
     fn cleanup_session_partials(dest_dir: &std::path::Path, started_at: std::time::SystemTime) {
         let cutoff = started_at
             .checked_sub(Duration::from_secs(2))
             .unwrap_or(std::time::UNIX_EPOCH);
         Self::remove_recent_parts_recursive(dest_dir, cutoff, 0);
+        Self::prune_empty_dirs_recursive(dest_dir, true, 0);
         cleanup_orphan_journal_if_no_parts(dest_dir);
     }
 
@@ -1470,6 +1502,48 @@ mod tests {
         cleanup_orphan_journal_if_no_parts(&base);
         assert!(!journal.exists());
         assert!(keep_file.exists());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_cleanup_session_partials_prunes_empty_nested_dirs_and_keeps_nonempty() {
+        let base = std::env::temp_dir().join(format!(
+            "secureshare_prune_empty_dirs_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let empty_tree = base.join("folder_a").join("sub_empty");
+        let keep_tree = base.join("folder_b").join("sub_keep");
+        std::fs::create_dir_all(&empty_tree).unwrap();
+        std::fs::create_dir_all(&keep_tree).unwrap();
+
+        let started_at = std::time::SystemTime::now();
+        let part_a = empty_tree.join("clip.mp4.part");
+        let part_b = keep_tree.join("clip2.mp4.part");
+        let finalized = keep_tree.join("done.txt");
+        let journal = base.join(".secureshare.journal");
+        std::fs::write(&part_a, b"partial-a").unwrap();
+        std::fs::write(&part_b, b"partial-b").unwrap();
+        std::fs::write(&finalized, b"keep-me").unwrap();
+        std::fs::write(&journal, b"journal").unwrap();
+
+        EngineInner::cleanup_session_partials(&base, started_at);
+
+        assert!(!part_a.exists());
+        assert!(!part_b.exists());
+        assert!(!empty_tree.exists(), "empty nested subdir should be pruned");
+        assert!(
+            !base.join("folder_a").exists(),
+            "empty parent folder should be pruned"
+        );
+        assert!(keep_tree.exists(), "non-empty subdir must be preserved");
+        assert!(finalized.exists(), "completed file must be preserved");
+        assert!(!journal.exists(), "orphan journal must be removed");
+        assert!(base.exists(), "destination root must never be removed");
 
         let _ = std::fs::remove_dir_all(&base);
     }

@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../bridge_generated/models.dart';
 import '../../core/engine_controller.dart';
 import '../../native_channels/platform_channels.dart';
 
@@ -17,6 +18,55 @@ String formatStorageBytes(int bytes) {
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
   return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+}
+
+/// Folder-grouped partial transfer bucket for the Partials tab (#28).
+class PartialFolderGroup {
+  /// Empty string represents files directly in the root receive folder.
+  final String folderPath;
+  final List<FfiPartialTransfer> items;
+
+  const PartialFolderGroup({
+    required this.folderPath,
+    required this.items,
+  });
+
+  bool get isRoot => folderPath.isEmpty;
+  int get totalBytes => items.fold<int>(0, (sum, i) => sum + i.bytesTotal);
+}
+
+/// Extracts the parent folder path (normalized with `/`) from a partial's relative `fileName`.
+String partialParentFolder(String fileName) {
+  final normalized = fileName.replaceAll('\\', '/');
+  final slash = normalized.lastIndexOf('/');
+  if (slash <= 0) return '';
+  return normalized.substring(0, slash);
+}
+
+/// Extracts the leaf filename from a partial's relative `fileName`.
+String partialBaseName(String fileName) {
+  final normalized = fileName.replaceAll('\\', '/');
+  final slash = normalized.lastIndexOf('/');
+  if (slash < 0 || slash + 1 >= normalized.length) return normalized;
+  return normalized.substring(slash + 1);
+}
+
+/// Groups partial transfers by their parent subdirectory (root first, then alphabetical) (#28).
+List<PartialFolderGroup> groupPartialsByFolder(List<FfiPartialTransfer> partials) {
+  final buckets = <String, List<FfiPartialTransfer>>{};
+  for (final item in partials) {
+    final folder = partialParentFolder(item.fileName);
+    buckets.putIfAbsent(folder, () => <FfiPartialTransfer>[]).add(item);
+  }
+  final keys = buckets.keys.toList()
+    ..sort((a, b) {
+      if (a.isEmpty && b.isNotEmpty) return -1;
+      if (b.isEmpty && a.isNotEmpty) return 1;
+      return a.compareTo(b);
+    });
+  return [
+    for (final k in keys) PartialFolderGroup(folderPath: k, items: buckets[k]!),
+  ];
 }
 
 /// Partial transfers & allocated space manager (§6.11, §10.2).
@@ -238,83 +288,140 @@ class _PartialTransfersScreenState
                       ),
                     ),
                   )
-                : ListView.separated(
-                    padding: const EdgeInsets.all(12),
-                    itemCount: partials.length,
-                    separatorBuilder: (_, __) => const Divider(height: 1),
-                    itemBuilder: (ctx, idx) {
-                      final item = partials[idx];
-                      final allocated = item.bytesTotal;
-                      final received = math.min(
-                        item.completedSegments * _kSegmentBytes,
-                        allocated,
-                      );
-                      final progress = item.totalSegments > 0
-                          ? (item.completedSegments / item.totalSegments)
-                              .clamp(0.0, 1.0)
-                          : 0.0;
-                      final pct = (progress * 100).toStringAsFixed(0);
-
-                      return ListTile(
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 6,
-                        ),
-                        leading: CircleAvatar(
-                          backgroundColor: Colors.orange.withValues(alpha: 0.15),
-                          child: const Icon(
-                            Icons.incomplete_circle,
-                            color: Colors.orange,
-                          ),
-                        ),
-                        title: Text(
-                          item.fileName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        subtitle: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const SizedBox(height: 2),
-                            Text(
-                              '${formatStorageBytes(received)} received ($pct%) · '
-                              '${formatStorageBytes(allocated)} allocated',
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                            Text(
-                              'Segments: ${item.completedSegments} / ${item.totalSegments} — re-send same file to resume',
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onSurfaceVariant,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            LinearProgressIndicator(value: progress),
-                          ],
-                        ),
-                        trailing: IconButton(
-                          icon: const Icon(
-                            Icons.delete_forever_outlined,
-                            color: Colors.red,
-                          ),
-                          tooltip:
-                              'Delete & free ${formatStorageBytes(allocated)}',
-                          onPressed: () {
-                            ref
-                                .read(partialTransfersProvider.notifier)
-                                .deletePartial(item.partPath);
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  'Deleted ${item.fileName}.part — freed ${formatStorageBytes(allocated)}',
+                : Builder(
+                    builder: (ctx) {
+                      final groups = groupPartialsByFolder(partials);
+                      final showHeaders =
+                          groups.length > 1 || (groups.length == 1 && !groups.first.isRoot);
+                      return ListView.builder(
+                        padding: const EdgeInsets.all(12),
+                        itemCount: groups.length,
+                        itemBuilder: (ctx, gIdx) {
+                          final group = groups[gIdx];
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (showHeaders)
+                                Padding(
+                                  padding: EdgeInsets.fromLTRB(4, gIdx == 0 ? 4 : 14, 4, 4),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        group.isRoot
+                                            ? Icons.inbox_outlined
+                                            : Icons.folder_outlined,
+                                        size: 16,
+                                        color: Theme.of(ctx).colorScheme.primary,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Expanded(
+                                        child: Text(
+                                          group.isRoot ? 'Root Folder' : group.folderPath,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.bold,
+                                            color: Theme.of(ctx).colorScheme.primary,
+                                          ),
+                                        ),
+                                      ),
+                                      Text(
+                                        '${group.items.length} · ${formatStorageBytes(group.totalBytes)}',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                            );
-                          },
-                        ),
+                              for (int i = 0; i < group.items.length; i++) ...[
+                                if (i > 0) const Divider(height: 1),
+                                Builder(
+                                  builder: (ctx) {
+                                    final item = group.items[i];
+                                    final allocated = item.bytesTotal;
+                                    final received = math.min(
+                                      item.completedSegments * _kSegmentBytes,
+                                      allocated,
+                                    );
+                                    final progress = item.totalSegments > 0
+                                        ? (item.completedSegments / item.totalSegments)
+                                            .clamp(0.0, 1.0)
+                                        : 0.0;
+                                    final pct = (progress * 100).toStringAsFixed(0);
+                                    final displayName = showHeaders
+                                        ? partialBaseName(item.fileName)
+                                        : item.fileName;
+
+                                    return ListTile(
+                                      contentPadding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 6,
+                                      ),
+                                      leading: CircleAvatar(
+                                        backgroundColor: Colors.orange.withValues(alpha: 0.15),
+                                        child: const Icon(
+                                          Icons.incomplete_circle,
+                                          color: Colors.orange,
+                                        ),
+                                      ),
+                                      title: Text(
+                                        displayName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontWeight: FontWeight.bold),
+                                      ),
+                                      subtitle: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            '${formatStorageBytes(received)} received ($pct%) · '
+                                            '${formatStorageBytes(allocated)} allocated',
+                                            style: const TextStyle(fontSize: 12),
+                                          ),
+                                          Text(
+                                            'Segments: ${item.completedSegments} / ${item.totalSegments} — re-send same file to resume',
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              color: Theme.of(context)
+                                                  .colorScheme
+                                                  .onSurfaceVariant,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 6),
+                                          LinearProgressIndicator(value: progress),
+                                        ],
+                                      ),
+                                      trailing: IconButton(
+                                        icon: const Icon(
+                                          Icons.delete_forever_outlined,
+                                          color: Colors.red,
+                                        ),
+                                        tooltip:
+                                            'Delete & free ${formatStorageBytes(allocated)}',
+                                        onPressed: () {
+                                          ref
+                                              .read(partialTransfersProvider.notifier)
+                                              .deletePartial(item.partPath);
+                                          ScaffoldMessenger.of(context).showSnackBar(
+                                            SnackBar(
+                                              content: Text(
+                                                'Deleted ${item.fileName}.part — freed ${formatStorageBytes(allocated)}',
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ],
+                            ],
+                          );
+                        },
                       );
                     },
                   ),

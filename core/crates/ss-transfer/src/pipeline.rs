@@ -1639,6 +1639,11 @@ where
         return Err(TransferError::Wire(WireErrorCode::Protocol));
     }
 
+    // Seed receiver progress totals from the Offer summary so ProgressTick shows
+    // accurate files_done / files_total immediately while manifest pages stream (#26).
+    telemetry.set_files_total(offer.summary.files_est.min(u32::MAX as u64) as u32);
+    telemetry.set_bytes_total(offer.summary.bytes_est);
+
     let mut storage_provider = storage_provider;
     let mut _destination_root = destination_root;
 
@@ -1778,6 +1783,8 @@ where
     let mut resolver =
         CollisionResolver::new(fs_caps.case_sensitive, fs_caps.normalization_insensitive);
     let mut _total_session_entries = 0u64;
+    let mut manifest_files_total = 0u32;
+    let mut manifest_bytes_total = 0u64;
 
     loop {
         let (hdr, payload) = control_stream
@@ -1788,6 +1795,10 @@ where
         if hdr.ty == FrameType::ManifestEnd {
             let end_payload: ManifestEndPayload = ss_proto::decode_cbor(&payload)?;
             _total_session_entries = end_payload.total_entries;
+            if manifest_files_total > 0 || manifest_bytes_total > 0 {
+                telemetry.set_files_total(manifest_files_total);
+                telemetry.set_bytes_total(manifest_bytes_total);
+            }
             break;
         }
 
@@ -1847,6 +1858,8 @@ where
             }
 
             // Record manifest entry metadata even if skipped so mixed small-file packs stay offset-aligned
+            manifest_files_total = manifest_files_total.saturating_add(1);
+            manifest_bytes_total = manifest_bytes_total.saturating_add(entry.size);
             {
                 let mut s = shared.lock().await;
                 s.entries.insert(entry.id, entry.clone());

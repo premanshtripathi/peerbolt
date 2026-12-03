@@ -120,6 +120,12 @@ fn test_nested_partial_list_delete_and_journal_cleanup() {
         )
         .unwrap();
     assert!(!nested_part.exists());
+    assert!(!nested_dir.exists(), "empty nested subdir should be pruned");
+    assert!(
+        !dest.join("folder").exists(),
+        "empty parent subdir should be pruned"
+    );
+    assert!(dest.exists(), "destination root must remain intact");
     assert!(!journal.exists());
 
     drop(engine);

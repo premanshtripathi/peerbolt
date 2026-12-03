@@ -529,14 +529,25 @@ class SecureShareEngineService {
       final pathsToScan = <String>[];
 
       for (final name in rootNames) {
-        final candidate = File('$dirPath/$name');
-        if (await candidate.exists()) {
-          pathsToScan.add(candidate.path);
+        final full = '$dirPath${Platform.pathSeparator}$name';
+        final entityType = await FileSystemEntity.type(full, followLinks: false);
+        if (entityType == FileSystemEntityType.file) {
+          pathsToScan.add(full);
+        } else if (entityType == FileSystemEntityType.directory) {
+          // Recursively collect nested files from received folders (#27)
+          await for (final child
+              in Directory(full).list(recursive: true, followLinks: false)) {
+            if (child is File) {
+              final base = child.path.split(Platform.pathSeparator).last;
+              if (base.endsWith('.part') || base == '.secureshare.journal') continue;
+              pathsToScan.add(child.path);
+            }
+          }
         }
       }
 
       if (pathsToScan.isEmpty) {
-        await for (final entity in dir.list(followLinks: false)) {
+        await for (final entity in dir.list(recursive: true, followLinks: false)) {
           if (entity is File) {
             final base = entity.path.split(Platform.pathSeparator).last;
             if (base.endsWith('.part') || base == '.secureshare.journal') continue;

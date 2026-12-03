@@ -978,6 +978,18 @@ impl FfiEngine {
             if let Some(e) = last_err {
                 return Err(FfiCoreError::from(e));
             }
+
+            // Prune empty orphaned subdirectories up to (but never including) canon_dest (#28)
+            let mut cur_dir = target_path.parent().map(Path::to_path_buf);
+            while let Some(dir) = cur_dir {
+                if dir == canon_dest || !dir.starts_with(&canon_dest) {
+                    break;
+                }
+                if std::fs::remove_dir(&dir).is_err() {
+                    break;
+                }
+                cur_dir = dir.parent().map(Path::to_path_buf);
+            }
         }
 
         fn has_any_parts_recursive(dir: &Path, depth: usize) -> bool {

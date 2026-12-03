@@ -376,26 +376,40 @@ class TransferPlatformPlugin : FlutterPlugin, MethodCallHandler, ActivityAware, 
             result.error("NO_CONTEXT", "Context unavailable", null)
             return
         }
-        if (paths.isEmpty()) {
+        val uniquePaths = paths.asSequence().filter { it.isNotBlank() }.distinct().toList()
+        if (uniquePaths.isEmpty()) {
             result.success(emptyMap<String, String>())
             return
         }
-        val array = paths.toTypedArray()
-        val mapped = mutableMapOf<String, String>()
-        var remaining = array.size
 
+        // Process in sequential 64-file chunks so receiving 1,000+ photos never
+        // floods Binder IPC or stalls the UI thread (#27).
+        val chunks = uniquePaths.chunked(64)
+        val mapped = mutableMapOf<String, String>()
         val mainHandler = Handler(Looper.getMainLooper())
-        MediaScannerConnection.scanFile(ctx, array, null) { path, uri ->
-            synchronized(mapped) {
-                if (path != null && uri != null) {
-                    mapped[path] = uri.toString()
+
+        fun scanChunk(chunkIndex: Int) {
+            if (chunkIndex >= chunks.size) {
+                val snapshot = synchronized(mapped) { HashMap(mapped) }
+                mainHandler.post { result.success(snapshot) }
+                return
+            }
+            val batch = chunks[chunkIndex].toTypedArray()
+            var remaining = batch.size
+            MediaScannerConnection.scanFile(ctx, batch, null) { path, uri ->
+                val doneWithChunk = synchronized(mapped) {
+                    if (path != null && uri != null) {
+                        mapped[path] = uri.toString()
+                    }
+                    --remaining == 0
                 }
-                if (--remaining == 0) {
-                    val snapshot = HashMap(mapped)
-                    mainHandler.post { result.success(snapshot) }
+                if (doneWithChunk) {
+                    mainHandler.post { scanChunk(chunkIndex + 1) }
                 }
             }
         }
+
+        scanChunk(0)
     }
 
     private fun openMediaStoreDownloadFdInternal(displayName: String, subdir: String, result: Result) {

@@ -476,6 +476,7 @@ abstract class FfiEngineEvent {
         roots: rawRoots?.map((e) => e.toString()).toList() ?? const [],
         totalBytes: ((o['bytes_est'] ?? o['total_bytes']) as num?)?.toInt() ?? 0,
         totalFiles: ((o['files_est'] ?? o['total_files']) as num?)?.toInt() ?? 0,
+        totalDirs: ((o['dirs_est'] ?? o['total_dirs']) as num?)?.toInt() ?? 0,
         isFinal: o['is_final'] as bool? ?? true,
         hasExecutables:
             (o['has_executables_hint'] ?? o['has_executables']) as bool? ?? false,
@@ -562,8 +563,11 @@ class IncomingOfferEvent extends FfiEngineEvent {
   final List<String> roots;
   final int totalBytes;
   final int totalFiles;
+  final int totalDirs;
   final bool isFinal;
   final bool hasExecutables;
+
+  bool get isFolderTransfer => totalDirs > 0;
 
   const IncomingOfferEvent({
     required this.session,
@@ -571,6 +575,7 @@ class IncomingOfferEvent extends FfiEngineEvent {
     required this.roots,
     required this.totalBytes,
     required this.totalFiles,
+    this.totalDirs = 0,
     required this.isFinal,
     required this.hasExecutables,
   });

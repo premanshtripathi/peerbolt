@@ -295,7 +295,7 @@ class _StatsRow extends ConsumerWidget {
     final state = outcome?.state ?? tickState;
 
     final displayBytesDone = state == FfiSessionState.completed
-        ? ((outcome != null && outcome.bytesTransferred > 0)
+        ? (outcome != null
             ? outcome.bytesTransferred
             : (bytesTotal > 0 ? bytesTotal : bytesDone))
         : bytesDone;
@@ -303,7 +303,7 @@ class _StatsRow extends ConsumerWidget {
         ? bytesTotal
         : (state == FfiSessionState.completed ? displayBytesDone : 0);
     final displayFilesDone = state == FfiSessionState.completed
-        ? ((outcome != null && outcome.filesTransferred > 0)
+        ? (outcome != null
             ? outcome.filesTransferred
             : (filesTotal > 0 ? filesTotal : filesDone))
         : filesDone;
@@ -311,12 +311,14 @@ class _StatsRow extends ConsumerWidget {
         ? filesTotal
         : (state == FfiSessionState.completed ? displayFilesDone : 0);
 
-    final doneMB = (displayBytesDone / (1024 * 1024)).toStringAsFixed(1);
-    final totalMB = (displayBytesTotal / (1024 * 1024)).toStringAsFixed(1);
-    final sizeText = displayBytesTotal > 0 ? '$doneMB / $totalMB MB' : '$doneMB MB';
+    final sizeText = displayBytesTotal > 0
+        ? '${formatTransferBytes(displayBytesDone)} / ${formatTransferBytes(displayBytesTotal)}'
+        : formatTransferBytes(displayBytesDone);
     final filesText = displayFilesTotal > 0
-        ? ' ($displayFilesDone / $displayFilesTotal files)'
-        : (displayFilesDone > 0 ? ' ($displayFilesDone files)' : '');
+        ? ' ($displayFilesDone / $displayFilesTotal ${displayFilesTotal == 1 ? 'file' : 'files'})'
+        : (displayFilesDone > 0
+            ? ' ($displayFilesDone ${displayFilesDone == 1 ? 'file' : 'files'})'
+            : '');
     final etaText = switch (state) {
       FfiSessionState.completed => (outcome != null && outcome.durationMs > 0)
           ? 'Avg ${outcome.avgSpeedMBps.toStringAsFixed(1)} · Peak ${outcome.peakSpeedMBps.toStringAsFixed(1)} MB/s · ${formatDurationMs(outcome.durationMs)}'

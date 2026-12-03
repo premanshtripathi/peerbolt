@@ -117,6 +117,55 @@ class SecureSharePlatformChannel {
     }
   }
 
+  /// Opens Android's native document picker and returns real filesystem paths
+  /// plus zero-copy staged `content://` FD tokens for opaque providers.
+  static Future<PickedZeroCopyFiles> pickFilesZeroCopyRich() async {
+    if (!Platform.isAndroid) return const PickedZeroCopyFiles();
+    try {
+      final raw = await _channel.invokeMapMethod<dynamic, dynamic>('pickFilesZeroCopyRich');
+      if (raw == null) return const PickedZeroCopyFiles();
+      final paths = (raw['paths'] as List<dynamic>?)
+              ?.map((e) => e.toString().trim())
+              .where((p) => p.isNotEmpty)
+              .toList() ??
+          const <String>[];
+      final fdRefs = (raw['fdRefs'] as List<dynamic>?)
+              ?.map((e) => StagedFdRef.fromChannelMap(e as Map<dynamic, dynamic>?))
+              .whereType<StagedFdRef>()
+              .toList() ??
+          const <StagedFdRef>[];
+      return PickedZeroCopyFiles(paths: paths, fdRefs: fdRefs);
+    } catch (_) {
+      return const PickedZeroCopyFiles();
+    }
+  }
+
+  /// Atomically detaches staged Android `content://` FDs for immediate handoff to Rust `ss_ffi_send_to_peer`.
+  static Future<List<FfiFdSourceItem>> detachStagedFds(List<String> tokens) async {
+    if (!Platform.isAndroid || tokens.isEmpty) return const <FfiFdSourceItem>[];
+    final raw = await _channel.invokeListMethod<dynamic>('detachStagedFds', {
+      'tokens': tokens,
+    });
+    if (raw == null) return const <FfiFdSourceItem>[];
+    return raw
+        .map((e) => FfiFdSourceItem.fromChannelMap(e as Map<dynamic, dynamic>?))
+        .whereType<FfiFdSourceItem>()
+        .toList();
+  }
+
+  /// Closes and discards staged Android `content://` FDs when the user cancels or replaces a staged share.
+  static Future<bool> releaseStagedFds(List<String> tokens) async {
+    if (!Platform.isAndroid || tokens.isEmpty) return true;
+    try {
+      final res = await _channel.invokeMethod<bool>('releaseStagedFds', {
+        'tokens': tokens,
+      });
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Clears any temporary Android picker fallback copies once active sends finish.
   static Future<bool> clearPickerCache() async {
     if (!Platform.isAndroid) return true;

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
@@ -611,10 +612,12 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                 return;
               }
               try {
-                final path = await QuickTextHelper.writeTempQuickTextFile(trimmed);
-                final session = ref.read(engineServiceProvider).sendFiles(
+                final bytes = Uint8List.fromList(utf8.encode(trimmed));
+                final filename = QuickTextHelper.buildNoteFilename(DateTime.now());
+                final session = ref.read(engineServiceProvider).sendMemoryBlob(
                   targetAddrs: peer.addresses,
-                  paths: [path],
+                  name: filename,
+                  bytes: bytes,
                 );
                 if (ctx.mounted) Navigator.of(ctx).pop();
                 if (mounted) {
@@ -639,10 +642,9 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                 setSheetState(() => errorText = 'Text exceeds 64 KB limit.');
                 return;
               }
-              final path = await QuickTextHelper.writeTempQuickTextFile(trimmed);
-              ref.read(pendingShareProvider.notifier).state = PendingSharePayload(
-                paths: [path],
-                sharedText: trimmed,
+              replacePendingShare(
+                ref,
+                PendingSharePayload(sharedText: trimmed),
               );
               if (ctx.mounted) Navigator.of(ctx).pop();
             }
@@ -888,35 +890,52 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     );
   }
 
-  Future<List<String>> _materializePendingSharePaths(PendingSharePayload pending) async {
-    if (pending.hasFiles) {
-      return pending.paths;
-    }
-    if (pending.hasText) {
-      final path = await QuickTextHelper.writeTempQuickTextFile(pending.sharedText!);
-      return [path];
-    }
-    return const [];
-  }
-
   Future<void> _sendStagedPayload({
     required PendingSharePayload pending,
     required List<String> targetAddrs,
     String? qrUri,
   }) async {
-    final paths = await _materializePendingSharePaths(pending);
-    if (paths.isEmpty) return;
     final engine = ref.read(engineServiceProvider);
     try {
-      final session = engine.sendFiles(
-        targetAddrs: targetAddrs,
-        paths: paths,
-        qrUri: qrUri,
-      );
-      ref.read(pendingShareProvider.notifier).state = null;
-      if (mounted) {
+      int? lastSession;
+      if (pending.paths.isNotEmpty || pending.fdRefs.isNotEmpty) {
+        final fdItems = pending.fdRefs.isNotEmpty
+            ? await SecureSharePlatformChannel.detachStagedFds(pending.fdTokens)
+            : const <FfiFdSourceItem>[];
+        // Clear pending state right after detaching so tokens cannot be reused
+        ref.read(pendingShareProvider.notifier).state = null;
+        lastSession = engine.sendFiles(
+          targetAddrs: targetAddrs,
+          paths: pending.paths,
+          fdItems: fdItems,
+          qrUri: qrUri,
+        );
+      } else if (pending.memoryBlobs.isNotEmpty) {
+        ref.read(pendingShareProvider.notifier).state = null;
+        for (final blob in pending.memoryBlobs) {
+          lastSession = engine.sendMemoryBlob(
+            targetAddrs: targetAddrs,
+            name: blob.name,
+            bytes: blob.bytes,
+            mtimeNs: blob.mtimeNs == 0 ? null : blob.mtimeNs,
+            qrUri: qrUri,
+          );
+        }
+      } else if (pending.hasText) {
+        final trimmed = pending.sharedText!.trim();
+        final bytes = Uint8List.fromList(utf8.encode(trimmed));
+        final filename = QuickTextHelper.buildNoteFilename(DateTime.now());
+        ref.read(pendingShareProvider.notifier).state = null;
+        lastSession = engine.sendMemoryBlob(
+          targetAddrs: targetAddrs,
+          name: filename,
+          bytes: bytes,
+          qrUri: qrUri,
+        );
+      }
+      if (lastSession != null && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Starting transfer session #$session...')),
+          SnackBar(content: Text('Starting transfer session #$lastSession...')),
         );
       }
     } catch (e) {
@@ -935,21 +954,31 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
       return;
     }
 
-    List<String> validPaths;
+    List<String> validPaths = const [];
+    List<StagedFdRef> stagedFds = const [];
     if (Platform.isAndroid) {
-      validPaths = await SecureSharePlatformChannel.pickFilesZeroCopy();
+      final picked = await SecureSharePlatformChannel.pickFilesZeroCopyRich();
+      if (picked.isEmpty) return;
+      validPaths = picked.paths;
+      stagedFds = picked.fdRefs;
     } else {
       final result = await FilePicker.platform.pickFiles(allowMultiple: true);
       if (result == null || result.paths.isEmpty) return;
       validPaths = result.paths.whereType<String>().toList();
     }
-    if (validPaths.isEmpty) return;
+    if (validPaths.isEmpty && stagedFds.isEmpty) return;
 
     final engine = ref.read(engineServiceProvider);
     try {
+      final fdItems = stagedFds.isNotEmpty
+          ? await SecureSharePlatformChannel.detachStagedFds(
+              stagedFds.map((e) => e.token).toList(),
+            )
+          : const <FfiFdSourceItem>[];
       final session = engine.sendFiles(
         targetAddrs: targetAddrs,
         paths: validPaths,
+        fdItems: fdItems,
         qrUri: qrUri,
       );
       if (mounted) {
@@ -1166,7 +1195,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                       FilledButton(
                         onPressed: () {
                           final qr = pendingShare.qrUri!;
-                          ref.read(pendingShareProvider.notifier).state = null;
+                          replacePendingShare(ref, null);
                           _pickAndSendFiles(targetAddrs: const [], qrUri: qr);
                         },
                         child: const Text('Send'),
@@ -1179,8 +1208,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                     IconButton(
                       icon: const Icon(Icons.close, size: 18),
                       tooltip: 'Clear staged items',
-                      onPressed: () =>
-                          ref.read(pendingShareProvider.notifier).state = null,
+                      onPressed: () => replacePendingShare(ref, null),
                     ),
                   ],
                 ),

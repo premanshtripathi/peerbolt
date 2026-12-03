@@ -16,6 +16,8 @@ import android.os.Build
 import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
+import android.system.Os
+import android.system.OsConstants
 import android.view.WindowManager
 import android.provider.MediaStore
 import android.content.ContentUris
@@ -52,6 +54,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.KeyStore
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -67,6 +71,8 @@ import javax.crypto.spec.GCMParameterSpec
  * 3. ConnectivityManager.NetworkCallback handle tracking and socket binding (`android_setsocknetwork`).
  * 4. Wi-Fi Direct 5 GHz group creation and MulticastLock.
  */
+private typealias ChannelDict = Map<String, Any>
+
 class TransferPlatformPlugin :
     FlutterPlugin,
     MethodCallHandler,
@@ -74,12 +80,31 @@ class TransferPlatformPlugin :
     PluginRegistry.ActivityResultListener,
     PluginRegistry.NewIntentListener,
     PluginRegistry.RequestPermissionsResultListener {
+    private data class StagedFdEntry(
+        val pfd: ParcelFileDescriptor,
+        val name: String,
+        val size: Long,
+        val mtimeNs: Long
+    )
+
+    private sealed class ResolvedSourceItem {
+        data class LocalPath(val path: String) : ResolvedSourceItem()
+        data class StagedFd(
+            val token: String,
+            val name: String,
+            val size: Long,
+            val mtimeNs: Long
+        ) : ResolvedSourceItem()
+    }
+
     private var activityBinding: ActivityPluginBinding? = null
     private var pendingPickResult: Result? = null
+    private var pendingRichPickResult: Result? = null
     private var pendingDirPickResult: Result? = null
     private var pendingNotifPermResult: Result? = null
     private var pendingInitialShare: Map<String, Any?>? = null
     private var flutterReadyForShareEvents: Boolean = false
+    private val stagedFds = ConcurrentHashMap<String, StagedFdEntry>()
     private var activity: Activity? = null
     private lateinit var channel: MethodChannel
     private var context: Context? = null
@@ -132,6 +157,7 @@ class TransferPlatformPlugin :
         if (activePluginRef?.get() === this) {
             activePluginRef = null
         }
+        releaseAllStagedFdsInternal()
         channel.setMethodCallHandler(null)
         releaseMulticastLockInternal()
         teardownNetworkCallback()
@@ -145,6 +171,16 @@ class TransferPlatformPlugin :
             "requestStoragePermission" -> requestStoragePermissionInternal(result)
             "getPublicDownloadsDir" -> result.success(getPublicDownloadsDirInternal())
             "pickFilesZeroCopy" -> pickFilesZeroCopyInternal(result)
+            "pickFilesZeroCopyRich" -> pickFilesZeroCopyRichInternal(result)
+            "detachStagedFds" -> {
+                val tokens = call.argument<List<String>>("tokens") ?: emptyList()
+                detachStagedFdsInternal(tokens, result)
+            }
+            "releaseStagedFds" -> {
+                val tokens = call.argument<List<String>>("tokens") ?: emptyList()
+                releaseStagedFdsInternal(tokens)
+                result.success(true)
+            }
             "pickDirectoryZeroCopy" -> pickDirectoryZeroCopyInternal(result)
             "clearPickerCache" -> {
                 context?.let { clearPickerFallbackCacheInternal(it) }
@@ -1005,14 +1041,37 @@ class TransferPlatformPlugin :
         }
 
         pluginScope.launch(Dispatchers.IO) {
-            val resolvedPaths = uris.mapNotNull { resolveUriToRealPathOrCache(ctx, it) }.distinct()
+            val resolvedPaths = mutableListOf<String>()
+            val seenPaths = mutableSetOf<String>()
+            val fdRefs = mutableListOf<ChannelDict>()
+            for (uri in uris) {
+                when (val item = resolveUriZeroCopy(ctx, uri)) {
+                    is ResolvedSourceItem.LocalPath -> {
+                        if (seenPaths.add(item.path)) {
+                            resolvedPaths.add(item.path)
+                        }
+                    }
+                    is ResolvedSourceItem.StagedFd -> {
+                        fdRefs.add(
+                            mapOf(
+                                "token" to item.token,
+                                "name" to item.name,
+                                "size" to item.size,
+                                "mtimeNs" to item.mtimeNs
+                            )
+                        )
+                    }
+                    null -> {}
+                }
+            }
             val payload = mapOf(
                 "paths" to resolvedPaths,
+                "fdRefs" to fdRefs,
                 "text" to sharedText,
                 "qrUri" to null
             )
             withContext(Dispatchers.Main) {
-                if (resolvedPaths.isNotEmpty() || sharedText != null) {
+                if (resolvedPaths.isNotEmpty() || fdRefs.isNotEmpty() || sharedText != null) {
                     deliverSharePayload(payload, isWarmNewIntent)
                 }
             }
@@ -1020,14 +1079,24 @@ class TransferPlatformPlugin :
         return true
     }
 
+    private fun releasePayloadStagedFds(payload: Map<String, Any?>?) {
+        val rawRefs = payload?.get("fdRefs") as? List<*> ?: return
+        val tokens = rawRefs.mapNotNull { (it as? Map<*, *>)?.get("token")?.toString() }
+        if (tokens.isNotEmpty()) {
+            releaseStagedFdsInternal(tokens)
+        }
+    }
+
     private fun deliverSharePayload(payload: Map<String, Any?>, isWarmNewIntent: Boolean) {
         if (isWarmNewIntent || flutterReadyForShareEvents) {
             try {
                 channel.invokeMethod("onSharedContent", payload)
             } catch (_: Exception) {
+                releasePayloadStagedFds(pendingInitialShare)
                 pendingInitialShare = payload
             }
         } else {
+            releasePayloadStagedFds(pendingInitialShare)
             pendingInitialShare = payload
         }
     }
@@ -1047,6 +1116,92 @@ class TransferPlatformPlugin :
             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
         }
         act.startActivityForResult(intent, 9002)
+    }
+
+    private fun pickFilesZeroCopyRichInternal(result: Result) {
+        val act = activity
+        if (act == null) {
+            result.error("NO_ACTIVITY", "Activity is not attached", null)
+            return
+        }
+        pendingRichPickResult?.success(
+            mapOf("paths" to emptyList<String>(), "fdRefs" to emptyList<ChannelDict>())
+        )
+        pendingRichPickResult = result
+
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        act.startActivityForResult(intent, 9005)
+    }
+
+    private fun detachStagedFdsInternal(tokens: List<String>, result: Result) {
+        if (tokens.isEmpty()) {
+            result.success(emptyList<ChannelDict>())
+            return
+        }
+        // Validate every token exists before detaching any descriptor to avoid partial leaks.
+        val missing = tokens.filter { !stagedFds.containsKey(it) }
+        if (missing.isNotEmpty()) {
+            result.error("STAGED_FD_MISSING", "Missing staged FD token(s): ${missing.joinToString(",")}", null)
+            return
+        }
+
+        val entries = mutableListOf<StagedFdEntry>()
+        for (token in tokens) {
+            val entry = stagedFds.remove(token)
+            if (entry == null) {
+                for (e in entries) {
+                    try { e.pfd.close() } catch (_: Exception) {}
+                }
+                result.error("STAGED_FD_RACE", "Staged FD token already consumed: $token", null)
+                return
+            }
+            entries.add(entry)
+        }
+
+        val detached = mutableListOf<ChannelDict>()
+        try {
+            for (entry in entries) {
+                val rawFd = entry.pfd.detachFd()
+                detached.add(
+                    mapOf(
+                        "fd" to rawFd,
+                        "name" to entry.name,
+                        "size" to entry.size,
+                        "mtime_ns" to entry.mtimeNs
+                    )
+                )
+            }
+            result.success(detached)
+        } catch (e: Exception) {
+            for (item in detached) {
+                val fd = (item["fd"] as? Number)?.toInt() ?: -1
+                if (fd >= 0) {
+                    try { ParcelFileDescriptor.adoptFd(fd).close() } catch (_: Exception) {}
+                }
+            }
+            for (entry in entries) {
+                try { entry.pfd.close() } catch (_: Exception) {}
+            }
+            result.error("DETACH_FD_FAILED", e.message, null)
+        }
+    }
+
+    private fun releaseStagedFdsInternal(tokens: List<String>) {
+        for (token in tokens) {
+            val entry = stagedFds.remove(token) ?: continue
+            try {
+                entry.pfd.close()
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun releaseAllStagedFdsInternal() {
+        val keys = stagedFds.keys.toList()
+        releaseStagedFdsInternal(keys)
     }
 
     private fun getDeviceNameInternal(): String {
@@ -1148,6 +1303,66 @@ class TransferPlatformPlugin :
             res.success(resolveTreeUriToPath(data.data!!))
             return true
         }
+        if (requestCode == 9005) {
+            val res = pendingRichPickResult ?: return true
+            pendingRichPickResult = null
+
+            if (resultCode != Activity.RESULT_OK || data == null) {
+                res.success(
+                    mapOf("paths" to emptyList<String>(), "fdRefs" to emptyList<ChannelDict>())
+                )
+                return true
+            }
+
+            val uris = mutableListOf<Uri>()
+            val clip = data.clipData
+            if (clip != null) {
+                for (i in 0 until clip.itemCount) {
+                    clip.getItemAt(i)?.uri?.let { uris.add(it) }
+                }
+            } else {
+                data.data?.let { uris.add(it) }
+            }
+
+            val ctx = context
+            if (ctx == null) {
+                res.success(
+                    mapOf("paths" to emptyList<String>(), "fdRefs" to emptyList<ChannelDict>())
+                )
+                return true
+            }
+
+            pluginScope.launch(Dispatchers.IO) {
+                val resolvedPaths = mutableListOf<String>()
+                val seenPaths = mutableSetOf<String>()
+                val fdRefs = mutableListOf<ChannelDict>()
+                for (uri in uris) {
+                    when (val item = resolveUriZeroCopy(ctx, uri)) {
+                        is ResolvedSourceItem.LocalPath -> {
+                            if (seenPaths.add(item.path)) {
+                                resolvedPaths.add(item.path)
+                            }
+                        }
+                        is ResolvedSourceItem.StagedFd -> {
+                            fdRefs.add(
+                                mapOf(
+                                    "token" to item.token,
+                                    "name" to item.name,
+                                    "size" to item.size,
+                                    "mtimeNs" to item.mtimeNs
+                                )
+                            )
+                        }
+                        null -> {}
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    res.success(mapOf("paths" to resolvedPaths, "fdRefs" to fdRefs))
+                }
+            }
+            return true
+        }
+
         if (requestCode != 9002) return false
         val res = pendingPickResult ?: return true
         pendingPickResult = null
@@ -1182,9 +1397,11 @@ class TransferPlatformPlugin :
         return true
     }
 
-    private fun resolveUriToRealPathOrCache(ctx: Context, uri: Uri): String? {
+    private fun resolveUriToLocalPathOnly(ctx: Context, uri: Uri): String? {
         if ("file".equals(uri.scheme, ignoreCase = true)) {
-            return uri.path
+            val p = uri.path ?: return null
+            val f = File(p)
+            return if (f.exists() && f.isFile && f.canRead()) f.absolutePath else null
         }
 
         if (DocumentsContract.isDocumentUri(ctx, uri)) {
@@ -1201,7 +1418,7 @@ class TransferPlatformPlugin :
                             "/storage/$type"
                         }
                         val candidate = File(base, relPath)
-                        if (candidate.exists() && candidate.canRead()) {
+                        if (candidate.exists() && candidate.isFile && candidate.canRead()) {
                             return candidate.absolutePath
                         }
                     }
@@ -1209,7 +1426,8 @@ class TransferPlatformPlugin :
                 "com.android.providers.downloads.documents" -> {
                     if (docId.startsWith("raw:")) {
                         val raw = docId.removePrefix("raw:")
-                        if (File(raw).canRead()) return raw
+                        val f = File(raw)
+                        if (f.exists() && f.isFile && f.canRead()) return raw
                     }
                     val numId = docId.removePrefix("msf:").toLongOrNull()
                     if (numId != null) {
@@ -1219,7 +1437,8 @@ class TransferPlatformPlugin :
                             ContentUris.withAppendedId(Uri.parse("content://downloads/public_downloads"), numId)
                         }
                         queryDataColumn(ctx, contentUri, null, null)?.let { path ->
-                            if (File(path).canRead()) return path
+                            val f = File(path)
+                            if (f.exists() && f.isFile && f.canRead()) return path
                         }
                     }
                 }
@@ -1237,7 +1456,8 @@ class TransferPlatformPlugin :
                         }
                         if (contentUri != null) {
                             queryDataColumn(ctx, contentUri, "_id=?", arrayOf(id))?.let { path ->
-                                if (File(path).canRead()) return path
+                                val f = File(path)
+                                if (f.exists() && f.isFile && f.canRead()) return path
                             }
                         }
                     }
@@ -1247,10 +1467,96 @@ class TransferPlatformPlugin :
 
         // Generic MediaStore _data lookup
         queryDataColumn(ctx, uri, null, null)?.let { path ->
-            if (File(path).canRead()) return path
+            val f = File(path)
+            if (f.exists() && f.isFile && f.canRead()) return path
         }
 
-        // Last-resort fallback only for virtual/cloud URIs with no local path
+        return null
+    }
+
+    private fun tryStageSeekableFd(ctx: Context, uri: Uri): ResolvedSourceItem.StagedFd? {
+        var pfd: ParcelFileDescriptor? = null
+        try {
+            pfd = ctx.contentResolver.openFileDescriptor(uri, "r") ?: return null
+            val st = Os.fstat(pfd.fileDescriptor)
+            // Must be a regular seekable file so Rust's concurrent pread works without ESPIPE
+            if (!OsConstants.S_ISREG(st.st_mode)) {
+                pfd.close()
+                return null
+            }
+            Os.lseek(pfd.fileDescriptor, 0L, OsConstants.SEEK_CUR)
+
+            var name = "shared_file_${System.currentTimeMillis()}"
+            var queriedSize = -1L
+            var mtimeNs = st.st_mtime * 1_000_000_000L
+            ctx.contentResolver.query(
+                uri,
+                arrayOf(
+                    OpenableColumns.DISPLAY_NAME,
+                    OpenableColumns.SIZE,
+                    DocumentsContract.Document.COLUMN_LAST_MODIFIED
+                ),
+                null,
+                null,
+                null
+            )?.use { c ->
+                if (c.moveToFirst()) {
+                    val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (nameIdx >= 0 && !c.isNull(nameIdx)) {
+                        c.getString(nameIdx)?.takeIf { it.isNotBlank() }?.let { name = it }
+                    }
+                    val sizeIdx = c.getColumnIndex(OpenableColumns.SIZE)
+                    if (sizeIdx >= 0 && !c.isNull(sizeIdx)) {
+                        queriedSize = c.getLong(sizeIdx)
+                    }
+                    val modIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                    if (modIdx >= 0 && !c.isNull(modIdx)) {
+                        val ms = c.getLong(modIdx)
+                        if (ms > 0L) mtimeNs = ms * 1_000_000L
+                    }
+                }
+            }
+
+            val statSize = st.st_size
+            // Guard against broken virtual providers where fstat reports 0 bytes despite non-empty metadata
+            if (statSize == 0L && queriedSize > 0L) {
+                pfd.close()
+                return null
+            }
+            val finalSize = if (statSize >= 0L) statSize else queriedSize.coerceAtLeast(0L)
+            val token = UUID.randomUUID().toString()
+            stagedFds[token] = StagedFdEntry(
+                pfd = pfd,
+                name = name,
+                size = finalSize,
+                mtimeNs = mtimeNs
+            )
+            pfd = null // Ownership transferred to stagedFds
+            return ResolvedSourceItem.StagedFd(
+                token = token,
+                name = name,
+                size = finalSize,
+                mtimeNs = mtimeNs
+            )
+        } catch (_: Exception) {
+            try { pfd?.close() } catch (_: Exception) {}
+            return null
+        }
+    }
+
+    /// Strict zero-copy URI resolution order:
+    /// 1. Direct readable filesystem path (0 copy, 0 FD held)
+    /// 2. Seekable regular `content://` ParcelFileDescriptor staged by token (0 copy, concurrent pread in Rust)
+    /// 3. Last-resort cache copy ONLY for non-seekable virtual cloud pipes (e.g., Drive export streams)
+    private fun resolveUriZeroCopy(ctx: Context, uri: Uri): ResolvedSourceItem? {
+        resolveUriToLocalPathOnly(ctx, uri)?.let { return ResolvedSourceItem.LocalPath(it) }
+        tryStageSeekableFd(ctx, uri)?.let { return it }
+        copyUriToCacheFallback(ctx, uri)?.let { return ResolvedSourceItem.LocalPath(it) }
+        return null
+    }
+
+    private fun resolveUriToRealPathOrCache(ctx: Context, uri: Uri): String? {
+        resolveUriToLocalPathOnly(ctx, uri)?.let { return it }
         return copyUriToCacheFallback(ctx, uri)
     }
 

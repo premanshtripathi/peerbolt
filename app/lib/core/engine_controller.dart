@@ -1429,17 +1429,13 @@ class SecureShareEngineService {
 
   List<FfiInterfaceInfo> scanInterfaces() => _bindings.scanInterfaces();
 
-  int sendFiles({
+  void _recordOutgoingSessionMetadata({
+    required int session,
     required List<String> targetAddrs,
-    required List<String> paths,
+    required List<String> displayNames,
     String? qrUri,
     String? peerName,
   }) {
-    final session = _bindings.sendToPeer(
-      targetAddrs: targetAddrs,
-      sourcePaths: paths,
-      qrUri: qrUri,
-    );
     FfiPeerInfo? matchedPeer;
     for (final addr in targetAddrs) {
       matchedPeer = _peersByAddr[addr] ?? _peersByAddr[addr.split(':').first];
@@ -1465,10 +1461,62 @@ class SecureShareEngineService {
         _sessionPeerIdShort[session] = matchedPeer.peerIdHex.substring(0, 8);
       }
     }
-    _sessionFileNames[session] = paths
-        .map((p) => p.split(Platform.pathSeparator).last)
-        .toList();
-    _sessionFilesTotal[session] = paths.length;
+    _sessionFileNames[session] = displayNames;
+    _sessionFilesTotal[session] = displayNames.length;
+  }
+
+  int sendFiles({
+    required List<String> targetAddrs,
+    List<String> paths = const [],
+    List<FfiFdSourceItem> fdItems = const [],
+    String? qrUri,
+    String? peerName,
+  }) {
+    final session = _bindings.sendToPeer(
+      targetAddrs: targetAddrs,
+      sourcePaths: paths,
+      fdItems: fdItems,
+      qrUri: qrUri,
+    );
+    final names = <String>[
+      ...paths.map((p) => p.split(Platform.pathSeparator).last),
+      ...fdItems.map((f) => f.name),
+    ];
+    _recordOutgoingSessionMetadata(
+      session: session,
+      targetAddrs: targetAddrs,
+      displayNames: names,
+      qrUri: qrUri,
+      peerName: peerName,
+    );
+    return session;
+  }
+
+  /// Sends an in-memory UTF-8 or binary payload (e.g., Quick Text or clipboard screenshot)
+  /// directly from RAM without writing any temporary file to disk on the sender.
+  int sendMemoryBlob({
+    required List<String> targetAddrs,
+    required String name,
+    required Uint8List bytes,
+    int? mtimeNs,
+    String? qrUri,
+    String? peerName,
+  }) {
+    final effectiveMtime = mtimeNs ?? (DateTime.now().microsecondsSinceEpoch * 1000);
+    final session = _bindings.sendMemoryBlob(
+      targetAddrs: targetAddrs,
+      name: name,
+      bytes: bytes,
+      mtimeNs: effectiveMtime,
+      qrUri: qrUri,
+    );
+    _recordOutgoingSessionMetadata(
+      session: session,
+      targetAddrs: targetAddrs,
+      displayNames: [name],
+      qrUri: qrUri,
+      peerName: peerName,
+    );
     return session;
   }
 
@@ -2321,5 +2369,20 @@ class TransferHistoryNotifier extends StateNotifier<List<TransferRecord>> {
   }
 }
 
-/// Staged files/text/link delivered via Android Share Sheet (#30) or desktop drop (#31).
+/// Staged files/FDs/blobs/text/link delivered via Android Share Sheet (#30) or desktop drop (#31).
 final pendingShareProvider = StateProvider<PendingSharePayload?>((ref) => null);
+
+/// Replaces or clears [pendingShareProvider], deterministically releasing any previously
+/// staged Android `content://` FDs that are no longer referenced.
+void replacePendingShare(WidgetRef ref, PendingSharePayload? next) {
+  final previous = ref.read(pendingShareProvider);
+  ref.read(pendingShareProvider.notifier).state = next;
+  if (previous != null && previous.hasFdRefs) {
+    final keptTokens = next?.fdTokens.toSet() ?? const <String>{};
+    final toRelease =
+        previous.fdTokens.where((t) => !keptTokens.contains(t)).toList();
+    if (toRelease.isNotEmpty) {
+      unawaited(SecureSharePlatformChannel.releaseStagedFds(toRelease));
+    }
+  }
+}

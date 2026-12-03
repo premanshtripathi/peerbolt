@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
+import '../core/share_intent_model.dart';
 import 'models.dart';
 
 // Native function typedefs for FFI bindings
@@ -31,6 +33,9 @@ typedef _DartScanInterfaces = Pointer<Utf8> Function();
 
 typedef _NativeSendToPeer = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _DartSendToPeer = Pointer<Utf8> Function(Pointer<Utf8>);
+
+typedef _NativeSendMemoryBlob = Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Uint8>, Size);
+typedef _DartSendMemoryBlob = Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Uint8>, int);
 
 typedef _NativeAcceptOffer = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _DartAcceptOffer = Pointer<Utf8> Function(Pointer<Utf8>);
@@ -105,6 +110,7 @@ class SsFfiBindings {
   late final _DartSetVisibility _setVisibility;
   late final _DartScanInterfaces _scanInterfaces;
   late final _DartSendToPeer _sendToPeer;
+  late final _DartSendMemoryBlob _sendMemoryBlob;
   late final _DartAcceptOffer _acceptOffer;
   late final _DartDeclineOffer _declineOffer;
   late final _DartConfirmSas _confirmSas;
@@ -135,6 +141,7 @@ class SsFfiBindings {
     _setVisibility = _lib.lookupFunction<_NativeSetVisibility, _DartSetVisibility>('ss_ffi_set_visibility');
     _scanInterfaces = _lib.lookupFunction<_NativeScanInterfaces, _DartScanInterfaces>('ss_ffi_scan_interfaces');
     _sendToPeer = _lib.lookupFunction<_NativeSendToPeer, _DartSendToPeer>('ss_ffi_send_to_peer');
+    _sendMemoryBlob = _lib.lookupFunction<_NativeSendMemoryBlob, _DartSendMemoryBlob>('ss_ffi_send_memory_blob');
     _acceptOffer = _lib.lookupFunction<_NativeAcceptOffer, _DartAcceptOffer>('ss_ffi_accept_offer');
     _declineOffer = _lib.lookupFunction<_NativeDeclineOffer, _DartDeclineOffer>('ss_ffi_decline_offer');
     _confirmSas = _lib.lookupFunction<_NativeConfirmSas, _DartConfirmSas>('ss_ffi_confirm_sas');
@@ -280,15 +287,17 @@ class SsFfiBindings {
     return res?.map((e) => FfiInterfaceInfo.fromJson(e as Map<String, dynamic>)).toList() ?? [];
   }
 
-  /// Initiates an outgoing file transfer session.
+  /// Initiates an outgoing zero-copy file transfer session from local paths and/or detached Unix FDs.
   int sendToPeer({
     required List<String> targetAddrs,
-    required List<String> sourcePaths,
+    List<String> sourcePaths = const [],
+    List<FfiFdSourceItem> fdItems = const [],
     String? qrUri,
   }) {
     final body = jsonEncode({
       'target_addrs': targetAddrs,
       'source_paths': sourcePaths,
+      if (fdItems.isNotEmpty) 'fd_items': fdItems.map((e) => e.toJson()).toList(),
       if (qrUri != null) 'qr_uri': qrUri,
     });
     final cstr = body.toNativeUtf8();
@@ -297,6 +306,38 @@ class SsFfiBindings {
       return (res as num).toInt();
     } finally {
       calloc.free(cstr);
+    }
+  }
+
+  /// Initiates an outgoing transfer directly from an in-memory byte buffer
+  /// (e.g., Quick Text or clipboard screenshot) with zero sender temp files.
+  int sendMemoryBlob({
+    required List<String> targetAddrs,
+    required String name,
+    required Uint8List bytes,
+    int mtimeNs = 0,
+    String? qrUri,
+  }) {
+    final meta = jsonEncode({
+      'target_addrs': targetAddrs,
+      'name': name,
+      'mtime_ns': mtimeNs,
+      if (qrUri != null) 'qr_uri': qrUri,
+    });
+    final metaCstr = meta.toNativeUtf8();
+    final Pointer<Uint8> dataPtr =
+        bytes.isEmpty ? nullptr : calloc<Uint8>(bytes.length);
+    try {
+      if (bytes.isNotEmpty) {
+        dataPtr.asTypedList(bytes.length).setAll(0, bytes);
+      }
+      final res = _invokeJson(() => _sendMemoryBlob(metaCstr, dataPtr, bytes.length));
+      return (res as num).toInt();
+    } finally {
+      calloc.free(metaCstr);
+      if (dataPtr != nullptr) {
+        calloc.free(dataPtr);
+      }
     }
   }
 

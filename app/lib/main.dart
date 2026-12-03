@@ -197,7 +197,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
 
   void _handleIncomingShare(PendingSharePayload payload) {
     if (!mounted || payload.isEmpty) return;
-    ref.read(pendingShareProvider.notifier).state = payload;
+    replacePendingShare(ref, payload);
     if (_currentIndex != 0) {
       setState(() => _currentIndex = 0);
     }

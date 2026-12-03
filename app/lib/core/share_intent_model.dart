@@ -1,27 +1,136 @@
+import 'dart:typed_data';
+
+/// Reference to a seekable Android `content://` descriptor held natively by token
+/// so zero bytes are copied into app cache before transfer.
+class StagedFdRef {
+  final String token;
+  final String name;
+  final int size;
+  final int mtimeNs;
+
+  const StagedFdRef({
+    required this.token,
+    required this.name,
+    this.size = 0,
+    this.mtimeNs = 0,
+  });
+
+  static StagedFdRef? fromChannelMap(Map<dynamic, dynamic>? raw) {
+    if (raw == null) return null;
+    final token = raw['token']?.toString().trim() ?? '';
+    final name = raw['name']?.toString().trim() ?? '';
+    if (token.isEmpty || name.isEmpty) return null;
+    return StagedFdRef(
+      token: token,
+      name: name,
+      size: (raw['size'] as num?)?.toInt() ?? 0,
+      mtimeNs: (raw['mtimeNs'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+/// Detached Unix/Android file descriptor ready to be handed directly to Rust `ss_ffi_send_to_peer`.
+class FfiFdSourceItem {
+  final int fd;
+  final String name;
+  final int size;
+  final int mtimeNs;
+
+  const FfiFdSourceItem({
+    required this.fd,
+    required this.name,
+    this.size = 0,
+    this.mtimeNs = 0,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'fd': fd,
+        'name': name,
+        'size': size,
+        'mtime_ns': mtimeNs,
+      };
+
+  static FfiFdSourceItem? fromChannelMap(Map<dynamic, dynamic>? raw) {
+    if (raw == null) return null;
+    final fd = (raw['fd'] as num?)?.toInt() ?? -1;
+    final name = raw['name']?.toString().trim() ?? '';
+    if (fd < 0 || name.isEmpty) return null;
+    return FfiFdSourceItem(
+      fd: fd,
+      name: name,
+      size: (raw['size'] as num?)?.toInt() ?? 0,
+      mtimeNs: (raw['mtime_ns'] as num?)?.toInt() ??
+          (raw['mtimeNs'] as num?)?.toInt() ??
+          0,
+    );
+  }
+}
+
+/// In-memory payload (e.g., clipboard screenshot or Quick Text) sent directly from RAM with zero disk writes.
+class MemoryBlobItem {
+  final String name;
+  final Uint8List bytes;
+  final int mtimeNs;
+
+  const MemoryBlobItem({
+    required this.name,
+    required this.bytes,
+    this.mtimeNs = 0,
+  });
+}
+
+/// Result returned by Android zero-copy file picker (`pickFilesZeroCopyRich`).
+class PickedZeroCopyFiles {
+  final List<String> paths;
+  final List<StagedFdRef> fdRefs;
+
+  const PickedZeroCopyFiles({
+    this.paths = const [],
+    this.fdRefs = const [],
+  });
+
+  bool get isEmpty => paths.isEmpty && fdRefs.isEmpty;
+}
+
 /// Pure Dart models and formatters for Phase 5 (#29 live Android notification progress
-/// and #30 Android Share Sheet / deep-link staging).
+/// and #30 Android Share Sheet / deep-link staging) and zero-copy FD / RAM payloads.
 class PendingSharePayload {
   final List<String> paths;
+  final List<StagedFdRef> fdRefs;
+  final List<MemoryBlobItem> memoryBlobs;
   final String? sharedText;
   final String? qrUri;
 
   const PendingSharePayload({
     this.paths = const [],
+    this.fdRefs = const [],
+    this.memoryBlobs = const [],
     this.sharedText,
     this.qrUri,
   });
 
-  bool get hasFiles => paths.isNotEmpty;
+  bool get hasFdRefs => fdRefs.isNotEmpty;
+  bool get hasMemoryBlobs => memoryBlobs.isNotEmpty;
+  bool get hasFiles => paths.isNotEmpty || fdRefs.isNotEmpty || memoryBlobs.isNotEmpty;
   bool get hasText => sharedText != null && sharedText!.trim().isNotEmpty;
   bool get hasQrUri => qrUri != null && qrUri!.trim().isNotEmpty;
   bool get isEmpty => !hasFiles && !hasText && !hasQrUri;
 
+  int get totalFileItemCount => paths.length + fdRefs.length + memoryBlobs.length;
+  List<String> get fdTokens => fdRefs.map((e) => e.token).toList();
+
   String get summaryLabel {
-    if (paths.length == 1) {
-      return _basename(paths.first);
+    final count = totalFileItemCount;
+    if (count == 1) {
+      if (paths.length == 1) return _basename(paths.first);
+      if (fdRefs.length == 1) return fdRefs.first.name;
+      if (memoryBlobs.length == 1) {
+        final b = memoryBlobs.first;
+        return '${b.name} (${formatNotificationBytes(b.bytes.length)})';
+      }
     }
-    if (paths.length > 1) {
-      return '${paths.length} files ready to send';
+    if (count > 1) {
+      return '$count files ready to send';
     }
     if (hasText) {
       final cleaned = sharedText!.trim().replaceAll(RegExp(r'\s+'), ' ');
@@ -48,10 +157,16 @@ class PendingSharePayload {
             .where((p) => p.isNotEmpty)
             .toList() ??
         const <String>[];
+    final rawFdRefs = (raw['fdRefs'] as List<dynamic>?)
+            ?.map((e) => StagedFdRef.fromChannelMap(e as Map<dynamic, dynamic>?))
+            .whereType<StagedFdRef>()
+            .toList() ??
+        const <StagedFdRef>[];
     final rawText = (raw['text'] as String?)?.trim();
     final rawQr = (raw['qrUri'] as String?)?.trim();
     final payload = PendingSharePayload(
       paths: rawPaths,
+      fdRefs: rawFdRefs,
       sharedText: (rawText != null && rawText.isNotEmpty) ? rawText : null,
       qrUri: (rawQr != null && rawQr.isNotEmpty) ? rawQr : null,
     );

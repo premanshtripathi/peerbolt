@@ -166,6 +166,25 @@ class SecureSharePlatformChannel {
     }
   }
 
+  /// Reads the OS clipboard with priority: copied files/folders -> image/screenshot bytes -> plain text.
+  static Future<RichClipboardPayload> readRichClipboard() async {
+    try {
+      final raw = await _channel.invokeMapMethod<dynamic, dynamic>('readRichClipboard');
+      final parsed = RichClipboardPayload.fromChannelMap(raw);
+      if (!parsed.isEmpty) return parsed;
+    } catch (_) {
+      // Fall back to Flutter plain-text clipboard below
+    }
+    try {
+      final clip = await Clipboard.getData(Clipboard.kTextPlain);
+      final text = clip?.text;
+      if (text != null && text.trim().isNotEmpty) {
+        return RichClipboardPayload(kind: RichClipboardKind.text, text: text);
+      }
+    } catch (_) {}
+    return const RichClipboardPayload();
+  }
+
   /// Clears any temporary Android picker fallback copies once active sends finish.
   static Future<bool> clearPickerCache() async {
     if (!Platform.isAndroid) return true;

@@ -5,8 +5,10 @@
 #include "flutter/generated_plugin_registrant.h"
 #include "../linux_platform_plugin.h"
 #include <cstring>
+#include <ctime>
 #include <dlfcn.h>
 #include <string>
+#include <vector>
 
 static int g_sleep_inhibit_fd = -1;
 static FlMethodChannel* g_native_channel = nullptr;
@@ -36,6 +38,110 @@ FnAppIndicatorSetStatus g_fn_set_status = nullptr;
 GtkMenu* g_tray_menu = nullptr;
 GtkWidget* g_tray_status_item = nullptr;
 bool g_tray_available = false;
+
+constexpr size_t kMaxClipboardImageBytes = 32 * 1024 * 1024;
+
+std::string build_clipboard_image_name(const char* ext) {
+  std::time_t now = std::time(nullptr);
+  std::tm tm_buf{};
+  localtime_r(&now, &tm_buf);
+  char stamp[32];
+  std::strftime(stamp, sizeof(stamp), "%Y%m%d_%H%M%S", &tm_buf);
+  return std::string("Clipboard_") + stamp + ext;
+}
+
+FlValue* read_linux_rich_clipboard() {
+  FlValue* map = fl_value_new_map();
+  GtkClipboard* cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+  if (cb == nullptr) {
+    fl_value_set_string_take(map, "kind", fl_value_new_string("empty"));
+    return map;
+  }
+
+  // 1. Check copied file/folder URI list first (Nautilus, Dolphin, Thunar, etc.)
+  GdkAtom uri_atom = gdk_atom_intern("text/uri-list", FALSE);
+  GtkSelectionData* uri_data = gtk_clipboard_wait_for_contents(cb, uri_atom);
+  if (uri_data != nullptr) {
+    gchar** uris = gtk_selection_data_get_uris(uri_data);
+    gtk_selection_data_free(uri_data);
+    if (uris != nullptr) {
+      FlValue* paths = fl_value_new_list();
+      for (int i = 0; uris[i] != nullptr; ++i) {
+        gchar* local_path = g_filename_from_uri(uris[i], nullptr, nullptr);
+        if (local_path != nullptr) {
+          if (g_file_test(local_path, G_FILE_TEST_EXISTS)) {
+            fl_value_append_take(paths, fl_value_new_string(local_path));
+          }
+          g_free(local_path);
+        }
+      }
+      g_strfreev(uris);
+      if (fl_value_get_length(paths) > 0) {
+        fl_value_set_string_take(map, "kind", fl_value_new_string("files"));
+        fl_value_set_string_take(map, "paths", paths);
+        return map;
+      }
+      fl_value_unref(paths);
+    }
+  }
+
+  // 2. Check raw PNG image bytes directly (avoids unnecessary re-encoding)
+  GdkAtom png_atom = gdk_atom_intern("image/png", FALSE);
+  GtkSelectionData* png_data = gtk_clipboard_wait_for_contents(cb, png_atom);
+  if (png_data != nullptr) {
+    gint len = 0;
+    const guchar* raw = gtk_selection_data_get_data_with_length(png_data, &len);
+    if (raw != nullptr && len > 0 && static_cast<size_t>(len) <= kMaxClipboardImageBytes) {
+      std::string name = build_clipboard_image_name(".png");
+      fl_value_set_string_take(map, "kind", fl_value_new_string("image"));
+      fl_value_set_string_take(map, "mime", fl_value_new_string("image/png"));
+      fl_value_set_string_take(map, "name", fl_value_new_string(name.c_str()));
+      fl_value_set_string_take(
+          map, "bytes", fl_value_new_uint8_list(raw, static_cast<size_t>(len)));
+      gtk_selection_data_free(png_data);
+      return map;
+    }
+    gtk_selection_data_free(png_data);
+  }
+
+  // 2b. Fallback to generic GdkPixbuf image encoded to PNG in RAM
+  GdkPixbuf* pixbuf = gtk_clipboard_wait_for_image(cb);
+  if (pixbuf != nullptr) {
+    gchar* buf = nullptr;
+    gsize buf_len = 0;
+    GError* err = nullptr;
+    gboolean ok = gdk_pixbuf_save_to_buffer(pixbuf, &buf, &buf_len, "png", &err, nullptr);
+    g_object_unref(pixbuf);
+    if (err != nullptr) g_error_free(err);
+    if (ok && buf != nullptr && buf_len > 0 && buf_len <= kMaxClipboardImageBytes) {
+      std::string name = build_clipboard_image_name(".png");
+      fl_value_set_string_take(map, "kind", fl_value_new_string("image"));
+      fl_value_set_string_take(map, "mime", fl_value_new_string("image/png"));
+      fl_value_set_string_take(map, "name", fl_value_new_string(name.c_str()));
+      fl_value_set_string_take(
+          map, "bytes",
+          fl_value_new_uint8_list(reinterpret_cast<const uint8_t*>(buf), buf_len));
+      g_free(buf);
+      return map;
+    }
+    if (buf != nullptr) g_free(buf);
+  }
+
+  // 3. Fallback to plain UTF-8 text
+  gchar* text = gtk_clipboard_wait_for_text(cb);
+  if (text != nullptr) {
+    if (text[0] != '\0') {
+      fl_value_set_string_take(map, "kind", fl_value_new_string("text"));
+      fl_value_set_string_take(map, "text", fl_value_new_string(text));
+      g_free(text);
+      return map;
+    }
+    g_free(text);
+  }
+
+  fl_value_set_string_take(map, "kind", fl_value_new_string("empty"));
+  return map;
+}
 
 void show_main_window() {
   if (g_main_window == nullptr) return;
@@ -256,6 +362,9 @@ static void secureshare_method_call_cb(FlMethodChannel* channel,
   } else if (strcmp(method, "bringWindowToFront") == 0) {
     show_main_window();
     g_autoptr(FlValue) result = fl_value_new_bool(TRUE);
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+  } else if (strcmp(method, "readRichClipboard") == 0) {
+    g_autoptr(FlValue) result = read_linux_rich_clipboard();
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
   } else {
     response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());

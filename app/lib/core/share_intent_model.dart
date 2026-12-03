@@ -174,6 +174,99 @@ class PendingSharePayload {
   }
 }
 
+enum RichClipboardKind { empty, files, image, text }
+
+/// Cross-OS clipboard snapshot supporting copied files, raw screenshots in RAM, and text.
+class RichClipboardPayload {
+  final RichClipboardKind kind;
+  final List<String> paths;
+  final List<StagedFdRef> fdRefs;
+  final Uint8List? imageBytes;
+  final String? imageName;
+  final String? imageMime;
+  final String? text;
+
+  const RichClipboardPayload({
+    this.kind = RichClipboardKind.empty,
+    this.paths = const [],
+    this.fdRefs = const [],
+    this.imageBytes,
+    this.imageName,
+    this.imageMime,
+    this.text,
+  });
+
+  bool get isEmpty => kind == RichClipboardKind.empty;
+
+  PendingSharePayload? toPendingSharePayload() {
+    switch (kind) {
+      case RichClipboardKind.files:
+        if (paths.isEmpty && fdRefs.isEmpty) return null;
+        return PendingSharePayload(paths: paths, fdRefs: fdRefs);
+      case RichClipboardKind.image:
+        final bytes = imageBytes;
+        if (bytes == null || bytes.isEmpty) return null;
+        final name = (imageName != null && imageName!.trim().isNotEmpty)
+            ? imageName!.trim()
+            : 'Clipboard_Image.png';
+        return PendingSharePayload(
+          memoryBlobs: [MemoryBlobItem(name: name, bytes: bytes)],
+        );
+      case RichClipboardKind.text:
+        final trimmed = text?.trim();
+        if (trimmed == null || trimmed.isEmpty) return null;
+        return PendingSharePayload(sharedText: trimmed);
+      case RichClipboardKind.empty:
+        return null;
+    }
+  }
+
+  static RichClipboardPayload fromChannelMap(Map<dynamic, dynamic>? raw) {
+    if (raw == null) return const RichClipboardPayload();
+    final kindStr = raw['kind']?.toString() ?? 'empty';
+    switch (kindStr) {
+      case 'files':
+        final paths = (raw['paths'] as List<dynamic>?)
+                ?.map((e) => e.toString().trim())
+                .where((p) => p.isNotEmpty)
+                .toList() ??
+            const <String>[];
+        final fdRefs = (raw['fdRefs'] as List<dynamic>?)
+                ?.map((e) => StagedFdRef.fromChannelMap(e as Map<dynamic, dynamic>?))
+                .whereType<StagedFdRef>()
+                .toList() ??
+            const <StagedFdRef>[];
+        if (paths.isEmpty && fdRefs.isEmpty) return const RichClipboardPayload();
+        return RichClipboardPayload(
+          kind: RichClipboardKind.files,
+          paths: paths,
+          fdRefs: fdRefs,
+        );
+      case 'image':
+        final rawBytes = raw['bytes'];
+        Uint8List? bytes;
+        if (rawBytes is Uint8List) {
+          bytes = rawBytes;
+        } else if (rawBytes is List<int>) {
+          bytes = Uint8List.fromList(rawBytes);
+        }
+        if (bytes == null || bytes.isEmpty) return const RichClipboardPayload();
+        return RichClipboardPayload(
+          kind: RichClipboardKind.image,
+          imageBytes: bytes,
+          imageName: raw['name']?.toString(),
+          imageMime: raw['mime']?.toString(),
+        );
+      case 'text':
+        final text = raw['text']?.toString();
+        if (text == null || text.trim().isEmpty) return const RichClipboardPayload();
+        return RichClipboardPayload(kind: RichClipboardKind.text, text: text);
+      default:
+        return const RichClipboardPayload();
+    }
+  }
+}
+
 class TransferNotificationPayload {
   final String title;
   final String content;

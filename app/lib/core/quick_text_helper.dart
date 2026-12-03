@@ -8,7 +8,8 @@ import 'dart:io';
 /// remain human-readable in Downloads if inspected later.
 class QuickTextHelper {
   static const String fileSuffix = '.ssnote.txt';
-  static const int maxBytes = 64 * 1024; // 64 KiB cap
+  static const int inlineAutoPopupMaxBytes = 64 * 1024; // 64 KiB receiver auto-popup tier
+  static const int maxBytes = 1024 * 1024; // 1 MiB tiered Quick Text cap
 
   static final RegExp _urlRegex = RegExp(
     r'https?://[^\s<>()\[\]{}"\x27]+',
@@ -21,12 +22,25 @@ class QuickTextHelper {
     return lower.endsWith(fileSuffix);
   }
 
-  /// Generates a clean filename for an outgoing Quick Text drop.
+  /// Generates a clean filename for an outgoing Quick Text drop (`<= 64 KiB` auto-popup note).
   static String buildNoteFilename(DateTime now) {
     String two(int v) => v.toString().padLeft(2, '0');
     final stamp =
         '${now.year}${two(now.month)}${two(now.day)}_${two(now.hour)}${two(now.minute)}${two(now.second)}';
     return 'SecureShare_Note_$stamp$fileSuffix';
+  }
+
+  /// Generates a tiered filename: `.ssnote.txt` for instant notes (`<= 64 KiB`),
+  /// or `.txt` for longer text snippets (`64 KiB .. 1 MiB`) so they save cleanly
+  /// in Downloads without opening an oversized popup sheet.
+  static String buildTieredTextFilename(DateTime now, int byteLength) {
+    if (byteLength <= inlineAutoPopupMaxBytes) {
+      return buildNoteFilename(now);
+    }
+    String two(int v) => v.toString().padLeft(2, '0');
+    final stamp =
+        '${now.year}${two(now.month)}${two(now.day)}_${two(now.hour)}${two(now.minute)}${two(now.second)}';
+    return 'SecureShare_Text_$stamp.txt';
   }
 
   /// Extracts unique `http://` and `https://` URLs from received text, stripping trailing punctuation.
@@ -60,7 +74,7 @@ class QuickTextHelper {
       throw ArgumentError('Quick text cannot be empty');
     }
     if (utf8ByteLength(trimmed) > maxBytes) {
-      throw ArgumentError('Quick text exceeds 64 KB limit');
+      throw ArgumentError('Quick text exceeds 1 MB limit');
     }
     final dir = await Directory.systemTemp.createTemp('ss_quick_text_');
     final filename = buildNoteFilename(DateTime.now());

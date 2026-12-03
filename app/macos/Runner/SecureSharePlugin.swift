@@ -125,6 +125,11 @@ public class SecureSharePlugin: NSObject, FlutterPlugin {
                 result(true)
             }
 
+        case "readRichClipboard":
+            DispatchQueue.main.async {
+                result(self.readRichClipboardInternal())
+            }
+
         case "getPublicDownloadsDir":
             if let pw = getpwuid(getuid()), let homePtr = pw.pointee.pw_dir {
                 let realHome = String(cString: homePtr)
@@ -227,6 +232,49 @@ public class SecureSharePlugin: NSObject, FlutterPlugin {
     @objc private func handleTrayQuit() {
         SecureSharePlugin.forceQuitRequested = true
         NSApp.terminate(nil)
+    }
+
+    // MARK: - Rich Clipboard (Files, Screenshots, Text)
+
+    private func readRichClipboardInternal() -> [String: Any] {
+        let pb = NSPasteboard.general
+        let maxImageBytes = 32 * 1024 * 1024
+
+        // 1. Copied Finder file/folder URLs
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: options) as? [URL] {
+            let paths = urls
+                .map { $0.path }
+                .filter { !$0.isEmpty && FileManager.default.fileExists(atPath: $0) }
+            if !paths.isEmpty {
+                return ["kind": "files", "paths": paths]
+            }
+        }
+
+        // 2. Copied image / screenshot (PNG directly or TIFF -> PNG in RAM)
+        var pngData = pb.data(forType: .png)
+        if pngData == nil, let tiff = pb.data(forType: .tiff),
+           let rep = NSBitmapImageRep(data: tiff) {
+            pngData = rep.representation(using: .png, properties: [:])
+        }
+        if let data = pngData, !data.isEmpty, data.count <= maxImageBytes {
+            let fmt = DateFormatter()
+            fmt.dateFormat = "yyyyMMdd_HHmmss"
+            let name = "Clipboard_\(fmt.string(from: Date())).png"
+            return [
+                "kind": "image",
+                "mime": "image/png",
+                "name": name,
+                "bytes": FlutterStandardTypedData(bytes: data)
+            ]
+        }
+
+        // 3. Plain text
+        if let text = pb.string(forType: .string), !text.isEmpty {
+            return ["kind": "text", "text": text]
+        }
+
+        return ["kind": "empty"]
     }
 
     // MARK: - Bonjour Discovery (NWBrowser & NWListener §4.2, §4.3, §8.4)

@@ -607,13 +607,14 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                 setSheetState(() => errorText = 'Enter or paste text to send.');
                 return;
               }
-              if (QuickTextHelper.utf8ByteLength(trimmed) > QuickTextHelper.maxBytes) {
-                setSheetState(() => errorText = 'Text exceeds 64 KB limit.');
+              final encodedLen = QuickTextHelper.utf8ByteLength(trimmed);
+              if (encodedLen > QuickTextHelper.maxBytes) {
+                setSheetState(() => errorText = 'Text exceeds 1 MB limit.');
                 return;
               }
               try {
                 final bytes = Uint8List.fromList(utf8.encode(trimmed));
-                final filename = QuickTextHelper.buildNoteFilename(DateTime.now());
+                final filename = QuickTextHelper.buildTieredTextFilename(DateTime.now(), bytes.length);
                 final session = ref.read(engineServiceProvider).sendMemoryBlob(
                   targetAddrs: peer.addresses,
                   name: filename,
@@ -639,7 +640,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                 return;
               }
               if (QuickTextHelper.utf8ByteLength(trimmed) > QuickTextHelper.maxBytes) {
-                setSheetState(() => errorText = 'Text exceeds 64 KB limit.');
+                setSheetState(() => errorText = 'Text exceeds 1 MB limit.');
                 return;
               }
               replacePendingShare(
@@ -677,13 +678,29 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                           icon: const Icon(Icons.content_paste_rounded, size: 16),
                           label: const Text('Paste'),
                           onPressed: () async {
-                            final data = await Clipboard.getData(Clipboard.kTextPlain);
-                            final clip = data?.text;
+                            final rich = await SecureSharePlatformChannel.readRichClipboard();
+                            if (rich.kind == RichClipboardKind.image ||
+                                rich.kind == RichClipboardKind.files) {
+                              final staged = rich.toPendingSharePayload();
+                              if (staged != null && ctx.mounted) {
+                                replacePendingShare(ref, staged);
+                                Navigator.of(ctx).pop();
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text('Staged from clipboard: ${staged.summaryLabel}')),
+                                  );
+                                }
+                              }
+                              return;
+                            }
+                            final clip = rich.text;
                             if (clip != null && clip.isNotEmpty) {
                               setSheetState(() {
                                 textController.text = clip;
                                 errorText = null;
                               });
+                            } else {
+                              setSheetState(() => errorText = 'Clipboard is empty.');
                             }
                           },
                         ),
@@ -701,8 +718,10 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                         border: const OutlineInputBorder(),
                         errorText: errorText,
                         helperText: overLimit
-                            ? 'Too large ($byteLen / ${QuickTextHelper.maxBytes} B)'
-                            : '$byteLen / ${QuickTextHelper.maxBytes} B',
+                            ? 'Too large (${formatNotificationBytes(byteLen)} / 1.0 MB max)'
+                            : (byteLen > QuickTextHelper.inlineAutoPopupMaxBytes
+                                ? 'Long text file (${formatNotificationBytes(byteLen)} / 1.0 MB — saves to Downloads)'
+                                : 'Instant popup note (${formatNotificationBytes(byteLen)} / 64.0 KB)'),
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -924,7 +943,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
       } else if (pending.hasText) {
         final trimmed = pending.sharedText!.trim();
         final bytes = Uint8List.fromList(utf8.encode(trimmed));
-        final filename = QuickTextHelper.buildNoteFilename(DateTime.now());
+        final filename = QuickTextHelper.buildTieredTextFilename(DateTime.now(), bytes.length);
         ref.read(pendingShareProvider.notifier).state = null;
         lastSession = engine.sendMemoryBlob(
           targetAddrs: targetAddrs,
@@ -1025,22 +1044,54 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     }
   }
 
+  Future<void> _pasteFromClipboardAndStage() async {
+    final rich = await SecureSharePlatformChannel.readRichClipboard();
+    if (!mounted) return;
+    if (rich.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Clipboard is empty (no files, image, or text found).')),
+      );
+      return;
+    }
+    if (rich.kind == RichClipboardKind.text) {
+      final len = QuickTextHelper.utf8ByteLength(rich.text!.trim());
+      if (len > QuickTextHelper.maxBytes) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Clipboard text exceeds 1 MB Quick Text limit.')),
+        );
+        return;
+      }
+    }
+    final payload = rich.toPendingSharePayload();
+    if (payload == null) return;
+    replacePendingShare(ref, payload);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Ready to share from clipboard: ${payload.summaryLabel}')),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final peers = ref.watch(peersProvider);
     final pendingShare = ref.watch(pendingShareProvider);
     final mutedPeers = ref.watch(mutedOfferPeersProvider);
+    final isDesktop = Platform.isLinux || Platform.isWindows || Platform.isMacOS;
 
-
-
-    return Scaffold(
+    final scaffold = Scaffold(
       appBar: AppBar(
         title: const Text('Nearby', style: TextStyle(fontWeight: FontWeight.bold)),
         actions: [
           _buildVisibilityPill(context),
           IconButton(
+            icon: const Icon(Icons.content_paste_go_rounded),
+            tooltip: isDesktop
+                ? 'Paste Clipboard (Ctrl+V / Cmd+V)'
+                : 'Paste Clipboard (Image, File, or Text)',
+            onPressed: _pasteFromClipboardAndStage,
+          ),
+          IconButton(
             icon: const Icon(Icons.text_fields_rounded),
-            tooltip: 'Quick Text / Clipboard Drop',
+            tooltip: 'Quick Text',
             onPressed: _showQuickTextDialog,
           ),
           if (Platform.isAndroid)
@@ -1157,12 +1208,30 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 child: Row(
                   children: [
-                    Icon(
-                      pendingShare.hasQrUri
-                          ? Icons.qr_code_2
-                          : (pendingShare.hasFiles ? Icons.ios_share : Icons.text_snippet_outlined),
-                      color: Theme.of(context).colorScheme.onPrimaryContainer,
-                    ),
+                    if (pendingShare.memoryBlobs.length == 1 &&
+                        pendingShare.memoryBlobs.first.bytes.isNotEmpty)
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: Image.memory(
+                          pendingShare.memoryBlobs.first.bytes,
+                          width: 40,
+                          height: 40,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => Icon(
+                            Icons.image_rounded,
+                            color: Theme.of(context).colorScheme.onPrimaryContainer,
+                          ),
+                        ),
+                      )
+                    else
+                      Icon(
+                        pendingShare.hasQrUri
+                            ? Icons.qr_code_2
+                            : (pendingShare.hasFiles
+                                ? Icons.ios_share
+                                : Icons.text_snippet_outlined),
+                        color: Theme.of(context).colorScheme.onPrimaryContainer,
+                      ),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Column(
@@ -1477,6 +1546,24 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                   ),
           ),
         ],
+      ),
+    );
+
+    if (!isDesktop) return scaffold;
+
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        SingleActivator(
+          LogicalKeyboardKey.keyV,
+          control: !Platform.isMacOS,
+          meta: Platform.isMacOS,
+        ): () {
+          unawaited(_pasteFromClipboardAndStage());
+        },
+      },
+      child: Focus(
+        autofocus: true,
+        child: scaffold,
       ),
     );
   }

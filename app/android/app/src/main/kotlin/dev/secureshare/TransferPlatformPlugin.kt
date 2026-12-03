@@ -1,5 +1,6 @@
 package dev.secureshare
 
+import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -181,6 +182,7 @@ class TransferPlatformPlugin :
                 releaseStagedFdsInternal(tokens)
                 result.success(true)
             }
+            "readRichClipboard" -> readRichClipboardInternal(result)
             "pickDirectoryZeroCopy" -> pickDirectoryZeroCopyInternal(result)
             "clearPickerCache" -> {
                 context?.let { clearPickerFallbackCacheInternal(it) }
@@ -1202,6 +1204,82 @@ class TransferPlatformPlugin :
     private fun releaseAllStagedFdsInternal() {
         val keys = stagedFds.keys.toList()
         releaseStagedFdsInternal(keys)
+    }
+
+    private fun readRichClipboardInternal(result: Result) {
+        val ctx = context
+        if (ctx == null) {
+            result.success(mapOf("kind" to "empty"))
+            return
+        }
+        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val clip = cm?.primaryClip
+        if (clip == null || clip.itemCount == 0) {
+            result.success(mapOf("kind" to "empty"))
+            return
+        }
+
+        val uris = mutableListOf<Uri>()
+        var firstText: String? = null
+        for (i in 0 until clip.itemCount) {
+            val item = clip.getItemAt(i) ?: continue
+            item.uri?.let { uris.add(it) }
+            if (firstText == null) {
+                val t = item.text?.toString()?.takeIf { it.isNotBlank() }
+                    ?: item.coerceToText(ctx)?.toString()?.takeIf { it.isNotBlank() }
+                if (t != null) firstText = t
+            }
+        }
+
+        if (uris.isEmpty()) {
+            if (firstText != null) {
+                result.success(mapOf("kind" to "text", "text" to firstText))
+            } else {
+                result.success(mapOf("kind" to "empty"))
+            }
+            return
+        }
+
+        pluginScope.launch(Dispatchers.IO) {
+            val resolvedPaths = mutableListOf<String>()
+            val seenPaths = mutableSetOf<String>()
+            val fdRefs = mutableListOf<ChannelDict>()
+            for (uri in uris) {
+                when (val item = resolveUriZeroCopy(ctx, uri)) {
+                    is ResolvedSourceItem.LocalPath -> {
+                        if (seenPaths.add(item.path)) {
+                            resolvedPaths.add(item.path)
+                        }
+                    }
+                    is ResolvedSourceItem.StagedFd -> {
+                        fdRefs.add(
+                            mapOf(
+                                "token" to item.token,
+                                "name" to item.name,
+                                "size" to item.size,
+                                "mtimeNs" to item.mtimeNs
+                            )
+                        )
+                    }
+                    null -> {}
+                }
+            }
+            withContext(Dispatchers.Main) {
+                if (resolvedPaths.isNotEmpty() || fdRefs.isNotEmpty()) {
+                    result.success(
+                        mapOf(
+                            "kind" to "files",
+                            "paths" to resolvedPaths,
+                            "fdRefs" to fdRefs
+                        )
+                    )
+                } else if (firstText != null) {
+                    result.success(mapOf("kind" to "text", "text" to firstText))
+                } else {
+                    result.success(mapOf("kind" to "empty"))
+                }
+            }
+        }
     }
 
     private fun getDeviceNameInternal(): String {

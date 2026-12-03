@@ -6,6 +6,8 @@
 #include <flutter/encodable_value.h>
 #include <windows.h>
 #include <shellapi.h>
+#include <ctime>
+#include <cstring>
 #include <string>
 #include <vector>
 #include "firewall_and_dpapi_plugin.h"
@@ -39,6 +41,148 @@ std::string WideToUtf8(const std::wstring& wide) {
   WideCharToMultiByte(
       CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()),
       out.data(), size_needed, nullptr, nullptr);
+  return out;
+}
+
+constexpr size_t kMaxWinClipboardImageBytes = 32 * 1024 * 1024;
+
+std::string BuildWinClipboardImageName(const char* ext) {
+  std::time_t now = std::time(nullptr);
+  std::tm tm_buf{};
+  localtime_s(&tm_buf, &now);
+  char stamp[32];
+  std::strftime(stamp, sizeof(stamp), "%Y%m%d_%H%M%S", &tm_buf);
+  return std::string("Clipboard_") + stamp + ext;
+}
+
+struct ClipboardGuard {
+  bool opened = false;
+  explicit ClipboardGuard(HWND hwnd) { opened = OpenClipboard(hwnd) != FALSE; }
+  ~ClipboardGuard() {
+    if (opened) CloseClipboard();
+  }
+};
+
+flutter::EncodableMap ReadWindowsRichClipboard(HWND hwnd) {
+  flutter::EncodableMap out;
+  ClipboardGuard guard(hwnd);
+  if (!guard.opened) {
+    out[flutter::EncodableValue("kind")] = flutter::EncodableValue("empty");
+    return out;
+  }
+
+  // 1. Check copied files/folders (CF_HDROP)
+  if (IsClipboardFormatAvailable(CF_HDROP)) {
+    HANDLE hdrop = GetClipboardData(CF_HDROP);
+    if (hdrop != nullptr) {
+      HDROP drop = static_cast<HDROP>(GlobalLock(hdrop));
+      if (drop != nullptr) {
+        UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+        flutter::EncodableList paths;
+        for (UINT i = 0; i < count; ++i) {
+          UINT len = DragQueryFileW(drop, i, nullptr, 0);
+          if (len > 0) {
+            std::wstring wpath(len + 1, L'\0');
+            UINT written = DragQueryFileW(drop, i, wpath.data(), len + 1);
+            if (written > 0) {
+              wpath.resize(written);
+              std::string u8 = WideToUtf8(wpath);
+              if (!u8.empty()) {
+                paths.push_back(flutter::EncodableValue(u8));
+              }
+            }
+          }
+        }
+        GlobalUnlock(hdrop);
+        if (!paths.empty()) {
+          out[flutter::EncodableValue("kind")] = flutter::EncodableValue("files");
+          out[flutter::EncodableValue("paths")] = flutter::EncodableValue(paths);
+          return out;
+        }
+      }
+    }
+  }
+
+  // 2a. Check raw PNG clipboard format (Snipping Tool, browsers, Office)
+  UINT png_fmt = RegisterClipboardFormatW(L"PNG");
+  if (png_fmt != 0 && IsClipboardFormatAvailable(png_fmt)) {
+    HANDLE hmem = GetClipboardData(png_fmt);
+    if (hmem != nullptr) {
+      SIZE_T sz = GlobalSize(hmem);
+      const void* ptr = GlobalLock(hmem);
+      if (ptr != nullptr && sz > 0 && sz <= kMaxWinClipboardImageBytes) {
+        std::vector<uint8_t> bytes(
+            static_cast<const uint8_t*>(ptr),
+            static_cast<const uint8_t*>(ptr) + sz);
+        GlobalUnlock(hmem);
+        out[flutter::EncodableValue("kind")] = flutter::EncodableValue("image");
+        out[flutter::EncodableValue("mime")] = flutter::EncodableValue("image/png");
+        out[flutter::EncodableValue("name")] =
+            flutter::EncodableValue(BuildWinClipboardImageName(".png"));
+        out[flutter::EncodableValue("bytes")] = flutter::EncodableValue(bytes);
+        return out;
+      }
+      if (ptr != nullptr) GlobalUnlock(hmem);
+    }
+  }
+
+  // 2b. Check standard Win32 CF_DIB bitmap -> wrap with BITMAPFILEHEADER in RAM
+  if (IsClipboardFormatAvailable(CF_DIB)) {
+    HANDLE hmem = GetClipboardData(CF_DIB);
+    if (hmem != nullptr) {
+      SIZE_T dib_sz = GlobalSize(hmem);
+      const void* ptr = GlobalLock(hmem);
+      if (ptr != nullptr && dib_sz >= sizeof(BITMAPINFOHEADER) &&
+          dib_sz + sizeof(BITMAPFILEHEADER) <= kMaxWinClipboardImageBytes) {
+        const auto* bih = static_cast<const BITMAPINFOHEADER*>(ptr);
+        DWORD color_table_bytes = 0;
+        if (bih->biBitCount <= 8) {
+          DWORD colors = bih->biClrUsed > 0 ? bih->biClrUsed : (1u << bih->biBitCount);
+          color_table_bytes = colors * sizeof(RGBQUAD);
+        } else if (bih->biCompression == BI_BITFIELDS) {
+          color_table_bytes = 3 * sizeof(DWORD);
+        }
+        BITMAPFILEHEADER bfh{};
+        bfh.bfType = 0x4D42;  // 'BM'
+        bfh.bfSize = static_cast<DWORD>(sizeof(BITMAPFILEHEADER) + dib_sz);
+        bfh.bfOffBits = static_cast<DWORD>(
+            sizeof(BITMAPFILEHEADER) + bih->biSize + color_table_bytes);
+
+        std::vector<uint8_t> bmp(sizeof(BITMAPFILEHEADER) + dib_sz);
+        std::memcpy(bmp.data(), &bfh, sizeof(BITMAPFILEHEADER));
+        std::memcpy(bmp.data() + sizeof(BITMAPFILEHEADER), ptr, dib_sz);
+        GlobalUnlock(hmem);
+
+        out[flutter::EncodableValue("kind")] = flutter::EncodableValue("image");
+        out[flutter::EncodableValue("mime")] = flutter::EncodableValue("image/bmp");
+        out[flutter::EncodableValue("name")] =
+            flutter::EncodableValue(BuildWinClipboardImageName(".bmp"));
+        out[flutter::EncodableValue("bytes")] = flutter::EncodableValue(bmp);
+        return out;
+      }
+      if (ptr != nullptr) GlobalUnlock(hmem);
+    }
+  }
+
+  // 3. Fallback to plain Unicode text
+  if (IsClipboardFormatAvailable(CF_UNICODETEXT)) {
+    HANDLE hmem = GetClipboardData(CF_UNICODETEXT);
+    if (hmem != nullptr) {
+      const wchar_t* wptr = static_cast<const wchar_t*>(GlobalLock(hmem));
+      if (wptr != nullptr) {
+        std::wstring wstr(wptr);
+        GlobalUnlock(hmem);
+        std::string u8 = WideToUtf8(wstr);
+        if (!u8.empty()) {
+          out[flutter::EncodableValue("kind")] = flutter::EncodableValue("text");
+          out[flutter::EncodableValue("text")] = flutter::EncodableValue(u8);
+          return out;
+        }
+      }
+    }
+  }
+
+  out[flutter::EncodableValue("kind")] = flutter::EncodableValue("empty");
   return out;
 }
 }  // namespace
@@ -145,6 +289,8 @@ bool FlutterWindow::OnCreate() {
         } else if (method == "bringWindowToFront") {
           BringToFront();
           result->Success(flutter::EncodableValue(true));
+        } else if (method == "readRichClipboard") {
+          result->Success(flutter::EncodableValue(ReadWindowsRichClipboard(GetHandle())));
         } else {
           result->NotImplemented();
         }

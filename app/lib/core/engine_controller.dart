@@ -556,7 +556,7 @@ class SecureShareEngineService {
       final file = File('$dest${Platform.pathSeparator}$name');
       if (!await file.exists()) return;
       final stat = await file.stat();
-      if (stat.size <= 0 || stat.size > QuickTextHelper.maxBytes) return;
+      if (stat.size <= 0 || stat.size > QuickTextHelper.inlineAutoPopupMaxBytes) return;
       final content = await file.readAsString();
       if (content.trim().isEmpty) return;
       _quickTextController.add(

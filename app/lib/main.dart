@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'bridge_generated/models.dart';
 import 'core/engine_controller.dart';
+import 'core/quick_text_helper.dart';
 import 'core/share_intent_model.dart';
 import 'native_channels/platform_channels.dart';
 import 'features/nearby/nearby_screen.dart';
@@ -130,6 +131,9 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
   StreamSubscription<FfiEngineEvent>? _eventSub;
   StreamSubscription<int>? _restartSub;
   StreamSubscription<PendingSharePayload>? _shareSub;
+  StreamSubscription<bool>? _dragHoverSub;
+  StreamSubscription<ReceivedQuickTextEvent>? _quickTextSub;
+  bool _isDesktopDragHovering = false;
   final Set<int> _handledFailureSessions = <int>{};
   final Set<int> _shownOfferSessions = <int>{};
   final Set<int> _shownSasSessions = <int>{};
@@ -160,9 +164,18 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
         ref.read(dismissedSessionProvider.notifier).state = null;
       }
     });
+    SecureSharePlatformChannel.ensureNativeCallbacksRegistered();
+    _shareSub = SecureSharePlatformChannel.sharedContentStream.listen(_handleIncomingShare);
+    _dragHoverSub = SecureSharePlatformChannel.dragHoverStream.listen((dragging) {
+      if (mounted && _isDesktopDragHovering != dragging) {
+        setState(() => _isDesktopDragHovering = dragging);
+      }
+    });
+    _quickTextSub = engine.quickTextStream.listen((qt) {
+      if (!mounted) return;
+      showReceivedQuickTextSheet(context, qt);
+    });
     if (Platform.isAndroid) {
-      SecureSharePlatformChannel.ensureNativeCallbacksRegistered();
-      _shareSub = SecureSharePlatformChannel.sharedContentStream.listen(_handleIncomingShare);
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         final initial = await SecureSharePlatformChannel.consumeInitialShare();
         if (mounted && initial != null) {
@@ -185,6 +198,8 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
     _eventSub?.cancel();
     _restartSub?.cancel();
     _shareSub?.cancel();
+    _dragHoverSub?.cancel();
+    _quickTextSub?.cancel();
     super.dispose();
   }
 
@@ -269,9 +284,15 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
       }
       return;
     }
+    if (event is SessionStateEvent &&
+        (event.state == FfiSessionState.waitingForAccept ||
+            event.state == FfiSessionState.manifest)) {
+      ref.read(trustedPeersProvider.notifier).refresh();
+    }
     if (event is SessionCompletedEvent) {
       _dismissModalIfSessionMatches(event.session);
       ref.read(partialTransfersProvider.notifier).loadActiveDir();
+      ref.read(trustedPeersProvider.notifier).refresh();
       if (!event.success) {
         _handleFailedOrCancelledSession(event.session, cancelled: false);
       }
@@ -449,9 +470,11 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
         : summarizeStalePartials(partials, partialsDir);
 
     return Scaffold(
-      body: Column(
+      body: Stack(
         children: [
-          Expanded(child: _screens[_currentIndex]),
+          Column(
+            children: [
+              Expanded(child: _screens[_currentIndex]),
           if (stalePartials.count > 0)
             Material(
               color: Theme.of(context).colorScheme.secondaryContainer,
@@ -497,8 +520,53 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
                 ),
               ),
             ),
-          // Decoupled 10 Hz Progress Card pinned above navigation bar (§9.2)
-          const TransferProgressCard(),
+              // Decoupled 10 Hz Progress Card pinned above navigation bar (§9.2)
+              const TransferProgressCard(),
+            ],
+          ),
+          if (_isDesktopDragHovering)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: Container(
+                  color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.14),
+                  alignment: Alignment.center,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 22),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.surface,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: Theme.of(context).colorScheme.primary,
+                        width: 2,
+                      ),
+                      boxShadow: const [
+                        BoxShadow(blurRadius: 20, color: Colors.black26),
+                      ],
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.file_upload_outlined,
+                          size: 42,
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
+                        const SizedBox(height: 10),
+                        const Text(
+                          'Drop files or folders to share',
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(height: 4),
+                        const Text(
+                          'Release anywhere to stage and pick a nearby device',
+                          style: TextStyle(fontSize: 12, color: Colors.grey),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
       bottomNavigationBar: NavigationBar(
@@ -507,6 +575,8 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
           setState(() => _currentIndex = idx);
           if (idx == 1) {
             ref.read(partialTransfersProvider.notifier).loadActiveDir();
+          } else if (idx == 2) {
+            ref.read(trustedPeersProvider.notifier).refresh();
           }
         },
         destinations: [

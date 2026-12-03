@@ -11,6 +11,40 @@ class MainFlutterWindow: NSWindow {
     RegisterGeneratedPlugins(registry: flutterViewController)
     SecureSharePlugin.register(with: flutterViewController.registrar(forPlugin: "SecureSharePlugin"))
 
+    // Enable native macOS drag-and-drop (#31)
+    self.registerForDraggedTypes([.fileURL])
+
     super.awakeFromNib()
+  }
+
+  override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+    let hasFiles = sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+    if hasFiles {
+      SecureSharePlugin.emitDragState(true)
+      return .copy
+    }
+    return []
+  }
+
+  override func draggingExited(_ sender: NSDraggingInfo?) {
+    SecureSharePlugin.emitDragState(false)
+  }
+
+  override func draggingEnded(_ sender: NSDraggingInfo) {
+    SecureSharePlugin.emitDragState(false)
+  }
+
+  override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+    SecureSharePlugin.emitDragState(false)
+    guard let urls = sender.draggingPasteboard.readObjects(
+      forClasses: [NSURL.self],
+      options: [.urlReadingFileURLsOnly: true]
+    ) as? [URL] else {
+      return false
+    }
+    let paths = urls.map { $0.path }.filter { !$0.isEmpty }
+    if paths.isEmpty { return false }
+    SecureSharePlugin.emitSharedPaths(paths)
+    return true
   }
 }

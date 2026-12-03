@@ -8,6 +8,70 @@
 
 static int g_sleep_inhibit_fd = -1;
 static FlMethodChannel* g_native_channel = nullptr;
+static gboolean g_is_drag_hovering = FALSE;
+
+static void emit_drag_state(gboolean dragging) {
+  if (g_is_drag_hovering == dragging || g_native_channel == nullptr) {
+    return;
+  }
+  g_is_drag_hovering = dragging;
+  g_autoptr(FlValue) args = fl_value_new_map();
+  fl_value_set_string_take(args, "dragging", fl_value_new_bool(dragging));
+  fl_method_channel_invoke_method(g_native_channel, "onDragStateChanged", args,
+                                  nullptr, nullptr, nullptr);
+}
+
+static gboolean on_drag_motion(GtkWidget* widget,
+                               GdkDragContext* context,
+                               gint x,
+                               gint y,
+                               guint time,
+                               gpointer user_data) {
+  emit_drag_state(TRUE);
+  gdk_drag_status(context, GDK_ACTION_COPY, time);
+  return TRUE;
+}
+
+static void on_drag_leave(GtkWidget* widget,
+                          GdkDragContext* context,
+                          guint time,
+                          gpointer user_data) {
+  emit_drag_state(FALSE);
+}
+
+static void on_drag_data_received(GtkWidget* widget,
+                                  GdkDragContext* context,
+                                  gint x,
+                                  gint y,
+                                  GtkSelectionData* selection_data,
+                                  guint info,
+                                  guint time,
+                                  gpointer user_data) {
+  emit_drag_state(FALSE);
+  gboolean success = FALSE;
+  gchar** uris = gtk_selection_data_get_uris(selection_data);
+  if (uris != nullptr && g_native_channel != nullptr) {
+    g_autoptr(FlValue) paths = fl_value_new_list();
+    for (gint i = 0; uris[i] != nullptr; ++i) {
+      gchar* filename = g_filename_from_uri(uris[i], nullptr, nullptr);
+      if (filename != nullptr) {
+        if (g_file_test(filename, G_FILE_TEST_EXISTS)) {
+          fl_value_append_take(paths, fl_value_new_string(filename));
+        }
+        g_free(filename);
+      }
+    }
+    if (fl_value_get_length(paths) > 0) {
+      g_autoptr(FlValue) payload = fl_value_new_map();
+      fl_value_set_string_take(payload, "paths", fl_value_ref(paths));
+      fl_method_channel_invoke_method(g_native_channel, "onSharedContent",
+                                      payload, nullptr, nullptr, nullptr);
+      success = TRUE;
+    }
+    g_strfreev(uris);
+  }
+  gtk_drag_finish(context, success, FALSE, time);
+}
 
 static void secureshare_method_call_cb(FlMethodChannel* channel,
                                        FlMethodCall* method_call,
@@ -95,6 +159,19 @@ static void my_application_activate(GApplication* application) {
       FL_METHOD_CODEC(ss_codec));
   fl_method_channel_set_method_call_handler(
       g_native_channel, secureshare_method_call_cb, nullptr, nullptr);
+
+  // Desktop Drag-and-Drop (#31): accept local file and folder drops on the window
+  static GtkTargetEntry drop_targets[] = {
+      {const_cast<gchar*>("text/uri-list"), 0, 0},
+  };
+  gtk_drag_dest_set(GTK_WIDGET(view), GTK_DEST_DEFAULT_ALL, drop_targets, 1,
+                    GDK_ACTION_COPY);
+  g_signal_connect(GTK_WIDGET(view), "drag-motion", G_CALLBACK(on_drag_motion),
+                   nullptr);
+  g_signal_connect(GTK_WIDGET(view), "drag-leave", G_CALLBACK(on_drag_leave),
+                   nullptr);
+  g_signal_connect(GTK_WIDGET(view), "drag-data-received",
+                   G_CALLBACK(on_drag_data_received), nullptr);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }

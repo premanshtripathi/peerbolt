@@ -725,17 +725,25 @@ impl FfiEngine {
         Ok(out)
     }
 
-    /// Sets or updates trust classification for a peer.
+    /// Sets or updates trust classification for a peer and persists `trust.bin` immediately.
     pub fn set_peer_trust(
         &self,
         peer_id: String,
         level: FfiTrustLevel,
     ) -> Result<(), FfiCoreError> {
         let pid = parse_peer_id(&peer_id)?;
+        let trust_level: ss_crypto::TrustLevel = level.into();
         let store_arc = self.core_engine.trust_store();
         let mut store_guard = store_arc.lock().unwrap();
         if let Some(record) = store_guard.get_mut(&pid) {
-            record.level = level.into();
+            record.level = trust_level;
+            if trust_level == ss_crypto::TrustLevel::Trusted {
+                record
+                    .auto_accept_policy
+                    .get_or_insert_with(ss_crypto::AutoAcceptPolicy::default);
+            } else {
+                record.auto_accept_policy = None;
+            }
         } else {
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -747,20 +755,29 @@ impl FfiEngine {
                 first_seen: now,
                 last_seen: now,
                 last_display_name: "Configured Peer".into(),
-                level: level.into(),
-                auto_accept_policy: None,
+                level: trust_level,
+                auto_accept_policy: if trust_level == ss_crypto::TrustLevel::Trusted {
+                    Some(ss_crypto::AutoAcceptPolicy::default())
+                } else {
+                    None
+                },
                 pair_secret: None,
             });
         }
+        SecureShareEngine::save_trust_store(&self.data_dir, &self.trust_mac_key, &store_guard);
         Ok(())
     }
 
-    /// Removes a peer from the trust store.
+    /// Removes a peer from the trust store and persists `trust.bin` immediately.
     pub fn forget_peer(&self, peer_id: String) -> Result<bool, FfiCoreError> {
         let pid = parse_peer_id(&peer_id)?;
         let store = self.core_engine.trust_store();
         let mut store_guard = store.lock().unwrap();
-        Ok(store_guard.remove(&pid).is_some())
+        let removed = store_guard.remove(&pid).is_some();
+        if removed {
+            SecureShareEngine::save_trust_store(&self.data_dir, &self.trust_mac_key, &store_guard);
+        }
+        Ok(removed)
     }
 
     /// Lists incomplete partial transfers and resume journals in `dest_dir`.

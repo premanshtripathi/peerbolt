@@ -13,14 +13,19 @@ class SecureSharePlatformChannel {
       StreamController<int>.broadcast();
   static final StreamController<PendingSharePayload> _sharedContentController =
       StreamController<PendingSharePayload>.broadcast();
+  static final StreamController<bool> _dragHoverController =
+      StreamController<bool>.broadcast();
 
   /// Fires when the user taps "Cancel" on the Android transfer notification (#29).
   static Stream<int> get notificationCancelStream =>
       _notificationCancelController.stream;
 
-  /// Fires when Android delivers a warm-start Share Sheet or `ss1://` intent (#30).
+  /// Fires when Android delivers a Share Sheet / `ss1://` intent (#30) or desktop receives dropped files (#31).
   static Stream<PendingSharePayload> get sharedContentStream =>
       _sharedContentController.stream;
+
+  /// Fires while files are dragged over the desktop app window (#31).
+  static Stream<bool> get dragHoverStream => _dragHoverController.stream;
 
   /// Registers the native-to-Dart method call handler idempotently.
   static void ensureNativeCallbacksRegistered() {
@@ -38,6 +43,10 @@ class SecureSharePlatformChannel {
         if (payload != null) {
           _sharedContentController.add(payload);
         }
+      } else if (call.method == 'onDragStateChanged') {
+        final args = call.arguments as Map<dynamic, dynamic>?;
+        final dragging = args?['dragging'] as bool? ?? false;
+        _dragHoverController.add(dragging);
       }
     });
   }
@@ -329,6 +338,30 @@ class SecureSharePlatformChannel {
       return res ?? const <String, String>{};
     } catch (_) {
       return const <String, String>{};
+    }
+  }
+
+  /// Opens an `http://` or `https://` URL in the OS default browser (#34).
+  static Future<bool> openUrl(String url) async {
+    final trimmed = url.trim();
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return false;
+    }
+    try {
+      if (Platform.isAndroid || Platform.isMacOS) {
+        final res = await _channel.invokeMethod<bool>('openUrl', {'url': trimmed});
+        return res ?? false;
+      } else if (Platform.isLinux) {
+        await Process.start('xdg-open', [trimmed], mode: ProcessStartMode.detached);
+        return true;
+      } else if (Platform.isWindows) {
+        await Process.start('explorer.exe', [trimmed], mode: ProcessStartMode.detached);
+        return true;
+      }
+      return false;
+    } catch (_) {
+      return false;
     }
   }
 

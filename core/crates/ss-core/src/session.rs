@@ -1312,21 +1312,39 @@ pub async fn execute_session(
                         let (trust_level, auto_accept_policy) =
                             trust_info.unwrap_or((TrustLevel::Unknown, None));
 
-                        if trust_level == TrustLevel::Trusted {
-                            if let Some(ref policy) = auto_accept_policy {
-                                if policy.check_offer(offer.summary.bytes_est, &[]) {
-                                    let active_guard = limiter.acquire_active_session()?;
-                                    *active_guard_slot.lock().unwrap() = Some(active_guard);
-                                    recent_offers.lock().unwrap().insert(
-                                        (remote_peer_id, offer.offer_id),
-                                        Instant::now() + Duration::from_secs(120),
-                                    );
-                                    return Ok(OfferDecision {
-                                        accept: true,
-                                        dest_dir: None,
-                                        collision_policy: default_collision_policy,
-                                    });
-                                }
+                        if trust_level == TrustLevel::Trusted && !offer.summary.has_executables_hint {
+                            let policy = auto_accept_policy.unwrap_or_default();
+                            let root_refs: Vec<&str> = offer
+                                .summary
+                                .root_names
+                                .iter()
+                                .map(|s| s.as_str())
+                                .collect();
+                            if policy.check_offer(offer.summary.bytes_est, &root_refs) {
+                                let active_guard = limiter.acquire_active_session()?;
+                                *active_guard_slot.lock().unwrap() = Some(active_guard);
+                                recent_offers.lock().unwrap().insert(
+                                    (remote_peer_id, offer.offer_id),
+                                    Instant::now() + Duration::from_secs(120),
+                                );
+                                let auto_meta = serde_json::json!({
+                                    "auto_accept": true,
+                                    "peer_id": remote_peer_id.to_string(),
+                                    "peer_name": (*p_name).clone(),
+                                    "root_names": offer.summary.root_names,
+                                    "files_est": offer.summary.files_est,
+                                    "bytes_est": offer.summary.bytes_est,
+                                });
+                                let _ = event_tx.send(EngineEvent::SessionStateChanged {
+                                    session: session_handle,
+                                    state: SessionState::Manifest,
+                                    detail: Some(auto_meta.to_string()),
+                                });
+                                return Ok(OfferDecision {
+                                    accept: true,
+                                    dest_dir: None,
+                                    collision_policy: default_collision_policy,
+                                });
                             }
                         }
 

@@ -228,6 +228,10 @@ class TransferPlatformPlugin :
                 val path = call.argument<String>("path") ?: ""
                 openFolderInternal(path, result)
             }
+            "openUrl" -> {
+                val url = call.argument<String>("url") ?: ""
+                openUrlInternal(url, result)
+            }
             "scanMediaFiles" -> {
                 val paths = call.argument<List<String>>("paths") ?: emptyList()
                 scanMediaFilesInternal(paths, result)
@@ -350,6 +354,33 @@ class TransferPlatformPlugin :
     private fun shouldOfferArchiveFallbackInternal(fileCount: Int): Boolean {
         // §8.2: Offer archive when file count exceeds 2,000 on SAF/MediaStore
         return fileCount > 2000 && !hasTierAAccess()
+    }
+
+    private fun openUrlInternal(rawUrl: String, result: Result) {
+        val ctx = context ?: run {
+            result.success(false)
+            return
+        }
+        val uri = try {
+            Uri.parse(rawUrl.trim())
+        } catch (_: Exception) {
+            result.success(false)
+            return
+        }
+        val scheme = uri.scheme?.lowercase()
+        if (scheme != "http" && scheme != "https") {
+            result.success(false)
+            return
+        }
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ctx.startActivity(intent)
+            result.success(true)
+        } catch (_: Exception) {
+            result.success(false)
+        }
     }
 
     private fun openFileInternal(path: String, result: Result) {

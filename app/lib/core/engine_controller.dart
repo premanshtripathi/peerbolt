@@ -10,6 +10,7 @@ import '../bridge_generated/models.dart';
 import '../bridge_generated/ss_ffi_bindings.dart';
 import '../native_channels/platform_channels.dart';
 import '../features/transfers/transfer_history_model.dart';
+import 'quick_text_helper.dart';
 import 'share_intent_model.dart';
 
 /// User actionable remedy mapping from §10.4 Error Catalog.
@@ -349,9 +350,12 @@ class SecureShareEngineService {
 
   final StreamController<int> _engineRestartController =
       StreamController<int>.broadcast();
+  final StreamController<ReceivedQuickTextEvent> _quickTextController =
+      StreamController<ReceivedQuickTextEvent>.broadcast();
   int _engineEpoch = 0;
 
   Stream<int> get engineRestartStream => _engineRestartController.stream;
+  Stream<ReceivedQuickTextEvent> get quickTextStream => _quickTextController.stream;
 
   void _resetSessionTracking() {
     _engineEpoch++;
@@ -532,8 +536,38 @@ class SecureShareEngineService {
     _historyController.add(_history);
     unawaited(_saveTransferHistory());
 
-    if (Platform.isAndroid && isRecv && status == TransferStatus.completed) {
-      unawaited(_indexReceivedMediaFiles(session, record.destDir));
+    if (isRecv && status == TransferStatus.completed) {
+      if (Platform.isAndroid) {
+        unawaited(_indexReceivedMediaFiles(session, record.destDir));
+      }
+      unawaited(_checkReceivedQuickText(record));
+    }
+  }
+
+  Future<void> _checkReceivedQuickText(TransferRecord record) async {
+    try {
+      final dest = record.destDir;
+      if (dest == null || dest.isEmpty) return;
+      if (record.fileNames.length != 1) return;
+      final name = record.fileNames.first;
+      if (!QuickTextHelper.isQuickTextFilename(name)) return;
+      final file = File('$dest${Platform.pathSeparator}$name');
+      if (!await file.exists()) return;
+      final stat = await file.stat();
+      if (stat.size <= 0 || stat.size > QuickTextHelper.maxBytes) return;
+      final content = await file.readAsString();
+      if (content.trim().isEmpty) return;
+      _quickTextController.add(
+        ReceivedQuickTextEvent(
+          session: record.session,
+          senderName: record.peerName,
+          text: content,
+          urls: QuickTextHelper.extractUrls(content),
+          filePath: file.path,
+        ),
+      );
+    } catch (_) {
+      // Best-effort Quick Text popup; file still remains safely in Downloads
     }
   }
 
@@ -1089,6 +1123,45 @@ class SecureShareEngineService {
       }
       if (event.peerDeviceOs != null && event.peerDeviceOs!.isNotEmpty) {
         _sessionPeerDeviceOs[event.session] = event.peerDeviceOs!;
+      }
+      if (event.state == FfiSessionState.waitingForAccept) {
+        _receiveSessions.add(event.session);
+      }
+      if (event.state == FfiSessionState.manifest &&
+          event.detail != null &&
+          event.detail!.startsWith('{')) {
+        try {
+          final parsed = jsonDecode(event.detail!);
+          if (parsed is Map<String, dynamic> && parsed['auto_accept'] == true) {
+            _receiveSessions.add(event.session);
+            final pName = parsed['peer_name'] as String?;
+            if (pName != null && pName.trim().isNotEmpty) {
+              _sessionPeerNames[event.session] = pName.trim();
+            }
+            final pid = parsed['peer_id'] as String?;
+            if (pid != null && pid.length >= 8) {
+              _sessionPeerIdShort[event.session] = pid.substring(0, 8);
+            }
+            final roots = (parsed['root_names'] as List<dynamic>?)
+                ?.map((e) => e.toString())
+                .toList();
+            if (roots != null && roots.isNotEmpty) {
+              _sessionFileNames[event.session] = roots;
+            }
+            final bytesEst = (parsed['bytes_est'] as num?)?.toInt() ?? 0;
+            if (bytesEst > 0) {
+              _sessionTotalBytes[event.session] = bytesEst;
+            }
+            final filesEst = (parsed['files_est'] as num?)?.toInt() ?? 0;
+            if (filesEst > 0) {
+              _sessionFilesTotal[event.session] = filesEst;
+            }
+            _sessionTransferMethod[event.session] = 'Auto-Accepted (Trusted)';
+            _sessionDestDirs[event.session] = _activeDownloadDir;
+          }
+        } catch (_) {
+          // Non-JSON detail; ignore
+        }
       }
       switch (event.state) {
         case FfiSessionState.manifest:

@@ -489,3 +489,137 @@ async fn test_e2e_adaptive_default_mode_zero_data_conns() {
     engine_a.shutdown();
     engine_b.shutdown();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn test_trusted_default_auto_accept_blocks_executables() {
+    use ss_crypto::{IdentityKeyPair, PeerRecord, TrustStore};
+
+    let temp_dir = tempdir().unwrap();
+    let src_dir = temp_dir.path().join("src");
+    let dst_dir = temp_dir.path().join("dst");
+    std::fs::create_dir_all(&src_dir).unwrap();
+    std::fs::create_dir_all(&dst_dir).unwrap();
+
+    let safe_file = src_dir.join("notes.txt");
+    let exe_file = src_dir.join("setup.exe");
+    std::fs::write(&safe_file, b"hello trusted peer").unwrap();
+    std::fs::write(&exe_file, b"MZ-fake-executable-bytes").unwrap();
+
+    let id_a = IdentityKeyPair::generate().unwrap();
+    let id_b = IdentityKeyPair::generate().unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+
+    let mut store_a = TrustStore::new();
+    store_a.insert(PeerRecord {
+        peer_id: id_b.peer_id(),
+        static_pub: *id_b.public_key(),
+        first_seen: now,
+        last_seen: now,
+        last_display_name: "TrustedReceiver".into(),
+        level: TrustLevel::Verified,
+        auto_accept_policy: None,
+        pair_secret: None,
+    });
+
+    // Trust Peer A with auto_accept_policy = None (must default to safe AutoAcceptPolicy)
+    let mut store_b = TrustStore::new();
+    store_b.insert(PeerRecord {
+        peer_id: id_a.peer_id(),
+        static_pub: *id_a.public_key(),
+        first_seen: now,
+        last_seen: now,
+        last_display_name: "TrustedSender".into(),
+        level: TrustLevel::Trusted,
+        auto_accept_policy: None,
+        pair_secret: None,
+    });
+
+    let engine_a = SecureShareEngine::start_with_state(
+        EngineConfig {
+            display_name: "TrustedSender".into(),
+            bind_addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            listen_port: 0,
+            default_dest_dir: temp_dir.path().join("dst_a"),
+            ..Default::default()
+        },
+        id_a,
+        store_a,
+    )
+    .await
+    .unwrap();
+
+    let engine_b = SecureShareEngine::start_with_state(
+        EngineConfig {
+            display_name: "TrustedReceiver".into(),
+            bind_addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            listen_port: 0,
+            default_dest_dir: dst_dir.clone(),
+            ..Default::default()
+        },
+        id_b,
+        store_b,
+    )
+    .await
+    .unwrap();
+
+    let mut events_b = engine_b.subscribe_events();
+    let candidate = CandidateAddr {
+        local_if_index: None,
+        local_if_name: None,
+        local_addr: None,
+        remote_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), engine_b.local_port()),
+        link_class: LinkClass::Wifi5or6GHz,
+        est_bps: 200_000_000,
+    };
+
+    // 1. Safe file must auto-accept without emitting IncomingOffer
+    engine_a
+        .send_files(vec![candidate.clone()], vec![safe_file], None)
+        .await
+        .unwrap();
+
+    timeout(Duration::from_secs(10), async {
+        loop {
+            match events_b.recv().await {
+                Ok(EngineEvent::IncomingOffer { .. }) => {
+                    panic!("Safe file from Trusted peer with default policy must auto-accept!");
+                }
+                Ok(EngineEvent::SessionCompleted { files: 1, .. }) => break,
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("Timed out waiting for auto-accepted safe file");
+    assert_eq!(std::fs::read(dst_dir.join("notes.txt")).unwrap(), b"hello trusted peer");
+
+    // 2. Executable (.exe) from the SAME Trusted peer MUST still emit IncomingOffer
+    engine_a
+        .send_files(vec![candidate], vec![exe_file], None)
+        .await
+        .unwrap();
+
+    let prompted_session = timeout(Duration::from_secs(10), async {
+        loop {
+            match events_b.recv().await {
+                Ok(EngineEvent::IncomingOffer { session, .. }) => return session,
+                Ok(EngineEvent::SessionCompleted { .. }) => {
+                    panic!("Executable .exe MUST NOT auto-accept even from Trusted peer!");
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("Timed out waiting for IncomingOffer on executable file");
+
+    engine_b
+        .respond_to_offer(prompted_session, false, None, CollisionPolicy::AutoRename)
+        .unwrap();
+
+    engine_a.shutdown();
+    engine_b.shutdown();
+}

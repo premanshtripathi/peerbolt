@@ -4,10 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../bridge_generated/models.dart';
 import '../../core/engine_controller.dart';
 
-/// Trusted Devices management screen (§5.6, §10.2).
+/// Trusted Devices management screen (§5.6, §10.2, Phase 5 #32).
 ///
-/// Allows inspecting paired peers, updating trust classifications
-/// (Verified, Trusted, Blocked), and one-tap forgetting/revocation.
+/// Allows inspecting SAS-verified peers, toggling per-peer Auto-Accept directly
+/// (safe files up to 2 GiB; executable extensions still require manual confirmation),
+/// blocking devices, or forgetting/revoking keys.
 class TrustedDevicesScreen extends ConsumerWidget {
   const TrustedDevicesScreen({super.key});
 
@@ -24,13 +25,26 @@ class TrustedDevicesScreen extends ConsumerWidget {
     }
   }
 
+  String _levelLabel(FfiTrustLevel level) {
+    switch (level) {
+      case FfiTrustLevel.trusted:
+        return 'Auto-Accept On';
+      case FfiTrustLevel.verified:
+        return 'Verified';
+      case FfiTrustLevel.blocked:
+        return 'Blocked';
+      case FfiTrustLevel.unknown:
+        return 'Unverified';
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final trustedPeers = ref.watch(trustedPeersProvider);
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Trusted Devices'),
+        title: const Text('Trusted Devices', style: TextStyle(fontWeight: FontWeight.bold)),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
@@ -41,71 +55,241 @@ class TrustedDevicesScreen extends ConsumerWidget {
       ),
       body: trustedPeers.isEmpty
           ? const Center(
-              child: Text(
-                'No paired or trusted devices yet.\nPair with a QR code or SAS PIN to add devices.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.grey),
+              child: Padding(
+                padding: EdgeInsets.all(24.0),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.verified_user_outlined, size: 48, color: Colors.grey),
+                    SizedBox(height: 12),
+                    Text(
+                      'No paired or trusted devices yet.',
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                    ),
+                    SizedBox(height: 6),
+                    Text(
+                      'Pair with a QR code or SAS PIN once, then toggle Auto-Accept here for 1-tap transfers between your own devices.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.grey, fontSize: 13),
+                    ),
+                  ],
+                ),
               ),
             )
-          : ListView.separated(
-              padding: const EdgeInsets.all(12),
-              itemCount: trustedPeers.length,
-              separatorBuilder: (_, __) => const Divider(height: 1),
-              itemBuilder: (ctx, idx) {
-                final peer = trustedPeers[idx];
-                final lastSeenDate = DateTime.fromMillisecondsSinceEpoch(peer.lastSeenEpochMs);
-
-                return ListTile(
-                  leading: CircleAvatar(
-                    backgroundColor: _levelColor(peer.trustLevel).withValues(alpha: 0.2),
-                    child: Icon(
-                      peer.trustLevel == FfiTrustLevel.blocked ? Icons.block : Icons.devices,
-                      color: _levelColor(peer.trustLevel),
-                    ),
+          : Column(
+              children: [
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context)
+                        .colorScheme
+                        .surfaceContainerHighest
+                        .withValues(alpha: 0.45),
+                    borderRadius: BorderRadius.circular(12),
                   ),
-                  title: Text(peer.displayName, style: const TextStyle(fontWeight: FontWeight.bold)),
-                  subtitle: Text(
-                    'Last seen: ${lastSeenDate.toLocal().toString().split('.').first}\nID: ${peer.peerIdHex.substring(0, 12)}…',
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                  isThreeLine: true,
-                  trailing: PopupMenuButton<String>(
-                    onSelected: (action) {
-                      final notifier = ref.read(trustedPeersProvider.notifier);
-                      if (action == 'trusted') {
-                        notifier.setTrust(peer.peerIdHex, FfiTrustLevel.trusted);
-                      } else if (action == 'verified') {
-                        notifier.setTrust(peer.peerIdHex, FfiTrustLevel.verified);
-                      } else if (action == 'blocked') {
-                        notifier.setTrust(peer.peerIdHex, FfiTrustLevel.blocked);
-                      } else if (action == 'forget') {
-                        notifier.forget(peer.peerIdHex);
-                      }
-                    },
-                    itemBuilder: (ctx) => [
-                      const PopupMenuItem(
-                        value: 'trusted',
-                        child: Text('Set as Trusted (Auto-accept)'),
-                      ),
-                      const PopupMenuItem(
-                        value: 'verified',
-                        child: Text('Set as Verified (Ask each time)'),
-                      ),
-                      const PopupMenuItem(
-                        value: 'blocked',
-                        child: Text('Block Device'),
-                      ),
-                      const PopupMenuDivider(),
-                      const PopupMenuItem(
-                        value: 'forget',
-                        child: Text('Forget Device', style: TextStyle(color: Colors.red)),
+                  child: const Row(
+                    children: [
+                      Icon(Icons.shield_outlined, size: 18, color: Colors.green),
+                      SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Auto-Accept starts safe transfers up to 2 GiB without an Offer popup. Executables and scripts always ask first.',
+                          style: TextStyle(fontSize: 12),
+                        ),
                       ),
                     ],
                   ),
-                );
-              },
+                ),
+                Expanded(
+                  child: ListView.separated(
+                    padding: const EdgeInsets.all(12),
+                    itemCount: trustedPeers.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 8),
+                    itemBuilder: (ctx, idx) {
+                      final peer = trustedPeers[idx];
+                      final lastSeenDate =
+                          DateTime.fromMillisecondsSinceEpoch(peer.lastSeenEpochMs);
+                      final color = _levelColor(peer.trustLevel);
+                      final isBlocked = peer.trustLevel == FfiTrustLevel.blocked;
+                      final isAutoAccept = peer.trustLevel == FfiTrustLevel.trusted;
+                      final canToggleAutoAccept =
+                          peer.trustLevel == FfiTrustLevel.verified ||
+                              peer.trustLevel == FfiTrustLevel.trusted;
+                      final shortId = peer.peerIdHex.length > 12
+                          ? '${peer.peerIdHex.substring(0, 12)}…'
+                          : peer.peerIdHex;
+
+                      return Card(
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          side: BorderSide(
+                            color: Theme.of(ctx).colorScheme.outlineVariant,
+                          ),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),
+                          child: Column(
+                            children: [
+                              Row(
+                                children: [
+                                  CircleAvatar(
+                                    backgroundColor: color.withValues(alpha: 0.16),
+                                    child: Icon(
+                                      isBlocked
+                                          ? Icons.block
+                                          : (isAutoAccept
+                                              ? Icons.verified_user
+                                              : Icons.devices),
+                                      color: color,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Flexible(
+                                              child: Text(
+                                                peer.displayName,
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.bold,
+                                                  fontSize: 15,
+                                                ),
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(
+                                                horizontal: 7,
+                                                vertical: 2,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: color.withValues(alpha: 0.15),
+                                                borderRadius: BorderRadius.circular(8),
+                                              ),
+                                              child: Text(
+                                                _levelLabel(peer.trustLevel),
+                                                style: TextStyle(
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.bold,
+                                                  color: color,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          'Last seen: ${lastSeenDate.toLocal().toString().split('.').first} • ID $shortId',
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            color: Colors.grey,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  PopupMenuButton<String>(
+                                    onSelected: (action) {
+                                      final notifier =
+                                          ref.read(trustedPeersProvider.notifier);
+                                      if (action == 'trusted') {
+                                        notifier.setTrust(
+                                          peer.peerIdHex,
+                                          FfiTrustLevel.trusted,
+                                        );
+                                      } else if (action == 'verified') {
+                                        notifier.setTrust(
+                                          peer.peerIdHex,
+                                          FfiTrustLevel.verified,
+                                        );
+                                      } else if (action == 'blocked') {
+                                        notifier.setTrust(
+                                          peer.peerIdHex,
+                                          FfiTrustLevel.blocked,
+                                        );
+                                      } else if (action == 'forget') {
+                                        notifier.forget(peer.peerIdHex);
+                                      }
+                                    },
+                                    itemBuilder: (ctx) => [
+                                      if (isBlocked)
+                                        const PopupMenuItem(
+                                          value: 'verified',
+                                          child: Text('Unblock (Set as Verified)'),
+                                        )
+                                      else
+                                        const PopupMenuItem(
+                                          value: 'blocked',
+                                          child: Text('Block Device'),
+                                        ),
+                                      const PopupMenuDivider(),
+                                      const PopupMenuItem(
+                                        value: 'forget',
+                                        child: Text(
+                                          'Forget Device',
+                                          style: TextStyle(color: Colors.red),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                              if (canToggleAutoAccept) ...[
+                                const Divider(height: 14),
+                                Row(
+                                  children: [
+                                    const SizedBox(width: 4),
+                                    const Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            'Auto-Accept Transfers',
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                          Text(
+                                            'Receive safe files automatically without an Offer popup',
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              color: Colors.grey,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    Switch(
+                                      value: isAutoAccept,
+                                      onChanged: (enabled) {
+                                        ref.read(trustedPeersProvider.notifier).setTrust(
+                                              peer.peerIdHex,
+                                              enabled
+                                                  ? FfiTrustLevel.trusted
+                                                  : FfiTrustLevel.verified,
+                                            );
+                                      },
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
             ),
     );
   }
 }
-

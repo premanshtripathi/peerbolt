@@ -1,0 +1,90 @@
+import 'dart:convert';
+import 'dart:io';
+
+/// Pure Dart helpers for Phase 5 #34 (Quick Text / Clipboard Drop).
+///
+/// Uses a deterministic `.ssnote.txt` UTF-8 file convention over the existing
+/// encrypted Noise session so no wire protocol changes are required and files
+/// remain human-readable in Downloads if inspected later.
+class QuickTextHelper {
+  static const String fileSuffix = '.ssnote.txt';
+  static const int maxBytes = 64 * 1024; // 64 KiB cap
+
+  static final RegExp _urlRegex = RegExp(
+    r'https?://[^\s<>()\[\]{}"\x27]+',
+    caseSensitive: false,
+  );
+
+  /// Returns true if a filename or path represents a Quick Text / Clipboard Drop note.
+  static bool isQuickTextFilename(String nameOrPath) {
+    final lower = nameOrPath.trim().toLowerCase();
+    return lower.endsWith(fileSuffix);
+  }
+
+  /// Generates a clean filename for an outgoing Quick Text drop.
+  static String buildNoteFilename(DateTime now) {
+    String two(int v) => v.toString().padLeft(2, '0');
+    final stamp =
+        '${now.year}${two(now.month)}${two(now.day)}_${two(now.hour)}${two(now.minute)}${two(now.second)}';
+    return 'SecureShare_Note_$stamp$fileSuffix';
+  }
+
+  /// Extracts unique `http://` and `https://` URLs from received text, stripping trailing punctuation.
+  static List<String> extractUrls(String text) {
+    final seen = <String>{};
+    final out = <String>[];
+    for (final match in _urlRegex.allMatches(text)) {
+      var candidate = match.group(0) ?? '';
+      while (candidate.isNotEmpty &&
+          RegExp(r'[.,;:!?)\]]').hasMatch(candidate[candidate.length - 1])) {
+        candidate = candidate.substring(0, candidate.length - 1);
+      }
+      final uri = Uri.tryParse(candidate);
+      if (uri != null &&
+          (uri.scheme == 'http' || uri.scheme == 'https') &&
+          uri.host.isNotEmpty &&
+          seen.add(candidate)) {
+        out.add(candidate);
+      }
+    }
+    return out;
+  }
+
+  /// Validates outgoing text size against the 64 KiB UTF-8 cap.
+  static int utf8ByteLength(String text) => utf8.encode(text).length;
+
+  /// Materializes outgoing text into a temporary `.ssnote.txt` file ready for `engine.sendFiles`.
+  static Future<String> writeTempQuickTextFile(String text) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) {
+      throw ArgumentError('Quick text cannot be empty');
+    }
+    if (utf8ByteLength(trimmed) > maxBytes) {
+      throw ArgumentError('Quick text exceeds 64 KB limit');
+    }
+    final dir = await Directory.systemTemp.createTemp('ss_quick_text_');
+    final filename = buildNoteFilename(DateTime.now());
+    final file = File('${dir.path}${Platform.pathSeparator}$filename');
+    await file.writeAsString(trimmed, encoding: utf8, flush: true);
+    return file.path;
+  }
+}
+
+/// Payload emitted when a `.ssnote.txt` Quick Text drop completes on the receiver (#34).
+class ReceivedQuickTextEvent {
+  final int session;
+  final String senderName;
+  final String text;
+  final List<String> urls;
+  final String filePath;
+
+  const ReceivedQuickTextEvent({
+    required this.session,
+    required this.senderName,
+    required this.text,
+    required this.urls,
+    required this.filePath,
+  });
+
+  String? get primaryUrl => urls.isNotEmpty ? urls.first : null;
+}

@@ -12,6 +12,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../../bridge_generated/models.dart';
 import '../../core/engine_controller.dart';
+import '../../core/quick_text_helper.dart';
 import '../../core/share_intent_model.dart';
 import '../../native_channels/platform_channels.dart';
 
@@ -26,6 +27,7 @@ class NearbyScreen extends ConsumerStatefulWidget {
 
 class _NearbyScreenState extends ConsumerState<NearbyScreen> {
   FfiVisibilityMode _visibility = FfiVisibilityMode.everyone;
+  FfiVisibilityMode _lastVisibleMode = FfiVisibilityMode.everyone;
   Timer? _visibilityRevertTimer;
   int _visibilitySecondsRemaining = 0;
   WindowsFirewallStatus _windowsFirewallStatus = WindowsFirewallStatus.notApplicable;
@@ -72,6 +74,9 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
 
   void _setVisibility(FfiVisibilityMode mode) {
     setState(() {
+      if (mode != FfiVisibilityMode.hidden) {
+        _lastVisibleMode = mode;
+      }
       _visibility = mode;
       _visibilityRevertTimer?.cancel();
       _visibilityRevertTimer = null;
@@ -575,6 +580,221 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     }
   }
 
+  Future<void> _showQuickTextDialog() async {
+    final textController = TextEditingController();
+    final peers = ref.read(peersProvider);
+    String? errorText;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            final currentText = textController.text;
+            final byteLen = QuickTextHelper.utf8ByteLength(currentText);
+            final overLimit = byteLen > QuickTextHelper.maxBytes;
+
+            Future<void> sendToPeer(FfiPeerInfo peer) async {
+              final trimmed = textController.text.trim();
+              if (trimmed.isEmpty) {
+                setSheetState(() => errorText = 'Enter or paste text to send.');
+                return;
+              }
+              if (QuickTextHelper.utf8ByteLength(trimmed) > QuickTextHelper.maxBytes) {
+                setSheetState(() => errorText = 'Text exceeds 64 KB limit.');
+                return;
+              }
+              try {
+                final path = await QuickTextHelper.writeTempQuickTextFile(trimmed);
+                final session = ref.read(engineServiceProvider).sendFiles(
+                  targetAddrs: peer.addresses,
+                  paths: [path],
+                );
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Sending text to ${peer.displayName} (session #$session)...'),
+                    ),
+                  );
+                }
+              } catch (e) {
+                setSheetState(() => errorText = 'Failed to send text: $e');
+              }
+            }
+
+            Future<void> stageForLater() async {
+              final trimmed = textController.text.trim();
+              if (trimmed.isEmpty) {
+                setSheetState(() => errorText = 'Enter or paste text first.');
+                return;
+              }
+              if (QuickTextHelper.utf8ByteLength(trimmed) > QuickTextHelper.maxBytes) {
+                setSheetState(() => errorText = 'Text exceeds 64 KB limit.');
+                return;
+              }
+              final path = await QuickTextHelper.writeTempQuickTextFile(trimmed);
+              ref.read(pendingShareProvider.notifier).state = PendingSharePayload(
+                paths: [path],
+                sharedText: trimmed,
+              );
+              if (ctx.mounted) Navigator.of(ctx).pop();
+            }
+
+            return SafeArea(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  18,
+                  20,
+                  20 + MediaQuery.of(ctx).viewInsets.bottom,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.text_fields_rounded),
+                        const SizedBox(width: 8),
+                        Text(
+                          'Quick Text / Clipboard Drop',
+                          style: Theme.of(ctx)
+                              .textTheme
+                              .titleMedium
+                              ?.copyWith(fontWeight: FontWeight.bold),
+                        ),
+                        const Spacer(),
+                        TextButton.icon(
+                          icon: const Icon(Icons.content_paste_rounded, size: 16),
+                          label: const Text('Paste'),
+                          onPressed: () async {
+                            final data = await Clipboard.getData(Clipboard.kTextPlain);
+                            final clip = data?.text;
+                            if (clip != null && clip.isNotEmpty) {
+                              setSheetState(() {
+                                textController.text = clip;
+                                errorText = null;
+                              });
+                            }
+                          },
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: textController,
+                      minLines: 3,
+                      maxLines: 6,
+                      autofocus: true,
+                      onChanged: (_) => setSheetState(() => errorText = null),
+                      decoration: InputDecoration(
+                        hintText: 'Paste a link, command, Wi-Fi note, or short message...',
+                        border: const OutlineInputBorder(),
+                        errorText: errorText,
+                        helperText: overLimit
+                            ? 'Too large ($byteLen / ${QuickTextHelper.maxBytes} B)'
+                            : '$byteLen / ${QuickTextHelper.maxBytes} B',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    if (peers.isNotEmpty) ...[
+                      const Text(
+                        'Tap a nearby device to send immediately:',
+                        style: TextStyle(fontSize: 12, color: Colors.grey),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: peers
+                            .map(
+                              (peer) => ActionChip(
+                                avatar: Icon(
+                                  peer.deviceClass == 'phone'
+                                      ? Icons.phone_android
+                                      : Icons.computer,
+                                  size: 16,
+                                ),
+                                label: Text(peer.displayName),
+                                onPressed: overLimit ? null : () => sendToPeer(peer),
+                              ),
+                            )
+                            .toList(),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        TextButton(
+                          onPressed: () => Navigator.of(ctx).pop(),
+                          child: const Text('Cancel'),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton.icon(
+                          icon: const Icon(Icons.ios_share, size: 16),
+                          label: Text(peers.isEmpty ? 'Stage to Send' : 'Stage / Send by Code'),
+                          onPressed: overLimit ? null : stageForLater,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildVisibilityPill(BuildContext context) {
+    final isOff = _visibility == FfiVisibilityMode.hidden;
+    final isEveryone = _visibility == FfiVisibilityMode.everyone;
+    final color = isOff
+        ? Colors.grey
+        : (isEveryone ? Colors.green : Colors.blue);
+    final icon = isOff
+        ? Icons.visibility_off_rounded
+        : (isEveryone ? Icons.public_rounded : Icons.verified_user_rounded);
+    final label = isOff
+        ? 'Off'
+        : (isEveryone
+            ? (_visibilitySecondsRemaining > 0
+                ? 'Everyone ${_visibilitySecondsRemaining ~/ 60}:${(_visibilitySecondsRemaining % 60).toString().padLeft(2, '0')}'
+                : 'Everyone')
+            : 'Trusted');
+
+    return Padding(
+      padding: const EdgeInsets.only(right: 4),
+      child: Tooltip(
+        message: isOff ? 'Tap to turn visibility back on' : 'Tap to hide immediately on shared Wi-Fi',
+        child: ActionChip(
+          visualDensity: VisualDensity.compact,
+          avatar: Icon(icon, size: 15, color: color),
+          label: Text(
+            label,
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color),
+          ),
+          side: BorderSide(color: color.withValues(alpha: 0.4)),
+          backgroundColor: color.withValues(alpha: 0.1),
+          onPressed: () {
+            if (isOff) {
+              _setVisibility(_lastVisibleMode);
+            } else {
+              _setVisibility(FfiVisibilityMode.hidden);
+            }
+          },
+        ),
+      ),
+    );
+  }
+
   Future<void> _showManualConnectDialog() async {
     final controller = TextEditingController();
     final engine = ref.read(engineServiceProvider);
@@ -671,11 +891,8 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
       return pending.paths;
     }
     if (pending.hasText) {
-      final dir = await Directory.systemTemp.createTemp('ss_shared_text_');
-      final stamp = DateTime.now().millisecondsSinceEpoch;
-      final noteFile = File('${dir.path}${Platform.pathSeparator}shared_note_$stamp.txt');
-      await noteFile.writeAsString(pending.sharedText!, flush: true);
-      return [noteFile.path];
+      final path = await QuickTextHelper.writeTempQuickTextFile(pending.sharedText!);
+      return [path];
     }
     return const [];
   }
@@ -786,8 +1003,14 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Nearby Devices', style: TextStyle(fontWeight: FontWeight.bold)),
+        title: const Text('Nearby', style: TextStyle(fontWeight: FontWeight.bold)),
         actions: [
+          _buildVisibilityPill(context),
+          IconButton(
+            icon: const Icon(Icons.text_fields_rounded),
+            tooltip: 'Quick Text / Clipboard Drop',
+            onPressed: _showQuickTextDialog,
+          ),
           if (Platform.isAndroid)
             IconButton(
               icon: const Icon(Icons.qr_code_scanner),
@@ -960,53 +1183,41 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                 ),
               ),
             ),
-          // Visibility Mode Selector Card
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            margin: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text('Visibility:', style: TextStyle(fontWeight: FontWeight.bold)),
-                    DropdownButton<FfiVisibilityMode>(
-                      value: _visibility,
-                      underline: const SizedBox(),
-                      onChanged: (mode) {
-                        if (mode != null) _setVisibility(mode);
-                      },
-                      items: const [
-                        DropdownMenuItem(
-                          value: FfiVisibilityMode.contacts,
-                          child: Text('Contacts Only (Default)'),
-                        ),
-                        DropdownMenuItem(
-                          value: FfiVisibilityMode.everyone,
-                          child: Text('Everyone (10 Min)'),
-                        ),
-                        DropdownMenuItem(
-                          value: FfiVisibilityMode.hidden,
-                          child: Text('Hidden'),
-                        ),
-                      ],
-                    ),
-                  ],
+          // One-tap Visibility Strip (#33)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+            child: SizedBox(
+              width: double.infinity,
+              child: SegmentedButton<FfiVisibilityMode>(
+                showSelectedIcon: false,
+                style: const ButtonStyle(
+                  visualDensity: VisualDensity.compact,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
-                if (_visibility == FfiVisibilityMode.everyone && _visibilitySecondsRemaining > 0)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4.0),
-                    child: Text(
-                      'Reverting to Contacts in ${_visibilitySecondsRemaining ~/ 60}m ${_visibilitySecondsRemaining % 60}s',
-                      style: const TextStyle(fontSize: 12, color: Colors.orange, fontWeight: FontWeight.bold),
-                    ),
+                segments: const [
+                  ButtonSegment(
+                    value: FfiVisibilityMode.everyone,
+                    icon: Icon(Icons.public_rounded, size: 16),
+                    label: Text('Everyone'),
                   ),
-              ],
+                  ButtonSegment(
+                    value: FfiVisibilityMode.contacts,
+                    icon: Icon(Icons.verified_user_rounded, size: 16),
+                    label: Text('Trusted Only'),
+                  ),
+                  ButtonSegment(
+                    value: FfiVisibilityMode.hidden,
+                    icon: Icon(Icons.visibility_off_rounded, size: 16),
+                    label: Text('Off'),
+                  ),
+                ],
+                selected: {_visibility},
+                onSelectionChanged: (selection) {
+                  if (selection.isNotEmpty) {
+                    _setVisibility(selection.first);
+                  }
+                },
+              ),
             ),
           ),
 

@@ -27,11 +27,26 @@ public class SecureSharePlugin: NSObject, FlutterPlugin {
     private static let keyWrapService = "dev.secureshare.keywrap"
     private static let keyWrapAccount = "identity_master_key"
 
+    private static weak var activeInstance: SecureSharePlugin?
+
     public static func register(with registrar: FlutterPluginRegistrar) {
         let channel = FlutterMethodChannel(name: "dev.secureshare/native", binaryMessenger: registrar.messenger)
         let instance = SecureSharePlugin()
         instance.channel = channel
+        activeInstance = instance
         registrar.addMethodCallDelegate(instance, channel: channel)
+    }
+
+    public static func emitDragState(_ dragging: Bool) {
+        DispatchQueue.main.async {
+            activeInstance?.channel?.invokeMethod("onDragStateChanged", arguments: ["dragging": dragging])
+        }
+    }
+
+    public static func emitSharedPaths(_ paths: [String]) {
+        DispatchQueue.main.async {
+            activeInstance?.channel?.invokeMethod("onSharedContent", arguments: ["paths": paths])
+        }
     }
 
     public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -75,6 +90,17 @@ public class SecureSharePlugin: NSObject, FlutterPlugin {
             let url = URL(fileURLWithPath: path)
             let ok = NSWorkspace.shared.open(url)
             result(ok)
+
+        case "openUrl":
+            guard let args = call.arguments as? [String: Any],
+                  let raw = args["url"] as? String,
+                  let url = URL(string: raw),
+                  let scheme = url.scheme?.lowercased(),
+                  (scheme == "http" || scheme == "https") else {
+                result(false)
+                return
+            }
+            result(NSWorkspace.shared.open(url))
 
         case "getPublicDownloadsDir":
             if let pw = getpwuid(getuid()), let homePtr = pw.pointee.pw_dir {

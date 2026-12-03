@@ -341,6 +341,41 @@ class SecureSharePlatformChannel {
     }
   }
 
+  /// Configures the native desktop system tray / menu-bar icon & close-to-tray behavior (#35).
+  static Future<bool> configureSystemTray({
+    required bool enabled,
+    required String statusLabel,
+  }) async {
+    if (!(Platform.isLinux || Platform.isWindows || Platform.isMacOS)) {
+      return false;
+    }
+    try {
+      final res = await _channel.invokeMethod<bool>(
+        'configureSystemTray',
+        {
+          'enabled': enabled,
+          'statusLabel': statusLabel,
+        },
+      );
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Restores and raises the desktop window when an incoming offer arrives in the background (#35).
+  static Future<bool> bringWindowToFront() async {
+    if (!(Platform.isLinux || Platform.isWindows || Platform.isMacOS)) {
+      return false;
+    }
+    try {
+      final res = await _channel.invokeMethod<bool>('bringWindowToFront');
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Opens an `http://` or `https://` URL in the OS default browser (#34).
   static Future<bool> openUrl(String url) async {
     final trimmed = url.trim();

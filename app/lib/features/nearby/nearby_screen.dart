@@ -289,8 +289,9 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                 ? PairingCode.encodeCompactCode(primaryIp, listenPort)
                 : null;
 
-            return Padding(
-              padding: const EdgeInsets.all(24.0),
+            return SafeArea(
+              child: SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(24, 24, 24, 24 + MediaQuery.of(ctx).viewInsets.bottom),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -495,6 +496,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                   ),
                 ],
               ),
+            ),
             );
           },
         );
@@ -998,6 +1000,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
   Widget build(BuildContext context) {
     final peers = ref.watch(peersProvider);
     final pendingShare = ref.watch(pendingShareProvider);
+    final mutedPeers = ref.watch(mutedOfferPeersProvider);
 
 
 
@@ -1221,26 +1224,117 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
             ),
           ),
 
+          if (mutedPeers.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+              child: Material(
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(10),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.notifications_off_outlined, size: 16),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '${mutedPeers.length} muted sender${mutedPeers.length == 1 ? '' : 's'} this session',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          ref.read(mutedOfferPeersProvider.notifier).state =
+                              const <String>{};
+                        },
+                        child: const Text('Unmute All'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+
           // Peers List
           Expanded(
             child: peers.isEmpty
                 ? Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const CircularProgressIndicator(),
-                        const SizedBox(height: 16),
-                        const Text(
-                          'Looking for nearby devices...',
-                          style: TextStyle(fontSize: 16, color: Colors.grey),
-                        ),
-                        const SizedBox(height: 8),
-                        TextButton.icon(
-                          icon: const Icon(Icons.qr_code),
-                          label: const Text('Show QR code to pair'),
-                          onPressed: _showQrModal,
-                        ),
-                        if (Platform.isLinux) ...[
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const CircularProgressIndicator(),
+                          const SizedBox(height: 14),
+                          const Text(
+                            'Looking for nearby devices...',
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                          ),
+                          const SizedBox(height: 12),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 460),
+                            child: Card(
+                              elevation: 0,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                side: BorderSide(
+                                  color: Theme.of(context).colorScheme.outlineVariant,
+                                ),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.all(14),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Row(
+                                      children: [
+                                        Icon(Icons.help_outline_rounded, size: 18),
+                                        SizedBox(width: 8),
+                                        Text(
+                                          'Not seeing your device?',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 13,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 8),
+                                    const Text(
+                                      '• Connect both devices to the same Wi-Fi, Ethernet, or a phone Hotspot.\n'
+                                      '• Make sure Visibility is set to Everyone (or pair once for Trusted Only).\n'
+                                      '• Campus / public Wi-Fi blocking discovery? Pair directly with QR or IP.',
+                                      style: TextStyle(fontSize: 12, height: 1.45),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 8,
+                                      children: [
+                                        FilledButton.tonalIcon(
+                                          icon: const Icon(Icons.qr_code_2, size: 16),
+                                          label: const Text('Show QR / Code'),
+                                          onPressed: _showQrModal,
+                                        ),
+                                        if (Platform.isAndroid)
+                                          FilledButton.tonalIcon(
+                                            icon: const Icon(Icons.qr_code_scanner, size: 16),
+                                            label: const Text('Scan QR'),
+                                            onPressed: _openQrScanner,
+                                          ),
+                                        OutlinedButton.icon(
+                                          icon: const Icon(Icons.add_link, size: 16),
+                                          label: const Text('Connect to IP'),
+                                          onPressed: _showManualConnectDialog,
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                          if (Platform.isLinux) ...[
                           const SizedBox(height: 16),
                           Builder(
                             builder: (ctx) {
@@ -1300,8 +1394,9 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                               );
                             },
                           ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
                   )
                 : ListView.separated(
@@ -1325,9 +1420,12 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                           children: [
                             _buildLinkBadge(peer.linkClass),
                             const SizedBox(width: 8),
-                            Text(
-                              peer.addresses.isNotEmpty ? peer.addresses.first : '',
-                              style: const TextStyle(fontSize: 12, color: Colors.grey),
+                            Flexible(
+                              child: Text(
+                                peer.addresses.isNotEmpty ? peer.addresses.first : '',
+                                style: const TextStyle(fontSize: 12, color: Colors.grey),
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
                           ],
                         ),

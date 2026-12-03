@@ -5,10 +5,154 @@
 #include "flutter/generated_plugin_registrant.h"
 #include "../linux_platform_plugin.h"
 #include <cstring>
+#include <dlfcn.h>
+#include <string>
 
 static int g_sleep_inhibit_fd = -1;
 static FlMethodChannel* g_native_channel = nullptr;
+static GtkWindow* g_main_window = nullptr;
+static GApplication* g_app_instance = nullptr;
 static gboolean g_is_drag_hovering = FALSE;
+static gboolean g_minimize_to_tray = FALSE;
+static gboolean g_force_quit = FALSE;
+
+// Dynamically loaded AppIndicator3 symbols (#35) — zero build-time -dev header dependency
+namespace {
+using AppIndicatorPtr = void*;
+using FnAppIndicatorNew = AppIndicatorPtr (*)(const char* id,
+                                              const char* icon_name,
+                                              int category);
+using FnAppIndicatorSetStatus = void (*)(AppIndicatorPtr self, int status);
+using FnAppIndicatorSetMenu = void (*)(AppIndicatorPtr self, GtkMenu* menu);
+using FnAppIndicatorSetTitle = void (*)(AppIndicatorPtr self, const char* title);
+
+constexpr int kAppIndicatorCategoryCommunications = 1;
+constexpr int kAppIndicatorStatusPassive = 0;
+constexpr int kAppIndicatorStatusActive = 1;
+
+void* g_indicator_lib = nullptr;
+AppIndicatorPtr g_indicator = nullptr;
+FnAppIndicatorSetStatus g_fn_set_status = nullptr;
+GtkMenu* g_tray_menu = nullptr;
+GtkWidget* g_tray_status_item = nullptr;
+bool g_tray_available = false;
+
+void show_main_window() {
+  if (g_main_window == nullptr) return;
+  gtk_widget_show(GTK_WIDGET(g_main_window));
+  gtk_window_deiconify(g_main_window);
+  gtk_window_present(g_main_window);
+}
+
+void on_tray_open_clicked(GtkMenuItem* item, gpointer user_data) {
+  show_main_window();
+}
+
+void on_tray_quit_clicked(GtkMenuItem* item, gpointer user_data) {
+  g_force_quit = TRUE;
+  if (g_app_instance != nullptr) {
+    g_application_quit(g_app_instance);
+  } else if (g_main_window != nullptr) {
+    gtk_widget_destroy(GTK_WIDGET(g_main_window));
+  }
+}
+
+bool ensure_linux_tray_initialized() {
+  if (g_indicator != nullptr) {
+    return g_tray_available;
+  }
+  const char* candidates[] = {
+      "libayatana-appindicator3.so.1",
+      "libappindicator3.so.1",
+  };
+  for (const char* lib_name : candidates) {
+    g_indicator_lib = dlopen(lib_name, RTLD_LAZY | RTLD_LOCAL);
+    if (g_indicator_lib != nullptr) break;
+  }
+  if (g_indicator_lib == nullptr) {
+    g_tray_available = false;
+    return false;
+  }
+
+  auto fn_new = reinterpret_cast<FnAppIndicatorNew>(
+      dlsym(g_indicator_lib, "app_indicator_new"));
+  auto fn_set_status = reinterpret_cast<FnAppIndicatorSetStatus>(
+      dlsym(g_indicator_lib, "app_indicator_set_status"));
+  auto fn_set_menu = reinterpret_cast<FnAppIndicatorSetMenu>(
+      dlsym(g_indicator_lib, "app_indicator_set_menu"));
+  auto fn_set_title = reinterpret_cast<FnAppIndicatorSetTitle>(
+      dlsym(g_indicator_lib, "app_indicator_set_title"));
+
+  if (!fn_new || !fn_set_status || !fn_set_menu) {
+    dlclose(g_indicator_lib);
+    g_indicator_lib = nullptr;
+    g_tray_available = false;
+    return false;
+  }
+
+  g_fn_set_status = fn_set_status;
+  g_indicator = fn_new("dev.secureshare.tray", "network-transmit-receive",
+                       kAppIndicatorCategoryCommunications);
+  if (g_indicator == nullptr) {
+    g_tray_available = false;
+    return false;
+  }
+  if (fn_set_title) {
+    fn_set_title(g_indicator, "SecureShare");
+  }
+
+  g_tray_menu = GTK_MENU(gtk_menu_new());
+  g_tray_status_item = gtk_menu_item_new_with_label("SecureShare — Ready");
+  gtk_widget_set_sensitive(g_tray_status_item, FALSE);
+  gtk_menu_shell_append(GTK_MENU_SHELL(g_tray_menu), g_tray_status_item);
+
+  gtk_menu_shell_append(GTK_MENU_SHELL(g_tray_menu),
+                        gtk_separator_menu_item_new());
+
+  GtkWidget* open_item = gtk_menu_item_new_with_label("Open SecureShare");
+  g_signal_connect(open_item, "activate", G_CALLBACK(on_tray_open_clicked),
+                   nullptr);
+  gtk_menu_shell_append(GTK_MENU_SHELL(g_tray_menu), open_item);
+
+  GtkWidget* quit_item = gtk_menu_item_new_with_label("Quit SecureShare");
+  g_signal_connect(quit_item, "activate", G_CALLBACK(on_tray_quit_clicked),
+                   nullptr);
+  gtk_menu_shell_append(GTK_MENU_SHELL(g_tray_menu), quit_item);
+
+  gtk_widget_show_all(GTK_WIDGET(g_tray_menu));
+  fn_set_menu(g_indicator, g_tray_menu);
+  g_tray_available = true;
+  return true;
+}
+
+void update_linux_tray(bool enabled, const char* status_label) {
+  g_minimize_to_tray = enabled ? TRUE : FALSE;
+  if (enabled) {
+    if (ensure_linux_tray_initialized()) {
+      if (g_tray_status_item != nullptr && status_label != nullptr &&
+          status_label[0] != '\0') {
+        gtk_menu_item_set_label(GTK_MENU_ITEM(g_tray_status_item),
+                                status_label);
+      }
+      if (g_fn_set_status != nullptr && g_indicator != nullptr) {
+        g_fn_set_status(g_indicator, kAppIndicatorStatusActive);
+      }
+    }
+  } else if (g_fn_set_status != nullptr && g_indicator != nullptr) {
+    g_fn_set_status(g_indicator, kAppIndicatorStatusPassive);
+  }
+}
+
+gboolean on_window_delete_event(GtkWidget* widget,
+                                GdkEvent* event,
+                                gpointer user_data) {
+  if (!g_force_quit && g_minimize_to_tray && g_tray_available) {
+    gtk_widget_hide(widget);
+    return TRUE;
+  }
+  return FALSE;
+}
+}  // namespace
 
 static void emit_drag_state(gboolean dragging) {
   if (g_is_drag_hovering == dragging || g_native_channel == nullptr) {
@@ -92,6 +236,27 @@ static void secureshare_method_call_cb(FlMethodChannel* channel,
     }
     g_autoptr(FlValue) result = fl_value_new_bool(TRUE);
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+  } else if (strcmp(method, "configureSystemTray") == 0) {
+    FlValue* args = fl_method_call_get_args(method_call);
+    bool enabled = false;
+    const char* status_label = "SecureShare — Ready";
+    if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
+      FlValue* en_val = fl_value_lookup_string(args, "enabled");
+      if (en_val != nullptr && fl_value_get_type(en_val) == FL_VALUE_TYPE_BOOL) {
+        enabled = fl_value_get_bool(en_val);
+      }
+      FlValue* st_val = fl_value_lookup_string(args, "statusLabel");
+      if (st_val != nullptr && fl_value_get_type(st_val) == FL_VALUE_TYPE_STRING) {
+        status_label = fl_value_get_string(st_val);
+      }
+    }
+    update_linux_tray(enabled, status_label);
+    g_autoptr(FlValue) result = fl_value_new_bool(g_tray_available);
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+  } else if (strcmp(method, "bringWindowToFront") == 0) {
+    show_main_window();
+    g_autoptr(FlValue) result = fl_value_new_bool(TRUE);
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
   } else {
     response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
   }
@@ -115,9 +280,13 @@ static void first_frame_cb(MyApplication* self, FlView* view) {
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
 
+  g_app_instance = application;
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
+  g_main_window = window;
   gtk_window_set_default_size(window, 1280, 720);
+  g_signal_connect(GTK_WIDGET(window), "delete-event",
+                   G_CALLBACK(on_window_delete_event), nullptr);
 
   // If you want to use a header bar, uncomment the following lines.
   // Header bars are commonly used in GNOME based desktop environments and
@@ -217,6 +386,11 @@ static void my_application_shutdown(GApplication* application) {
 
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
+  if (g_fn_set_status != nullptr && g_indicator != nullptr) {
+    g_fn_set_status(g_indicator, kAppIndicatorStatusPassive);
+  }
+  g_main_window = nullptr;
+  g_app_instance = nullptr;
   if (g_sleep_inhibit_fd >= 0) {
     secureshare::linux_platform::ReleaseSleepInhibit(g_sleep_inhibit_fd);
     g_sleep_inhibit_fd = -1;

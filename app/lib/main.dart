@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:io';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'bridge_generated/models.dart';
 import 'core/engine_controller.dart';
@@ -19,6 +20,15 @@ import 'features/transfers/send_receive_sheets.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  if (Platform.isAndroid) {
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    SystemChrome.setSystemUIOverlayStyle(
+      const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        systemNavigationBarColor: Colors.transparent,
+      ),
+    );
+  }
   runApp(
     const ProviderScope(
       child: SecureShareApp(),
@@ -273,7 +283,13 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
 
   void _onEngineEvent(FfiEngineEvent event) {
     if (event is IncomingOfferEvent) {
+      final muted = ref.read(mutedOfferPeersProvider);
+      if (muted.contains(event.muteKey)) {
+        ref.read(engineServiceProvider).declineOffer(event.session, blockPeer: false);
+        return;
+      }
       if (_shownOfferSessions.add(event.session) && mounted) {
+        unawaited(SecureSharePlatformChannel.bringWindowToFront());
         _enqueueModal(event);
       }
       return;

@@ -316,6 +316,8 @@ class SecureShareEngineService {
   String _linkPreference = 'all';
   bool _unredactedLogging = false;
   bool _dimScreenWhileTransferring = false;
+  bool _minimizeToTray = Platform.isLinux || Platform.isWindows || Platform.isMacOS;
+  FfiVisibilityMode _activeVisibility = FfiVisibilityMode.everyone;
   String _androidThermalStatus = 'none';
   Timer? _androidThermalTimer;
   FfiCoreError? _lastError;
@@ -629,6 +631,7 @@ class SecureShareEngineService {
   FfiCollisionPolicy get defaultCollisionPolicy => _defaultCollisionPolicy;
   bool get unredactedLogging => _unredactedLogging;
   bool get dimScreenWhileTransferring => _dimScreenWhileTransferring;
+  bool get minimizeToTray => _minimizeToTray;
   String get androidThermalStatus => _androidThermalStatus;
   bool get isThermalThrottling =>
       _androidThermalStatus == 'severe' ||
@@ -658,6 +661,7 @@ class SecureShareEngineService {
         linkPreference: _linkPreference,
         unredactedLogging: _unredactedLogging,
         dimScreenWhileTransferring: _dimScreenWhileTransferring,
+        minimizeToTray: _minimizeToTray,
       );
 
   File get _settingsFile => File('$_dataDir/settings.json');
@@ -688,6 +692,7 @@ class SecureShareEngineService {
         'linkPreference': _linkPreference,
         'unredactedLogging': _unredactedLogging,
         'dimScreenWhileTransferring': _dimScreenWhileTransferring,
+        'minimizeToTray': _minimizeToTray,
       });
       await _settingsFile.writeAsString(payload, flush: true);
     } catch (e) {
@@ -977,6 +982,8 @@ class SecureShareEngineService {
     _linkPreference = (saved['linkPreference'] as String?) ?? 'all';
     _unredactedLogging = (saved['unredactedLogging'] as bool?) ?? false;
     _dimScreenWhileTransferring = (saved['dimScreenWhileTransferring'] as bool?) ?? false;
+    final defaultTray = Platform.isLinux || Platform.isWindows || Platform.isMacOS;
+    _minimizeToTray = (saved['minimizeToTray'] as bool?) ?? defaultTray;
 
     if (Platform.isAndroid) {
       await SecureSharePlatformChannel.acquireMulticastLock();
@@ -986,6 +993,7 @@ class SecureShareEngineService {
     _identityKeyHex = await _loadOrCreateHardwareWrappedIdentityKey();
     await _writePersistedSettings();
     await _loadTransferHistory();
+    _syncDesktopTray();
     return _bootEngineWithCurrentConfig();
   }
 
@@ -1000,6 +1008,7 @@ class SecureShareEngineService {
     String? linkPreference,
     bool? unredactedLogging,
     bool? dimScreenWhileTransferring,
+    bool? minimizeToTray,
   }) async {
     bool needsEngineRestart = false;
 
@@ -1044,6 +1053,10 @@ class SecureShareEngineService {
       } else if (Platform.isAndroid && !_dimScreenWhileTransferring) {
         unawaited(SecureSharePlatformChannel.setAndroidScreenDimmed(false));
       }
+    }
+    if (minimizeToTray != null) {
+      _minimizeToTray = minimizeToTray;
+      _syncDesktopTray();
     }
 
     await _writePersistedSettings();
@@ -1387,8 +1400,32 @@ class SecureShareEngineService {
 
   void startDiscovery() => _bindings.startDiscovery();
   void stopDiscovery() => _bindings.stopDiscovery();
-  void setVisibility(FfiVisibilityMode mode, {int durationSecs = 0}) =>
-      _bindings.setVisibility(mode, durationSecs: durationSecs);
+  String _trayStatusLabelForVisibility(FfiVisibilityMode mode) {
+    switch (mode) {
+      case FfiVisibilityMode.everyone:
+        return 'SecureShare — Visible (Everyone)';
+      case FfiVisibilityMode.contacts:
+        return 'SecureShare — Trusted Only';
+      case FfiVisibilityMode.hidden:
+        return 'SecureShare — Hidden';
+    }
+  }
+
+  void _syncDesktopTray() {
+    if (!(Platform.isLinux || Platform.isWindows || Platform.isMacOS)) return;
+    unawaited(
+      SecureSharePlatformChannel.configureSystemTray(
+        enabled: _minimizeToTray,
+        statusLabel: _trayStatusLabelForVisibility(_activeVisibility),
+      ),
+    );
+  }
+
+  void setVisibility(FfiVisibilityMode mode, {int durationSecs = 0}) {
+    _activeVisibility = mode;
+    _bindings.setVisibility(mode, durationSecs: durationSecs);
+    _syncDesktopTray();
+  }
 
   List<FfiInterfaceInfo> scanInterfaces() => _bindings.scanInterfaces();
 
@@ -1560,8 +1597,10 @@ class SecureShareEngineService {
     );
   }
 
-  void declineOffer(int session, {bool blockPeer = false}) =>
-      _bindings.declineOffer(session, blockPeer: blockPeer);
+  void declineOffer(int session, {bool blockPeer = false}) {
+    _declinedSessions.add(session);
+    _bindings.declineOffer(session, blockPeer: blockPeer);
+  }
 
   void confirmSas(int session, bool matches) =>
       _bindings.confirmSas(session, matches);
@@ -2113,6 +2152,9 @@ final partialTransfersProvider =
   return PartialTransfersNotifier(engine);
 });
 
+/// Session-scoped set of muted sender keys (`id:<peer_id>` or `name:<sender>`) (#36b).
+final mutedOfferPeersProvider = StateProvider<Set<String>>((ref) => const <String>{});
+
 class AppSettings {
   final String deviceName;
   final String downloadDir;
@@ -2121,6 +2163,7 @@ class AppSettings {
   final String linkPreference;
   final bool unredactedLogging;
   final bool dimScreenWhileTransferring;
+  final bool minimizeToTray;
 
   const AppSettings({
     required this.deviceName,
@@ -2130,6 +2173,7 @@ class AppSettings {
     this.linkPreference = 'all',
     this.unredactedLogging = false,
     this.dimScreenWhileTransferring = false,
+    this.minimizeToTray = false,
   });
 }
 
@@ -2157,6 +2201,7 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
     String? linkPreference,
     bool? unredactedLogging,
     bool? dimScreenWhileTransferring,
+    bool? minimizeToTray,
   }) async {
     final appliedImmediately = await _engine.updateSettings(
       deviceName: deviceName,
@@ -2167,6 +2212,7 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
       linkPreference: linkPreference,
       unredactedLogging: unredactedLogging,
       dimScreenWhileTransferring: dimScreenWhileTransferring,
+      minimizeToTray: minimizeToTray,
     );
     state = _engine.currentSettings;
     return appliedImmediately;

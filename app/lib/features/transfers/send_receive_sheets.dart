@@ -40,8 +40,9 @@ Future<void> showSasPairingModal(
 
       return StatefulBuilder(
         builder: (ctx, setSheetState) {
-          return Padding(
-            padding: const EdgeInsets.all(24.0),
+          return SafeArea(
+            child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(24, 24, 24, 24 + MediaQuery.of(ctx).viewInsets.bottom),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -197,6 +198,7 @@ Future<void> showSasPairingModal(
                 ),
               ],
             ),
+          ),
           );
         },
       );
@@ -238,8 +240,9 @@ Future<void> showIncomingOfferSheet(
                   : 'Incoming Folders & Files')
               : 'Incoming Transfer';
 
-          return Padding(
-            padding: const EdgeInsets.all(24.0),
+          return SafeArea(
+            child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(24, 24, 24, 24 + MediaQuery.of(ctx).viewInsets.bottom),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -478,8 +481,38 @@ Future<void> showIncomingOfferSheet(
                     ),
                   ],
                 ),
+                const SizedBox(height: 6),
+                Align(
+                  alignment: Alignment.center,
+                  child: TextButton.icon(
+                    icon: const Icon(Icons.notifications_off_outlined, size: 16),
+                    label: const Text('Decline & Mute for this session'),
+                    onPressed: () {
+                      final key = offer.muteKey;
+                      ref.read(mutedOfferPeersProvider.notifier).update(
+                            (prev) => {...prev, key},
+                          );
+                      Navigator.pop(ctx);
+                      engine.declineOffer(offer.session, blockPeer: false);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('Muted offers from ${offer.senderName} for this session'),
+                          action: SnackBarAction(
+                            label: 'Undo',
+                            onPressed: () {
+                              ref.read(mutedOfferPeersProvider.notifier).update(
+                                    (prev) => prev.where((k) => k != key).toSet(),
+                                  );
+                            },
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
               ],
             ),
+          ),
           );
         },
       );

@@ -1,7 +1,7 @@
 import Cocoa
 import FlutterMacOS
 
-class MainFlutterWindow: NSWindow {
+class MainFlutterWindow: NSWindow, NSWindowDelegate {
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     let windowFrame = self.frame
@@ -11,10 +11,19 @@ class MainFlutterWindow: NSWindow {
     RegisterGeneratedPlugins(registry: flutterViewController)
     SecureSharePlugin.register(with: flutterViewController.registrar(forPlugin: "SecureSharePlugin"))
 
-    // Enable native macOS drag-and-drop (#31)
+    // Enable native macOS drag-and-drop (#31) and close-to-tray delegate (#35)
     self.registerForDraggedTypes([.fileURL])
+    self.delegate = self
 
     super.awakeFromNib()
+  }
+
+  func windowShouldClose(_ sender: NSWindow) -> Bool {
+    if SecureSharePlugin.isMinimizeToTrayEnabled {
+      sender.orderOut(nil)
+      return false
+    }
+    return true
   }
 
   override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {

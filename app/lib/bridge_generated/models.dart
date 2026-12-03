@@ -141,7 +141,7 @@ enum FfiLinkClass {
       case FfiLinkClass.usbTether:
         return 'USB Tether';
       case FfiLinkClass.wifiDirectOrP2p:
-        return 'Wi-Fi Direct / P2P';
+        return 'Hotspot / Wi-Fi P2P';
       case FfiLinkClass.wifi5or6GHz:
         return 'Wi-Fi 5/6 GHz';
       case FfiLinkClass.wifi2_4GHzOrFastEthernet:
@@ -472,6 +472,7 @@ abstract class FfiEngineEvent {
       final rawRoots = (o['root_names'] ?? o['roots']) as List<dynamic>?;
       return IncomingOfferEvent(
         session: (o['session'] as num).toInt(),
+        peerId: (o['peer_id'] as String?) ?? '',
         senderName: (o['peer_name'] ?? o['sender_name']) as String? ?? 'Unknown',
         roots: rawRoots?.map((e) => e.toString()).toList() ?? const [],
         totalBytes: ((o['bytes_est'] ?? o['total_bytes']) as num?)?.toInt() ?? 0,
@@ -559,6 +560,7 @@ class PeerLostEvent extends FfiEngineEvent {
 
 class IncomingOfferEvent extends FfiEngineEvent {
   final int session;
+  final String peerId;
   final String senderName;
   final List<String> roots;
   final int totalBytes;
@@ -569,8 +571,16 @@ class IncomingOfferEvent extends FfiEngineEvent {
 
   bool get isFolderTransfer => totalDirs > 0;
 
+  /// Stable key for session-scoped offer muting (#36b).
+  String get muteKey {
+    final pid = peerId.trim().toLowerCase();
+    if (pid.isNotEmpty) return 'id:$pid';
+    return 'name:${senderName.trim().toLowerCase()}';
+  }
+
   const IncomingOfferEvent({
     required this.session,
+    this.peerId = '',
     required this.senderName,
     required this.roots,
     required this.totalBytes,

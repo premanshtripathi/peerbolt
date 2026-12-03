@@ -220,7 +220,7 @@ class _SettingsDiagnosticsScreenState
         maxChildSize: 0.95,
         minChildSize: 0.4,
         expand: false,
-        builder: (ctx, scrollController) => Padding(
+        builder: (ctx, scrollController) => SafeArea(child: Padding(
           padding: const EdgeInsets.all(16.0),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -270,7 +270,7 @@ class _SettingsDiagnosticsScreenState
               ),
             ],
           ),
-        ),
+        )),
       ),
     );
   }
@@ -480,6 +480,17 @@ class _SettingsDiagnosticsScreenState
                 .titleMedium
                 ?.copyWith(fontWeight: FontWeight.bold),
           ),
+          if (Platform.isLinux || Platform.isWindows || Platform.isMacOS)
+            SwitchListTile(
+              title: const Text('Keep Running in System Tray'),
+              subtitle: const Text(
+                'Closing the window hides SecureShare to the system tray so nearby devices can keep sending files.',
+              ),
+              value: settings.minimizeToTray,
+              onChanged: (val) => ref
+                  .read(appSettingsProvider.notifier)
+                  .update(minimizeToTray: val),
+            ),
           if (Platform.isAndroid)
             SwitchListTile(
               title: const Text('Keep Screen Dimmed During Transfers'),

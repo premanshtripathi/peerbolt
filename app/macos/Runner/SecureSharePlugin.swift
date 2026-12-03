@@ -19,6 +19,14 @@ public class SecureSharePlugin: NSObject, FlutterPlugin {
     private var activeSecurityScopedUrl: URL?
     private var activeSecurityScopedAccessGranted = false
     private var cachedWrappingKey: SymmetricKey?
+    private var statusItem: NSStatusItem?
+    private var statusMenuItem: NSMenuItem?
+    private static var minimizeToTrayEnabled = false
+    private static var forceQuitRequested = false
+
+    public static var isMinimizeToTrayEnabled: Bool {
+        return minimizeToTrayEnabled && !forceQuitRequested
+    }
 
     deinit {
         releaseSecurityScopedUrl()
@@ -102,6 +110,21 @@ public class SecureSharePlugin: NSObject, FlutterPlugin {
             }
             result(NSWorkspace.shared.open(url))
 
+        case "configureSystemTray":
+            let args = call.arguments as? [String: Any]
+            let enabled = args?["enabled"] as? Bool ?? false
+            let statusLabel = args?["statusLabel"] as? String ?? "SecureShare — Ready"
+            DispatchQueue.main.async {
+                self.configureSystemTrayInternal(enabled: enabled, statusLabel: statusLabel)
+                result(enabled)
+            }
+
+        case "bringWindowToFront":
+            DispatchQueue.main.async {
+                self.bringWindowToFrontInternal()
+                result(true)
+            }
+
         case "getPublicDownloadsDir":
             if let pw = getpwuid(getuid()), let homePtr = pw.pointee.pw_dir {
                 let realHome = String(cString: homePtr)
@@ -137,6 +160,73 @@ public class SecureSharePlugin: NSObject, FlutterPlugin {
         default:
             result(FlutterMethodNotImplemented)
         }
+    }
+
+    // MARK: - Menu-Bar System Tray (#35)
+
+    private func configureSystemTrayInternal(enabled: Bool, statusLabel: String) {
+        SecureSharePlugin.minimizeToTrayEnabled = enabled
+        if !enabled {
+            if let existing = statusItem {
+                NSStatusBar.system.removeStatusItem(existing)
+                statusItem = nil
+                statusMenuItem = nil
+            }
+            return
+        }
+
+        if statusItem == nil {
+            let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+            if let button = item.button {
+                if #available(macOS 11.0, *),
+                   let img = NSImage(systemSymbolName: "paperplane.fill", accessibilityDescription: "SecureShare") {
+                    img.isTemplate = true
+                    button.image = img
+                } else {
+                    button.title = "SS"
+                }
+                button.toolTip = "SecureShare"
+            }
+            let menu = NSMenu()
+            let stItem = NSMenuItem(title: statusLabel, action: nil, keyEquivalent: "")
+            stItem.isEnabled = false
+            menu.addItem(stItem)
+            menu.addItem(NSMenuItem.separator())
+
+            let openItem = NSMenuItem(title: "Open SecureShare", action: #selector(handleTrayOpen), keyEquivalent: "")
+            openItem.target = self
+            menu.addItem(openItem)
+
+            let quitItem = NSMenuItem(title: "Quit SecureShare", action: #selector(handleTrayQuit), keyEquivalent: "q")
+            quitItem.target = self
+            menu.addItem(quitItem)
+
+            item.menu = menu
+            self.statusItem = item
+            self.statusMenuItem = stItem
+        } else {
+            self.statusMenuItem?.title = statusLabel
+        }
+    }
+
+    private func bringWindowToFrontInternal() {
+        NSApp.activate(ignoringOtherApps: true)
+        for window in NSApp.windows {
+            if window is MainFlutterWindow {
+                window.makeKeyAndOrderFront(nil)
+                return
+            }
+        }
+        NSApp.windows.first?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func handleTrayOpen() {
+        bringWindowToFrontInternal()
+    }
+
+    @objc private func handleTrayQuit() {
+        SecureSharePlugin.forceQuitRequested = true
+        NSApp.terminate(nil)
     }
 
     // MARK: - Bonjour Discovery (NWBrowser & NWListener §4.2, §4.3, §8.4)

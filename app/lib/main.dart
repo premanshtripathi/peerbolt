@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'bridge_generated/models.dart';
 import 'core/engine_controller.dart';
+import 'core/share_intent_model.dart';
+import 'native_channels/platform_channels.dart';
 import 'features/nearby/nearby_screen.dart';
 import 'features/peers/trusted_devices_screen.dart';
 import 'features/settings/settings_diagnostics_screen.dart';
@@ -127,6 +129,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
   }
   StreamSubscription<FfiEngineEvent>? _eventSub;
   StreamSubscription<int>? _restartSub;
+  StreamSubscription<PendingSharePayload>? _shareSub;
   final Set<int> _handledFailureSessions = <int>{};
   final Set<int> _shownOfferSessions = <int>{};
   final Set<int> _shownSasSessions = <int>{};
@@ -157,12 +160,31 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
         ref.read(dismissedSessionProvider.notifier).state = null;
       }
     });
+    if (Platform.isAndroid) {
+      SecureSharePlatformChannel.ensureNativeCallbacksRegistered();
+      _shareSub = SecureSharePlatformChannel.sharedContentStream.listen(_handleIncomingShare);
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        final initial = await SecureSharePlatformChannel.consumeInitialShare();
+        if (mounted && initial != null) {
+          _handleIncomingShare(initial);
+        }
+      });
+    }
+  }
+
+  void _handleIncomingShare(PendingSharePayload payload) {
+    if (!mounted || payload.isEmpty) return;
+    ref.read(pendingShareProvider.notifier).state = payload;
+    if (_currentIndex != 0) {
+      setState(() => _currentIndex = 0);
+    }
   }
 
   @override
   void dispose() {
     _eventSub?.cancel();
     _restartSub?.cancel();
+    _shareSub?.cancel();
     super.dispose();
   }
 

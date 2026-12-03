@@ -67,10 +67,19 @@ import javax.crypto.spec.GCMParameterSpec
  * 3. ConnectivityManager.NetworkCallback handle tracking and socket binding (`android_setsocknetwork`).
  * 4. Wi-Fi Direct 5 GHz group creation and MulticastLock.
  */
-class TransferPlatformPlugin : FlutterPlugin, MethodCallHandler, ActivityAware, PluginRegistry.ActivityResultListener {
+class TransferPlatformPlugin :
+    FlutterPlugin,
+    MethodCallHandler,
+    ActivityAware,
+    PluginRegistry.ActivityResultListener,
+    PluginRegistry.NewIntentListener,
+    PluginRegistry.RequestPermissionsResultListener {
     private var activityBinding: ActivityPluginBinding? = null
     private var pendingPickResult: Result? = null
     private var pendingDirPickResult: Result? = null
+    private var pendingNotifPermResult: Result? = null
+    private var pendingInitialShare: Map<String, Any?>? = null
+    private var flutterReadyForShareEvents: Boolean = false
     private var activity: Activity? = null
     private lateinit var channel: MethodChannel
     private var context: Context? = null
@@ -89,6 +98,20 @@ class TransferPlatformPlugin : FlutterPlugin, MethodCallHandler, ActivityAware, 
         const val CHANNEL_NAME = "dev.secureshare/native"
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
         private const val KEYWRAP_ALIAS = "SecureShareIdentityKeyWrap"
+        private const val REQ_CODE_POST_NOTIFICATIONS = 9004
+
+        @Volatile
+        private var activePluginRef: java.lang.ref.WeakReference<TransferPlatformPlugin>? = null
+
+        fun notifyNotificationCancel(sessionId: Int) {
+            val plugin = activePluginRef?.get() ?: return
+            Handler(Looper.getMainLooper()).post {
+                try {
+                    plugin.channel.invokeMethod("onNotificationCancel", mapOf("session" to sessionId))
+                } catch (_: Exception) {
+                }
+            }
+        }
     }
 
     override fun onAttachedToEngine(flutterPluginBinding: FlutterPlugin.FlutterPluginBinding) {
@@ -96,6 +119,7 @@ class TransferPlatformPlugin : FlutterPlugin, MethodCallHandler, ActivityAware, 
         context = ctx
         channel = MethodChannel(flutterPluginBinding.binaryMessenger, CHANNEL_NAME)
         channel.setMethodCallHandler(this)
+        activePluginRef = java.lang.ref.WeakReference(this)
 
         wifiP2pManager = ctx.getSystemService(Context.WIFI_P2P_SERVICE) as? WifiP2pManager
         wifiP2pChannel = wifiP2pManager?.initialize(ctx, ctx.mainLooper, null)
@@ -105,6 +129,9 @@ class TransferPlatformPlugin : FlutterPlugin, MethodCallHandler, ActivityAware, 
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        if (activePluginRef?.get() === this) {
+            activePluginRef = null
+        }
         channel.setMethodCallHandler(null)
         releaseMulticastLockInternal()
         teardownNetworkCallback()
@@ -129,7 +156,35 @@ class TransferPlatformPlugin : FlutterPlugin, MethodCallHandler, ActivityAware, 
             "startForegroundTransferService" -> {
                 val title = call.argument<String>("title") ?: "SecureShare Active"
                 val content = call.argument<String>("content") ?: "Transferring files..."
-                startForegroundService(title, content, result)
+                val sessionId = (call.argument<Number>("session"))?.toInt() ?: 0
+                startForegroundService(title, content, sessionId, result)
+            }
+            "updateForegroundTransferNotification" -> {
+                val title = call.argument<String>("title") ?: "SecureShare Active"
+                val content = call.argument<String>("content") ?: "Transferring files..."
+                val progress = (call.argument<Number>("progress"))?.toInt() ?: 0
+                val max = (call.argument<Number>("max"))?.toInt() ?: 0
+                val indeterminate = call.argument<Boolean>("indeterminate") ?: (max <= 0)
+                val sessionId = (call.argument<Number>("session"))?.toInt() ?: 0
+                val updated = context?.let {
+                    TransferService.updateProgressIfRunning(
+                        ctx = it,
+                        title = title,
+                        content = content,
+                        progress = progress,
+                        max = max,
+                        indeterminate = indeterminate,
+                        sessionId = sessionId
+                    )
+                } ?: false
+                result.success(updated)
+            }
+            "requestNotificationPermission" -> requestNotificationPermissionInternal(result)
+            "consumeInitialShare" -> {
+                flutterReadyForShareEvents = true
+                val payload = pendingInitialShare
+                pendingInitialShare = null
+                result.success(payload)
             }
             "stopForegroundTransferService" -> stopForegroundService(result)
             "getThermalStatus" -> result.success(getThermalStatusInternal())
@@ -640,7 +695,46 @@ class TransferPlatformPlugin : FlutterPlugin, MethodCallHandler, ActivityAware, 
         }
     }
 
-    private fun startForegroundService(title: String, content: String, result: Result) {
+    private fun requestNotificationPermissionInternal(result: Result) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            result.success(true)
+            return
+        }
+        val ctx = context ?: run {
+            result.success(false)
+            return
+        }
+        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+            result.success(true)
+            return
+        }
+        val act = activity ?: run {
+            result.success(false)
+            return
+        }
+        pendingNotifPermResult?.success(false)
+        pendingNotifPermResult = result
+        ActivityCompat.requestPermissions(
+            act,
+            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+            REQ_CODE_POST_NOTIFICATIONS
+        )
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ): Boolean {
+        if (requestCode != REQ_CODE_POST_NOTIFICATIONS) return false
+        val res = pendingNotifPermResult ?: return true
+        pendingNotifPermResult = null
+        val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+        res.success(granted)
+        return true
+    }
+
+    private fun startForegroundService(title: String, content: String, sessionId: Int, result: Result) {
         val ctx = context ?: run {
             result.error("NO_CONTEXT", "Context unavailable", null)
             return
@@ -650,6 +744,7 @@ class TransferPlatformPlugin : FlutterPlugin, MethodCallHandler, ActivityAware, 
                 action = TransferService.ACTION_START
                 putExtra(TransferService.EXTRA_TITLE, title)
                 putExtra(TransferService.EXTRA_CONTENT, content)
+                putExtra(TransferService.EXTRA_SESSION_ID, sessionId)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 ctx.startForegroundService(intent)
@@ -783,10 +878,15 @@ class TransferPlatformPlugin : FlutterPlugin, MethodCallHandler, ActivityAware, 
         activity = binding.activity
         activityBinding = binding
         binding.addActivityResultListener(this)
+        binding.addOnNewIntentListener(this)
+        binding.addRequestPermissionsResultListener(this)
+        handleIncomingIntent(binding.activity.intent, isWarmNewIntent = false)
     }
 
     override fun onDetachedFromActivityForConfigChanges() {
         activityBinding?.removeActivityResultListener(this)
+        activityBinding?.removeOnNewIntentListener(this)
+        activityBinding?.removeRequestPermissionsResultListener(this)
         activityBinding = null
         activity = null
     }
@@ -795,12 +895,110 @@ class TransferPlatformPlugin : FlutterPlugin, MethodCallHandler, ActivityAware, 
         activity = binding.activity
         activityBinding = binding
         binding.addActivityResultListener(this)
+        binding.addOnNewIntentListener(this)
+        binding.addRequestPermissionsResultListener(this)
     }
 
     override fun onDetachedFromActivity() {
         activityBinding?.removeActivityResultListener(this)
+        activityBinding?.removeOnNewIntentListener(this)
+        activityBinding?.removeRequestPermissionsResultListener(this)
         activityBinding = null
         activity = null
+    }
+
+    override fun onNewIntent(intent: Intent): Boolean {
+        activity?.intent = intent
+        return handleIncomingIntent(intent, isWarmNewIntent = true)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?, isWarmNewIntent: Boolean): Boolean {
+        if (intent == null) return false
+        val action = intent.action ?: return false
+
+        if (action == Intent.ACTION_VIEW && "ss1".equals(intent.data?.scheme, ignoreCase = true)) {
+            val qrUri = intent.dataString ?: return false
+            intent.action = Intent.ACTION_MAIN
+            intent.data = null
+            deliverSharePayload(mapOf("paths" to emptyList<String>(), "text" to null, "qrUri" to qrUri), isWarmNewIntent)
+            return true
+        }
+
+        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) {
+            return false
+        }
+
+        val uris = LinkedHashSet<Uri>()
+        if (action == Intent.ACTION_SEND) {
+            val streamUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
+            }
+            if (streamUri != null) uris.add(streamUri)
+        } else {
+            val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+            }
+            if (list != null) uris.addAll(list)
+        }
+
+        val clip = intent.clipData
+        if (clip != null) {
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i)?.uri?.let { uris.add(it) }
+            }
+        }
+
+        val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() }
+
+        // Prevent duplicate replay if Activity is recreated on rotation
+        intent.action = Intent.ACTION_MAIN
+        intent.removeExtra(Intent.EXTRA_STREAM)
+        intent.removeExtra(Intent.EXTRA_TEXT)
+        intent.clipData = null
+
+        if (uris.isEmpty() && sharedText == null) return false
+
+        val ctx = context ?: return false
+        if (uris.isEmpty()) {
+            deliverSharePayload(
+                mapOf("paths" to emptyList<String>(), "text" to sharedText, "qrUri" to null),
+                isWarmNewIntent
+            )
+            return true
+        }
+
+        pluginScope.launch(Dispatchers.IO) {
+            val resolvedPaths = uris.mapNotNull { resolveUriToRealPathOrCache(ctx, it) }.distinct()
+            val payload = mapOf(
+                "paths" to resolvedPaths,
+                "text" to sharedText,
+                "qrUri" to null
+            )
+            withContext(Dispatchers.Main) {
+                if (resolvedPaths.isNotEmpty() || sharedText != null) {
+                    deliverSharePayload(payload, isWarmNewIntent)
+                }
+            }
+        }
+        return true
+    }
+
+    private fun deliverSharePayload(payload: Map<String, Any?>, isWarmNewIntent: Boolean) {
+        if (isWarmNewIntent || flutterReadyForShareEvents) {
+            try {
+                channel.invokeMethod("onSharedContent", payload)
+            } catch (_: Exception) {
+                pendingInitialShare = payload
+            }
+        } else {
+            pendingInitialShare = payload
+        }
     }
 
     private fun pickFilesZeroCopyInternal(result: Result) {

@@ -12,6 +12,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../../bridge_generated/models.dart';
 import '../../core/engine_controller.dart';
+import '../../core/share_intent_model.dart';
 import '../../native_channels/platform_channels.dart';
 
 /// Nearby screen displaying discovered LAN peers, visibility selector,
@@ -665,7 +666,56 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     );
   }
 
+  Future<List<String>> _materializePendingSharePaths(PendingSharePayload pending) async {
+    if (pending.hasFiles) {
+      return pending.paths;
+    }
+    if (pending.hasText) {
+      final dir = await Directory.systemTemp.createTemp('ss_shared_text_');
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      final noteFile = File('${dir.path}${Platform.pathSeparator}shared_note_$stamp.txt');
+      await noteFile.writeAsString(pending.sharedText!, flush: true);
+      return [noteFile.path];
+    }
+    return const [];
+  }
+
+  Future<void> _sendStagedPayload({
+    required PendingSharePayload pending,
+    required List<String> targetAddrs,
+    String? qrUri,
+  }) async {
+    final paths = await _materializePendingSharePaths(pending);
+    if (paths.isEmpty) return;
+    final engine = ref.read(engineServiceProvider);
+    try {
+      final session = engine.sendFiles(
+        targetAddrs: targetAddrs,
+        paths: paths,
+        qrUri: qrUri,
+      );
+      ref.read(pendingShareProvider.notifier).state = null;
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Starting transfer session #$session...')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to initiate transfer: $e'), backgroundColor: Colors.red),
+        );
+      }
+    }
+  }
+
   Future<void> _pickAndSendFiles({required List<String> targetAddrs, String? qrUri}) async {
+    final pending = ref.read(pendingShareProvider);
+    if (pending != null && (pending.hasFiles || pending.hasText)) {
+      await _sendStagedPayload(pending: pending, targetAddrs: targetAddrs, qrUri: qrUri);
+      return;
+    }
+
     List<String> validPaths;
     if (Platform.isAndroid) {
       validPaths = await SecureSharePlatformChannel.pickFilesZeroCopy();
@@ -730,6 +780,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
   @override
   Widget build(BuildContext context) {
     final peers = ref.watch(peersProvider);
+    final pendingShare = ref.watch(pendingShareProvider);
 
 
 
@@ -837,6 +888,73 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                           label: const Text('Copy netsh Command'),
                         ),
                       ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          // Staged Share Sheet / Deep-Link Banner (#30)
+          if (pendingShare != null && !pendingShare.isEmpty)
+            Card(
+              margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+              color: Theme.of(context).colorScheme.primaryContainer,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                child: Row(
+                  children: [
+                    Icon(
+                      pendingShare.hasQrUri
+                          ? Icons.qr_code_2
+                          : (pendingShare.hasFiles ? Icons.ios_share : Icons.text_snippet_outlined),
+                      color: Theme.of(context).colorScheme.onPrimaryContainer,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            pendingShare.hasQrUri
+                                ? 'Pairing Link Received'
+                                : 'Ready to Share — Tap a Device Below',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13,
+                              color: Theme.of(context).colorScheme.onPrimaryContainer,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            pendingShare.summaryLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Theme.of(context).colorScheme.onPrimaryContainer,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (pendingShare.hasQrUri)
+                      FilledButton(
+                        onPressed: () {
+                          final qr = pendingShare.qrUri!;
+                          ref.read(pendingShareProvider.notifier).state = null;
+                          _pickAndSendFiles(targetAddrs: const [], qrUri: qr);
+                        },
+                        child: const Text('Send'),
+                      )
+                    else
+                      TextButton(
+                        onPressed: _showManualConnectDialog,
+                        child: const Text('By Code'),
+                      ),
+                    IconButton(
+                      icon: const Icon(Icons.close, size: 18),
+                      tooltip: 'Clear staged items',
+                      onPressed: () =>
+                          ref.read(pendingShareProvider.notifier).state = null,
                     ),
                   ],
                 ),
@@ -981,8 +1099,13 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                     separatorBuilder: (_, __) => const Divider(height: 1),
                     itemBuilder: (ctx, idx) {
                       final peer = peers[idx];
+                      final hasStagedShare = pendingShare != null &&
+                          (pendingShare.hasFiles || pendingShare.hasText);
                       return ListTile(
                         key: ValueKey(peer.peerIdHex),
+                        onTap: hasStagedShare
+                            ? () => _pickAndSendFiles(targetAddrs: peer.addresses)
+                            : null,
                         leading: CircleAvatar(
                           child: Icon(peer.deviceClass == 'phone' ? Icons.phone_android : Icons.computer),
                         ),

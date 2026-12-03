@@ -1,10 +1,69 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/services.dart';
+import '../core/share_intent_model.dart';
 
 /// Dart wrapper over native platform method channel (`dev.secureshare/native`)
-/// per §3.6, §8.1, §8.2, §8.3.
+/// per §3.6, §8.1, §8.2, §8.3, and Phase 5 (#29, #30).
 class SecureSharePlatformChannel {
   static const MethodChannel _channel = MethodChannel('dev.secureshare/native');
+  static bool _callbacksRegistered = false;
+
+  static final StreamController<int> _notificationCancelController =
+      StreamController<int>.broadcast();
+  static final StreamController<PendingSharePayload> _sharedContentController =
+      StreamController<PendingSharePayload>.broadcast();
+
+  /// Fires when the user taps "Cancel" on the Android transfer notification (#29).
+  static Stream<int> get notificationCancelStream =>
+      _notificationCancelController.stream;
+
+  /// Fires when Android delivers a warm-start Share Sheet or `ss1://` intent (#30).
+  static Stream<PendingSharePayload> get sharedContentStream =>
+      _sharedContentController.stream;
+
+  /// Registers the native-to-Dart method call handler idempotently.
+  static void ensureNativeCallbacksRegistered() {
+    if (_callbacksRegistered) return;
+    _callbacksRegistered = true;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'onNotificationCancel') {
+        final args = call.arguments as Map<dynamic, dynamic>?;
+        final session = (args?['session'] as num?)?.toInt() ?? 0;
+        _notificationCancelController.add(session);
+      } else if (call.method == 'onSharedContent') {
+        final payload = PendingSharePayload.fromChannelMap(
+          call.arguments as Map<dynamic, dynamic>?,
+        );
+        if (payload != null) {
+          _sharedContentController.add(payload);
+        }
+      }
+    });
+  }
+
+  /// Consumes any cold-start Android Share Sheet or `ss1://` deep-link payload (#30).
+  static Future<PendingSharePayload?> consumeInitialShare() async {
+    if (!Platform.isAndroid) return null;
+    ensureNativeCallbacksRegistered();
+    try {
+      final raw = await _channel.invokeMapMethod<dynamic, dynamic>('consumeInitialShare');
+      return PendingSharePayload.fromChannelMap(raw);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Requests Android 13+ `POST_NOTIFICATIONS` permission gracefully (#29).
+  static Future<bool> requestNotificationPermission() async {
+    if (!Platform.isAndroid) return true;
+    try {
+      final granted = await _channel.invokeMethod<bool>('requestNotificationPermission');
+      return granted ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
 
   // --- Android Hardware & System Channels (§8.2 & Appendix C.2) ---
 
@@ -147,11 +206,40 @@ class SecureSharePlatformChannel {
   static Future<bool> startForegroundTransferService({
     String title = 'SecureShare Active',
     String content = 'Transferring files...',
+    int session = 0,
   }) async {
     try {
       final res = await _channel.invokeMethod<bool>(
         'startForegroundTransferService',
-        {'title': title, 'content': content},
+        {'title': title, 'content': content, 'session': session},
+      );
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Updates the running Android foreground transfer notification in place (1 Hz, #29).
+  static Future<bool> updateForegroundTransferNotification({
+    required String title,
+    required String content,
+    required int progress,
+    required int max,
+    bool indeterminate = false,
+    int session = 0,
+  }) async {
+    if (!Platform.isAndroid) return false;
+    try {
+      final res = await _channel.invokeMethod<bool>(
+        'updateForegroundTransferNotification',
+        {
+          'title': title,
+          'content': content,
+          'progress': progress,
+          'max': max,
+          'indeterminate': indeterminate,
+          'session': session,
+        },
       );
       return res ?? false;
     } catch (_) {

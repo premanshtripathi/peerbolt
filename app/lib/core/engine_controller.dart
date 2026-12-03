@@ -10,6 +10,7 @@ import '../bridge_generated/models.dart';
 import '../bridge_generated/ss_ffi_bindings.dart';
 import '../native_channels/platform_channels.dart';
 import '../features/transfers/transfer_history_model.dart';
+import 'share_intent_model.dart';
 
 /// User actionable remedy mapping from §10.4 Error Catalog.
 class UserRemedy {
@@ -215,6 +216,13 @@ class SecureShareEngineService {
     final peerId = _bindings.engineInit(cfg);
     _initialized = true;
 
+    if (Platform.isAndroid) {
+      SecureSharePlatformChannel.ensureNativeCallbacksRegistered();
+      _androidNotifCancelSub?.cancel();
+      _androidNotifCancelSub =
+          SecureSharePlatformChannel.notificationCancelStream.listen(_handleNotificationCancel);
+    }
+
     // Start 100 ms (10 Hz) decoupled ticker and event drain (§9.2)
     _tickerTimer?.cancel();
     _tickerTimer = Timer.periodic(const Duration(milliseconds: 100), (_) {
@@ -225,8 +233,20 @@ class SecureShareEngineService {
     return peerId;
   }
 
+  void _handleNotificationCancel(int session) {
+    if (session > 0) {
+      cancelSession(session, deletePartial: false);
+      return;
+    }
+    for (final activeSession in _activeTransferSessions.toList()) {
+      cancelSession(activeSession, deletePartial: false);
+    }
+  }
+
   /// Graceful idempotent engine disposal (§9.3).
   void dispose() {
+    _androidNotifCancelSub?.cancel();
+    _androidNotifCancelSub = null;
     _activeTransferSessions.clear();
     _syncTransferKeepAlive();
     _tickerTimer?.cancel();
@@ -1010,6 +1030,9 @@ class SecureShareEngineService {
   bool _transferKeepAliveActive = false;
   Timer? _androidFgsStartTimer;
   bool _androidFgsStarted = false;
+  bool _androidNotifPermRequested = false;
+  int _lastAndroidNotifUpdateMs = 0;
+  StreamSubscription<int>? _androidNotifCancelSub;
 
   void _cacheDiscoveredPeer(FfiPeerInfo peer) {
     for (final addr in peer.addresses) {
@@ -1160,14 +1183,22 @@ class SecureShareEngineService {
             }
           }
         });
+        if (!_androidNotifPermRequested) {
+          _androidNotifPermRequested = true;
+          unawaited(SecureSharePlatformChannel.requestNotificationPermission());
+        }
         _androidFgsStartTimer?.cancel();
         _androidFgsStartTimer = Timer(const Duration(milliseconds: 400), () {
           if (!_transferKeepAliveActive || _androidFgsStarted) return;
           _androidFgsStarted = true;
+          _lastAndroidNotifUpdateMs = 0;
+          final primarySession =
+              _activeTransferSessions.isNotEmpty ? _activeTransferSessions.first : 0;
           unawaited(
             SecureSharePlatformChannel.startForegroundTransferService(
               title: 'SecureShare Transfer Active',
               content: 'Transferring files...',
+              session: primarySession,
             ),
           );
         });
@@ -1239,6 +1270,38 @@ class SecureShareEngineService {
                 ),
               )
               .toList();
+        }
+        if (Platform.isAndroid &&
+            _androidFgsStarted &&
+            _activeTransferSessions.contains(tick.session)) {
+          final nowMs = DateTime.now().millisecondsSinceEpoch;
+          if (nowMs - _lastAndroidNotifUpdateMs >= 1000) {
+            _lastAndroidNotifUpdateMs = nowMs;
+            final notif = buildTransferNotification(
+              session: tick.session,
+              isReceiving: _receiveSessions.contains(tick.session),
+              peerName: _sessionPeerNames[tick.session],
+              bytesDone: tick.bytesDone,
+              bytesTotal: tick.bytesTotal > 0
+                  ? tick.bytesTotal
+                  : (_sessionTotalBytes[tick.session] ?? 0),
+              speedMBps: tick.speedMBps,
+              filesDone: tick.filesDone,
+              filesTotal: tick.filesTotal > 0
+                  ? tick.filesTotal
+                  : (_sessionFilesTotal[tick.session] ?? 0),
+            );
+            unawaited(
+              SecureSharePlatformChannel.updateForegroundTransferNotification(
+                title: notif.title,
+                content: notif.content,
+                progress: notif.progress,
+                max: notif.max,
+                indeterminate: notif.indeterminate,
+                session: notif.session,
+              ),
+            );
+          }
         }
         _progressTickController.add(tick);
       }
@@ -2138,3 +2201,6 @@ class TransferHistoryNotifier extends StateNotifier<List<TransferRecord>> {
     super.dispose();
   }
 }
+
+/// Staged files/text/link delivered via Android Share Sheet (#30) or desktop drop (#31).
+final pendingShareProvider = StateProvider<PendingSharePayload?>((ref) => null);

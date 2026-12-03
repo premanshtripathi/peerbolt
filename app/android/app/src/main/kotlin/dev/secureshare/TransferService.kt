@@ -17,12 +17,13 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 
 /**
- * Android Foreground Service for SecureShare (§8.2, §9.4 & Appendix C.2).
+ * Android Foreground Service for SecureShare (§8.2, §9.4, Phase 5 #29 & Appendix C.2).
  *
  * - Declares `dataSync|connectedDevice` foregroundServiceType.
  * - Acquires `PARTIAL_WAKE_LOCK` and `WIFI_MODE_FULL_LOW_LATENCY` (API 29+) strictly
  *   while active, releasing both deterministically on STOP, `onTimeout`, and `onDestroy`.
  * - Guards `startForeground()` against `ForegroundServiceStartNotAllowedException` (API 31+).
+ * - Renders live 1 Hz transfer progress (percentage, speed, ETA) with an inline Cancel action.
  * - Implements API 35+ `onTimeout(int, int)` checkpoint broadcast + clean `stopSelf`.
  */
 class TransferService : Service() {
@@ -34,12 +35,114 @@ class TransferService : Service() {
         const val TIMEOUT_NOTIFICATION_ID = 53331
         const val ACTION_START = "dev.secureshare.action.START"
         const val ACTION_STOP = "dev.secureshare.action.STOP"
+        const val ACTION_CANCEL_TRANSFER = "dev.secureshare.action.CANCEL_TRANSFER"
         const val ACTION_TIMEOUT_PAUSE = "dev.secureshare.action.TIMEOUT_PAUSE"
         const val ACTION_RESUME = "dev.secureshare.action.RESUME"
         const val EXTRA_TITLE = "extra_title"
         const val EXTRA_CONTENT = "extra_content"
+        const val EXTRA_PROGRESS = "extra_progress"
+        const val EXTRA_MAX = "extra_max"
+        const val EXTRA_INDETERMINATE = "extra_indeterminate"
+        const val EXTRA_SESSION_ID = "extra_session_id"
         // Safety cap on wake lock in case the process is never stopped cleanly (6 hours)
         private const val WAKE_LOCK_TIMEOUT_MS = 6L * 60L * 60L * 1000L
+
+        @Volatile
+        private var activeServiceRunning: Boolean = false
+
+        fun updateProgressIfRunning(
+            ctx: Context,
+            title: String,
+            content: String,
+            progress: Int,
+            max: Int,
+            indeterminate: Boolean,
+            sessionId: Int
+        ): Boolean {
+            if (!activeServiceRunning) return false
+            return try {
+                val manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    ?: return false
+                val notif = buildProgressNotification(
+                    ctx = ctx,
+                    title = title,
+                    content = content,
+                    progress = progress,
+                    max = max,
+                    indeterminate = indeterminate,
+                    sessionId = sessionId,
+                    includeCancelAction = true
+                )
+                manager.notify(NOTIFICATION_ID, notif)
+                true
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to update transfer notification: ${e.message}")
+                false
+            }
+        }
+
+        private fun buildProgressNotification(
+            ctx: Context,
+            title: String,
+            content: String,
+            progress: Int,
+            max: Int,
+            indeterminate: Boolean,
+            sessionId: Int,
+            includeCancelAction: Boolean
+        ): Notification {
+            val pendingFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            } else {
+                PendingIntent.FLAG_UPDATE_CURRENT
+            }
+
+            val openIntent = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)?.apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val openPendingIntent = openIntent?.let {
+                PendingIntent.getActivity(ctx, 100, it, pendingFlags)
+            }
+
+            val builder = NotificationCompat.Builder(ctx, CHANNEL_ID)
+                .setContentTitle(title)
+                .setContentText(content)
+                .setSmallIcon(android.R.drawable.stat_sys_download)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+
+            if (openPendingIntent != null) {
+                builder.setContentIntent(openPendingIntent)
+            }
+
+            if (max > 0 || indeterminate) {
+                val clampedProgress = progress.coerceIn(0, max.coerceAtLeast(1))
+                builder.setProgress(max.coerceAtLeast(1), clampedProgress, indeterminate)
+            }
+
+            if (includeCancelAction) {
+                val cancelIntent = Intent(ctx, TransferService::class.java).apply {
+                    action = ACTION_CANCEL_TRANSFER
+                    putExtra(EXTRA_SESSION_ID, sessionId)
+                }
+                val cancelPendingIntent = PendingIntent.getService(
+                    ctx,
+                    101,
+                    cancelIntent,
+                    pendingFlags
+                )
+                builder.addAction(
+                    android.R.drawable.ic_menu_close_clear_cancel,
+                    "Cancel",
+                    cancelPendingIntent
+                )
+            }
+
+            return builder.build()
+        }
     }
 
     private var isForegroundStarted = false
@@ -107,8 +210,25 @@ class TransferService : Service() {
         }
     }
 
-    private fun ensureForeground(title: String, content: String): Boolean {
-        val notification = buildNotification(title, content)
+    private fun ensureForeground(
+        title: String,
+        content: String,
+        progress: Int = 0,
+        max: Int = 0,
+        indeterminate: Boolean = true,
+        sessionId: Int = 0,
+        includeCancelAction: Boolean = true
+    ): Boolean {
+        val notification = buildProgressNotification(
+            ctx = this,
+            title = title,
+            content = content,
+            progress = progress,
+            max = max,
+            indeterminate = indeterminate,
+            sessionId = sessionId,
+            includeCancelAction = includeCancelAction
+        )
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -129,6 +249,7 @@ class TransferService : Service() {
                 startForeground(NOTIFICATION_ID, notification)
             }
             isForegroundStarted = true
+            activeServiceRunning = true
             true
         } catch (e: Exception) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && e is ForegroundServiceStartNotAllowedException) {
@@ -137,11 +258,13 @@ class TransferService : Service() {
                 Log.w(TAG, "startForeground failed; degrading gracefully: ${e.message}")
             }
             isForegroundStarted = false
+            activeServiceRunning = false
             false
         }
     }
 
     private fun exitForeground() {
+        activeServiceRunning = false
         if (!isForegroundStarted) return
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -172,16 +295,47 @@ class TransferService : Service() {
             ACTION_STOP -> {
                 releaseTransferLocks()
                 if (!isForegroundStarted) {
-                    ensureForeground("SecureShare", "Finishing transfer...")
+                    ensureForeground("SecureShare", "Finishing transfer...", indeterminate = false, includeCancelAction = false)
                 }
                 exitForeground()
                 stopSelf(startId)
                 return START_NOT_STICKY
             }
+            ACTION_CANCEL_TRANSFER -> {
+                val sessionId = intent.getIntExtra(EXTRA_SESSION_ID, 0)
+                Log.i(TAG, "Notification Cancel tapped for session=$sessionId")
+                if (isForegroundStarted) {
+                    val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    manager?.notify(
+                        NOTIFICATION_ID,
+                        buildProgressNotification(
+                            ctx = this,
+                            title = "Cancelling transfer...",
+                            content = "Saving partial progress for resume",
+                            progress = 0,
+                            max = 0,
+                            indeterminate = true,
+                            sessionId = sessionId,
+                            includeCancelAction = false
+                        )
+                    )
+                }
+                TransferPlatformPlugin.notifyNotificationCancel(sessionId)
+                val cancelBroadcast = Intent(ACTION_CANCEL_TRANSFER).apply {
+                    setPackage(packageName)
+                    putExtra(EXTRA_SESSION_ID, sessionId)
+                }
+                sendBroadcast(cancelBroadcast)
+                return START_NOT_STICKY
+            }
             ACTION_START, null -> {
                 val title = intent?.getStringExtra(EXTRA_TITLE) ?: "SecureShare Active"
                 val content = intent?.getStringExtra(EXTRA_CONTENT) ?: "File transfer in progress..."
-                if (ensureForeground(title, content)) {
+                val progress = intent?.getIntExtra(EXTRA_PROGRESS, 0) ?: 0
+                val max = intent?.getIntExtra(EXTRA_MAX, 0) ?: 0
+                val indeterminate = intent?.getBooleanExtra(EXTRA_INDETERMINATE, max <= 0) ?: true
+                val sessionId = intent?.getIntExtra(EXTRA_SESSION_ID, 0) ?: 0
+                if (ensureForeground(title, content, progress, max, indeterminate, sessionId)) {
                     acquireTransferLocks()
                 } else {
                     releaseTransferLocks()
@@ -210,12 +364,10 @@ class TransferService : Service() {
     override fun onTimeout(startId: Int, fgsType: Int) {
         releaseTransferLocks()
 
-        // 1. Post notification: "Transfer paused by Android background time limit — tap to resume"
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val timeoutNotification = buildTimeoutNotification()
         manager.notify(TIMEOUT_NOTIFICATION_ID, timeoutNotification)
 
-        // 2. Broadcast pause event to Flutter control plane and Rust engine
         val pauseIntent = Intent(ACTION_TIMEOUT_PAUSE).apply {
             setPackage(packageName)
             putExtra("fgsType", fgsType)
@@ -223,7 +375,6 @@ class TransferService : Service() {
         }
         sendBroadcast(pauseIntent)
 
-        // 3. Stop foreground service cleanly within deadline to prevent system crash
         exitForeground()
         stopSelf(startId)
     }
@@ -235,21 +386,12 @@ class TransferService : Service() {
                 "SecureShare Transfer Service",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Shows transfer notifications and keeps connection alive"
+                description = "Shows live transfer progress notifications and keeps connection alive"
+                setShowBadge(false)
             }
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             manager.createNotificationChannel(channel)
         }
-    }
-
-    private fun buildNotification(title: String, content: String): Notification {
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle(title)
-            .setContentText(content)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setOngoing(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .build()
     }
 
     private fun buildTimeoutNotification(): Notification {

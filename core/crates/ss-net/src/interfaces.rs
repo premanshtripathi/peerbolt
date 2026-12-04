@@ -261,13 +261,17 @@ pub fn scan_interfaces(policy: &InterfaceFilterPolicy) -> Vec<NetworkInterface> 
         result.push(item);
     }
 
-    // Fallback to `if_addrs` when `netdev` yields no active interfaces (e.g. restricted
-    // Android netlink environments where link queries fail but address queries succeed).
-    if result.is_empty() {
+    // Supplement `netdev` with `if_addrs` for any active interfaces missed by netlink
+    // (e.g. Android hotspot `ap0`/`swlan0` or restricted netlink environments).
+    {
+        let existing_names: HashSet<String> = result.iter().map(|i| i.name.clone()).collect();
         if let Ok(addrs) = if_addrs::get_if_addrs() {
             let mut by_name: std::collections::BTreeMap<String, NetworkInterface> =
                 std::collections::BTreeMap::new();
             for (idx_fallback, ifa) in addrs.into_iter().enumerate() {
+                if existing_names.contains(&ifa.name) {
+                    continue;
+                }
                 let is_loopback = ifa.is_loopback();
                 if !policy.should_include(&ifa.name, true, is_loopback, true) {
                     continue;

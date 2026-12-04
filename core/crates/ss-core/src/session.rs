@@ -639,6 +639,10 @@ pub struct SessionContext {
     pub session_totals: SessionTotalsMap,
     /// Shared per-session rich crypto & transfer telemetry metadata.
     pub session_telemetry_meta: SessionTelemetryMetaMap,
+    /// Live incoming visibility gate (`Everyone`, `TrustedOnly`, `Hidden`).
+    pub incoming_visibility: Arc<Mutex<crate::engine::IncomingVisibility>>,
+    /// Private staging directory for ephemeral clipboard transfers.
+    pub clipboard_pending_dir: PathBuf,
 }
 
 impl SessionContext {
@@ -669,6 +673,7 @@ pub async fn execute_session(
     default_collision_policy: CollisionPolicy,
     display_name: String,
     explicit_offer_id: Option<[u8; 16]>,
+    is_clipboard_send: bool,
 ) -> Result<(), CoreError> {
     let session_handle = ctx.session_handle;
 
@@ -975,6 +980,32 @@ pub async fn execute_session(
         PeerVerificationResult::Unknown => false,
     };
 
+    // Enforce IncomingVisibility gate on Listener before any SAS/Offer UI fires
+    if transport_role == TransportRole::Listener {
+        let vis = *ctx.incoming_visibility.lock().unwrap();
+        let is_trusted_peer = matches!(
+            verification,
+            PeerVerificationResult::Known(TrustLevel::Trusted)
+        );
+        let qr_authorized =
+            (skip_sas && qr_payload.is_some()) || (outcome.msg3.pair_nonce.is_some() && skip_sas);
+        match vis {
+            crate::engine::IncomingVisibility::Hidden => {
+                return Err(CoreError::Auth(
+                    "Device visibility is Hidden; incoming connection rejected".into(),
+                ));
+            }
+            crate::engine::IncomingVisibility::TrustedOnly => {
+                if !is_trusted_peer && !qr_authorized {
+                    return Err(CoreError::Auth(
+                        "Device visibility is Trusted Only; untrusted peer rejected".into(),
+                    ));
+                }
+            }
+            crate::engine::IncomingVisibility::Everyone => {}
+        }
+    }
+
     // Case C: Manual SAS comparison required
     if !skip_sas {
         ctx.set_state(SessionState::WaitingForSas, None);
@@ -1158,6 +1189,7 @@ pub async fn execute_session(
                 enable_compression: true,
                 corrupt_segment_once: None,
                 offer_id: Some(explicit_offer_id.unwrap_or_else(rand::random)),
+                is_clipboard: is_clipboard_send,
             };
 
             let dial_stream_fn: Option<DialDataStreamFn<TcpStream>> =
@@ -1272,6 +1304,7 @@ pub async fn execute_session(
             let effective_dest_slot: Arc<Mutex<PathBuf>> =
                 Arc::new(Mutex::new(default_dest_dir.clone()));
             let effective_dest_gate = Arc::clone(&effective_dest_slot);
+            let clipboard_pending_dir_gate = ctx.clipboard_pending_dir.clone();
 
             let offer_gate = Arc::new(
                 move |offer: Offer| -> BoxFuture<'static, Result<OfferDecision, WireErrorCode>> {
@@ -1283,6 +1316,7 @@ pub async fn execute_session(
                     let limiter = limiter_clone.clone();
                     let active_guard_slot = active_guard_gate.clone();
                     let effective_dest_slot = effective_dest_gate.clone();
+                    let clipboard_pending_dir = clipboard_pending_dir_gate.clone();
 
                     Box::pin(async move {
                         // Check if this offer was recently accepted (Reconnect-as-Resume §6.12)
@@ -1312,22 +1346,41 @@ pub async fn execute_session(
                         let (trust_level, auto_accept_policy) =
                             trust_info.unwrap_or((TrustLevel::Unknown, None));
 
+                        let is_clipboard = offer.features.clipboard
+                            || (offer.summary.root_names.len() == 1
+                                && offer.summary.root_names[0].ends_with(".ssnote.txt"));
+
                         if trust_level == TrustLevel::Trusted && !offer.summary.has_executables_hint
                         {
                             let policy = auto_accept_policy.unwrap_or_default();
+                            let kind_allowed = if is_clipboard {
+                                policy.auto_accept_clipboard
+                            } else {
+                                policy.auto_accept_files
+                            };
                             let root_refs: Vec<&str> = offer
                                 .summary
                                 .root_names
                                 .iter()
                                 .map(|s| s.as_str())
                                 .collect();
-                            if policy.check_offer(offer.summary.bytes_est, &root_refs) {
+                            if kind_allowed
+                                && policy.check_offer(offer.summary.bytes_est, &root_refs)
+                            {
                                 let active_guard = limiter.acquire_active_session()?;
                                 *active_guard_slot.lock().unwrap() = Some(active_guard);
                                 recent_offers.lock().unwrap().insert(
                                     (remote_peer_id, offer.offer_id),
                                     Instant::now() + Duration::from_secs(120),
                                 );
+                                let target_dest = if is_clipboard {
+                                    let _ = std::fs::create_dir_all(&clipboard_pending_dir);
+                                    *effective_dest_slot.lock().unwrap() =
+                                        clipboard_pending_dir.clone();
+                                    Some(clipboard_pending_dir.clone())
+                                } else {
+                                    None
+                                };
                                 let auto_meta = serde_json::json!({
                                     "auto_accept": true,
                                     "peer_id": remote_peer_id.to_string(),
@@ -1335,6 +1388,9 @@ pub async fn execute_session(
                                     "root_names": offer.summary.root_names,
                                     "files_est": offer.summary.files_est,
                                     "bytes_est": offer.summary.bytes_est,
+                                    "is_clipboard": is_clipboard,
+                                    "auto_copy": is_clipboard && policy.auto_copy_clipboard,
+                                    "dest_dir": target_dest.as_ref().map(|d| d.to_string_lossy().to_string()),
                                 });
                                 let _ = event_tx.send(EngineEvent::SessionStateChanged {
                                     session: session_handle,
@@ -1343,7 +1399,7 @@ pub async fn execute_session(
                                 });
                                 return Ok(OfferDecision {
                                     accept: true,
-                                    dest_dir: None,
+                                    dest_dir: target_dest,
                                     collision_policy: default_collision_policy,
                                 });
                             }
@@ -1359,14 +1415,19 @@ pub async fn execute_session(
                             peer_name: (*p_name).clone(),
                             trust_level,
                             summary: offer.summary.clone(),
+                            is_clipboard,
                         });
 
                         let rx = offer_rx.ok_or(WireErrorCode::Busy)?;
                         match tokio::time::timeout(Duration::from_secs(120), rx).await {
-                            Ok(Ok(decision)) => {
+                            Ok(Ok(mut decision)) => {
                                 if decision.accept {
                                     let active_guard = limiter.promote_to_active(pending_guard)?;
                                     *active_guard_slot.lock().unwrap() = Some(active_guard);
+                                    if is_clipboard && decision.dest_dir.is_none() {
+                                        let _ = std::fs::create_dir_all(&clipboard_pending_dir);
+                                        decision.dest_dir = Some(clipboard_pending_dir.clone());
+                                    }
                                     if let Some(ref custom_dest) = decision.dest_dir {
                                         *effective_dest_slot.lock().unwrap() = custom_dest.clone();
                                     }

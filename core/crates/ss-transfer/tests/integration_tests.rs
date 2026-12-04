@@ -260,6 +260,7 @@ async fn test_end_to_end_multi_connection_transfer() {
         enable_compression: true,
         corrupt_segment_once: None,
         offer_id: None,
+        is_clipboard: false,
     };
 
     let receiver_cfg = ReceiverConfig {
@@ -355,6 +356,7 @@ async fn test_corrupted_segment_nack_and_retry() {
         enable_compression: false,
         corrupt_segment_once: Some((large_file_id, 1)),
         offer_id: None,
+        is_clipboard: false,
     };
 
     let receiver_cfg = ReceiverConfig {
@@ -460,6 +462,7 @@ async fn test_mid_transfer_crash_and_journal_resume() {
             enable_compression: false,
             corrupt_segment_once: None,
             offer_id: None,
+            is_clipboard: false,
         };
 
         let receiver_task = tokio::spawn(run_receiver_session(
@@ -525,6 +528,7 @@ async fn test_mid_transfer_crash_and_journal_resume() {
             enable_compression: false,
             corrupt_segment_once: None,
             offer_id: None,
+            is_clipboard: false,
         };
 
         let receiver_task = tokio::spawn(run_receiver_session(
@@ -845,6 +849,7 @@ async fn test_adaptive_parallelism_scales_up_mid_transfer() {
         enable_compression: false,
         corrupt_segment_once: None,
         offer_id: None,
+        is_clipboard: false,
     };
 
     let receiver_cfg = ReceiverConfig {

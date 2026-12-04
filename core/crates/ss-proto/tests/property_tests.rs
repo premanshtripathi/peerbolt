@@ -182,7 +182,11 @@ fn arb_offer() -> impl Strategy<Value = Offer> {
                         estimate_final,
                         has_executables_hint,
                     },
-                    features: OfferFeatures { zstd, packs },
+                    features: OfferFeatures {
+                        zstd,
+                        packs,
+                        clipboard: false,
+                    },
                 }
             },
         )

@@ -161,6 +161,8 @@ struct SendRequest {
     fd_items: Vec<FfiFdSourceItem>,
     #[serde(default)]
     qr_uri: Option<String>,
+    #[serde(default)]
+    is_clipboard: bool,
 }
 
 #[derive(Deserialize)]
@@ -172,6 +174,21 @@ struct SendMemoryBlobRequest {
     mtime_ns: i64,
     #[serde(default)]
     qr_uri: Option<String>,
+    #[serde(default)]
+    is_clipboard: bool,
+}
+
+#[derive(Deserialize)]
+struct PeerPolicyRequest {
+    peer_id: String,
+    #[serde(default)]
+    auto_accept_files: bool,
+    #[serde(default)]
+    auto_accept_clipboard: bool,
+    #[serde(default)]
+    auto_copy_clipboard: bool,
+    #[serde(default)]
+    max_session_bytes: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -481,7 +498,12 @@ pub unsafe extern "C" fn ss_ffi_send_to_peer(request_json: *const c_char) -> *mu
             }));
         }
 
-        match api::send_inputs_to_peer(target_addrs, inputs, req.qr_uri) {
+        match api::send_inputs_to_peer_with_options(
+            target_addrs,
+            inputs,
+            req.qr_uri,
+            req.is_clipboard,
+        ) {
             Ok(handle) => to_json_c_string(&serde_json::json!({ "ok": handle })),
             Err(err) => to_json_c_string(&serde_json::json!({ "err": err })),
         }
@@ -558,7 +580,12 @@ pub unsafe extern "C" fn ss_ffi_send_memory_blob(
             mtime_ns: req.mtime_ns,
         }];
 
-        match api::send_inputs_to_peer(target_addrs, inputs, req.qr_uri) {
+        match api::send_inputs_to_peer_with_options(
+            target_addrs,
+            inputs,
+            req.qr_uri,
+            req.is_clipboard,
+        ) {
             Ok(handle) => to_json_c_string(&serde_json::json!({ "ok": handle })),
             Err(err) => to_json_c_string(&serde_json::json!({ "err": err })),
         }
@@ -831,6 +858,82 @@ pub unsafe extern "C" fn ss_ffi_set_peer_trust(
         }
     });
 
+    result.unwrap_or_else(|_| panic_error_json())
+}
+
+/// Updates granular per-device auto-accept & clipboard policy toggles for a peer.
+///
+/// Expects JSON: `{"peer_id":"...","auto_accept_files":true,"auto_accept_clipboard":false,"auto_copy_clipboard":false,"max_session_bytes":null}`.
+/// Returns a JSON string: `{"ok": true}` or `{"err": FfiCoreError}`.
+///
+/// # Safety
+///
+/// `request_json` must point to a valid null-terminated UTF-8 C string.
+/// The returned pointer must be freed with [`ss_ffi_free_string`].
+#[no_mangle]
+pub unsafe extern "C" fn ss_ffi_set_peer_policy(request_json: *const c_char) -> *mut c_char {
+    let result = catch_unwind(|| {
+        let json_str = match parse_c_str(request_json) {
+            Ok(s) => s,
+            Err(e) => return to_json_c_string(&serde_json::json!({ "err": e })),
+        };
+        let req: PeerPolicyRequest = match serde_json::from_str(json_str) {
+            Ok(r) => r,
+            Err(e) => {
+                return to_json_c_string(&serde_json::json!({
+                    "err": FfiCoreError {
+                        code: "REQUEST_PARSE_FAILED".into(),
+                        wire_code: None,
+                        retryable: false,
+                        message_key: "error.request.parse".into(),
+                        detail: Some(format!("Failed to parse PeerPolicyRequest: {e}")),
+                    }
+                }))
+            }
+        };
+        match api::set_peer_policy(
+            req.peer_id,
+            req.auto_accept_files,
+            req.auto_accept_clipboard,
+            req.auto_copy_clipboard,
+            req.max_session_bytes,
+        ) {
+            Ok(()) => to_json_c_string(&serde_json::json!({ "ok": true })),
+            Err(err) => to_json_c_string(&serde_json::json!({ "err": err })),
+        }
+    });
+    result.unwrap_or_else(|_| panic_error_json())
+}
+
+/// Returns the private staging directory for ephemeral clipboard transfers.
+///
+/// Returns a JSON string: `{"ok": "/path/to/clipboard_pending"}` or `{"err": FfiCoreError}`.
+///
+/// # Safety
+///
+/// The returned pointer must be freed with [`ss_ffi_free_string`].
+#[no_mangle]
+pub unsafe extern "C" fn ss_ffi_clipboard_pending_dir() -> *mut c_char {
+    let result = catch_unwind(|| match api::clipboard_pending_dir() {
+        Ok(dir) => to_json_c_string(&serde_json::json!({ "ok": dir })),
+        Err(err) => to_json_c_string(&serde_json::json!({ "err": err })),
+    });
+    result.unwrap_or_else(|_| panic_error_json())
+}
+
+/// Sweeps expired files in `clipboard_pending/` older than `max_age_secs`.
+///
+/// Returns a JSON string: `{"ok": removed_count}` or `{"err": FfiCoreError}`.
+///
+/// # Safety
+///
+/// The returned pointer must be freed with [`ss_ffi_free_string`].
+#[no_mangle]
+pub unsafe extern "C" fn ss_ffi_sweep_clipboard_pending(max_age_secs: u64) -> *mut c_char {
+    let result = catch_unwind(|| match api::sweep_clipboard_pending(max_age_secs) {
+        Ok(removed) => to_json_c_string(&serde_json::json!({ "ok": removed })),
+        Err(err) => to_json_c_string(&serde_json::json!({ "err": err })),
+    });
     result.unwrap_or_else(|_| panic_error_json())
 }
 

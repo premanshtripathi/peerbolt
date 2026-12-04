@@ -55,6 +55,18 @@ use crate::session::{
     HELLO_TIMEOUT, WHOLE_HANDSHAKE_TIMEOUT,
 };
 
+/// Incoming connection visibility policy enforced right after Noise XX handshake.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum IncomingVisibility {
+    /// Accept connections from any peer on the local network.
+    #[default]
+    Everyone,
+    /// Accept connections only from peers marked `TrustLevel::Trusted` (or active QR pair).
+    TrustedOnly,
+    /// Reject all incoming connections.
+    Hidden,
+}
+
 /// Engine configuration parameters.
 #[derive(Clone, Debug)]
 pub struct EngineConfig {
@@ -118,6 +130,8 @@ struct EngineInner {
     session_totals: SessionTotalsMap,
     session_telemetry_meta: SessionTelemetryMetaMap,
     accept_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    incoming_visibility: Arc<Mutex<IncomingVisibility>>,
+    clipboard_pending_dir: Arc<Mutex<PathBuf>>,
 }
 
 /// The top-level SecureShare engine facade.
@@ -237,6 +251,9 @@ impl SecureShareEngine {
             None,
         );
 
+        let clipboard_pending_dir = Arc::new(Mutex::new(
+            config.default_dest_dir.join(".clipboard_pending"),
+        ));
         let inner = Arc::new(EngineInner {
             identity,
             trust_store,
@@ -267,6 +284,8 @@ impl SecureShareEngine {
             session_totals: Arc::new(Mutex::new(HashMap::new())),
             session_telemetry_meta: Arc::new(Mutex::new(HashMap::new())),
             accept_task: Mutex::new(None),
+            incoming_visibility: Arc::new(Mutex::new(IncomingVisibility::Everyone)),
+            clipboard_pending_dir,
         });
 
         // 0. Record active Noise crypto backend into diagnostics (#19)
@@ -296,6 +315,31 @@ impl SecureShareEngine {
                 cleanup_orphan_journal_if_no_parts(&hygiene_dest);
             }
         });
+
+        // 4. Periodic 15-minute TTL sweeper for untouched ephemeral clipboard_pending/ items.
+        {
+            let sweeper_dir = Arc::clone(&inner.clipboard_pending_dir);
+            let sweeper_cancel = inner.cancel_token.clone();
+            tokio::spawn(async move {
+                let mut tick = tokio::time::interval(Duration::from_secs(60));
+                loop {
+                    tokio::select! {
+                        _ = sweeper_cancel.cancelled() => break,
+                        _ = tick.tick() => {
+                            let dir = sweeper_dir.lock().unwrap().clone();
+                            let _ = tokio::task::spawn_blocking(move || {
+                                if dir.is_dir() {
+                                    SecureShareEngine::sweep_expired_clipboard_pending(
+                                        &dir,
+                                        Duration::from_secs(15 * 60),
+                                    );
+                                }
+                            }).await;
+                        }
+                    }
+                }
+            });
+        }
 
         Ok(Self { inner })
     }
@@ -754,6 +798,8 @@ impl EngineInner {
                     session_peer_device_os: Arc::clone(&self.session_peer_device_os),
                     session_totals: Arc::clone(&self.session_totals),
                     session_telemetry_meta: Arc::clone(&self.session_telemetry_meta),
+                    incoming_visibility: Arc::clone(&self.incoming_visibility),
+                    clipboard_pending_dir: self.clipboard_pending_dir.lock().unwrap().clone(),
                 };
 
                 let default_dest = self.config.default_dest_dir.clone();
@@ -784,6 +830,7 @@ impl EngineInner {
                             default_policy,
                             display_name,
                             None,
+                            false,
                         );
                         tokio::select! {
                             biased;
@@ -1026,6 +1073,58 @@ impl SecureShareEngine {
         self.inner.local_port
     }
 
+    /// Sets the live incoming visibility gate enforced right after Noise XX handshake.
+    pub fn set_incoming_visibility(&self, mode: IncomingVisibility) {
+        *self.inner.incoming_visibility.lock().unwrap() = mode;
+    }
+
+    /// Returns the current incoming visibility gate.
+    pub fn incoming_visibility(&self) -> IncomingVisibility {
+        *self.inner.incoming_visibility.lock().unwrap()
+    }
+
+    /// Returns the local 32-byte static public key.
+    pub fn static_public_key(&self) -> [u8; 32] {
+        *self.inner.identity.public_key()
+    }
+
+    /// Sets the internal ephemeral pending clipboard directory (e.g. `<app_cache>/clipboard_pending`).
+    pub fn set_clipboard_pending_dir(&self, dir: PathBuf) {
+        *self.inner.clipboard_pending_dir.lock().unwrap() = dir;
+    }
+
+    /// Returns the internal ephemeral pending clipboard directory.
+    pub fn clipboard_pending_dir(&self) -> PathBuf {
+        self.inner.clipboard_pending_dir.lock().unwrap().clone()
+    }
+
+    /// Removes expired files in `clipboard_pending/` older than `max_age` (default 15 minutes).
+    pub fn sweep_expired_clipboard_pending(dir: &std::path::Path, max_age: Duration) -> usize {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return 0;
+        };
+        let now = SystemTime::now();
+        let mut removed = 0usize;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            let modified = meta.modified().unwrap_or(now);
+            let age = now.duration_since(modified).unwrap_or_default();
+            if age >= max_age {
+                if meta.is_dir() {
+                    if std::fs::remove_dir_all(&path).is_ok() {
+                        removed += 1;
+                    }
+                } else if std::fs::remove_file(&path).is_ok() {
+                    removed += 1;
+                }
+            }
+        }
+        removed
+    }
+
     /// Returns the derived 16-byte Peer ID of this device.
     pub fn peer_id(&self) -> PeerId {
         PeerId::from_public_key(&self.inner.identity.static_pub)
@@ -1202,10 +1301,23 @@ impl SecureShareEngine {
     /// Starts an asynchronous sender session from zero-copy [`SourceInput`] items with an optional explicit offer ID.
     pub async fn send_inputs_with_offer_id(
         &self,
+        candidates: Vec<CandidateAddr>,
+        source_inputs: Vec<SourceInput>,
+        qr_payload: Option<QrPairingPayload>,
+        offer_id: Option<[u8; 16]>,
+    ) -> Result<u32, CoreError> {
+        self.send_inputs_with_options(candidates, source_inputs, qr_payload, offer_id, false)
+            .await
+    }
+
+    /// Starts an asynchronous sender session with explicit clipboard tagging.
+    pub async fn send_inputs_with_options(
+        &self,
         mut candidates: Vec<CandidateAddr>,
         source_inputs: Vec<SourceInput>,
         qr_payload: Option<QrPairingPayload>,
         offer_id: Option<[u8; 16]>,
+        is_clipboard: bool,
     ) -> Result<u32, CoreError> {
         if source_inputs.is_empty() {
             return Err(CoreError::Other("Source inputs cannot be empty".into()));
@@ -1329,6 +1441,8 @@ impl SecureShareEngine {
             session_peer_device_os: Arc::clone(&self.inner.session_peer_device_os),
             session_totals: Arc::clone(&self.inner.session_totals),
             session_telemetry_meta: Arc::clone(&self.inner.session_telemetry_meta),
+            incoming_visibility: Arc::clone(&self.inner.incoming_visibility),
+            clipboard_pending_dir: self.inner.clipboard_pending_dir.lock().unwrap().clone(),
         };
 
         let display_name = self.inner.config.display_name.clone();
@@ -1352,6 +1466,7 @@ impl SecureShareEngine {
                     CollisionPolicy::AutoRename,
                     display_name,
                     offer_id,
+                    is_clipboard,
                 );
                 tokio::select! {
                     biased;

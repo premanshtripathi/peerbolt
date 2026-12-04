@@ -51,6 +51,49 @@ pub fn discovery_token(pair_secret: &[u8; 32], epoch: u64) -> [u8; 16] {
     token
 }
 
+/// Domain separation prefix for rotating `Trusted Only` discovery tokens.
+pub const TRUSTED_DISCOVERY_DOMAIN: &[u8] = b"ss-trust-v1";
+
+/// Returns the current 10-minute discovery epoch counter (`unix_secs / 600`).
+pub fn current_discovery_epoch() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() / 600)
+        .unwrap_or(1)
+}
+
+/// Computes a 16-byte rotating `Trusted Only` discovery token from a peer's 32-byte static public key.
+///
+/// `trunc16(BLAKE3("ss-trust-v1" || static_pub || epoch.to_be_bytes()))`.
+pub fn trusted_discovery_token(static_pub: &[u8; 32], epoch: u64) -> [u8; 16] {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(TRUSTED_DISCOVERY_DOMAIN);
+    hasher.update(static_pub);
+    hasher.update(&epoch.to_be_bytes());
+    let hash = hasher.finalize();
+    let mut token = [0u8; 16];
+    token.copy_from_slice(&hash.as_bytes()[..16]);
+    token
+}
+
+/// Checks whether `candidate_token` matches `trusted_discovery_token(static_pub, e)` for
+/// `e in [current_epoch - 1, current_epoch + 1]` in constant time.
+pub fn matches_trusted_discovery_token(
+    static_pub: &[u8; 32],
+    current_epoch: u64,
+    candidate_token: &[u8; 16],
+) -> bool {
+    let start_epoch = current_epoch.saturating_sub(1);
+    let end_epoch = current_epoch.saturating_add(1);
+
+    let mut matched = subtle::Choice::from(0);
+    for epoch in start_epoch..=end_epoch {
+        let expected = trusted_discovery_token(static_pub, epoch);
+        matched |= expected.ct_eq(candidate_token);
+    }
+    matched.into()
+}
+
 /// Checks whether `candidate_token` matches any token generated for epochs in `[current_epoch - 1, current_epoch + 1]`.
 ///
 /// Executes comparisons in constant time to avoid timing side channels.

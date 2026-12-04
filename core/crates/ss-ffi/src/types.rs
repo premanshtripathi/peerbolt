@@ -548,6 +548,12 @@ pub struct FfiPeerInfo {
     pub best_link_class: FfiLinkClass,
     /// Timestamp when this peer was last observed (milliseconds since Unix epoch).
     pub last_seen_epoch_ms: u64,
+    /// Whether this peer matched a `Trusted` device in the local trust store.
+    #[serde(default)]
+    pub is_trusted: bool,
+    /// Matched persistent 16-byte Peer ID hex when resolved via trusted discovery token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trusted_peer_id_hex: Option<String>,
 }
 
 impl From<DiscoveredPeer> for FfiPeerInfo {
@@ -568,6 +574,8 @@ impl From<DiscoveredPeer> for FfiPeerInfo {
             addresses: p.addresses.iter().map(|a| a.to_string()).collect(),
             best_link_class,
             last_seen_epoch_ms,
+            is_trusted: false,
+            trusted_peer_id_hex: None,
         }
     }
 }
@@ -604,6 +612,9 @@ pub enum FfiEngineEvent {
         bytes_est: u64,
         /// Whether any offered file has executable permissions.
         has_executables_hint: bool,
+        /// Whether this offer is an ephemeral clipboard payload.
+        #[serde(default)]
+        is_clipboard: bool,
     },
     /// Noise handshake completed and SAS codes are ready for mutual confirmation.
     SasReady {
@@ -708,6 +719,7 @@ impl From<EngineEvent> for FfiEngineEvent {
                 peer_name,
                 trust_level,
                 summary,
+                is_clipboard,
             } => FfiEngineEvent::IncomingOffer {
                 session,
                 peer_id: peer_id.to_string(),
@@ -718,6 +730,7 @@ impl From<EngineEvent> for FfiEngineEvent {
                 dirs_est: summary.dirs_est,
                 bytes_est: summary.bytes_est,
                 has_executables_hint: summary.has_executables_hint,
+                is_clipboard,
             },
             EngineEvent::SasReady {
                 session,
@@ -853,6 +866,18 @@ pub struct FfiTrustedPeer {
     pub trust_level: FfiTrustLevel,
     /// Last seen timestamp (milliseconds since Unix epoch).
     pub last_seen_epoch_ms: u64,
+    /// Whether regular files/folders from this trusted peer auto-accept without prompting.
+    #[serde(default)]
+    pub auto_accept_files: bool,
+    /// Whether ephemeral clipboard transfers from this trusted peer auto-accept without prompting.
+    #[serde(default)]
+    pub auto_accept_clipboard: bool,
+    /// Whether received clipboard payloads auto-copy to the OS clipboard when permitted.
+    #[serde(default)]
+    pub auto_copy_clipboard: bool,
+    /// Maximum auto-accept session size in bytes.
+    #[serde(default)]
+    pub max_session_bytes: u64,
 }
 
 #[cfg(test)]

@@ -177,6 +177,8 @@ pub struct SenderConfig {
     pub corrupt_segment_once: Option<(u32, u32)>,
     /// Optional explicit offer ID for reconnect-as-resume (§6.12).
     pub offer_id: Option<[u8; 16]>,
+    /// Whether this transfer is an ephemeral clipboard payload.
+    pub is_clipboard: bool,
 }
 
 impl Default for SenderConfig {
@@ -188,6 +190,7 @@ impl Default for SenderConfig {
             enable_compression: true,
             corrupt_segment_once: None,
             offer_id: None,
+            is_clipboard: false,
         }
     }
 }
@@ -424,6 +427,7 @@ where
         features: OfferFeatures {
             zstd: config.enable_compression,
             packs: true,
+            clipboard: config.is_clipboard,
         },
     };
     control_stream

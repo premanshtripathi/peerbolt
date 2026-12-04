@@ -107,6 +107,9 @@ pub struct DiscoveredPeer {
     pub is_busy: bool,
     /// Discovery epoch counter.
     pub epoch: u64,
+    /// Whether this peer advertised contacts/trusted-only mode (name omitted).
+    #[serde(default)]
+    pub contacts_only: bool,
     /// Last seen timestamp.
     pub last_seen: SystemTime,
 }
@@ -132,6 +135,9 @@ pub struct DiscoveryConfig {
     pub is_busy: bool,
     /// Contacts-only mode (omits display name in beacons and mDNS).
     pub contacts_only: bool,
+    /// Whether to advertise this node via mDNS registration and UDP broadcast beacons.
+    /// When `false` (Hidden mode), the engine still browses/listens to discover peers.
+    pub advertise: bool,
     /// Enable T1 mDNS service discovery.
     pub enable_mdns: bool,
     /// Enable T2 UDP directed broadcast beacons.
@@ -154,6 +160,7 @@ impl Default for DiscoveryConfig {
             feature_bits: 0x03, // ZSTD | MULTIPATH
             is_busy: false,
             contacts_only: false,
+            advertise: true,
             enable_mdns: true,
             enable_udp_beacon: true,
             enable_sweep_fallback: false,
@@ -252,6 +259,10 @@ impl PeerTable {
             existing.feature_bits |= incoming.feature_bits;
             existing.is_busy = incoming.is_busy;
             existing.epoch = incoming.epoch;
+            existing.contacts_only = incoming.contacts_only;
+            if incoming.contacts_only {
+                existing.display_name = None;
+            }
             existing.last_seen = SystemTime::now();
             return (existing.clone(), false, evicted);
         }
@@ -296,7 +307,7 @@ impl PeerTable {
 
         let mut merged = incoming;
         if let Some(prev) = prior {
-            if merged.display_name.as_deref().unwrap_or("").is_empty() {
+            if !merged.contacts_only && merged.display_name.as_deref().unwrap_or("").is_empty() {
                 merged.display_name = prev.display_name;
             }
             if merged.device_class.as_deref().unwrap_or("").is_empty() {
@@ -373,61 +384,70 @@ impl DiscoveryEngine {
             match ServiceDaemon::new() {
                 Ok(daemon) => {
                     let service_type = "_secureshare._tcp.local.";
-                    let instance_name = format!(
-                        "{:02x}{:02x}{:02x}{:02x}",
-                        config.token[0], config.token[1], config.token[2], config.token[3]
-                    );
-                    let host_name = format!("{}.local.", instance_name);
-                    let token_b32 = encode_base32(&config.token);
+                    if config.advertise {
+                        let instance_name = format!(
+                            "{:02x}{:02x}{:02x}{:02x}",
+                            config.token[0], config.token[1], config.token[2], config.token[3]
+                        );
+                        let host_name = format!("{}.local.", instance_name);
+                        let token_b32 = encode_base32(&config.token);
 
-                    let c_val = format!("{:02x}", config.cipher_caps);
-                    let f_val = format!("{:04x}", config.feature_bits);
-                    let m_val = if config.is_busy { "1" } else { "0" };
+                        let c_val = format!("{:02x}", config.cipher_caps);
+                        let f_val = format!("{:04x}", config.feature_bits);
+                        let m_val = if config.is_busy { "1" } else { "0" };
+                        let e_val = config.epoch.to_string();
 
-                    let mut properties = vec![
-                        ("v", "1"),
-                        ("t", &token_b32),
-                        ("c", &c_val),
-                        ("f", &f_val),
-                        ("m", m_val),
-                    ];
-                    let name_str = config.display_name.clone();
-                    let class_str = config.device_class.clone();
-                    if !config.contacts_only {
-                        properties.push(("n", &name_str));
-                    }
-                    if !class_str.is_empty() {
-                        properties.push(("d", &class_str));
-                    }
-                    properties.push(("o", std::env::consts::OS));
-
-                    // Register mDNS service
-                    let ifaces = scan_interfaces(&InterfaceFilterPolicy::default());
-                    let local_ip = ifaces
-                        .iter()
-                        .flat_map(|i| i.ipv4.iter().map(|v| IpAddr::V4(v.addr)))
-                        .next()
-                        .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
-
-                    match ServiceInfo::new(
-                        service_type,
-                        &instance_name,
-                        &host_name,
-                        local_ip,
-                        config.tcp_port,
-                        &properties[..],
-                    ) {
-                        Ok(svc_info) => {
-                            let svc_info = svc_info.enable_addr_auto();
-                            let fullname = svc_info.get_fullname().to_string();
-                            if let Err(e) = daemon.register(svc_info) {
-                                warn!("Failed to register mDNS service: {}", e);
-                            } else {
-                                debug!("Registered mDNS service {} ({})", instance_name, fullname);
-                                mdns_fullname = Some(fullname);
-                            }
+                        let mut properties = vec![
+                            ("v", "1"),
+                            ("t", &token_b32),
+                            ("c", &c_val),
+                            ("f", &f_val),
+                            ("m", m_val),
+                            ("e", &e_val),
+                        ];
+                        let name_str = config.display_name.clone();
+                        let class_str = config.device_class.clone();
+                        if config.contacts_only {
+                            properties.push(("co", "1"));
+                        } else {
+                            properties.push(("n", &name_str));
                         }
-                        Err(e) => warn!("Failed to create ServiceInfo: {}", e),
+                        if !class_str.is_empty() {
+                            properties.push(("d", &class_str));
+                        }
+                        properties.push(("o", std::env::consts::OS));
+
+                        // Register mDNS service
+                        let ifaces = scan_interfaces(&InterfaceFilterPolicy::default());
+                        let local_ip = ifaces
+                            .iter()
+                            .flat_map(|i| i.ipv4.iter().map(|v| IpAddr::V4(v.addr)))
+                            .next()
+                            .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+
+                        match ServiceInfo::new(
+                            service_type,
+                            &instance_name,
+                            &host_name,
+                            local_ip,
+                            config.tcp_port,
+                            &properties[..],
+                        ) {
+                            Ok(svc_info) => {
+                                let svc_info = svc_info.enable_addr_auto();
+                                let fullname = svc_info.get_fullname().to_string();
+                                if let Err(e) = daemon.register(svc_info) {
+                                    warn!("Failed to register mDNS service: {}", e);
+                                } else {
+                                    debug!(
+                                        "Registered mDNS service {} ({})",
+                                        instance_name, fullname
+                                    );
+                                    mdns_fullname = Some(fullname);
+                                }
+                            }
+                            Err(e) => warn!("Failed to create ServiceInfo: {}", e),
+                        }
                     }
 
                     // Browse for mDNS services
@@ -491,6 +511,13 @@ impl DiscoveryEngine {
                                                 .unwrap_or(0);
                                             let is_busy =
                                                 info.get_property_val_str("m") == Some("1");
+                                            let epoch = info
+                                                .get_property_val_str("e")
+                                                .and_then(|s| s.parse::<u64>().ok())
+                                                .unwrap_or(1);
+                                            let contacts_only = info.get_property_val_str("co")
+                                                == Some("1")
+                                                || display_name.is_none();
 
                                             let mut addrs = Vec::new();
                                             for ip in info.get_addresses() {
@@ -521,7 +548,8 @@ impl DiscoveryEngine {
                                                 cipher_caps,
                                                 feature_bits,
                                                 is_busy,
-                                                epoch: 1,
+                                                epoch,
+                                                contacts_only,
                                                 last_seen: SystemTime::now(),
                                             };
 
@@ -577,16 +605,20 @@ impl DiscoveryEngine {
             let config_clone = config.clone();
 
             tokio::spawn(async move {
-                // Sender socket
-                let send_socket = match UdpSocket::bind("0.0.0.0:0").await {
-                    Ok(s) => {
-                        let _ = s.set_broadcast(true);
-                        Some(s)
+                // Sender socket (only bound when advertising is enabled)
+                let send_socket = if config_clone.advertise {
+                    match UdpSocket::bind("0.0.0.0:0").await {
+                        Ok(s) => {
+                            let _ = s.set_broadcast(true);
+                            Some(s)
+                        }
+                        Err(e) => {
+                            warn!("Failed to bind UDP beacon transmitter socket: {}", e);
+                            None
+                        }
                     }
-                    Err(e) => {
-                        warn!("Failed to bind UDP beacon transmitter socket: {}", e);
-                        None
-                    }
+                } else {
+                    None
                 };
 
                 // Receiver socket on 53318 with reuse options
@@ -701,6 +733,7 @@ impl DiscoveryEngine {
                                         feature_bits: 0,
                                         is_busy: beacon.flags.is_busy(),
                                         epoch: beacon.epoch,
+                                        contacts_only: beacon.flags.is_contacts_only(),
                                         last_seen: SystemTime::now(),
                                         device_os: None,
                                     };
@@ -883,6 +916,7 @@ async fn sweep_subnet(
                 feature_bits: 0,
                 is_busy: false,
                 epoch: 1,
+                contacts_only: false,
                 last_seen: SystemTime::now(),
                 device_os: None,
             };
@@ -932,6 +966,7 @@ mod tests {
             feature_bits: 0,
             is_busy: false,
             epoch: 1,
+            contacts_only: false,
             last_seen: SystemTime::now(),
             device_os: None,
         };
@@ -952,6 +987,7 @@ mod tests {
             feature_bits: 0,
             is_busy: false,
             epoch: 1,
+            contacts_only: false,
             last_seen: SystemTime::now(),
             device_os: None,
         };
@@ -984,6 +1020,7 @@ mod tests {
             feature_bits: 0x03,
             is_busy: false,
             epoch: 1,
+            contacts_only: false,
             last_seen: SystemTime::now(),
         };
         let (_, is_new1, evicted1) = table.upsert_with_evictions(p1);
@@ -1003,6 +1040,7 @@ mod tests {
             feature_bits: 0,
             is_busy: false,
             epoch: 1,
+            contacts_only: false,
             last_seen: SystemTime::now(),
         };
         let (updated, is_new2, evicted2) = table.upsert_with_evictions(p2);
@@ -1033,6 +1071,7 @@ mod tests {
             feature_bits: 0x03,
             is_busy: false,
             epoch: 1,
+            contacts_only: false,
             last_seen: SystemTime::now(),
         };
         table.upsert(peer);

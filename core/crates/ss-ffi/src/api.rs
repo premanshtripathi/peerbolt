@@ -8,11 +8,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use ss_core::engine::{EngineConfig, SecureShareEngine};
+use ss_core::engine::{EngineConfig, IncomingVisibility, SecureShareEngine};
 use ss_core::events::EngineEvent;
 use ss_crypto::identity::PeerId;
+use ss_crypto::kdf::{current_discovery_epoch, trusted_discovery_token};
 use ss_crypto::qr::{QrPairingPayload, WifiSecurity};
-use ss_crypto::trust::{PeerRecord, TrustLevel};
+use ss_crypto::trust::{AutoAcceptPolicy, PeerRecord, TrustLevel};
 use ss_net::discovery::{DiscoveryConfig, DiscoveryEngine, DiscoveryEvent, DiscoverySource};
 use ss_net::race::CandidateAddr;
 use ss_net::scoring::LinkClass;
@@ -169,6 +170,12 @@ impl FfiEngine {
         .map_err(FfiCoreError::from)?;
         core_engine.set_local_device_class(config.device_class.clone());
         core_engine.set_local_os_version(config.local_os_version.clone());
+        core_engine.set_incoming_visibility(match config.visibility {
+            FfiVisibilityMode::Everyone => IncomingVisibility::Everyone,
+            FfiVisibilityMode::Contacts => IncomingVisibility::TrustedOnly,
+            FfiVisibilityMode::Hidden => IncomingVisibility::Hidden,
+        });
+        core_engine.set_clipboard_pending_dir(data_dir.join("clipboard_pending"));
 
         let (cancel_tx, _) = tokio::sync::watch::channel(false);
         let event_queue = Arc::new(Mutex::new(VecDeque::new()));
@@ -362,8 +369,14 @@ impl FfiEngine {
             let mut vis = self.visibility.lock().unwrap();
             *vis = mode;
         }
+        self.core_engine.set_incoming_visibility(match mode {
+            FfiVisibilityMode::Everyone => IncomingVisibility::Everyone,
+            FfiVisibilityMode::Contacts => IncomingVisibility::TrustedOnly,
+            FfiVisibilityMode::Hidden => IncomingVisibility::Hidden,
+        });
 
-        // Restart DiscoveryEngine live if running so contacts_only/beacon updates immediately
+        // Restart DiscoveryEngine live if running so contacts_only/advertise updates immediately
+        // (Hidden mode keeps browsing/listening active with advertise = false so user can still send).
         let was_running = run_async(self.runtime, async {
             let mut guard = self.discovery_engine.lock().await;
             if let Some(mut disc) = guard.take() {
@@ -373,19 +386,25 @@ impl FfiEngine {
                 false
             }
         });
-        if was_running && mode != FfiVisibilityMode::Hidden {
+        if was_running {
             let _ = self.start_discovery();
         }
 
         if let Some(secs) = duration_secs {
             let vis_arc = Arc::clone(&self.visibility);
+            let core_clone = self.core_engine.clone();
+            let disc_arc = Arc::clone(&self.discovery_engine);
             let mut cancel_timer = self.cancel_tx.subscribe();
             self.runtime.spawn(async move {
                 tokio::select! {
                     _ = cancel_timer.changed() => {}
                     _ = tokio::time::sleep(Duration::from_secs(secs)) => {
-                        let mut v = vis_arc.lock().unwrap();
-                        *v = FfiVisibilityMode::Hidden;
+                        *vis_arc.lock().unwrap() = FfiVisibilityMode::Hidden;
+                        core_clone.set_incoming_visibility(IncomingVisibility::Hidden);
+                        let mut guard = disc_arc.lock().await;
+                        if let Some(mut disc) = guard.take() {
+                            disc.shutdown();
+                        }
                     }
                 }
             });
@@ -402,18 +421,25 @@ impl FfiEngine {
             }
 
             let vis = *self.visibility.lock().unwrap();
+            let epoch = current_discovery_epoch();
+            let token = if vis == FfiVisibilityMode::Contacts {
+                trusted_discovery_token(&self.core_engine.static_public_key(), epoch)
+            } else {
+                rand::random()
+            };
             let disc_config = DiscoveryConfig {
                 display_name: self.config.device_name.clone(),
                 device_class: self.config.device_class.clone(),
                 tcp_port: self.core_engine.local_port(),
-                token: rand::random(),
-                epoch: 1,
+                token,
+                epoch,
                 cipher_caps: ss_proto::CIPHER_AES_GCM_HW | ss_proto::CIPHER_CHACHA20_POLY1305,
                 feature_bits: ss_proto::FEATURE_MULTIPATH | ss_proto::FEATURE_ZSTD,
                 is_busy: false,
                 contacts_only: vis == FfiVisibilityMode::Contacts,
+                advertise: vis != FfiVisibilityMode::Hidden,
                 enable_mdns: true,
-                enable_udp_beacon: vis != FfiVisibilityMode::Hidden,
+                enable_udp_beacon: true,
                 enable_sweep_fallback: true,
                 sweep_timeout: Duration::from_secs(8),
             };
@@ -427,14 +453,15 @@ impl FfiEngine {
             let peer_table = disc.peer_table();
             let queue = Arc::clone(&self.event_queue);
             let listeners = Arc::clone(&self.event_listeners);
+            let trust_store_disc = self.core_engine.trust_store();
 
             self.runtime.spawn(async move {
                 // Two-speed expiry (#15b):
                 // 1) Graceful close / Visibility Off -> instant (<300 ms) via mDNS ServiceRemoved.
-                // 2) Hard crash / out-of-range -> 8 s for UDP-beaconing peers (2 s interval,
-                //    absorbs 2 dropped Wi-Fi beacons + jitter) or 45 s fallback for mDNS-only peers.
-                const UDP_STALE_TIMEOUT: Duration = Duration::from_secs(16);
-                const MDNS_ONLY_STALE_TIMEOUT: Duration = Duration::from_secs(45);
+                // 2) Hard crash / out-of-range -> 10 s for UDP-beaconing peers (2 s interval,
+                //    absorbs dropped Wi-Fi beacons + jitter) or 30 s fallback for mDNS-only peers.
+                const UDP_STALE_TIMEOUT: Duration = Duration::from_secs(10);
+                const MDNS_ONLY_STALE_TIMEOUT: Duration = Duration::from_secs(30);
 
                 struct SeenPeerState {
                     token: [u8; 16],
@@ -490,7 +517,42 @@ impl FfiEngine {
                                 Ok(DiscoveryEvent::PeerUpserted(peer)) => {
                                     let token = peer.token;
                                     let is_udp = peer.source == DiscoverySource::T2UdpBeacon;
-                                    let ffi_peer = FfiPeerInfo::from(peer);
+                                    let contacts_only = peer.contacts_only;
+                                    let peer_epoch = peer.epoch;
+                                    let mut ffi_peer = FfiPeerInfo::from(peer);
+
+                                    if contacts_only {
+                                        let now_epoch = current_discovery_epoch();
+                                        let matched = {
+                                            let store = trust_store_disc.lock().unwrap();
+                                            store
+                                                .find_by_trusted_token(now_epoch, &token)
+                                                .or_else(|| {
+                                                    if peer_epoch > 1 && peer_epoch != now_epoch {
+                                                        store.find_by_trusted_token(peer_epoch, &token)
+                                                    } else {
+                                                        None
+                                                    }
+                                                })
+                                                .map(|rec| {
+                                                    (
+                                                        to_hex(rec.peer_id.as_bytes()),
+                                                        rec.last_display_name.clone(),
+                                                    )
+                                                })
+                                        };
+                                        if let Some((trusted_id_hex, trusted_name)) = matched {
+                                            ffi_peer.is_trusted = true;
+                                            ffi_peer.trusted_peer_id_hex = Some(trusted_id_hex);
+                                            if !trusted_name.is_empty() {
+                                                ffi_peer.display_name = trusted_name;
+                                            }
+                                        } else {
+                                            // Hide untrusted contacts-only peers completely
+                                            continue;
+                                        }
+                                    }
+
                                     let id = ffi_peer.peer_id_hex.clone();
                                     let is_new = match seen_peers.get_mut(&id) {
                                         Some(st) => {
@@ -568,6 +630,17 @@ impl FfiEngine {
         source_inputs: Vec<SourceInput>,
         qr_uri: Option<String>,
     ) -> Result<u32, FfiCoreError> {
+        self.send_inputs_to_peer_with_options(target_addrs, source_inputs, qr_uri, false)
+    }
+
+    /// Initiates a zero-copy transfer session with explicit clipboard tagging.
+    pub fn send_inputs_to_peer_with_options(
+        &self,
+        target_addrs: Vec<String>,
+        source_inputs: Vec<SourceInput>,
+        qr_uri: Option<String>,
+        is_clipboard: bool,
+    ) -> Result<u32, FfiCoreError> {
         let mut candidates = Vec::new();
         for addr_str in target_addrs {
             if let Ok(remote_addr) = addr_str.parse::<SocketAddr>() {
@@ -619,8 +692,13 @@ impl FfiEngine {
 
         let session_handle = run_async(
             self.runtime,
-            self.core_engine
-                .send_inputs(candidates, source_inputs, qr_payload),
+            self.core_engine.send_inputs_with_options(
+                candidates,
+                source_inputs,
+                qr_payload,
+                None,
+                is_clipboard,
+            ),
         )
         .map_err(FfiCoreError::from)?;
 
@@ -738,11 +816,21 @@ impl FfiEngine {
         let peers = store_guard.all_records();
         let mut out = Vec::with_capacity(peers.len());
         for p in peers {
+            let pol = if p.level == TrustLevel::Trusted {
+                p.auto_accept_policy
+                    .unwrap_or_else(AutoAcceptPolicy::default)
+            } else {
+                AutoAcceptPolicy::manual_default()
+            };
             out.push(FfiTrustedPeer {
                 peer_id_hex: to_hex(p.peer_id.as_bytes()),
                 display_name: p.last_display_name,
                 trust_level: p.level.into(),
                 last_seen_epoch_ms: p.last_seen.saturating_mul(1000),
+                auto_accept_files: pol.auto_accept_files,
+                auto_accept_clipboard: pol.auto_accept_clipboard,
+                auto_copy_clipboard: pol.auto_copy_clipboard,
+                max_session_bytes: pol.max_session_bytes,
             });
         }
         Ok(out)
@@ -789,6 +877,56 @@ impl FfiEngine {
         }
         SecureShareEngine::save_trust_store(&self.data_dir, &self.trust_mac_key, &store_guard);
         Ok(())
+    }
+
+    /// Updates granular per-device auto-accept & clipboard policy and persists `trust.bin`.
+    pub fn set_peer_policy(
+        &self,
+        peer_id: String,
+        auto_accept_files: bool,
+        auto_accept_clipboard: bool,
+        auto_copy_clipboard: bool,
+        max_session_bytes: Option<u64>,
+    ) -> Result<(), FfiCoreError> {
+        let pid = parse_peer_id(&peer_id)?;
+        let store_arc = self.core_engine.trust_store();
+        let mut store_guard = store_arc.lock().unwrap();
+        let Some(record) = store_guard.get_mut(&pid) else {
+            return Err(FfiCoreError {
+                code: "PEER_NOT_FOUND".into(),
+                wire_code: None,
+                retryable: false,
+                message_key: "error.trust.peer_not_found".into(),
+                detail: Some(format!("No trust record found for peer '{peer_id}'")),
+            });
+        };
+        let mut policy = record
+            .auto_accept_policy
+            .clone()
+            .unwrap_or_else(AutoAcceptPolicy::default);
+        policy.auto_accept_files = auto_accept_files;
+        policy.auto_accept_clipboard = auto_accept_clipboard;
+        policy.auto_copy_clipboard = auto_copy_clipboard;
+        if let Some(cap) = max_session_bytes {
+            policy.max_session_bytes = cap;
+        }
+        record.auto_accept_policy = Some(policy);
+        SecureShareEngine::save_trust_store(&self.data_dir, &self.trust_mac_key, &store_guard);
+        Ok(())
+    }
+
+    /// Returns the private staging directory for ephemeral clipboard transfers.
+    pub fn clipboard_pending_dir(&self) -> String {
+        self.core_engine
+            .clipboard_pending_dir()
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    /// Sweeps expired files in `clipboard_pending/` older than `max_age_secs`.
+    pub fn sweep_clipboard_pending(&self, max_age_secs: u64) -> usize {
+        let dir = self.core_engine.clipboard_pending_dir();
+        SecureShareEngine::sweep_expired_clipboard_pending(&dir, Duration::from_secs(max_age_secs))
     }
 
     /// Removes a peer from the trust store and persists `trust.bin` immediately.
@@ -1248,6 +1386,17 @@ pub fn send_inputs_to_peer(
     engine.send_inputs_to_peer(target_addrs, source_inputs, qr_uri)
 }
 
+/// Initiates an outgoing zero-copy transfer session with explicit clipboard tagging.
+pub fn send_inputs_to_peer_with_options(
+    target_addrs: Vec<String>,
+    source_inputs: Vec<SourceInput>,
+    qr_uri: Option<String>,
+    is_clipboard: bool,
+) -> Result<u32, FfiCoreError> {
+    let engine = get_active_engine()?;
+    engine.send_inputs_to_peer_with_options(target_addrs, source_inputs, qr_uri, is_clipboard)
+}
+
 /// Accepts an incoming file transfer offer.
 pub fn accept_offer(
     session: u32,
@@ -1319,6 +1468,36 @@ pub fn list_trusted_peers() -> Result<Vec<FfiTrustedPeer>, FfiCoreError> {
 pub fn set_peer_trust(peer_id: String, level: FfiTrustLevel) -> Result<(), FfiCoreError> {
     let engine = get_active_engine()?;
     engine.set_peer_trust(peer_id, level)
+}
+
+/// Updates granular per-device auto-accept & clipboard toggles for a trusted peer.
+pub fn set_peer_policy(
+    peer_id: String,
+    auto_accept_files: bool,
+    auto_accept_clipboard: bool,
+    auto_copy_clipboard: bool,
+    max_session_bytes: Option<u64>,
+) -> Result<(), FfiCoreError> {
+    let engine = get_active_engine()?;
+    engine.set_peer_policy(
+        peer_id,
+        auto_accept_files,
+        auto_accept_clipboard,
+        auto_copy_clipboard,
+        max_session_bytes,
+    )
+}
+
+/// Returns the private staging directory for ephemeral clipboard transfers.
+pub fn clipboard_pending_dir() -> Result<String, FfiCoreError> {
+    let engine = get_active_engine()?;
+    Ok(engine.clipboard_pending_dir())
+}
+
+/// Sweeps expired files in `clipboard_pending/` older than `max_age_secs`.
+pub fn sweep_clipboard_pending(max_age_secs: u64) -> Result<usize, FfiCoreError> {
+    let engine = get_active_engine()?;
+    Ok(engine.sweep_clipboard_pending(max_age_secs))
 }
 
 /// Removes a peer from the trust store.

@@ -10,7 +10,7 @@ use zeroize::Zeroizing;
 
 use crate::error::CryptoError;
 use crate::identity::PeerId;
-use crate::kdf::matches_discovery_token;
+use crate::kdf::{matches_discovery_token, matches_trusted_discovery_token};
 
 /// Default auto-accept transfer limit: 2 GiB (2,147,483,648 bytes).
 pub const DEFAULT_AUTO_ACCEPT_CAP: u64 = 2 * 1024 * 1024 * 1024;
@@ -34,13 +34,26 @@ pub enum TrustLevel {
     Blocked = 3,
 }
 
-/// Auto-accept transfer policy applied to `Trusted` peers.
+fn default_true() -> bool {
+    true
+}
+
+/// Granular per-device auto-accept & clipboard policy applied to `Trusted` peers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutoAcceptPolicy {
     /// Maximum transfer size in bytes per session (default 2 GiB).
     pub max_session_bytes: u64,
     /// File extensions that disqualify a transfer from auto-accept.
     pub denied_extensions: Vec<String>,
+    /// Whether regular files/folders from this trusted peer auto-accept without prompting.
+    #[serde(default = "default_true")]
+    pub auto_accept_files: bool,
+    /// Whether ephemeral clipboard transfers (text/links/screenshots) auto-accept without prompting.
+    #[serde(default)]
+    pub auto_accept_clipboard: bool,
+    /// Whether received clipboard payloads automatically copy to the OS clipboard when permitted.
+    #[serde(default)]
+    pub auto_copy_clipboard: bool,
 }
 
 impl Default for AutoAcceptPolicy {
@@ -51,6 +64,21 @@ impl Default for AutoAcceptPolicy {
                 .iter()
                 .map(|&s| s.to_string())
                 .collect(),
+            auto_accept_files: true,
+            auto_accept_clipboard: false,
+            auto_copy_clipboard: false,
+        }
+    }
+}
+
+impl AutoAcceptPolicy {
+    /// Creates a strict manual-confirm policy with all three granular toggles disabled.
+    pub fn manual_default() -> Self {
+        Self {
+            auto_accept_files: false,
+            auto_accept_clipboard: false,
+            auto_copy_clipboard: false,
+            ..Self::default()
         }
     }
 }
@@ -193,6 +221,32 @@ impl TrustStore {
             } else {
                 false
             }
+        })
+    }
+
+    /// Finds a `Trusted` peer matching a rotating `Trusted Only` discovery token at `current_epoch`.
+    pub fn find_by_trusted_token(
+        &self,
+        current_epoch: u64,
+        candidate_token: &[u8; 16],
+    ) -> Option<&PeerRecord> {
+        self.peers.values().find(|record| {
+            if record.level != TrustLevel::Trusted {
+                return false;
+            }
+            if record.static_pub != [0u8; 32]
+                && matches_trusted_discovery_token(
+                    &record.static_pub,
+                    current_epoch,
+                    candidate_token,
+                )
+            {
+                return true;
+            }
+            if let Some(ref pair_sec) = record.pair_secret {
+                return matches_discovery_token(pair_sec, current_epoch, candidate_token);
+            }
+            false
         })
     }
 
@@ -384,5 +438,81 @@ mod tests {
             TrustStore::load_from_bytes(&tampered, &mac_key),
             Err(CryptoError::MacVerificationFailed)
         ));
+    }
+
+    #[test]
+    fn test_trusted_discovery_token_rotation_and_lookup() {
+        use crate::kdf::{matches_trusted_discovery_token, trusted_discovery_token};
+
+        let mut store = TrustStore::new();
+        let trusted_pub = [0x11u8; 32];
+        let trusted_id = PeerId::from_public_key(&trusted_pub);
+        let verified_pub = [0x22u8; 32];
+        let verified_id = PeerId::from_public_key(&verified_pub);
+
+        store.insert(PeerRecord {
+            peer_id: trusted_id,
+            static_pub: trusted_pub,
+            first_seen: 1,
+            last_seen: 1,
+            last_display_name: "Trusted Phone".into(),
+            level: TrustLevel::Trusted,
+            auto_accept_policy: Some(AutoAcceptPolicy::default()),
+            pair_secret: None,
+        });
+        store.insert(PeerRecord {
+            peer_id: verified_id,
+            static_pub: verified_pub,
+            first_seen: 1,
+            last_seen: 1,
+            last_display_name: "Verified Only".into(),
+            level: TrustLevel::Verified,
+            auto_accept_policy: None,
+            pair_secret: None,
+        });
+
+        let epoch = 1000u64;
+        let tok_curr = trusted_discovery_token(&trusted_pub, epoch);
+        let tok_prev = trusted_discovery_token(&trusted_pub, epoch - 1);
+        let tok_next = trusted_discovery_token(&trusted_pub, epoch + 1);
+        let tok_far = trusted_discovery_token(&trusted_pub, epoch + 3);
+        let tok_verified = trusted_discovery_token(&verified_pub, epoch);
+
+        assert!(matches_trusted_discovery_token(
+            &trusted_pub,
+            epoch,
+            &tok_curr
+        ));
+        assert!(matches_trusted_discovery_token(
+            &trusted_pub,
+            epoch,
+            &tok_prev
+        ));
+        assert!(matches_trusted_discovery_token(
+            &trusted_pub,
+            epoch,
+            &tok_next
+        ));
+        assert!(!matches_trusted_discovery_token(
+            &trusted_pub,
+            epoch,
+            &tok_far
+        ));
+
+        assert_eq!(
+            store
+                .find_by_trusted_token(epoch, &tok_curr)
+                .map(|r| r.peer_id),
+            Some(trusted_id)
+        );
+        assert_eq!(
+            store
+                .find_by_trusted_token(epoch, &tok_prev)
+                .map(|r| r.peer_id),
+            Some(trusted_id)
+        );
+        assert!(store.find_by_trusted_token(epoch, &tok_far).is_none());
+        // Verified-only peers must not match Trusted Only discovery
+        assert!(store.find_by_trusted_token(epoch, &tok_verified).is_none());
     }
 }

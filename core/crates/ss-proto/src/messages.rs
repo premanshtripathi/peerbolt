@@ -59,6 +59,9 @@ pub struct OfferFeatures {
     pub zstd: bool,
     /// Sender supports small-file pack lane.
     pub packs: bool,
+    /// Payload is an ephemeral clipboard transfer (text, link, or screenshot).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clipboard: bool,
 }
 
 /// Summary of transfer contents displayed to receiver user (§6.7).
@@ -329,6 +332,7 @@ mod tests {
             features: OfferFeatures {
                 zstd: true,
                 packs: true,
+                clipboard: false,
             },
         };
 

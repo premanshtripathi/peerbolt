@@ -131,6 +131,48 @@ fn test_c_api_lifecycle_and_features() {
         .iter()
         .any(|p| p["peer_id_hex"] == peer_hex && p["trust_level"] == "Trusted"));
 
+    // 8b. Granular peer policy update + clipboard_pending C-ABI checks
+    let policy_req = serde_json::json!({
+        "peer_id": peer_hex,
+        "auto_accept_files": false,
+        "auto_accept_clipboard": true,
+        "auto_copy_clipboard": true,
+        "max_session_bytes": 104857600u64,
+    })
+    .to_string();
+    let policy_cstr = CString::new(policy_req).unwrap();
+    let pol_ptr = unsafe { ss_ffi_set_peer_policy(policy_cstr.as_ptr()) };
+    let pol_str = unsafe { c_to_string(pol_ptr) };
+    let pol_json: serde_json::Value = serde_json::from_str(&pol_str).unwrap();
+    assert_eq!(pol_json["ok"], true);
+
+    let list3_ptr = unsafe { ss_ffi_list_trusted_peers() };
+    let list3_str = unsafe { c_to_string(list3_ptr) };
+    let list3_json: serde_json::Value = serde_json::from_str(&list3_str).unwrap();
+    let updated_peer = list3_json["ok"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["peer_id_hex"] == peer_hex)
+        .unwrap();
+    assert_eq!(updated_peer["auto_accept_files"], false);
+    assert_eq!(updated_peer["auto_accept_clipboard"], true);
+    assert_eq!(updated_peer["auto_copy_clipboard"], true);
+    assert_eq!(updated_peer["max_session_bytes"], 104857600u64);
+
+    let cdir_ptr = unsafe { ss_ffi_clipboard_pending_dir() };
+    let cdir_str = unsafe { c_to_string(cdir_ptr) };
+    let cdir_json: serde_json::Value = serde_json::from_str(&cdir_str).unwrap();
+    assert!(cdir_json["ok"]
+        .as_str()
+        .unwrap()
+        .ends_with("clipboard_pending"));
+
+    let sweep_ptr = unsafe { ss_ffi_sweep_clipboard_pending(900) };
+    let sweep_str = unsafe { c_to_string(sweep_ptr) };
+    let sweep_json: serde_json::Value = serde_json::from_str(&sweep_str).unwrap();
+    assert!(sweep_json["ok"].is_u64());
+
     let forget_ptr = unsafe { ss_ffi_forget_peer(peer_cstr.as_ptr()) };
     let forget_str = unsafe { c_to_string(forget_ptr) };
     let forget_json: serde_json::Value = serde_json::from_str(&forget_str).unwrap();

@@ -123,6 +123,8 @@ pub enum EngineEvent {
         trust_level: TrustLevel,
         /// Summary of offered files, directory count, and total byte size.
         summary: OfferSummary,
+        /// Whether this offer is an ephemeral clipboard payload.
+        is_clipboard: bool,
     },
 
     /// Session state transitioned.

@@ -115,6 +115,7 @@ async fn test_peer_table_multi_source_deduplication() {
         feature_bits: 0,
         is_busy: false,
         epoch: 1,
+        contacts_only: false,
         last_seen: SystemTime::now(),
         device_os: None,
     };
@@ -134,6 +135,7 @@ async fn test_peer_table_multi_source_deduplication() {
         feature_bits: 0x03,
         is_busy: false,
         epoch: 1,
+        contacts_only: false,
         last_seen: SystemTime::now(),
         device_os: None,
     };

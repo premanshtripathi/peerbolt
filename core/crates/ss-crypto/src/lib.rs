@@ -28,8 +28,9 @@ pub use error::CryptoError;
 pub use hash::{fold_root, reference_or_folded_root, segment_cv, try_segment_cv, SEGMENT_LEN};
 pub use identity::{safety_code, IdentityKeyPair, InMemoryKeyWrap, KeyWrap, PeerId};
 pub use kdf::{
-    data_psk, derive_pair_secret, discovery_token, matches_discovery_token, CTX_DATA_CONN_PSK,
-    CTX_PAIR, CTX_SAFETY, CTX_SAS, CTX_SAS_COMMIT,
+    current_discovery_epoch, data_psk, derive_pair_secret, discovery_token,
+    matches_discovery_token, matches_trusted_discovery_token, trusted_discovery_token,
+    CTX_DATA_CONN_PSK, CTX_PAIR, CTX_SAFETY, CTX_SAS, CTX_SAS_COMMIT,
 };
 pub use noise::{
     active_crypto_backend_info, control_prologue, data_prologue, has_hw_aes, noise_pattern_name,

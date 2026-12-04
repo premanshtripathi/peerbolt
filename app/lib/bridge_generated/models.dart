@@ -428,6 +428,8 @@ class FfiPeerInfo {
   final List<String> addresses;
   final FfiLinkClass linkClass;
   final int lastSeenEpochMs;
+  final bool isTrusted;
+  final String? trustedPeerIdHex;
 
   const FfiPeerInfo({
     required this.peerIdHex,
@@ -437,6 +439,8 @@ class FfiPeerInfo {
     required this.addresses,
     required this.linkClass,
     required this.lastSeenEpochMs,
+    this.isTrusted = false,
+    this.trustedPeerIdHex,
   });
 
   factory FfiPeerInfo.fromJson(Map<String, dynamic> json) {
@@ -448,6 +452,8 @@ class FfiPeerInfo {
       addresses: (json['addresses'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? const [],
       linkClass: FfiLinkClass.fromJson(json['best_link_class'] ?? json['link_class']),
       lastSeenEpochMs: (json['last_seen_epoch_ms'] as num?)?.toInt() ?? 0,
+      isTrusted: json['is_trusted'] as bool? ?? false,
+      trustedPeerIdHex: json['trusted_peer_id_hex'] as String?,
     );
   }
 }
@@ -481,6 +487,7 @@ abstract class FfiEngineEvent {
         isFinal: o['is_final'] as bool? ?? true,
         hasExecutables:
             (o['has_executables_hint'] ?? o['has_executables']) as bool? ?? false,
+        isClipboard: o['is_clipboard'] as bool? ?? false,
       );
     } else if (json.containsKey('SasReady')) {
       final s = json['SasReady'] as Map<String, dynamic>;
@@ -568,6 +575,7 @@ class IncomingOfferEvent extends FfiEngineEvent {
   final int totalDirs;
   final bool isFinal;
   final bool hasExecutables;
+  final bool isClipboard;
 
   bool get isFolderTransfer => totalDirs > 0;
 
@@ -588,6 +596,7 @@ class IncomingOfferEvent extends FfiEngineEvent {
     this.totalDirs = 0,
     required this.isFinal,
     required this.hasExecutables,
+    this.isClipboard = false,
   });
 }
 
@@ -797,20 +806,35 @@ class FfiTrustedPeer {
   final String displayName;
   final FfiTrustLevel trustLevel;
   final int lastSeenEpochMs;
+  final bool autoAcceptFiles;
+  final bool autoAcceptClipboard;
+  final bool autoCopyClipboard;
+  final int maxSessionBytes;
 
   const FfiTrustedPeer({
     required this.peerIdHex,
     required this.displayName,
     required this.trustLevel,
     required this.lastSeenEpochMs,
+    this.autoAcceptFiles = false,
+    this.autoAcceptClipboard = false,
+    this.autoCopyClipboard = false,
+    this.maxSessionBytes = 2 * 1024 * 1024 * 1024,
   });
 
   factory FfiTrustedPeer.fromJson(Map<String, dynamic> json) {
+    final level = FfiTrustLevel.fromJson(json['trust_level']);
     return FfiTrustedPeer(
       peerIdHex: json['peer_id_hex'] as String? ?? '',
       displayName: json['display_name'] as String? ?? 'Peer',
-      trustLevel: FfiTrustLevel.fromJson(json['trust_level']),
+      trustLevel: level,
       lastSeenEpochMs: (json['last_seen_epoch_ms'] as num?)?.toInt() ?? 0,
+      autoAcceptFiles:
+          json['auto_accept_files'] as bool? ?? (level == FfiTrustLevel.trusted),
+      autoAcceptClipboard: json['auto_accept_clipboard'] as bool? ?? false,
+      autoCopyClipboard: json['auto_copy_clipboard'] as bool? ?? false,
+      maxSessionBytes:
+          (json['max_session_bytes'] as num?)?.toInt() ?? (2 * 1024 * 1024 * 1024),
     );
   }
 }

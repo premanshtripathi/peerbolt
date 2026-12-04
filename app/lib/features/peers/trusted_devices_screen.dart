@@ -28,7 +28,7 @@ class TrustedDevicesScreen extends ConsumerWidget {
   String _levelLabel(FfiTrustLevel level) {
     switch (level) {
       case FfiTrustLevel.trusted:
-        return 'Auto-Accept On';
+        return 'Trusted';
       case FfiTrustLevel.verified:
         return 'Verified';
       case FfiTrustLevel.blocked:
@@ -251,14 +251,14 @@ class TrustedDevicesScreen extends ConsumerWidget {
                                         crossAxisAlignment: CrossAxisAlignment.start,
                                         children: [
                                           Text(
-                                            'Auto-Accept Transfers',
+                                            'Trusted Device',
                                             style: TextStyle(
                                               fontSize: 13,
                                               fontWeight: FontWeight.w600,
                                             ),
                                           ),
                                           Text(
-                                            'Receive safe files automatically without an Offer popup',
+                                            'Visible in Trusted Only mode & enables auto-accept rules',
                                             style: TextStyle(
                                               fontSize: 11,
                                               color: Colors.grey,
@@ -280,6 +280,74 @@ class TrustedDevicesScreen extends ConsumerWidget {
                                     ),
                                   ],
                                 ),
+                                if (isAutoAccept) ...[
+                                  const SizedBox(height: 4),
+                                  SwitchListTile(
+                                    dense: true,
+                                    contentPadding: const EdgeInsets.only(left: 4, right: 0),
+                                    title: const Text(
+                                      'Auto-accept files & folders',
+                                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
+                                    ),
+                                    subtitle: const Text(
+                                      'Save safe files up to 2 GiB without an Offer popup',
+                                      style: TextStyle(fontSize: 11),
+                                    ),
+                                    value: peer.autoAcceptFiles,
+                                    onChanged: (val) {
+                                      ref.read(trustedPeersProvider.notifier).setPolicy(
+                                            peerId: peer.peerIdHex,
+                                            autoAcceptFiles: val,
+                                            autoAcceptClipboard: peer.autoAcceptClipboard,
+                                            autoCopyClipboard: peer.autoCopyClipboard,
+                                          );
+                                    },
+                                  ),
+                                  SwitchListTile(
+                                    dense: true,
+                                    contentPadding: const EdgeInsets.only(left: 4, right: 0),
+                                    title: const Text(
+                                      'Auto-accept clipboard drops',
+                                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
+                                    ),
+                                    subtitle: const Text(
+                                      'Accept text, links & screenshots into private staging',
+                                      style: TextStyle(fontSize: 11),
+                                    ),
+                                    value: peer.autoAcceptClipboard,
+                                    onChanged: (val) {
+                                      ref.read(trustedPeersProvider.notifier).setPolicy(
+                                            peerId: peer.peerIdHex,
+                                            autoAcceptFiles: peer.autoAcceptFiles,
+                                            autoAcceptClipboard: val,
+                                            autoCopyClipboard: val ? peer.autoCopyClipboard : false,
+                                          );
+                                    },
+                                  ),
+                                  SwitchListTile(
+                                    dense: true,
+                                    contentPadding: const EdgeInsets.only(left: 4, right: 0),
+                                    title: const Text(
+                                      'Auto-copy received clipboard',
+                                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
+                                    ),
+                                    subtitle: const Text(
+                                      'Copy received text to OS clipboard automatically',
+                                      style: TextStyle(fontSize: 11),
+                                    ),
+                                    value: peer.autoAcceptClipboard && peer.autoCopyClipboard,
+                                    onChanged: peer.autoAcceptClipboard
+                                        ? (val) {
+                                            ref.read(trustedPeersProvider.notifier).setPolicy(
+                                                  peerId: peer.peerIdHex,
+                                                  autoAcceptFiles: peer.autoAcceptFiles,
+                                                  autoAcceptClipboard: peer.autoAcceptClipboard,
+                                                  autoCopyClipboard: val,
+                                                );
+                                          }
+                                        : null,
+                                  ),
+                                ],
                               ],
                             ],
                           ),

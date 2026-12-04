@@ -1,3 +1,4 @@
+import 'dart:io';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -234,11 +235,13 @@ Future<void> showIncomingOfferSheet(
         builder: (ctx, setSheetState) {
           final formattedSize = formatTransferBytes(offer.totalBytes);
           final isFolder = offer.isFolderTransfer;
-          final offerTitle = isFolder
-              ? (offer.roots.length == 1
-                  ? 'Incoming Folder'
-                  : 'Incoming Folders & Files')
-              : 'Incoming Transfer';
+          final offerTitle = offer.isClipboard
+              ? 'Incoming Clipboard Drop'
+              : (isFolder
+                  ? (offer.roots.length == 1
+                      ? 'Incoming Folder'
+                      : 'Incoming Folders & Files')
+                  : 'Incoming Transfer');
 
           return SafeArea(
             child: SingleChildScrollView(
@@ -567,8 +570,13 @@ Future<void> showReceivedQuickTextSheet(
                               ?.copyWith(fontWeight: FontWeight.bold),
                         ),
                         Text(
-                          'From ${quickText.senderName}',
-                          style: const TextStyle(fontSize: 12, color: Colors.grey),
+                          quickText.autoCopied
+                              ? 'From ${quickText.senderName} • Auto-copied to clipboard'
+                              : 'From ${quickText.senderName}',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: quickText.autoCopied ? Colors.green.shade700 : Colors.grey,
+                          ),
                         ),
                       ],
                     ),
@@ -638,6 +646,152 @@ Future<void> showReceivedQuickTextSheet(
                       ),
                     ),
                   ],
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+}
+
+
+/// Shows a received ephemeral clipboard image/screenshot staged in `clipboard_pending/`
+/// with inline preview, Open, and Save to Downloads actions.
+Future<void> showReceivedClipboardMediaSheet(
+  BuildContext context,
+  WidgetRef ref,
+  ReceivedClipboardMediaEvent media,
+) {
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+    ),
+    builder: (ctx) {
+      final sizeLabel = formatTransferBytes(media.sizeBytes);
+      return SafeArea(
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            24,
+            20,
+            24,
+            24 + MediaQuery.of(ctx).viewInsets.bottom,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  CircleAvatar(
+                    backgroundColor: Theme.of(ctx).colorScheme.primaryContainer,
+                    child: Icon(
+                      Icons.image_outlined,
+                      color: Theme.of(ctx).colorScheme.onPrimaryContainer,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Received Clipboard Image',
+                          style: Theme.of(ctx)
+                              .textTheme
+                              .titleMedium
+                              ?.copyWith(fontWeight: FontWeight.bold),
+                        ),
+                        Text(
+                          'From ${media.senderName} • $sizeLabel (ephemeral)',
+                          style: const TextStyle(fontSize: 12, color: Colors.grey),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.of(ctx).pop(),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 260),
+                  child: Container(
+                    color: Theme.of(ctx)
+                        .colorScheme
+                        .surfaceContainerHighest
+                        .withValues(alpha: 0.5),
+                    child: Image.file(
+                      File(media.filePath),
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, __, ___) => const Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Center(
+                          child: Text('Preview unavailable — use Open or Save to Downloads.'),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      icon: const Icon(Icons.download_rounded, size: 18),
+                      label: const Text('Save to Downloads'),
+                      onPressed: () async {
+                        try {
+                          final saved = await ref
+                              .read(engineServiceProvider)
+                              .saveStagedClipboardFileToDownloads(
+                                sourcePath: media.filePath,
+                                preferredFileName: media.fileName,
+                              );
+                          if (ctx.mounted) {
+                            Navigator.of(ctx).pop();
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  'Saved to ${saved.split(Platform.pathSeparator).last}',
+                                ),
+                              ),
+                            );
+                          }
+                        } catch (e) {
+                          if (ctx.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('Could not save image: $e'),
+                                backgroundColor: Colors.red,
+                              ),
+                            );
+                          }
+                        }
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                      label: const Text('Open'),
+                      onPressed: () async {
+                        await SecureSharePlatformChannel.openFile(media.filePath);
+                        if (ctx.mounted) {
+                          Navigator.of(ctx).pop();
+                        }
+                      },
+                    ),
+                  ),
                 ],
               ),
             ],

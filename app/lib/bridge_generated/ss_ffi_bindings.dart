@@ -70,6 +70,15 @@ typedef _DartListTrustedPeers = Pointer<Utf8> Function();
 typedef _NativeSetPeerTrust = Pointer<Utf8> Function(Pointer<Utf8>, Uint8);
 typedef _DartSetPeerTrust = Pointer<Utf8> Function(Pointer<Utf8>, int);
 
+typedef _NativeSetPeerPolicy = Pointer<Utf8> Function(Pointer<Utf8>);
+typedef _DartSetPeerPolicy = Pointer<Utf8> Function(Pointer<Utf8>);
+
+typedef _NativeClipboardPendingDir = Pointer<Utf8> Function();
+typedef _DartClipboardPendingDir = Pointer<Utf8> Function();
+
+typedef _NativeSweepClipboardPending = Pointer<Utf8> Function(Uint64);
+typedef _DartSweepClipboardPending = Pointer<Utf8> Function(int);
+
 typedef _NativeForgetPeer = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _DartForgetPeer = Pointer<Utf8> Function(Pointer<Utf8>);
 
@@ -122,6 +131,9 @@ class SsFfiBindings {
   late final _DartGetDiagnostics _getDiagnostics;
   late final _DartListTrustedPeers _listTrustedPeers;
   late final _DartSetPeerTrust _setPeerTrust;
+  late final _DartSetPeerPolicy _setPeerPolicy;
+  late final _DartClipboardPendingDir _clipboardPendingDir;
+  late final _DartSweepClipboardPending _sweepClipboardPending;
   late final _DartForgetPeer _forgetPeer;
   late final _DartListPartialTransfers _listPartialTransfers;
   late final _DartDeletePartialTransfer _deletePartialTransfer;
@@ -153,6 +165,9 @@ class SsFfiBindings {
     _getDiagnostics = _lib.lookupFunction<_NativeGetDiagnostics, _DartGetDiagnostics>('ss_ffi_get_diagnostics');
     _listTrustedPeers = _lib.lookupFunction<_NativeListTrustedPeers, _DartListTrustedPeers>('ss_ffi_list_trusted_peers');
     _setPeerTrust = _lib.lookupFunction<_NativeSetPeerTrust, _DartSetPeerTrust>('ss_ffi_set_peer_trust');
+    _setPeerPolicy = _lib.lookupFunction<_NativeSetPeerPolicy, _DartSetPeerPolicy>('ss_ffi_set_peer_policy');
+    _clipboardPendingDir = _lib.lookupFunction<_NativeClipboardPendingDir, _DartClipboardPendingDir>('ss_ffi_clipboard_pending_dir');
+    _sweepClipboardPending = _lib.lookupFunction<_NativeSweepClipboardPending, _DartSweepClipboardPending>('ss_ffi_sweep_clipboard_pending');
     _forgetPeer = _lib.lookupFunction<_NativeForgetPeer, _DartForgetPeer>('ss_ffi_forget_peer');
     _listPartialTransfers = _lib.lookupFunction<_NativeListPartialTransfers, _DartListPartialTransfers>('ss_ffi_list_partial_transfers');
     _deletePartialTransfer = _lib.lookupFunction<_NativeDeletePartialTransfer, _DartDeletePartialTransfer>('ss_ffi_delete_partial_transfer');
@@ -293,12 +308,14 @@ class SsFfiBindings {
     List<String> sourcePaths = const [],
     List<FfiFdSourceItem> fdItems = const [],
     String? qrUri,
+    bool isClipboard = false,
   }) {
     final body = jsonEncode({
       'target_addrs': targetAddrs,
       'source_paths': sourcePaths,
       if (fdItems.isNotEmpty) 'fd_items': fdItems.map((e) => e.toJson()).toList(),
       if (qrUri != null) 'qr_uri': qrUri,
+      if (isClipboard) 'is_clipboard': true,
     });
     final cstr = body.toNativeUtf8();
     try {
@@ -317,12 +334,14 @@ class SsFfiBindings {
     required Uint8List bytes,
     int mtimeNs = 0,
     String? qrUri,
+    bool isClipboard = false,
   }) {
     final meta = jsonEncode({
       'target_addrs': targetAddrs,
       'name': name,
       'mtime_ns': mtimeNs,
       if (qrUri != null) 'qr_uri': qrUri,
+      if (isClipboard) 'is_clipboard': true,
     });
     final metaCstr = meta.toNativeUtf8();
     final Pointer<Uint8> dataPtr =
@@ -455,6 +474,41 @@ class SsFfiBindings {
     } finally {
       calloc.free(cstr);
     }
+  }
+
+  /// Updates granular per-device auto-accept & clipboard toggles for a trusted peer.
+  void setPeerPolicy({
+    required String peerId,
+    required bool autoAcceptFiles,
+    required bool autoAcceptClipboard,
+    required bool autoCopyClipboard,
+    int? maxSessionBytes,
+  }) {
+    final body = jsonEncode({
+      'peer_id': peerId,
+      'auto_accept_files': autoAcceptFiles,
+      'auto_accept_clipboard': autoAcceptClipboard,
+      'auto_copy_clipboard': autoCopyClipboard,
+      if (maxSessionBytes != null) 'max_session_bytes': maxSessionBytes,
+    });
+    final cstr = body.toNativeUtf8();
+    try {
+      _invokeJson(() => _setPeerPolicy(cstr));
+    } finally {
+      calloc.free(cstr);
+    }
+  }
+
+  /// Returns the private staging directory for ephemeral clipboard transfers.
+  String clipboardPendingDir() {
+    final res = _invokeJson(() => _clipboardPendingDir());
+    return res as String;
+  }
+
+  /// Sweeps expired files in `clipboard_pending/` older than `maxAgeSecs`.
+  int sweepClipboardPending({int maxAgeSecs = 900}) {
+    final res = _invokeJson(() => _sweepClipboardPending(maxAgeSecs));
+    return (res as num?)?.toInt() ?? 0;
   }
 
   /// Removes a peer from the trust store.

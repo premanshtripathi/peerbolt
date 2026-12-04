@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
@@ -231,6 +232,18 @@ class SecureShareEngineService {
       _pollProgressTick();
     });
 
+    // Sweep stale ephemeral clipboard staging files on boot and every 5 minutes
+    try {
+      _bindings.sweepClipboardPending(maxAgeSecs: 900);
+    } catch (_) {}
+    _clipboardSweepTimer?.cancel();
+    _clipboardSweepTimer = Timer.periodic(const Duration(minutes: 5), (_) {
+      if (!_initialized) return;
+      try {
+        _bindings.sweepClipboardPending(maxAgeSecs: 900);
+      } catch (_) {}
+    });
+
     return peerId;
   }
 
@@ -252,6 +265,8 @@ class SecureShareEngineService {
     _syncTransferKeepAlive();
     _tickerTimer?.cancel();
     _tickerTimer = null;
+    _clipboardSweepTimer?.cancel();
+    _clipboardSweepTimer = null;
     if (_initialized) {
       _bindings.engineDispose();
       _initialized = false;
@@ -318,8 +333,10 @@ class SecureShareEngineService {
   bool _dimScreenWhileTransferring = false;
   bool _minimizeToTray = Platform.isLinux || Platform.isWindows || Platform.isMacOS;
   FfiVisibilityMode _activeVisibility = FfiVisibilityMode.everyone;
+  FfiVisibilityMode get activeVisibility => _activeVisibility;
   String _androidThermalStatus = 'none';
   Timer? _androidThermalTimer;
+  Timer? _clipboardSweepTimer;
   FfiCoreError? _lastError;
   final Set<int> _declinedSessions = <int>{};
   final Map<int, bool> _userCancelledSessions = <int, bool>{};
@@ -344,6 +361,8 @@ class SecureShareEngineService {
   final Map<int, String> _sessionPeerDeviceOs = <int, String>{};
   final Map<int, String> _sessionPeerIdShort = <int, String>{};
   final Map<int, bool> _sessionHasExecutables = <int, bool>{};
+  final Map<int, bool> _sessionIsClipboard = <int, bool>{};
+  final Map<int, bool> _sessionAutoCopyClipboard = <int, bool>{};
   final Map<int, FfiCoreError> _sessionErrors = <int, FfiCoreError>{};
   final Map<String, FfiPeerInfo> _peersByAddr = <String, FfiPeerInfo>{};
   final Map<String, FfiPeerInfo> _peersByName = <String, FfiPeerInfo>{};
@@ -354,10 +373,14 @@ class SecureShareEngineService {
       StreamController<int>.broadcast();
   final StreamController<ReceivedQuickTextEvent> _quickTextController =
       StreamController<ReceivedQuickTextEvent>.broadcast();
+  final StreamController<ReceivedClipboardMediaEvent> _clipboardMediaController =
+      StreamController<ReceivedClipboardMediaEvent>.broadcast();
   int _engineEpoch = 0;
 
   Stream<int> get engineRestartStream => _engineRestartController.stream;
   Stream<ReceivedQuickTextEvent> get quickTextStream => _quickTextController.stream;
+  Stream<ReceivedClipboardMediaEvent> get clipboardMediaStream =>
+      _clipboardMediaController.stream;
 
   void _resetSessionTracking() {
     _engineEpoch++;
@@ -382,6 +405,8 @@ class SecureShareEngineService {
     _sessionRttMs.clear();
     _sessionPaths.clear();
     _sessionCollisionPolicy.clear();
+    _sessionIsClipboard.clear();
+    _sessionAutoCopyClipboard.clear();
     _sessionPeerDeviceClass.clear();
     _sessionPeerDeviceOs.clear();
     _sessionPeerIdShort.clear();
@@ -539,10 +564,14 @@ class SecureShareEngineService {
     unawaited(_saveTransferHistory());
 
     if (isRecv && status == TransferStatus.completed) {
-      if (Platform.isAndroid) {
+      final isClip = _sessionIsClipboard[session] == true;
+      if (Platform.isAndroid && !isClip) {
         unawaited(_indexReceivedMediaFiles(session, record.destDir));
       }
       unawaited(_checkReceivedQuickText(record));
+      if (isClip) {
+        unawaited(_checkReceivedClipboardMedia(record));
+      }
     }
   }
 
@@ -559,6 +588,14 @@ class SecureShareEngineService {
       if (stat.size <= 0 || stat.size > QuickTextHelper.inlineAutoPopupMaxBytes) return;
       final content = await file.readAsString();
       if (content.trim().isEmpty) return;
+      final shouldAutoCopy = _sessionAutoCopyClipboard[record.session] == true;
+      var didAutoCopy = false;
+      if (shouldAutoCopy) {
+        try {
+          await Clipboard.setData(ClipboardData(text: content));
+          didAutoCopy = true;
+        } catch (_) {}
+      }
       _quickTextController.add(
         ReceivedQuickTextEvent(
           session: record.session,
@@ -566,11 +603,54 @@ class SecureShareEngineService {
           text: content,
           urls: QuickTextHelper.extractUrls(content),
           filePath: file.path,
+          autoCopied: didAutoCopy,
         ),
       );
     } catch (_) {
       // Best-effort Quick Text popup; file still remains safely in Downloads
     }
+  }
+
+  Future<void> _checkReceivedClipboardMedia(TransferRecord record) async {
+    try {
+      final dest = record.destDir;
+      if (dest == null || dest.isEmpty) return;
+      if (record.fileNames.length != 1) return;
+      final name = record.fileNames.first;
+      if (!QuickTextHelper.isClipboardImageFilename(name)) return;
+      final file = File('$dest${Platform.pathSeparator}$name');
+      if (!await file.exists()) return;
+      final stat = await file.stat();
+      if (stat.size <= 0) return;
+      _clipboardMediaController.add(
+        ReceivedClipboardMediaEvent(
+          session: record.session,
+          senderName: record.peerName,
+          fileName: name,
+          filePath: file.path,
+          sizeBytes: stat.size,
+        ),
+      );
+    } catch (_) {
+      // Best-effort clipboard media preview
+    }
+  }
+
+  /// Copies a staged ephemeral clipboard file into the user's Downloads directory
+  /// and indexes it in Android MediaStore so it shows up in Gallery/Files.
+  Future<String> saveStagedClipboardFileToDownloads({
+    required String sourcePath,
+    String? preferredFileName,
+  }) async {
+    final savedPath = await QuickTextHelper.saveStagedFileToDirectory(
+      sourcePath: sourcePath,
+      destDir: _activeDownloadDir,
+      preferredFileName: preferredFileName,
+    );
+    if (Platform.isAndroid) {
+      unawaited(SecureSharePlatformChannel.scanMediaFiles([savedPath]));
+    }
+    return savedPath;
   }
 
   Future<void> _indexReceivedMediaFiles(int session, String? destDir) async {
@@ -904,7 +984,7 @@ class SecureShareEngineService {
       deviceClass: (Platform.isAndroid || Platform.isIOS) ? 'phone' : 'desktop',
       downloadDir: _activeDownloadDir,
       tempDir: _dataDir,
-      visibility: FfiVisibilityMode.everyone,
+      visibility: _activeVisibility,
       defaultCollisionPolicy: _defaultCollisionPolicy,
       identityKeyHex: _identityKeyHex,
       localOsVersion: _localOsVersion,
@@ -1117,8 +1197,10 @@ class SecureShareEngineService {
       _sessionFileNames[event.session] = event.roots;
       _sessionTotalBytes[event.session] = event.totalBytes;
       _sessionFilesTotal[event.session] = event.totalFiles;
-      _sessionTransferMethod[event.session] = 'Incoming Offer';
+      _sessionTransferMethod[event.session] =
+          event.isClipboard ? 'Clipboard Drop' : 'Incoming Offer';
       _sessionHasExecutables[event.session] = event.hasExecutables;
+      _sessionIsClipboard[event.session] = event.isClipboard;
       final knownPeer = _peersByName[event.senderName.trim().toLowerCase()];
       if (knownPeer != null) {
         _sessionDiscoveredMedium[event.session] = knownPeer.linkClass.displayName;
@@ -1169,8 +1251,17 @@ class SecureShareEngineService {
             if (filesEst > 0) {
               _sessionFilesTotal[event.session] = filesEst;
             }
-            _sessionTransferMethod[event.session] = 'Auto-Accepted (Trusted)';
-            _sessionDestDirs[event.session] = _activeDownloadDir;
+            final isClip = parsed['is_clipboard'] == true;
+            final autoCopy = parsed['auto_copy'] == true;
+            final customDest = parsed['dest_dir'] as String?;
+            _sessionIsClipboard[event.session] = isClip;
+            _sessionAutoCopyClipboard[event.session] = autoCopy;
+            _sessionTransferMethod[event.session] =
+                isClip ? 'Auto-Accepted Clipboard' : 'Auto-Accepted (Trusted)';
+            _sessionDestDirs[event.session] =
+                (customDest != null && customDest.isNotEmpty)
+                    ? customDest
+                    : _activeDownloadDir;
           }
         } catch (_) {
           // Non-JSON detail; ignore
@@ -1471,12 +1562,14 @@ class SecureShareEngineService {
     List<FfiFdSourceItem> fdItems = const [],
     String? qrUri,
     String? peerName,
+    bool isClipboard = false,
   }) {
     final session = _bindings.sendToPeer(
       targetAddrs: targetAddrs,
       sourcePaths: paths,
       fdItems: fdItems,
       qrUri: qrUri,
+      isClipboard: isClipboard,
     );
     final names = <String>[
       ...paths.map((p) => p.split(Platform.pathSeparator).last),
@@ -1501,6 +1594,7 @@ class SecureShareEngineService {
     int? mtimeNs,
     String? qrUri,
     String? peerName,
+    bool isClipboard = false,
   }) {
     final effectiveMtime = mtimeNs ?? (DateTime.now().microsecondsSinceEpoch * 1000);
     final session = _bindings.sendMemoryBlob(
@@ -1509,6 +1603,7 @@ class SecureShareEngineService {
       bytes: bytes,
       mtimeNs: effectiveMtime,
       qrUri: qrUri,
+      isClipboard: isClipboard,
     );
     _recordOutgoingSessionMetadata(
       session: session,
@@ -1637,6 +1732,10 @@ class SecureShareEngineService {
     _sessionCollisionPolicy[session] = policy.name;
     if (destDir != null && destDir.isNotEmpty) {
       _sessionDestDirs[session] = destDir;
+    } else if (_sessionIsClipboard[session] == true) {
+      try {
+        _sessionDestDirs[session] = _bindings.clipboardPendingDir();
+      } catch (_) {}
     }
     _bindings.acceptOffer(
       session: session,
@@ -1680,6 +1779,23 @@ class SecureShareEngineService {
   List<FfiTrustedPeer> listTrustedPeers() => _bindings.listTrustedPeers();
   void setPeerTrust(String peerId, FfiTrustLevel level) =>
       _bindings.setPeerTrust(peerId, level);
+  void setPeerPolicy({
+    required String peerId,
+    required bool autoAcceptFiles,
+    required bool autoAcceptClipboard,
+    required bool autoCopyClipboard,
+    int? maxSessionBytes,
+  }) =>
+      _bindings.setPeerPolicy(
+        peerId: peerId,
+        autoAcceptFiles: autoAcceptFiles,
+        autoAcceptClipboard: autoAcceptClipboard,
+        autoCopyClipboard: autoCopyClipboard,
+        maxSessionBytes: maxSessionBytes,
+      );
+  String clipboardPendingDir() => _bindings.clipboardPendingDir();
+  int sweepClipboardPending({int maxAgeSecs = 900}) =>
+      _bindings.sweepClipboardPending(maxAgeSecs: maxAgeSecs);
   bool forgetPeer(String peerId) => _bindings.forgetPeer(peerId);
 
   List<FfiPartialTransfer> listPartialTransfers(String destDir) =>
@@ -1854,6 +1970,10 @@ class PeersNotifier extends StateNotifier<List<FfiPeerInfo>> {
           lastSeenEpochMs: incoming.lastSeenEpochMs >= existing.lastSeenEpochMs
               ? incoming.lastSeenEpochMs
               : existing.lastSeenEpochMs,
+          isTrusted: incoming.isTrusted,
+          trustedPeerIdHex: incoming.isTrusted
+              ? (incoming.trustedPeerIdHex ?? existing.trustedPeerIdHex)
+              : null,
         );
       } else {
         next.add(existing);
@@ -2140,6 +2260,23 @@ class TrustedPeersNotifier extends StateNotifier<List<FfiTrustedPeer>> {
 
   void setTrust(String peerId, FfiTrustLevel level) {
     _engine.setPeerTrust(peerId, level);
+    refresh();
+  }
+
+  void setPolicy({
+    required String peerId,
+    required bool autoAcceptFiles,
+    required bool autoAcceptClipboard,
+    required bool autoCopyClipboard,
+    int? maxSessionBytes,
+  }) {
+    _engine.setPeerPolicy(
+      peerId: peerId,
+      autoAcceptFiles: autoAcceptFiles,
+      autoAcceptClipboard: autoAcceptClipboard,
+      autoCopyClipboard: autoCopyClipboard,
+      maxSessionBytes: maxSessionBytes,
+    );
     refresh();
   }
 

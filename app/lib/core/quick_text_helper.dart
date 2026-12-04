@@ -82,6 +82,55 @@ class QuickTextHelper {
     await file.writeAsString(trimmed, encoding: utf8, flush: true);
     return file.path;
   }
+
+  static const Set<String> _clipboardImageExts = <String>{
+    '.png',
+    '.jpg',
+    '.jpeg',
+    '.webp',
+    '.bmp',
+    '.gif',
+  };
+
+  /// Returns true if a filename has a supported clipboard screenshot/image extension.
+  static bool isClipboardImageFilename(String nameOrPath) {
+    final lower = nameOrPath.trim().toLowerCase();
+    for (final ext in _clipboardImageExts) {
+      if (lower.endsWith(ext)) return true;
+    }
+    return false;
+  }
+
+  /// Copies an ephemeral staged clipboard file into [destDir] without overwriting existing files.
+  static Future<String> saveStagedFileToDirectory({
+    required String sourcePath,
+    required String destDir,
+    String? preferredFileName,
+  }) async {
+    final src = File(sourcePath);
+    if (!await src.exists()) {
+      throw FileSystemException('Staged clipboard file no longer exists', sourcePath);
+    }
+    final targetDir = Directory(destDir);
+    if (!await targetDir.exists()) {
+      await targetDir.create(recursive: true);
+    }
+    final rawName = (preferredFileName != null && preferredFileName.trim().isNotEmpty)
+        ? preferredFileName.trim()
+        : sourcePath.split(Platform.pathSeparator).last;
+    final dotIdx = rawName.lastIndexOf('.');
+    final stem = dotIdx > 0 ? rawName.substring(0, dotIdx) : rawName;
+    final ext = dotIdx > 0 ? rawName.substring(dotIdx) : '';
+
+    var candidate = File('$destDir${Platform.pathSeparator}$rawName');
+    var suffix = 1;
+    while (await candidate.exists()) {
+      candidate = File('$destDir${Platform.pathSeparator}${stem}_$suffix$ext');
+      suffix++;
+    }
+    await src.copy(candidate.path);
+    return candidate.path;
+  }
 }
 
 /// Payload emitted when a `.ssnote.txt` Quick Text drop completes on the receiver (#34).
@@ -91,6 +140,7 @@ class ReceivedQuickTextEvent {
   final String text;
   final List<String> urls;
   final String filePath;
+  final bool autoCopied;
 
   const ReceivedQuickTextEvent({
     required this.session,
@@ -98,7 +148,25 @@ class ReceivedQuickTextEvent {
     required this.text,
     required this.urls,
     required this.filePath,
+    this.autoCopied = false,
   });
 
   String? get primaryUrl => urls.isNotEmpty ? urls.first : null;
+}
+
+/// Payload emitted when an ephemeral clipboard image/screenshot completes in `clipboard_pending/`.
+class ReceivedClipboardMediaEvent {
+  final int session;
+  final String senderName;
+  final String fileName;
+  final String filePath;
+  final int sizeBytes;
+
+  const ReceivedClipboardMediaEvent({
+    required this.session,
+    required this.senderName,
+    required this.fileName,
+    required this.filePath,
+    required this.sizeBytes,
+  });
 }

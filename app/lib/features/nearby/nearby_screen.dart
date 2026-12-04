@@ -40,6 +40,14 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final eng = ref.read(engineServiceProvider);
+      if (mounted && _visibility != eng.activeVisibility) {
+        setState(() {
+          _visibility = eng.activeVisibility;
+          if (_visibility != FfiVisibilityMode.hidden) {
+            _lastVisibleMode = _visibility;
+          }
+        });
+      }
       if (eng.isInitialized) eng.startDiscovery();
       _checkWindowsFirewall();
     });
@@ -87,9 +95,10 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     final engine = ref.read(engineServiceProvider);
 
     if (mode == FfiVisibilityMode.everyone) {
-      // 10-minute auto-revert to Contacts (§10.2)
+      // 10-minute auto-revert to Trusted Only (§10.2); Flutter owns the countdown
+      // so the Rust timer does not race and switch to Hidden at t=600s.
       _visibilitySecondsRemaining = 600;
-      engine.setVisibility(mode, durationSecs: 600);
+      engine.setVisibility(mode, durationSecs: 0);
       _visibilityRevertTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
         if (!mounted) {
           timer.cancel();
@@ -619,6 +628,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                   targetAddrs: peer.addresses,
                   name: filename,
                   bytes: bytes,
+                  isClipboard: true,
                 );
                 if (ctx.mounted) Navigator.of(ctx).pop();
                 if (mounted) {
@@ -938,6 +948,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
             bytes: blob.bytes,
             mtimeNs: blob.mtimeNs == 0 ? null : blob.mtimeNs,
             qrUri: qrUri,
+            isClipboard: true,
           );
         }
       } else if (pending.hasText) {
@@ -950,6 +961,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
           name: filename,
           bytes: bytes,
           qrUri: qrUri,
+          isClipboard: true,
         );
       }
       if (lastSession != null && mounted) {
@@ -1321,6 +1333,33 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
             ),
           ),
 
+          if (_visibility == FfiVisibilityMode.hidden)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+              child: Material(
+                color: Theme.of(context)
+                    .colorScheme
+                    .surfaceContainerHighest
+                    .withValues(alpha: 0.6),
+                borderRadius: BorderRadius.circular(10),
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                  child: Row(
+                    children: [
+                      Icon(Icons.visibility_off_rounded, size: 15, color: Colors.grey),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Hidden from nearby devices — incoming transfers are blocked, but you can still send.',
+                          style: TextStyle(fontSize: 11.5, color: Colors.grey),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+
           if (mutedPeers.isNotEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
@@ -1512,7 +1551,42 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                         leading: CircleAvatar(
                           child: Icon(peer.deviceClass == 'phone' ? Icons.phone_android : Icons.computer),
                         ),
-                        title: Text(peer.displayName, style: const TextStyle(fontWeight: FontWeight.bold)),
+                        title: Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              peer.displayName,
+                              style: const TextStyle(fontWeight: FontWeight.bold),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (peer.isTrusted) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                              decoration: BoxDecoration(
+                                color: Colors.green.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.verified_user_rounded, size: 11, color: Colors.green),
+                                  SizedBox(width: 3),
+                                  Text(
+                                    'Trusted',
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w700,
+                                      color: Colors.green,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
                         subtitle: Row(
                           children: [
                             _buildLinkBadge(peer.linkClass),

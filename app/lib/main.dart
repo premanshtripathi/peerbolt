@@ -143,6 +143,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
   StreamSubscription<PendingSharePayload>? _shareSub;
   StreamSubscription<bool>? _dragHoverSub;
   StreamSubscription<ReceivedQuickTextEvent>? _quickTextSub;
+  StreamSubscription<ReceivedClipboardMediaEvent>? _clipboardMediaSub;
   bool _isDesktopDragHovering = false;
   final Set<int> _handledFailureSessions = <int>{};
   final Set<int> _shownOfferSessions = <int>{};
@@ -185,6 +186,10 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
       if (!mounted) return;
       showReceivedQuickTextSheet(context, qt);
     });
+    _clipboardMediaSub = engine.clipboardMediaStream.listen((media) {
+      if (!mounted) return;
+      showReceivedClipboardMediaSheet(context, ref, media);
+    });
     if (Platform.isAndroid) {
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         final initial = await SecureSharePlatformChannel.consumeInitialShare();
@@ -210,6 +215,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
     _shareSub?.cancel();
     _dragHoverSub?.cancel();
     _quickTextSub?.cancel();
+    _clipboardMediaSub?.cancel();
     super.dispose();
   }
 

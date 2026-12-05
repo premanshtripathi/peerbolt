@@ -1,3 +1,4 @@
+#include <unordered_map>
 #include <unistd.h>
 #include "my_application.h"
 
@@ -310,34 +311,143 @@ static bool write_linux_clipboard_text(const char* text) {
   return ok;
 }
 
-bool show_linux_notification(const char* title, const char* body, bool urgent) {
-  GError* err = nullptr;
-  GDBusConnection* bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &err);
-  if (err != nullptr) {
-    g_error_free(err);
+struct LinuxNotifAction {
+  std::string id;
+  std::string label;
+};
+
+struct LinuxNotifMeta {
+  int dart_id;
+  int session_id;
+  std::string copy_text;
+};
+
+static GDBusConnection* g_notif_bus = nullptr;
+static guint g_notif_signal_sub = 0;
+static std::unordered_map<guint32, LinuxNotifMeta> g_dbus_notif_meta;
+static std::unordered_map<int, guint32> g_dart_to_dbus_notif;
+
+static void on_linux_notification_action_invoked(GDBusConnection*, const gchar*,
+                                                 const gchar*, const gchar*,
+                                                 const gchar*, GVariant* params,
+                                                 gpointer) {
+  guint32 dbus_id = 0;
+  const gchar* action_key = nullptr;
+  g_variant_get(params, "(u&s)", &dbus_id, &action_key);
+  if (action_key == nullptr) return;
+  auto it = g_dbus_notif_meta.find(dbus_id);
+  LinuxNotifMeta meta{0, 0, ""};
+  if (it != g_dbus_notif_meta.end()) {
+    meta = it->second;
+    g_dart_to_dbus_notif.erase(meta.dart_id);
+    g_dbus_notif_meta.erase(it);
   }
-  if (bus == nullptr) return false;
+  if (strcmp(action_key, "default") == 0) {
+    show_main_window();
+    return;
+  }
+  if (strcmp(action_key, "copy") == 0 && !meta.copy_text.empty()) {
+    write_linux_clipboard_text(meta.copy_text.c_str());
+  }
+  if (g_native_channel != nullptr) {
+    g_autoptr(FlValue) args = fl_value_new_map();
+    fl_value_set_string_take(args, "actionId", fl_value_new_string(action_key));
+    fl_value_set_string_take(args, "session", fl_value_new_int(meta.session_id));
+    fl_value_set_string_take(args, "id", fl_value_new_int(meta.dart_id));
+    if (!meta.copy_text.empty()) {
+      fl_value_set_string_take(args, "copyText", fl_value_new_string(meta.copy_text.c_str()));
+    }
+    fl_method_channel_invoke_method(g_native_channel, "onNotificationAction", args, nullptr, nullptr, nullptr);
+  }
+}
+
+static bool ensure_notif_bus() {
+  if (g_notif_bus != nullptr) return true;
+  GError* err = nullptr;
+  g_notif_bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &err);
+  if (err != nullptr) g_error_free(err);
+  if (g_notif_bus == nullptr) return false;
+  g_notif_signal_sub = g_dbus_connection_signal_subscribe(
+      g_notif_bus, "org.freedesktop.Notifications", "org.freedesktop.Notifications",
+      "ActionInvoked", "/org/freedesktop/Notifications", nullptr,
+      G_DBUS_SIGNAL_FLAGS_NONE, on_linux_notification_action_invoked, nullptr, nullptr);
+  return true;
+}
+
+static void on_linux_notify_reply(GObject* src, GAsyncResult* res, gpointer user_data) {
+  LinuxNotifMeta* meta = static_cast<LinuxNotifMeta*>(user_data);
+  GError* err = nullptr;
+  GVariant* ret = g_dbus_connection_call_finish(G_DBUS_CONNECTION(src), res, &err);
+  if (ret != nullptr) {
+    guint32 dbus_id = 0;
+    g_variant_get(ret, "(u)", &dbus_id);
+    if (dbus_id > 0) {
+      g_dbus_notif_meta[dbus_id] = *meta;
+      if (meta->dart_id != 0) g_dart_to_dbus_notif[meta->dart_id] = dbus_id;
+    }
+    g_variant_unref(ret);
+  }
+  if (err != nullptr) g_error_free(err);
+  delete meta;
+}
+
+static bool show_linux_notification_ex(
+    const char* title, const char* body, bool urgent, int dart_id, int session_id,
+    const std::vector<LinuxNotifAction>& actions,
+    const std::string& copy_text) {
+  if (!ensure_notif_bus()) return false;
+
+  guint32 replaces_id = 0;
+  if (dart_id != 0) {
+    auto it = g_dart_to_dbus_notif.find(dart_id);
+    if (it != g_dart_to_dbus_notif.end()) replaces_id = it->second;
+  }
 
   GVariantBuilder actions_builder;
   g_variant_builder_init(&actions_builder, G_VARIANT_TYPE("as"));
+  g_variant_builder_add(&actions_builder, "s", "default");
+  g_variant_builder_add(&actions_builder, "s", "Open");
+  for (const auto& act : actions) {
+    g_variant_builder_add(&actions_builder, "s", act.id.c_str());
+    g_variant_builder_add(&actions_builder, "s", act.label.c_str());
+  }
+
   GVariantBuilder hints_builder;
   g_variant_builder_init(&hints_builder, G_VARIANT_TYPE("a{sv}"));
   g_variant_builder_add(&hints_builder, "{sv}", "urgency",
                         g_variant_new_byte(urgent ? 2 : 1));
+  g_variant_builder_add(&hints_builder, "{sv}", "desktop-entry",
+                        g_variant_new_string("secureshare"));
+  g_variant_builder_add(&hints_builder, "{sv}", "category",
+                        g_variant_new_string(urgent ? "transfer.arrive" : "transfer.complete"));
 
   GVariant* params = g_variant_new(
-      "(susssasa{sv}i)", "SecureShare", static_cast<guint32>(0),
+      "(susssasa{sv}i)", "SecureShare", replaces_id,
       "network-transmit-receive", title != nullptr ? title : "SecureShare",
       body != nullptr ? body : "", &actions_builder, &hints_builder,
-      urgent ? 8000 : 5000);
+      urgent ? 12000 : 6000);
 
-  g_dbus_connection_call(bus, "org.freedesktop.Notifications",
+  auto* meta = new LinuxNotifMeta{dart_id, session_id, copy_text};
+  g_dbus_connection_call(g_notif_bus, "org.freedesktop.Notifications",
                          "/org/freedesktop/Notifications",
                          "org.freedesktop.Notifications", "Notify", params,
-                         nullptr, G_DBUS_CALL_FLAGS_NONE, 2000, nullptr,
-                         nullptr, nullptr);
-  g_object_unref(bus);
+                         G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 3000,
+                         nullptr, on_linux_notify_reply, meta);
   return true;
+}
+
+static void dismiss_linux_notification(int dart_id) {
+  if (!ensure_notif_bus() || dart_id == 0) return;
+  auto it = g_dart_to_dbus_notif.find(dart_id);
+  if (it == g_dart_to_dbus_notif.end()) return;
+  guint32 dbus_id = it->second;
+  g_dart_to_dbus_notif.erase(it);
+  g_dbus_notif_meta.erase(dbus_id);
+  g_dbus_connection_call(g_notif_bus, "org.freedesktop.Notifications",
+                         "/org/freedesktop/Notifications",
+                         "org.freedesktop.Notifications", "CloseNotification",
+                         g_variant_new("(u)", dbus_id), nullptr,
+                         G_DBUS_CALL_FLAGS_NONE, 2000, nullptr, nullptr, nullptr);
 }
 
 void on_tray_open_clicked(GtkMenuItem* item, gpointer user_data) {
@@ -568,22 +678,58 @@ static void secureshare_method_call_cb(FlMethodChannel* channel,
     const char* title = "SecureShare";
     const char* body = "";
     bool urgent = false;
+    int dart_id = 0;
+    int session_id = 0;
+    std::string copy_text;
+    std::vector<LinuxNotifAction> actions;
     if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
       FlValue* t_val = fl_value_lookup_string(args, "title");
-      if (t_val != nullptr && fl_value_get_type(t_val) == FL_VALUE_TYPE_STRING) {
-        title = fl_value_get_string(t_val);
-      }
+      if (t_val != nullptr && fl_value_get_type(t_val) == FL_VALUE_TYPE_STRING) title = fl_value_get_string(t_val);
       FlValue* b_val = fl_value_lookup_string(args, "body");
-      if (b_val != nullptr && fl_value_get_type(b_val) == FL_VALUE_TYPE_STRING) {
-        body = fl_value_get_string(b_val);
-      }
+      if (b_val != nullptr && fl_value_get_type(b_val) == FL_VALUE_TYPE_STRING) body = fl_value_get_string(b_val);
       FlValue* u_val = fl_value_lookup_string(args, "urgent");
-      if (u_val != nullptr && fl_value_get_type(u_val) == FL_VALUE_TYPE_BOOL) {
-        urgent = fl_value_get_bool(u_val);
+      if (u_val != nullptr && fl_value_get_type(u_val) == FL_VALUE_TYPE_BOOL) urgent = fl_value_get_bool(u_val);
+      FlValue* id_val = fl_value_lookup_string(args, "id");
+      if (id_val != nullptr && fl_value_get_type(id_val) == FL_VALUE_TYPE_INT) dart_id = static_cast<int>(fl_value_get_int(id_val));
+      FlValue* s_val = fl_value_lookup_string(args, "session");
+      if (s_val != nullptr && fl_value_get_type(s_val) == FL_VALUE_TYPE_INT) session_id = static_cast<int>(fl_value_get_int(s_val));
+      FlValue* c_val = fl_value_lookup_string(args, "copyText");
+      if (c_val != nullptr && fl_value_get_type(c_val) == FL_VALUE_TYPE_STRING) copy_text = fl_value_get_string(c_val);
+      FlValue* a_val = fl_value_lookup_string(args, "actions");
+      if (a_val != nullptr && fl_value_get_type(a_val) == FL_VALUE_TYPE_LIST) {
+        size_t n = fl_value_get_length(a_val);
+        for (size_t i = 0; i < n; ++i) {
+          FlValue* item = fl_value_get_list_value(a_val, i);
+          if (item != nullptr && fl_value_get_type(item) == FL_VALUE_TYPE_MAP) {
+            FlValue* aid = fl_value_lookup_string(item, "id");
+            FlValue* lbl = fl_value_lookup_string(item, "label");
+            if (aid != nullptr && lbl != nullptr &&
+                fl_value_get_type(aid) == FL_VALUE_TYPE_STRING &&
+                fl_value_get_type(lbl) == FL_VALUE_TYPE_STRING) {
+              actions.push_back(LinuxNotifAction{fl_value_get_string(aid), fl_value_get_string(lbl)});
+            }
+          }
+        }
       }
     }
-    bool ok = show_linux_notification(title, body, urgent);
+    bool ok = show_linux_notification_ex(title, body, urgent, dart_id, session_id, actions, copy_text);
     g_autoptr(FlValue) result = fl_value_new_bool(ok);
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+  } else if (strcmp(method, "dismissNotification") == 0) {
+    FlValue* args = fl_method_call_get_args(method_call);
+    int dart_id = 0;
+    if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
+      FlValue* id_val = fl_value_lookup_string(args, "id");
+      if (id_val != nullptr && fl_value_get_type(id_val) == FL_VALUE_TYPE_INT) dart_id = static_cast<int>(fl_value_get_int(id_val));
+    }
+    dismiss_linux_notification(dart_id);
+    g_autoptr(FlValue) result = fl_value_new_bool(TRUE);
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+  } else if (strcmp(method, "isWindowFocused") == 0) {
+    bool focused = g_main_window != nullptr &&
+                   gtk_widget_get_visible(GTK_WIDGET(g_main_window)) &&
+                   gtk_window_is_active(g_main_window);
+    g_autoptr(FlValue) result = fl_value_new_bool(focused);
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
   } else if (strcmp(method, "bringWindowToFront") == 0) {
     show_main_window();

@@ -200,9 +200,26 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
         setState(() => _isDesktopDragHovering = dragging);
       }
     });
-    _quickTextSub = engine.quickTextStream.listen((qt) {
+    _quickTextSub = engine.quickTextStream.listen((qt) async {
       if (!mounted) return;
-      showReceivedQuickTextSheet(context, qt);
+      final unfocused = await _isAppUnfocused();
+      if (unfocused) {
+        final preview = qt.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+        final shortPreview = preview.length > 90 ? '${preview.substring(0, 90)}…' : preview;
+        unawaited(SecureSharePlatformChannel.showNotification(
+          title: qt.autoCopied
+              ? 'Copied from ${qt.senderName}'
+              : 'Clipboard from ${qt.senderName}',
+          body: shortPreview,
+          urgent: true,
+          id: 56000 + (qt.session % 500),
+          session: qt.session,
+          copyText: qt.text,
+          actions: const [{'id': 'copy', 'label': 'Copy'}],
+        ));
+        return;
+      }
+      if (mounted) showReceivedQuickTextSheet(context, qt);
     });
     _clipboardMediaSub = engine.clipboardMediaStream.listen((media) {
       if (!mounted) return;
@@ -235,6 +252,18 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
     _quickTextSub?.cancel();
     _clipboardMediaSub?.cancel();
     super.dispose();
+  }
+
+  Future<bool> _isAppUnfocused() async {
+    if (Platform.isLinux) {
+      return !(await SecureSharePlatformChannel.isWindowFocused());
+    }
+    return WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed;
+  }
+
+  void _dismissSessionNotifications(int session) {
+    unawaited(SecureSharePlatformChannel.dismissNotification(54000 + (session % 500)));
+    unawaited(SecureSharePlatformChannel.dismissNotification(54500 + (session % 500)));
   }
 
   bool _isNonResumableError(FfiCoreError? err) {
@@ -314,6 +343,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
 
   void _dismissModalIfSessionMatches(int session) {
     _terminalSessions.add(session);
+    _dismissSessionNotifications(session);
     _modalQueue.removeWhere((ev) {
       if (ev is IncomingOfferEvent) return ev.session == session;
       if (ev is SasReadyEvent) return ev.session == session;
@@ -334,33 +364,45 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
         return;
       }
       if (_shownOfferSessions.add(event.session) && mounted) {
-        final isBg = WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed;
-        if (isBg) {
-          final kindLabel = event.isClipboard
-              ? 'Clipboard drop'
-              : '${event.totalFiles} file${event.totalFiles == 1 ? '' : 's'}';
-          unawaited(SecureSharePlatformChannel.showNotification(
-            title: 'Incoming from ${event.senderName}',
-            body: '$kindLabel — tap to review',
-            urgent: true,
-            id: 54000 + (event.session % 500),
-          ));
-        }
-        unawaited(SecureSharePlatformChannel.bringWindowToFront());
+        unawaited(() async {
+          if (await _isAppUnfocused()) {
+            final kindLabel = event.isClipboard
+                ? 'Clipboard drop'
+                : '${event.totalFiles} item${event.totalFiles == 1 ? '' : 's'} (${_formatBytes(event.totalBytes)})';
+            unawaited(SecureSharePlatformChannel.showNotification(
+              title: 'Incoming from ${event.senderName}',
+              body: kindLabel,
+              urgent: true,
+              id: 54000 + (event.session % 500),
+              session: event.session,
+              actions: const [
+                {'id': 'accept', 'label': 'Accept'},
+                {'id': 'decline', 'label': 'Decline'},
+              ],
+            ));
+          }
+        }());
         _enqueueModal(event);
       }
       return;
     }
     if (event is SasReadyEvent) {
       if (_shownSasSessions.add(event.session) && mounted) {
-        if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
-          unawaited(SecureSharePlatformChannel.showNotification(
-            title: 'Verify code with ${event.peerName}',
-            body: 'Pairing code: ${event.digits}',
-            urgent: true,
-            id: 54500 + (event.session % 500),
-          ));
-        }
+        unawaited(() async {
+          if (await _isAppUnfocused()) {
+            unawaited(SecureSharePlatformChannel.showNotification(
+              title: 'Verify code with ${event.peerName}',
+              body: 'Pairing code: ${event.digits}',
+              urgent: true,
+              id: 54500 + (event.session % 500),
+              session: event.session,
+              actions: const [
+                {'id': 'sas_confirm', 'label': 'Match'},
+                {'id': 'sas_reject', 'label': 'Reject'},
+              ],
+            ));
+          }
+        }());
         _enqueueModal(event);
       }
       return;
@@ -395,12 +437,16 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
       ref.read(trustedPeersProvider.notifier).refresh();
       if (!event.success) {
         _handleFailedOrCancelledSession(event.session, cancelled: false);
-      } else if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
-        unawaited(SecureSharePlatformChannel.showNotification(
-          title: 'Transfer complete',
-          body: 'Session #${event.session} finished successfully.',
-          id: 55000 + (event.session % 500),
-        ));
+      } else {
+        unawaited(() async {
+          if (await _isAppUnfocused()) {
+            unawaited(SecureSharePlatformChannel.showNotification(
+              title: 'Transfer complete',
+              body: '${event.filesTransferred} item(s) · ${_formatBytes(event.bytesTransferred)}',
+              id: 55000 + (event.session % 500),
+            ));
+          }
+        }());
       }
     } else if (event is SessionStateEvent &&
         (event.state == FfiSessionState.failed ||

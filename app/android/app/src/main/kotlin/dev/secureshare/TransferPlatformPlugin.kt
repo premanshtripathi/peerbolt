@@ -79,6 +79,7 @@ import javax.crypto.spec.GCMParameterSpec
  * 4. Wi-Fi Direct 5 GHz group creation and MulticastLock.
  */
 private typealias ChannelDict = Map<String, Any>
+private typealias NotifAction = Pair<String, String>
 
 class TransferPlatformPlugin :
     FlutterPlugin,
@@ -140,6 +141,29 @@ class TransferPlatformPlugin :
             Handler(Looper.getMainLooper()).post {
                 try {
                     plugin.channel.invokeMethod("onNotificationCancel", mapOf("session" to sessionId))
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+        fun notifyNotificationAction(
+            actionId: String,
+            sessionId: Int,
+            notificationId: Int,
+            copyText: String?
+        ) {
+            val plugin = activePluginRef?.get() ?: return
+            Handler(Looper.getMainLooper()).post {
+                try {
+                    plugin.channel.invokeMethod(
+                        "onNotificationAction",
+                        mapOf(
+                            "actionId" to actionId,
+                            "session" to sessionId,
+                            "id" to notificationId,
+                            "copyText" to copyText
+                        )
+                    )
                 } catch (_: Exception) {
                 }
             }
@@ -230,7 +254,23 @@ class TransferPlatformPlugin :
                 val urgent = call.argument<Boolean>("urgent") ?: false
                 val id = (call.argument<Number>("id"))?.toInt()
                     ?: ((System.currentTimeMillis() and 0x7FFF).toInt() + 54000)
-                result.success(showOsNotificationInternal(title, body, urgent, id))
+                val sessionId = (call.argument<Number>("session"))?.toInt() ?: 0
+                val copyText = call.argument<String>("copyText")
+                val rawActions = (call.arguments as? Map<*, *>)?.get("actions") as? List<*> ?: emptyList<Any>()
+                val actions = rawActions.mapNotNull { entry ->
+                    val m = entry as? Map<*, *> ?: return@mapNotNull null
+                    val aid = m["id"] as? String ?: return@mapNotNull null
+                    val lbl = m["label"] as? String ?: return@mapNotNull null
+                    aid to lbl
+                }
+                result.success(showOsNotificationInternal(title, body, urgent, id, sessionId, actions, copyText))
+            }
+            "dismissNotification" -> {
+                val id = (call.argument<Number>("id"))?.toInt() ?: 0
+                if (id != 0) {
+                    context?.let { try { NotificationManagerCompat.from(it).cancel(id) } catch (_: Exception) {} }
+                }
+                result.success(true)
             }
             "requestNotificationPermission" -> requestNotificationPermissionInternal(result)
             "consumeInitialShare" -> {
@@ -1818,7 +1858,10 @@ class TransferPlatformPlugin :
         title: String,
         body: String,
         urgent: Boolean,
-        id: Int
+        id: Int,
+        sessionId: Int = 0,
+        actions: List<NotifAction> = emptyList(),
+        copyText: String? = null
     ): Boolean {
         val ctx = context ?: return false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -1827,15 +1870,27 @@ class TransferPlatformPlugin :
         ) {
             return false
         }
-        val channelId = "secureshare_alerts_channel"
+        val channelId = if (urgent) "secureshare_alerts_v2" else "secureshare_info_v2"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val mgr = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             val ch = NotificationChannel(
                 channelId,
-                "SecureShare Alerts",
-                NotificationManager.IMPORTANCE_HIGH
+                if (urgent) "SecureShare Incoming Alerts" else "SecureShare Updates",
+                if (urgent) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = "Incoming transfer offers, pairing codes, and completion alerts"
+                description = "Incoming offers, pairing codes, clipboard drops, and transfer status"
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                if (urgent) {
+                    enableVibration(true)
+                    val soundUri = android.media.RingtoneManager.getDefaultUri(
+                        android.media.RingtoneManager.TYPE_NOTIFICATION
+                    )
+                    val attrs = android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                    setSound(soundUri, attrs)
+                }
             }
             mgr?.createNotificationChannel(ch)
         }
@@ -1845,19 +1900,34 @@ class TransferPlatformPlugin :
         val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
         val pendingIntent = PendingIntent.getActivity(ctx, id, launchIntent, piFlags)
-        val notif = NotificationCompat.Builder(ctx, channelId)
+        val builder = NotificationCompat.Builder(ctx, channelId)
             .setSmallIcon(ctx.applicationInfo.icon)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setAutoCancel(true)
-            .setPriority(
-                if (urgent) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT
-            )
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setPriority(if (urgent) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
             .setContentIntent(pendingIntent)
-            .build()
+        if (urgent) {
+            builder.setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
+        }
+        actions.forEachIndexed { idx, (actionId, label) ->
+            val actIntent = Intent(ctx, NotificationActionReceiver::class.java).apply {
+                action = NotificationActionReceiver.ACTION_NOTIFICATION
+                putExtra(NotificationActionReceiver.EXTRA_ACTION_ID, actionId)
+                putExtra(NotificationActionReceiver.EXTRA_SESSION_ID, sessionId)
+                putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_ID, id)
+                if (!copyText.isNullOrEmpty()) {
+                    putExtra(NotificationActionReceiver.EXTRA_COPY_TEXT, copyText)
+                }
+            }
+            val actPi = PendingIntent.getBroadcast(ctx, id * 10 + idx + 1, actIntent, piFlags)
+            builder.addAction(0, label, actPi)
+        }
         return try {
-            NotificationManagerCompat.from(ctx).notify(id, notif)
+            NotificationManagerCompat.from(ctx).notify(id, builder.build())
             true
         } catch (_: SecurityException) {
             false

@@ -5,6 +5,21 @@ import '../core/share_intent_model.dart';
 
 /// Dart wrapper over native platform method channel (`dev.secureshare/native`)
 /// per §3.6, §8.1, §8.2, §8.3, and Phase 5 (#29, #30).
+typedef NotificationActionMap = Map<String, String>;
+
+class NotificationActionEvent {
+  final String actionId;
+  final int session;
+  final int notificationId;
+  final String? copyText;
+  const NotificationActionEvent({
+    required this.actionId,
+    required this.session,
+    required this.notificationId,
+    this.copyText,
+  });
+}
+
 class SecureSharePlatformChannel {
   static const MethodChannel _channel = MethodChannel('dev.secureshare/native');
   static bool _callbacksRegistered = false;
@@ -15,6 +30,11 @@ class SecureSharePlatformChannel {
       StreamController<PendingSharePayload>.broadcast();
   static final StreamController<bool> _dragHoverController =
       StreamController<bool>.broadcast();
+  static final StreamController<NotificationActionEvent> _notificationActionController =
+      StreamController<NotificationActionEvent>.broadcast();
+  static Stream<NotificationActionEvent> get notificationActionStream =>
+      _notificationActionController.stream;
+
   static final StreamController<String> _traySendClipboardController =
       StreamController<String>.broadcast();
 
@@ -53,6 +73,17 @@ class SecureSharePlatformChannel {
         final args = call.arguments as Map<dynamic, dynamic>?;
         final dragging = args?['dragging'] as bool? ?? false;
         _dragHoverController.add(dragging);
+      } else if (call.method == 'onNotificationAction') {
+        final args = call.arguments as Map<dynamic, dynamic>?;
+        final aid = args?['actionId'] as String?;
+        if (aid != null && aid.isNotEmpty) {
+          _notificationActionController.add(NotificationActionEvent(
+            actionId: aid,
+            session: (args?['session'] as num?)?.toInt() ?? 0,
+            notificationId: (args?['id'] as num?)?.toInt() ?? 0,
+            copyText: args?['copyText'] as String?,
+          ));
+        }
       } else if (call.method == 'onTraySendClipboard') {
         final args = call.arguments as Map<dynamic, dynamic>?;
         final peerId = args?['peerId'] as String?;
@@ -457,6 +488,9 @@ class SecureSharePlatformChannel {
     required String body,
     bool urgent = false,
     int? id,
+    int? session,
+    List<NotificationActionMap>? actions,
+    String? copyText,
   }) async {
     if (!(Platform.isAndroid || Platform.isLinux)) return false;
     try {
@@ -467,11 +501,30 @@ class SecureSharePlatformChannel {
           'body': body,
           'urgent': urgent,
           if (id != null) 'id': id,
+          if (session != null) 'session': session,
+          if (actions != null && actions.isNotEmpty) 'actions': actions,
+          if (copyText != null && copyText.isNotEmpty) 'copyText': copyText,
         },
       );
       return res ?? false;
     } catch (_) {
       return false;
+    }
+  }
+
+  static Future<void> dismissNotification(int id) async {
+    if (!(Platform.isAndroid || Platform.isLinux) || id == 0) return;
+    try {
+      await _channel.invokeMethod<bool>('dismissNotification', {'id': id});
+    } catch (_) {}
+  }
+
+  static Future<bool> isWindowFocused() async {
+    if (!Platform.isLinux) return true;
+    try {
+      return await _channel.invokeMethod<bool>('isWindowFocused') ?? true;
+    } catch (_) {
+      return true;
     }
   }
 

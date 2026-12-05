@@ -4,7 +4,6 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
@@ -236,6 +235,12 @@ class SecureShareEngineService {
       );
     }
 
+    if (Platform.isAndroid || Platform.isLinux) {
+      _notifActionSub?.cancel();
+      _notifActionSub = SecureSharePlatformChannel.notificationActionStream
+          .listen((ev) => unawaited(_handleNotificationAction(ev)));
+    }
+
     // Start 100 ms (10 Hz) decoupled ticker and event drain (§9.2)
     _tickerTimer?.cancel();
     _tickerTimer = Timer.periodic(const Duration(milliseconds: 100), (_) {
@@ -274,6 +279,8 @@ class SecureShareEngineService {
     _androidNotifCancelSub = null;
     _traySendClipboardSub?.cancel();
     _traySendClipboardSub = null;
+    _notifActionSub?.cancel();
+    _notifActionSub = null;
     _peersById.clear();
     _activeTransferSessions.clear();
     _syncTransferKeepAlive();
@@ -386,6 +393,7 @@ class SecureShareEngineService {
   final Map<String, FfiPeerInfo> _peersByName = <String, FfiPeerInfo>{};
   final Map<String, FfiPeerInfo> _peersById = <String, FfiPeerInfo>{};
   StreamSubscription<String>? _traySendClipboardSub;
+  StreamSubscription<NotificationActionEvent>? _notifActionSub;
   final Set<int> _recordedHistorySessions = <int>{};
   final Map<int, TransferRecord> _completedRecordsBySession = <int, TransferRecord>{};
 
@@ -1666,6 +1674,32 @@ class SecureShareEngineService {
     try {
       startDiscovery();
     } catch (_) {}
+  }
+
+  Future<void> _handleNotificationAction(NotificationActionEvent ev) async {
+    if (!_initialized) return;
+    switch (ev.actionId) {
+      case 'accept':
+        if (ev.session > 0) {
+          String? destDir;
+          if (_sessionIsClipboard[ev.session] != true && _activeDownloadDir.isNotEmpty) {
+            destDir = _activeDownloadDir;
+          }
+          acceptOffer(session: ev.session, destDir: destDir, policy: _defaultCollisionPolicy);
+        }
+        break;
+      case 'decline':
+        if (ev.session > 0) declineOffer(ev.session, blockPeer: false);
+        break;
+      case 'sas_confirm':
+        if (ev.session > 0) confirmSas(ev.session, true);
+        break;
+      case 'sas_reject':
+        if (ev.session > 0) confirmSas(ev.session, false);
+        break;
+      default:
+        break;
+    }
   }
 
   void setVisibility(FfiVisibilityMode mode, {int durationSecs = 0}) {

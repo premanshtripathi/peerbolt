@@ -9,14 +9,7 @@ import androidx.core.app.NotificationManagerCompat
 import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
-import androidx.core.app.Person
-import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
-import androidx.core.graphics.drawable.IconCompat
 import android.content.Intent
 import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
@@ -1133,14 +1126,11 @@ class TransferPlatformPlugin :
         }
 
         val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() }
-        val shortcutId = intent.getStringExtra(ShortcutManagerCompat.EXTRA_SHORTCUT_ID)
-        val targetPeerId = shortcutId?.takeIf { it.startsWith("peer_") }?.removePrefix("peer_")
 
         // Prevent duplicate replay if Activity is recreated on rotation
         intent.action = Intent.ACTION_MAIN
         intent.removeExtra(Intent.EXTRA_STREAM)
         intent.removeExtra(Intent.EXTRA_TEXT)
-        intent.removeExtra(ShortcutManagerCompat.EXTRA_SHORTCUT_ID)
         intent.clipData = null
 
         if (uris.isEmpty() && sharedText == null) return false
@@ -1148,7 +1138,7 @@ class TransferPlatformPlugin :
         val ctx = context ?: return false
         if (uris.isEmpty()) {
             deliverSharePayload(
-                mapOf("paths" to emptyList<String>(), "text" to sharedText, "qrUri" to null, "targetPeerId" to targetPeerId),
+                mapOf("paths" to emptyList<String>(), "text" to sharedText, "qrUri" to null),
                 isWarmNewIntent
             )
             return true
@@ -1182,8 +1172,7 @@ class TransferPlatformPlugin :
                 "paths" to resolvedPaths,
                 "fdRefs" to fdRefs,
                 "text" to sharedText,
-                "qrUri" to null,
-                "targetPeerId" to targetPeerId
+                "qrUri" to null
             )
             withContext(Dispatchers.Main) {
                 if (resolvedPaths.isNotEmpty() || fdRefs.isNotEmpty() || sharedText != null) {
@@ -1988,31 +1977,9 @@ class TransferPlatformPlugin :
         }
     }
 
-    private fun createMonogramIcon(name: String, online: Boolean): IconCompat {
-        val size = 108
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (online) Color.parseColor("#0D9488") else Color.parseColor("#475569")
-        }
-        canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), bg)
-        val initial = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "S"
-        val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = 44f
-            isFakeBoldText = true
-            textAlign = Paint.Align.CENTER
-        }
-        val y = (size / 2f) - ((txt.descent() + txt.ascent()) / 2f)
-        canvas.drawText(initial, size / 2f, y, txt)
-        return IconCompat.createWithAdaptiveBitmap(bmp)
-    }
+    private var clearedLegacyShortcuts = false
 
     private fun syncAndroidTrustedPeersInternal(raw: List<*>, result: Result) {
-        val ctx = context?.applicationContext ?: run {
-            result.success(false)
-            return
-        }
         val entries = raw.mapNotNull { item ->
             val m = item as? Map<*, *> ?: return@mapNotNull null
             val peerId = (m["peerId"] as? String)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
@@ -2024,42 +1991,20 @@ class TransferPlatformPlugin :
         onlineTrustedPeers.clear()
         onlineTrustedPeers.addAll(entries.filter { it.online }.sortedByDescending { it.trusted })
 
-        pluginScope.launch(Dispatchers.IO) {
-            try {
-                val maxCount = ShortcutManagerCompat.getMaxShortcutCountPerActivity(ctx).coerceIn(1, 4)
-                val sorted = entries.filter { it.trusted }.sortedByDescending { it.online }.take(maxCount)
-                val keepIds = sorted.map { "peer_${it.peerId}" }.toSet()
-                val existing = ShortcutManagerCompat.getDynamicShortcuts(ctx)
-                val stale = existing.map { it.id }.filter { it.startsWith("peer_") && it !in keepIds }
-                if (stale.isNotEmpty()) {
-                    ShortcutManagerCompat.removeDynamicShortcuts(ctx, stale)
-                }
-                val categories = setOf("dev.secureshare.category.SHARE_TARGET")
-                sorted.forEachIndexed { idx, entry ->
-                    val person = Person.Builder()
-                        .setName(entry.name)
-                        .setKey(entry.peerId)
-                        .setImportant(true)
-                        .build()
-                    val shortcutIntent = Intent(ctx, MainActivity::class.java).apply {
-                        action = Intent.ACTION_VIEW
-                    }
-                    val info = ShortcutInfoCompat.Builder(ctx, "peer_${entry.peerId}")
-                        .setShortLabel(entry.name)
-                        .setLongLabel("Send to ${entry.name}")
-                        .setIcon(createMonogramIcon(entry.name, entry.online))
-                        .setPerson(person)
-                        .setLongLived(true)
-                        .setCategories(categories)
-                        .setRank(if (entry.online) idx else idx + 10)
-                        .setIntent(shortcutIntent)
-                        .build()
-                    ShortcutManagerCompat.pushDynamicShortcut(ctx, info)
-                    if (entry.online) {
-                        ShortcutManagerCompat.reportShortcutUsed(ctx, "peer_${entry.peerId}")
+        if (!clearedLegacyShortcuts) {
+            clearedLegacyShortcuts = true
+            context?.applicationContext?.let { ctx ->
+                pluginScope.launch(Dispatchers.IO) {
+                    try {
+                        val stale = ShortcutManagerCompat.getDynamicShortcuts(ctx)
+                            .map { it.id }
+                            .filter { it.startsWith("peer_") }
+                        if (stale.isNotEmpty()) {
+                            ShortcutManagerCompat.removeLongLivedShortcuts(ctx, stale)
+                        }
+                    } catch (_: Exception) {
                     }
                 }
-            } catch (_: Exception) {
             }
         }
         result.success(true)

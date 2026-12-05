@@ -226,6 +226,10 @@ class SecureShareEngineService {
       if (_activeVisibility != FfiVisibilityMode.hidden) {
         unawaited(SecureSharePlatformChannel.startStandbyDiscoveryService());
       }
+      _quickClipSendSub?.cancel();
+      _quickClipSendSub = SecureSharePlatformChannel.quickClipboardSendStream
+          .listen((ev) => unawaited(_handleQuickClipboardSend(ev)));
+      _syncAndroidTrustedPeers();
     } else if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
       SecureSharePlatformChannel.ensureNativeCallbacksRegistered();
       _traySendClipboardSub?.cancel();
@@ -252,6 +256,31 @@ class SecureShareEngineService {
     try {
       _bindings.sweepClipboardPending(maxAgeSecs: 900);
     } catch (_) {}
+    _ifaceWatchTimer?.cancel();
+    _lastWatchedIfaceSig = _currentIfaceSig();
+    _lastDiscoveryEpoch = DateTime.now().millisecondsSinceEpoch ~/ 600000;
+    _emptyPeerTicks = 0;
+    _ifaceWatchTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (!_initialized) return;
+      final sig = _currentIfaceSig();
+      final epoch = DateTime.now().millisecondsSinceEpoch ~/ 600000;
+      if ((sig.isNotEmpty && sig != _lastWatchedIfaceSig) || epoch != _lastDiscoveryEpoch) {
+        _lastWatchedIfaceSig = sig;
+        _lastDiscoveryEpoch = epoch;
+        _emptyPeerTicks = 0;
+        try { startDiscovery(); } catch (_) {}
+        return;
+      }
+      if (_activeVisibility != FfiVisibilityMode.hidden && _peersById.isEmpty) {
+        _emptyPeerTicks++;
+        if (_emptyPeerTicks >= 6) {
+          _emptyPeerTicks = 0;
+          restartDiscovery();
+        }
+      } else {
+        _emptyPeerTicks = 0;
+      }
+    });
     _clipboardSweepTimer?.cancel();
     _clipboardSweepTimer = Timer.periodic(const Duration(minutes: 5), (_) {
       if (!_initialized) return;
@@ -281,6 +310,8 @@ class SecureShareEngineService {
     _traySendClipboardSub = null;
     _notifActionSub?.cancel();
     _notifActionSub = null;
+    _quickClipSendSub?.cancel();
+    _quickClipSendSub = null;
     _peersById.clear();
     _activeTransferSessions.clear();
     _syncTransferKeepAlive();
@@ -288,6 +319,8 @@ class SecureShareEngineService {
     _tickerTimer = null;
     _clipboardSweepTimer?.cancel();
     _clipboardSweepTimer = null;
+    _ifaceWatchTimer?.cancel();
+    _ifaceWatchTimer = null;
     if (_initialized) {
       _bindings.engineDispose();
       _initialized = false;
@@ -361,6 +394,10 @@ class SecureShareEngineService {
   String _androidThermalStatus = 'none';
   Timer? _androidThermalTimer;
   Timer? _clipboardSweepTimer;
+  Timer? _ifaceWatchTimer;
+  String _lastWatchedIfaceSig = '';
+  int _lastDiscoveryEpoch = 0;
+  int _emptyPeerTicks = 0;
   FfiCoreError? _lastError;
   final Set<int> _declinedSessions = <int>{};
   final Map<int, bool> _userCancelledSessions = <int, bool>{};
@@ -394,6 +431,8 @@ class SecureShareEngineService {
   final Map<String, FfiPeerInfo> _peersById = <String, FfiPeerInfo>{};
   StreamSubscription<String>? _traySendClipboardSub;
   StreamSubscription<NotificationActionEvent>? _notifActionSub;
+  StreamSubscription<QuickClipboardSendEvent>? _quickClipSendSub;
+  String _lastAndroidPeerSyncSig = '';
   final Set<int> _recordedHistorySessions = <int>{};
   final Map<int, TransferRecord> _completedRecordsBySession = <int, TransferRecord>{};
 
@@ -1225,6 +1264,7 @@ class SecureShareEngineService {
     if (peer.isTrusted || (prev != null && prev.isTrusted)) {
       _syncDesktopTray();
     }
+    _syncAndroidTrustedPeers();
   }
 
   void _handleTransferLifecycle(FfiEngineEvent event) {
@@ -1236,6 +1276,9 @@ class SecureShareEngineService {
       final removed = _peersById.remove(event.peerIdHex);
       if (removed != null && removed.isTrusted) {
         _syncDesktopTray();
+      }
+      if (removed != null) {
+        _syncAndroidTrustedPeers();
       }
     } else if (event is ErrorEvent) {
       _lastError = event.error;
@@ -1562,6 +1605,12 @@ class SecureShareEngineService {
 
   void startDiscovery() => _bindings.startDiscovery();
   void stopDiscovery() => _bindings.stopDiscovery();
+
+  void restartDiscovery() {
+    if (!_initialized) return;
+    try { stopDiscovery(); } catch (_) {}
+    try { startDiscovery(); } catch (_) {}
+  }
   String _trayStatusLabelForVisibility(FfiVisibilityMode mode) {
     switch (mode) {
       case FfiVisibilityMode.everyone:
@@ -1589,6 +1638,132 @@ class SecureShareEngineService {
         clipboardPeers: clipboardPeers,
       ),
     );
+  }
+
+  FfiPeerInfo? findOnlinePeerById(String peerId, {String? fallbackName}) {
+    final direct = _peersById[peerId];
+    if (direct != null && direct.addresses.isNotEmpty) return direct;
+    for (final p in _peersById.values) {
+      if (p.addresses.isEmpty) continue;
+      if (p.trustedPeerIdHex == peerId || p.peerIdHex == peerId) return p;
+    }
+    final name = fallbackName?.trim().toLowerCase();
+    if (name != null && name.isNotEmpty) {
+      for (final p in _peersById.values) {
+        if (p.addresses.isNotEmpty && p.isTrusted && p.displayName.trim().toLowerCase() == name) {
+          return p;
+        }
+      }
+    }
+    return null;
+  }
+
+  void syncAndroidShortcutsNow() => _syncAndroidTrustedPeers(force: true);
+
+  void _syncAndroidTrustedPeers({bool force = false}) {
+    if (!Platform.isAndroid || !_initialized) return;
+    try {
+      final trusted = listTrustedPeers()
+          .where((p) => p.trustLevel == FfiTrustLevel.trusted)
+          .toList();
+      final payload = <TrustedPeerSyncMap>[];
+      final sigParts = <String>[];
+      final matchedOnlineKeys = <String>{};
+      for (final tp in trusted) {
+        final found = findOnlinePeerById(tp.peerIdHex, fallbackName: tp.displayName);
+        final online = found != null;
+        if (found != null) matchedOnlineKeys.add(found.peerIdHex);
+        payload.add(<String, Object>{
+          'peerId': tp.peerIdHex,
+          'name': tp.displayName,
+          'online': online,
+          'trusted': true,
+        });
+        sigParts.add('T:${tp.peerIdHex}:${tp.displayName}:$online');
+      }
+      for (final p in _peersById.values) {
+        if (p.addresses.isEmpty || matchedOnlineKeys.contains(p.peerIdHex)) continue;
+        final label = p.displayName.trim().isNotEmpty ? p.displayName.trim() : 'Nearby Device';
+        payload.add(<String, Object>{
+          'peerId': p.peerIdHex,
+          'name': label,
+          'online': true,
+          'trusted': p.isTrusted,
+        });
+        sigParts.add('N:${p.peerIdHex}:$label:${p.isTrusted}');
+      }
+      final sig = sigParts.join('|');
+      if (!force && sig == _lastAndroidPeerSyncSig) return;
+      _lastAndroidPeerSyncSig = sig;
+      unawaited(SecureSharePlatformChannel.syncAndroidTrustedPeers(payload));
+    } catch (_) {}
+  }
+
+  Future<int?> sendPendingPayloadToPeer({
+    required PendingSharePayload payload,
+    required FfiPeerInfo peer,
+    bool isClipboard = false,
+  }) async {
+    int? lastSession;
+    if (payload.paths.isNotEmpty || payload.fdRefs.isNotEmpty) {
+      final fdItems = payload.fdRefs.isNotEmpty
+          ? await SecureSharePlatformChannel.detachStagedFds(payload.fdTokens)
+          : const <FfiFdSourceItem>[];
+      lastSession = sendFiles(
+        targetAddrs: peer.addresses,
+        paths: payload.paths,
+        fdItems: fdItems,
+        peerName: peer.displayName,
+        isClipboard: isClipboard,
+      );
+    } else if (payload.memoryBlobs.isNotEmpty) {
+      for (final blob in payload.memoryBlobs) {
+        lastSession = sendMemoryBlob(
+          targetAddrs: peer.addresses,
+          name: blob.name,
+          bytes: blob.bytes,
+          mtimeNs: blob.mtimeNs == 0 ? null : blob.mtimeNs,
+          peerName: peer.displayName,
+          isClipboard: true,
+        );
+      }
+    } else if (payload.hasText) {
+      final trimmed = payload.sharedText!.trim();
+      final bytes = Uint8List.fromList(utf8.encode(trimmed));
+      final filename = QuickTextHelper.buildTieredTextFilename(DateTime.now(), bytes.length);
+      lastSession = sendMemoryBlob(
+        targetAddrs: peer.addresses,
+        name: filename,
+        bytes: bytes,
+        peerName: peer.displayName,
+        isClipboard: true,
+      );
+    }
+    return lastSession;
+  }
+
+  Future<void> _handleQuickClipboardSend(QuickClipboardSendEvent ev) async {
+    String? fallbackName;
+    try {
+      final match = listTrustedPeers().where((p) => p.peerIdHex == ev.peerId);
+      if (match.isNotEmpty) fallbackName = match.first.displayName;
+    } catch (_) {}
+    final peer = findOnlinePeerById(ev.peerId, fallbackName: fallbackName);
+    if (peer == null) {
+      unawaited(SecureSharePlatformChannel.showNotification(
+        title: 'Device offline',
+        body: 'Selected trusted device is no longer reachable on the local network.',
+      ));
+      return;
+    }
+    try {
+      await sendPendingPayloadToPeer(payload: ev.payload, peer: peer, isClipboard: ev.isClipboard);
+    } catch (e) {
+      unawaited(SecureSharePlatformChannel.showNotification(
+        title: 'Clipboard send failed',
+        body: e.toString(),
+      ));
+    }
   }
 
   Future<void> _handleTraySendClipboard(String peerIdHex) async {
@@ -1671,9 +1846,13 @@ class SecureShareEngineService {
         await SecureSharePlatformChannel.acquireMulticastLock();
       } catch (_) {}
     }
-    try {
-      startDiscovery();
-    } catch (_) {}
+    if (_peersById.isEmpty && _activeVisibility != FfiVisibilityMode.hidden) {
+      restartDiscovery();
+    } else {
+      try {
+        startDiscovery();
+      } catch (_) {}
+    }
   }
 
   Future<void> _handleNotificationAction(NotificationActionEvent ev) async {
@@ -1718,6 +1897,21 @@ class SecureShareEngineService {
   }
 
   List<FfiInterfaceInfo> scanInterfaces() => _bindings.scanInterfaces();
+
+  String _currentIfaceSig() {
+    try {
+      final ips = <String>[];
+      for (final iface in scanInterfaces()) {
+        for (final ip in iface.ipv4Cidrs) {
+          if (ip.isNotEmpty) ips.add(ip);
+        }
+      }
+      ips.sort();
+      return ips.join(',');
+    } catch (_) {
+      return '';
+    }
+  }
 
   /// Lightweight TCP + Hello reachability probe executed off the UI isolate.
   Future<FfiPeerProbeResult> probePeer({
@@ -2081,28 +2275,67 @@ final peersProvider = StateNotifierProvider<PeersNotifier, List<FfiPeerInfo>>((r
 class PeersNotifier extends StateNotifier<List<FfiPeerInfo>> {
   StreamSubscription<FfiEngineEvent>? _sub;
   StreamSubscription<int>? _restartSub;
+  final Duration _lostDebounce;
+  final Map<String, Timer> _pendingRemovals = <String, Timer>{};
 
   PeersNotifier(SecureShareEngineService engine)
       : this.fromStreams(
           engine.eventsStream,
           restarts: engine.engineRestartStream,
+          lostDebounce: const Duration(milliseconds: 450),
         );
 
   PeersNotifier.fromStreams(
     Stream<FfiEngineEvent> events, {
     Stream<int>? restarts,
-  }) : super([]) {
+    Duration lostDebounce = Duration.zero,
+  })  : _lostDebounce = lostDebounce,
+        super([]) {
     _sub = events.listen((event) {
       if (event is PeerFoundEvent) {
+        _cancelPendingFor(event.peer);
         _upsertPeer(event.peer);
       } else if (event is PeerUpdatedEvent) {
+        _cancelPendingFor(event.peer);
         _upsertPeer(event.peer);
       } else if (event is PeerLostEvent) {
-        state = state.where((p) => p.peerIdHex != event.peerIdHex).toList();
+        _scheduleRemoval(event.peerIdHex);
       }
     });
     _restartSub = restarts?.listen((_) {
+      _cancelAllPending();
       state = [];
+    });
+  }
+
+  void _cancelPendingFor(FfiPeerInfo peer) {
+    _pendingRemovals.remove(peer.peerIdHex)?.cancel();
+    final incomingHosts = _nonLoopbackHosts(peer.addresses);
+    if (incomingHosts.isEmpty) return;
+    for (final existing in state) {
+      if (_nonLoopbackHosts(existing.addresses).any(incomingHosts.contains)) {
+        _pendingRemovals.remove(existing.peerIdHex)?.cancel();
+      }
+    }
+  }
+
+  void _cancelAllPending() {
+    for (final t in _pendingRemovals.values) {
+      t.cancel();
+    }
+    _pendingRemovals.clear();
+  }
+
+  void _scheduleRemoval(String peerIdHex) {
+    if (_lostDebounce == Duration.zero) {
+      state = state.where((p) => p.peerIdHex != peerIdHex).toList();
+      return;
+    }
+    _pendingRemovals[peerIdHex]?.cancel();
+    _pendingRemovals[peerIdHex] = Timer(_lostDebounce, () {
+      _pendingRemovals.remove(peerIdHex);
+      if (!mounted) return;
+      state = state.where((p) => p.peerIdHex != peerIdHex).toList();
     });
   }
 
@@ -2209,6 +2442,7 @@ class PeersNotifier extends StateNotifier<List<FfiPeerInfo>> {
 
   @override
   void dispose() {
+    _cancelAllPending();
     _sub?.cancel();
     _restartSub?.cancel();
     super.dispose();
@@ -2464,17 +2698,34 @@ final trustedPeersProvider =
 
 class TrustedPeersNotifier extends StateNotifier<List<FfiTrustedPeer>> {
   final SecureShareEngineService _engine;
+  StreamSubscription<int>? _restartSub;
+  StreamSubscription<FfiEngineEvent>? _eventSub;
 
   TrustedPeersNotifier(this._engine) : super([]) {
     refresh();
+    _restartSub = _engine.engineRestartStream.listen((_) => refresh());
+    _eventSub = _engine.eventsStream.listen((ev) {
+      if (ev is PeerPairedEvent || (state.isEmpty && ev is PeerFoundEvent)) {
+        refresh();
+      }
+    });
   }
 
   void refresh() {
     try {
-      state = _engine.listTrustedPeers();
+      final list = _engine.listTrustedPeers();
+      state = list;
+      _engine.syncAndroidShortcutsNow();
     } catch (_) {
-      state = [];
+      // Preserve last known trusted list across transient errors or pre-init reads
     }
+  }
+
+  @override
+  void dispose() {
+    _restartSub?.cancel();
+    _eventSub?.cancel();
+    super.dispose();
   }
 
   void setTrust(String peerId, FfiTrustLevel level) {

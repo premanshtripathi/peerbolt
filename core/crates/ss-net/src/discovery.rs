@@ -419,17 +419,22 @@ impl DiscoveryEngine {
 
                         // Register mDNS service
                         let ifaces = scan_interfaces(&InterfaceFilterPolicy::default());
-                        let local_ip = ifaces
+                        let mut local_ips: Vec<String> = ifaces
                             .iter()
-                            .flat_map(|i| i.ipv4.iter().map(|v| IpAddr::V4(v.addr)))
-                            .next()
-                            .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+                            .flat_map(|i| i.ipv4.iter().map(|v| v.addr.to_string()))
+                            .collect();
+                        local_ips.sort();
+                        local_ips.dedup();
+                        if local_ips.is_empty() {
+                            local_ips.push(Ipv4Addr::LOCALHOST.to_string());
+                        }
+                        let local_ips_csv = local_ips.join(",");
 
                         match ServiceInfo::new(
                             service_type,
                             &instance_name,
                             &host_name,
-                            local_ip,
+                            local_ips_csv.as_str(),
                             config.tcp_port,
                             &properties[..],
                         ) {

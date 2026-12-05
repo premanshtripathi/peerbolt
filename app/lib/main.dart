@@ -241,6 +241,55 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
     if (_currentIndex != 0) {
       setState(() => _currentIndex = 0);
     }
+    final targetId = payload.targetPeerId;
+    if (targetId != null && targetId.isNotEmpty) {
+      unawaited(_tryDirectShareDispatch(payload, targetId));
+    }
+  }
+
+  Future<void> _tryDirectShareDispatch(PendingSharePayload payload, String targetId) async {
+    final engine = ref.read(engineServiceProvider);
+    String? fallbackName;
+    try {
+      final m = engine.listTrustedPeers().where((p) => p.peerIdHex == targetId);
+      if (m.isNotEmpty) fallbackName = m.first.displayName;
+    } catch (_) {}
+    var peer = engine.findOnlinePeerById(targetId, fallbackName: fallbackName);
+    if (peer == null) {
+      final completer = Completer<FfiPeerInfo?>();
+      late StreamSubscription<FfiEngineEvent> sub;
+      sub = engine.eventsStream.listen((ev) {
+        if (ev is PeerFoundEvent || ev is PeerUpdatedEvent) {
+          final found = engine.findOnlinePeerById(targetId, fallbackName: fallbackName);
+          if (found != null && !completer.isCompleted) completer.complete(found);
+        }
+      });
+      peer = await completer.future.timeout(const Duration(seconds: 4), onTimeout: () => null);
+      await sub.cancel();
+    }
+    if (!mounted) return;
+    if (peer == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Device not seen yet — tap a nearby device to send.')),
+      );
+      return;
+    }
+    if (ref.read(pendingShareProvider) != payload) return;
+    try {
+      ref.read(pendingShareProvider.notifier).state = null;
+      final session = await engine.sendPendingPayloadToPeer(payload: payload, peer: peer);
+      if (session != null && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Sending directly to ${peer.displayName} (#$session)…')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Direct share failed: $e'), backgroundColor: Colors.red),
+        );
+      }
+    }
   }
 
   @override

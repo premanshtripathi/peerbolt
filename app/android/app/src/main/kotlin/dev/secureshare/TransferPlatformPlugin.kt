@@ -9,6 +9,14 @@ import androidx.core.app.NotificationManagerCompat
 import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import androidx.core.app.Person
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
 import android.content.Intent
 import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
@@ -80,6 +88,7 @@ import javax.crypto.spec.GCMParameterSpec
  */
 private typealias ChannelDict = Map<String, Any>
 private typealias NotifAction = Pair<String, String>
+data class TrustedPeerShortcutEntry(val peerId: String, val name: String, val online: Boolean, val trusted: Boolean)
 
 class TransferPlatformPlugin :
     FlutterPlugin,
@@ -135,6 +144,27 @@ class TransferPlatformPlugin :
 
         @Volatile
         private var activePluginRef: java.lang.ref.WeakReference<TransferPlatformPlugin>? = null
+        private val onlineTrustedPeers = CopyOnWriteArrayList<TrustedPeerShortcutEntry>()
+
+        fun isEngineAttached(): Boolean = activePluginRef?.get() != null
+
+        fun getOnlineTrustedPeers(): List<TrustedPeerShortcutEntry> =
+            onlineTrustedPeers.filter { it.online && it.trusted }
+
+        fun dispatchQuickClipboardSend(
+            peerId: String,
+            text: String?,
+            uris: List<Uri>,
+            isClipboard: Boolean = true,
+            onDispatched: (() -> Unit)? = null
+        ) {
+            val plugin = activePluginRef?.get()
+            if (plugin == null) {
+                onDispatched?.invoke()
+                return
+            }
+            plugin.dispatchQuickClipboardSendInternal(peerId, text, uris, isClipboard, onDispatched)
+        }
 
         fun notifyNotificationCancel(sessionId: Int) {
             val plugin = activePluginRef?.get() ?: return
@@ -264,6 +294,10 @@ class TransferPlatformPlugin :
                     aid to lbl
                 }
                 result.success(showOsNotificationInternal(title, body, urgent, id, sessionId, actions, copyText))
+            }
+            "syncAndroidTrustedPeers" -> {
+                val raw = (call.arguments as? Map<*, *>)?.get("peers") as? List<*> ?: emptyList<Any>()
+                syncAndroidTrustedPeersInternal(raw, result)
             }
             "dismissNotification" -> {
                 val id = (call.argument<Number>("id"))?.toInt() ?: 0
@@ -1099,11 +1133,14 @@ class TransferPlatformPlugin :
         }
 
         val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() }
+        val shortcutId = intent.getStringExtra(ShortcutManagerCompat.EXTRA_SHORTCUT_ID)
+        val targetPeerId = shortcutId?.takeIf { it.startsWith("peer_") }?.removePrefix("peer_")
 
         // Prevent duplicate replay if Activity is recreated on rotation
         intent.action = Intent.ACTION_MAIN
         intent.removeExtra(Intent.EXTRA_STREAM)
         intent.removeExtra(Intent.EXTRA_TEXT)
+        intent.removeExtra(ShortcutManagerCompat.EXTRA_SHORTCUT_ID)
         intent.clipData = null
 
         if (uris.isEmpty() && sharedText == null) return false
@@ -1111,7 +1148,7 @@ class TransferPlatformPlugin :
         val ctx = context ?: return false
         if (uris.isEmpty()) {
             deliverSharePayload(
-                mapOf("paths" to emptyList<String>(), "text" to sharedText, "qrUri" to null),
+                mapOf("paths" to emptyList<String>(), "text" to sharedText, "qrUri" to null, "targetPeerId" to targetPeerId),
                 isWarmNewIntent
             )
             return true
@@ -1145,7 +1182,8 @@ class TransferPlatformPlugin :
                 "paths" to resolvedPaths,
                 "fdRefs" to fdRefs,
                 "text" to sharedText,
-                "qrUri" to null
+                "qrUri" to null,
+                "targetPeerId" to targetPeerId
             )
             withContext(Dispatchers.Main) {
                 if (resolvedPaths.isNotEmpty() || fdRefs.isNotEmpty() || sharedText != null) {
@@ -1947,6 +1985,151 @@ class TransferPlatformPlugin :
             result.success(true)
         } catch (_: Exception) {
             result.success(false)
+        }
+    }
+
+    private fun createMonogramIcon(name: String, online: Boolean): IconCompat {
+        val size = 108
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (online) Color.parseColor("#0D9488") else Color.parseColor("#475569")
+        }
+        canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), bg)
+        val initial = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "S"
+        val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 44f
+            isFakeBoldText = true
+            textAlign = Paint.Align.CENTER
+        }
+        val y = (size / 2f) - ((txt.descent() + txt.ascent()) / 2f)
+        canvas.drawText(initial, size / 2f, y, txt)
+        return IconCompat.createWithAdaptiveBitmap(bmp)
+    }
+
+    private fun syncAndroidTrustedPeersInternal(raw: List<*>, result: Result) {
+        val ctx = context?.applicationContext ?: run {
+            result.success(false)
+            return
+        }
+        val entries = raw.mapNotNull { item ->
+            val m = item as? Map<*, *> ?: return@mapNotNull null
+            val peerId = (m["peerId"] as? String)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val name = (m["name"] as? String)?.takeIf { it.isNotBlank() } ?: "Nearby Device"
+            val online = (m["online"] as? Boolean) ?: false
+            val trusted = (m["trusted"] as? Boolean) ?: true
+            TrustedPeerShortcutEntry(peerId, name, online, trusted)
+        }
+        onlineTrustedPeers.clear()
+        onlineTrustedPeers.addAll(entries.filter { it.online }.sortedByDescending { it.trusted })
+
+        pluginScope.launch(Dispatchers.IO) {
+            try {
+                val maxCount = ShortcutManagerCompat.getMaxShortcutCountPerActivity(ctx).coerceIn(1, 4)
+                val sorted = entries.filter { it.trusted }.sortedByDescending { it.online }.take(maxCount)
+                val keepIds = sorted.map { "peer_${it.peerId}" }.toSet()
+                val existing = ShortcutManagerCompat.getDynamicShortcuts(ctx)
+                val stale = existing.map { it.id }.filter { it.startsWith("peer_") && it !in keepIds }
+                if (stale.isNotEmpty()) {
+                    ShortcutManagerCompat.removeDynamicShortcuts(ctx, stale)
+                }
+                val categories = setOf("dev.secureshare.category.SHARE_TARGET")
+                sorted.forEachIndexed { idx, entry ->
+                    val person = Person.Builder()
+                        .setName(entry.name)
+                        .setKey(entry.peerId)
+                        .setImportant(true)
+                        .build()
+                    val shortcutIntent = Intent(ctx, MainActivity::class.java).apply {
+                        action = Intent.ACTION_VIEW
+                    }
+                    val info = ShortcutInfoCompat.Builder(ctx, "peer_${entry.peerId}")
+                        .setShortLabel(entry.name)
+                        .setLongLabel("Send to ${entry.name}")
+                        .setIcon(createMonogramIcon(entry.name, entry.online))
+                        .setPerson(person)
+                        .setLongLived(true)
+                        .setCategories(categories)
+                        .setRank(if (entry.online) idx else idx + 10)
+                        .setIntent(shortcutIntent)
+                        .build()
+                    ShortcutManagerCompat.pushDynamicShortcut(ctx, info)
+                    if (entry.online) {
+                        ShortcutManagerCompat.reportShortcutUsed(ctx, "peer_${entry.peerId}")
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+        result.success(true)
+    }
+
+    private fun dispatchQuickClipboardSendInternal(
+        peerId: String,
+        text: String?,
+        uris: List<Uri>,
+        isClipboard: Boolean,
+        onDispatched: (() -> Unit)?
+    ) {
+        val ctx = context ?: run {
+            onDispatched?.invoke()
+            return
+        }
+        if (uris.isEmpty()) {
+            Handler(Looper.getMainLooper()).post {
+                try {
+                    channel.invokeMethod(
+                        "onQuickClipboardSend",
+                        mapOf(
+                            "peerId" to peerId,
+                            "text" to text,
+                            "paths" to emptyList<String>(),
+                            "fdRefs" to emptyList<ChannelDict>(),
+                            "isClipboard" to isClipboard
+                        )
+                    )
+                } catch (_: Exception) {
+                } finally {
+                    onDispatched?.invoke()
+                }
+            }
+            return
+        }
+        pluginScope.launch(Dispatchers.IO) {
+            val resolvedPaths = mutableListOf<String>()
+            val fdRefs = mutableListOf<ChannelDict>()
+            for (uri in uris) {
+                when (val item = resolveUriZeroCopy(ctx, uri)) {
+                    is ResolvedSourceItem.LocalPath -> resolvedPaths.add(item.path)
+                    is ResolvedSourceItem.StagedFd -> fdRefs.add(
+                        mapOf(
+                            "token" to item.token,
+                            "name" to item.name,
+                            "size" to item.size,
+                            "mtimeNs" to item.mtimeNs
+                        )
+                    )
+                    null -> {}
+                }
+            }
+            withContext(Dispatchers.Main) {
+                try {
+                    channel.invokeMethod(
+                        "onQuickClipboardSend",
+                        mapOf(
+                            "peerId" to peerId,
+                            "text" to text,
+                            "paths" to resolvedPaths,
+                            "fdRefs" to fdRefs,
+                            "isClipboard" to isClipboard
+                        )
+                    )
+                } catch (_: Exception) {
+                } finally {
+                    onDispatched?.invoke()
+                }
+            }
         }
     }
 

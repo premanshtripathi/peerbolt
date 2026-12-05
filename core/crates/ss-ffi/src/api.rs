@@ -80,6 +80,8 @@ pub struct FfiEngine {
     config: FfiEngineConfig,
     runtime: &'static tokio::runtime::Runtime,
     discovery_engine: Arc<tokio::sync::Mutex<Option<DiscoveryEngine>>>,
+    last_discovery_ifaces: std::sync::Mutex<String>,
+    last_discovery_epoch: std::sync::Mutex<u64>,
     event_queue: Arc<Mutex<VecDeque<FfiEngineEvent>>>,
     latest_tick: Arc<RwLock<Option<FfiProgressTick>>>,
     event_listeners: EventListenerList,
@@ -338,6 +340,8 @@ impl FfiEngine {
             config,
             runtime,
             discovery_engine,
+            last_discovery_ifaces: std::sync::Mutex::new(String::new()),
+            last_discovery_epoch: std::sync::Mutex::new(0),
             event_queue,
             latest_tick,
             event_listeners,
@@ -416,13 +420,31 @@ impl FfiEngine {
     /// Starts local mDNS and UDP broadcast discovery.
     pub fn start_discovery(&self) -> Result<(), FfiCoreError> {
         run_async(self.runtime, async {
+            let mut iface_addrs: Vec<String> =
+                ss_net::interfaces::scan_interfaces(&ss_net::interfaces::InterfaceFilterPolicy::default())
+                    .into_iter()
+                    .flat_map(|i| i.ipv4.into_iter().map(|v| v.addr.to_string()))
+                    .collect();
+            iface_addrs.sort();
+            iface_addrs.dedup();
+            let iface_sig = iface_addrs.join(",");
+
+            let epoch = current_discovery_epoch();
             let mut disc_guard = self.discovery_engine.lock().await;
             if disc_guard.is_some() {
-                return Ok(());
+                let prev_sig = self.last_discovery_ifaces.lock().unwrap().clone();
+                let prev_epoch = *self.last_discovery_epoch.lock().unwrap();
+                if prev_sig == iface_sig && prev_epoch == epoch {
+                    return Ok(());
+                }
+                if let Some(mut old_disc) = disc_guard.take() {
+                    old_disc.shutdown();
+                }
             }
+            *self.last_discovery_ifaces.lock().unwrap() = iface_sig;
+            *self.last_discovery_epoch.lock().unwrap() = epoch;
 
             let vis = *self.visibility.lock().unwrap();
-            let epoch = current_discovery_epoch();
             let token = if vis == FfiVisibilityMode::Hidden {
                 rand::random()
             } else {
@@ -468,6 +490,7 @@ impl FfiEngine {
                     token: [u8; 16],
                     last_seen: std::time::Instant,
                     saw_udp_beacon: bool,
+                    mdns_removed_at: Option<std::time::Instant>,
                 }
 
                 let dispatch = |evt: FfiEngineEvent| {
@@ -495,6 +518,14 @@ impl FfiEngine {
                             let stale: Vec<(String, [u8; 16])> = seen_peers
                                 .iter()
                                 .filter(|(_, st)| {
+                                    if let Some(removed_at) = st.mdns_removed_at {
+                                        if st.last_seen <= removed_at
+                                            && now.duration_since(removed_at)
+                                                >= Duration::from_millis(2500)
+                                        {
+                                            return true;
+                                        }
+                                    }
                                     let limit = if st.saw_udp_beacon {
                                         UDP_STALE_TIMEOUT
                                     } else {
@@ -561,6 +592,7 @@ impl FfiEngine {
                                         Some(st) => {
                                             st.last_seen = std::time::Instant::now();
                                             st.saw_udp_beacon |= is_udp;
+                                            st.mdns_removed_at = None;
                                             false
                                         }
                                         None => {
@@ -570,6 +602,7 @@ impl FfiEngine {
                                                     token,
                                                     last_seen: std::time::Instant::now(),
                                                     saw_udp_beacon: is_udp,
+                                                    mdns_removed_at: None,
                                                 },
                                             );
                                             true
@@ -584,7 +617,20 @@ impl FfiEngine {
                                 }
                                 Ok(DiscoveryEvent::PeerRemoved { token }) => {
                                     let id = to_hex(&token);
-                                    if seen_peers.remove(&id).is_some() {
+                                    let now = std::time::Instant::now();
+                                    let defer = seen_peers
+                                        .get(&id)
+                                        .map(|st| {
+                                            st.saw_udp_beacon
+                                                && now.duration_since(st.last_seen)
+                                                    < Duration::from_secs(4)
+                                        })
+                                        .unwrap_or(false);
+                                    if defer {
+                                        if let Some(st) = seen_peers.get_mut(&id) {
+                                            st.mdns_removed_at.get_or_insert(now);
+                                        }
+                                    } else if seen_peers.remove(&id).is_some() {
                                         dispatch(FfiEngineEvent::PeerLost { peer_id_hex: id });
                                     }
                                 }
@@ -604,6 +650,8 @@ impl FfiEngine {
     /// Stops local discovery services.
     pub fn stop_discovery(&self) -> Result<(), FfiCoreError> {
         run_async(self.runtime, async {
+            *self.last_discovery_ifaces.lock().unwrap() = String::new();
+            *self.last_discovery_epoch.lock().unwrap() = 0;
             let mut disc_guard = self.discovery_engine.lock().await;
             if let Some(mut disc) = disc_guard.take() {
                 disc.shutdown();

@@ -41,6 +41,11 @@ class TrustedDevicesScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final trustedPeers = ref.watch(trustedPeersProvider);
+    if (trustedPeers.isEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        ref.read(trustedPeersProvider.notifier).refresh();
+      });
+    }
 
     return Scaffold(
       appBar: AppBar(

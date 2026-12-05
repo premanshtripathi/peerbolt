@@ -55,7 +55,143 @@ std::string build_clipboard_image_name(const char* ext) {
   return std::string("Clipboard_") + stamp + ext;
 }
 
+static bool run_wl_paste_cmd(const std::vector<const char*>& argv_vec,
+                             std::vector<uint8_t>& out, size_t max_bytes) {
+  out.clear();
+  gint stdout_fd = -1;
+  GError* err = nullptr;
+  std::vector<gchar*> argv;
+  for (const char* a : argv_vec) argv.push_back(const_cast<gchar*>(a));
+  argv.push_back(nullptr);
+
+  GPid pid = 0;
+  if (!g_spawn_async_with_pipes(
+          nullptr, argv.data(), nullptr, G_SPAWN_DO_NOT_REAP_CHILD, nullptr,
+          nullptr, &pid, nullptr, &stdout_fd, nullptr, &err)) {
+    if (err != nullptr) g_error_free(err);
+    return false;
+  }
+
+  uint8_t buf[8192];
+  bool overflow = false;
+  while (true) {
+    ssize_t n = read(stdout_fd, buf, sizeof(buf));
+    if (n <= 0) break;
+    if (out.size() + static_cast<size_t>(n) > max_bytes) {
+      overflow = true;
+      break;
+    }
+    out.insert(out.end(), buf, buf + n);
+  }
+  close(stdout_fd);
+  g_spawn_close_pid(pid);
+  return !overflow;
+}
+
+static FlValue* read_wayland_rich_clipboard() {
+  const char* wayland = g_getenv("WAYLAND_DISPLAY");
+  if (wayland == nullptr || wayland[0] == '\0') return nullptr;
+  gchar* wl_paste = g_find_program_in_path("wl-paste");
+  if (wl_paste == nullptr) return nullptr;
+
+  std::vector<uint8_t> types_raw;
+  bool listed = run_wl_paste_cmd({wl_paste, "--list-types"}, types_raw, 65536);
+  FlValue* map = fl_value_new_map();
+  if (!listed || types_raw.empty()) {
+    g_free(wl_paste);
+    fl_value_set_string_take(map, "kind", fl_value_new_string("empty"));
+    return map;
+  }
+
+  std::string types_str(reinterpret_cast<const char*>(types_raw.data()), types_raw.size());
+  auto has_type = [&](const char* mime) {
+    size_t pos = 0;
+    std::string target(mime);
+    while (pos < types_str.size()) {
+      size_t end = types_str.find('\n', pos);
+      if (end == std::string::npos) end = types_str.size();
+      std::string line = types_str.substr(pos, end - pos);
+      while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+      if (line == target) return true;
+      pos = end + 1;
+    }
+    return false;
+  };
+
+  // 1. Copied files / folders (Nautilus / Dolphin / Thunar)
+  if (has_type("text/uri-list")) {
+    std::vector<uint8_t> uri_raw;
+    if (run_wl_paste_cmd({wl_paste, "--no-newline", "--type", "text/uri-list"}, uri_raw, 1024 * 1024) &&
+        !uri_raw.empty()) {
+      std::string uri_str(reinterpret_cast<const char*>(uri_raw.data()), uri_raw.size());
+      FlValue* paths = fl_value_new_list();
+      size_t pos = 0;
+      while (pos < uri_str.size()) {
+        size_t end = uri_str.find('\n', pos);
+        if (end == std::string::npos) end = uri_str.size();
+        std::string line = uri_str.substr(pos, end - pos);
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (!line.empty() && line[0] != '#') {
+          gchar* local_path = g_filename_from_uri(line.c_str(), nullptr, nullptr);
+          if (local_path != nullptr) {
+            if (g_file_test(local_path, G_FILE_TEST_EXISTS)) {
+              fl_value_append_take(paths, fl_value_new_string(local_path));
+            }
+            g_free(local_path);
+          }
+        }
+        pos = end + 1;
+      }
+      if (fl_value_get_length(paths) > 0) {
+        g_free(wl_paste);
+        fl_value_set_string_take(map, "kind", fl_value_new_string("files"));
+        fl_value_set_string_take(map, "paths", paths);
+        return map;
+      }
+      fl_value_unref(paths);
+    }
+  }
+
+  // 2. Copied PNG screenshot / image
+  if (has_type("image/png")) {
+    std::vector<uint8_t> img_raw;
+    if (run_wl_paste_cmd({wl_paste, "--type", "image/png"}, img_raw, kMaxClipboardImageBytes) &&
+        !img_raw.empty()) {
+      g_free(wl_paste);
+      std::string name = build_clipboard_image_name(".png");
+      fl_value_set_string_take(map, "kind", fl_value_new_string("image"));
+      fl_value_set_string_take(map, "mime", fl_value_new_string("image/png"));
+      fl_value_set_string_take(map, "name", fl_value_new_string(name.c_str()));
+      fl_value_set_string_take(map, "bytes", fl_value_new_uint8_list(img_raw.data(), img_raw.size()));
+      return map;
+    }
+  }
+
+  // 3. Live UTF-8 text
+  const char* text_mime = has_type("text/plain;charset=utf-8")
+                              ? "text/plain;charset=utf-8"
+                              : (has_type("UTF8_STRING")
+                                     ? "UTF8_STRING"
+                                     : (has_type("text/plain") ? "text/plain" : nullptr));
+  if (text_mime != nullptr) {
+    std::vector<uint8_t> txt_raw;
+    if (run_wl_paste_cmd({wl_paste, "--no-newline", "--type", text_mime}, txt_raw, 1024 * 1024) &&
+        !txt_raw.empty()) {
+      g_free(wl_paste);
+      std::string text(reinterpret_cast<const char*>(txt_raw.data()), txt_raw.size());
+      fl_value_set_string_take(map, "kind", fl_value_new_string("text"));
+      fl_value_set_string_take(map, "text", fl_value_new_string(text.c_str()));
+      return map;
+    }
+  }
+
+  g_free(wl_paste);
+  fl_value_set_string_take(map, "kind", fl_value_new_string("empty"));
+  return map;
+}
+
 FlValue* read_linux_rich_clipboard() {
+  if (FlValue* wl = read_wayland_rich_clipboard()) return wl;
   FlValue* map = fl_value_new_map();
   GtkClipboard* cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
   if (cb == nullptr) {

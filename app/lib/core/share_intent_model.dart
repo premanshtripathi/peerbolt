@@ -100,6 +100,7 @@ class PendingSharePayload {
   final List<MemoryBlobItem> memoryBlobs;
   final String? sharedText;
   final String? qrUri;
+  final String? targetPeerId;
 
   const PendingSharePayload({
     this.paths = const [],
@@ -107,6 +108,7 @@ class PendingSharePayload {
     this.memoryBlobs = const [],
     this.sharedText,
     this.qrUri,
+    this.targetPeerId,
   });
 
   bool get hasFdRefs => fdRefs.isNotEmpty;
@@ -168,6 +170,10 @@ class PendingSharePayload {
       paths: rawPaths,
       fdRefs: rawFdRefs,
       sharedText: (rawText != null && rawText.isNotEmpty) ? rawText : null,
+      targetPeerId: switch (raw['targetPeerId']) {
+        final String v when v.trim().isNotEmpty => v.trim(),
+        _ => null,
+      },
       qrUri: (rawQr != null && rawQr.isNotEmpty) ? rawQr : null,
     );
     return payload.isEmpty ? null : payload;

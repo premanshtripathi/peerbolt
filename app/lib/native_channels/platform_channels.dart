@@ -7,6 +7,19 @@ import '../core/share_intent_model.dart';
 /// per §3.6, §8.1, §8.2, §8.3, and Phase 5 (#29, #30).
 typedef NotificationActionMap = Map<String, String>;
 
+typedef TrustedPeerSyncMap = Map<String, Object>;
+
+class QuickClipboardSendEvent {
+  final String peerId;
+  final PendingSharePayload payload;
+  final bool isClipboard;
+  const QuickClipboardSendEvent({
+    required this.peerId,
+    required this.payload,
+    this.isClipboard = true,
+  });
+}
+
 class NotificationActionEvent {
   final String actionId;
   final int session;
@@ -30,6 +43,11 @@ class SecureSharePlatformChannel {
       StreamController<PendingSharePayload>.broadcast();
   static final StreamController<bool> _dragHoverController =
       StreamController<bool>.broadcast();
+  static final StreamController<QuickClipboardSendEvent> _quickClipboardSendController =
+      StreamController<QuickClipboardSendEvent>.broadcast();
+  static Stream<QuickClipboardSendEvent> get quickClipboardSendStream =>
+      _quickClipboardSendController.stream;
+
   static final StreamController<NotificationActionEvent> _notificationActionController =
       StreamController<NotificationActionEvent>.broadcast();
   static Stream<NotificationActionEvent> get notificationActionStream =>
@@ -73,6 +91,17 @@ class SecureSharePlatformChannel {
         final args = call.arguments as Map<dynamic, dynamic>?;
         final dragging = args?['dragging'] as bool? ?? false;
         _dragHoverController.add(dragging);
+      } else if (call.method == 'onQuickClipboardSend') {
+        final args = call.arguments as Map<dynamic, dynamic>?;
+        final pid = args?['peerId'] as String?;
+        final payload = PendingSharePayload.fromChannelMap(args);
+        if (pid != null && pid.isNotEmpty && payload != null && !payload.isEmpty) {
+          _quickClipboardSendController.add(QuickClipboardSendEvent(
+            peerId: pid,
+            payload: payload,
+            isClipboard: (args?['isClipboard'] as bool?) ?? true,
+          ));
+        }
       } else if (call.method == 'onNotificationAction') {
         final args = call.arguments as Map<dynamic, dynamic>?;
         final aid = args?['actionId'] as String?;
@@ -473,6 +502,15 @@ class SecureSharePlatformChannel {
   }
 
   /// Keeps Android discovery/listener alive in a lock-free standby FGS while visible.
+  static Future<bool> syncAndroidTrustedPeers(List<TrustedPeerSyncMap> peers) async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>('syncAndroidTrustedPeers', {'peers': peers}) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<bool> startStandbyDiscoveryService() async {
     if (!Platform.isAndroid) return false;
     try {

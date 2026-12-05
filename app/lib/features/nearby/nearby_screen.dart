@@ -585,6 +585,11 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
             child: const Text('Cancel'),
           ),
           TextButton.icon(
+            onPressed: () => Navigator.pop(ctx, 'pair'),
+            icon: const Icon(Icons.verified_user_outlined),
+            label: const Text('Pair Only'),
+          ),
+          TextButton.icon(
             onPressed: () => Navigator.pop(ctx, 'folder'),
             icon: const Icon(Icons.folder_outlined),
             label: const Text('Folder'),
@@ -598,6 +603,26 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     );
 
     if (!mounted || choice == null) return;
+    if (choice == 'pair') {
+      try {
+        final session = engine.pairPeer(
+          targetAddrs: resolved.qrUri != null ? const [] : resolved.targetAddrs,
+          qrUri: resolved.qrUri,
+        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Starting pairing session #$session...')),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Pairing failed: $e'), backgroundColor: Colors.red),
+          );
+        }
+      }
+      return;
+    }
     if (resolved.qrUri != null) {
       if (choice == 'folder') {
         await _pickAndSendFolder(targetAddrs: const [], qrUri: resolved.qrUri);
@@ -855,12 +880,14 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     final localIps = await _resolveLocalIpv4Cidrs(engine);
     if (!mounted) return;
     String? errorText;
+    bool probing = false;
+    FfiPeerProbeResult? probeResult;
 
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) {
-          void submit({required bool folder}) {
+          PairingCodeResult? parseOrSetError() {
             final resolved = PairingCode.resolveInput(
               controller.text,
               localIpv4Addrs: localIps,
@@ -868,6 +895,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
             if (resolved == null) {
               final trimmed = controller.text.trim();
               setDialogState(() {
+                probeResult = null;
                 if (trimmed.startsWith('127.')) {
                   errorText = 'Loopback 127.0.0.1 is this device itself — use the peer\'s LAN IP or SS- code.';
                 } else if (localIps.isEmpty && PairingCode.decodeSixDigitPin(trimmed) != null) {
@@ -876,9 +904,65 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                   errorText = 'Enter a valid 6-digit PIN (e.g. 084-073), SS- code, or LAN ip:port.';
                 }
               });
+            }
+            return resolved;
+          }
+
+          Future<void> runProbe() async {
+            final resolved = parseOrSetError();
+            if (resolved == null) return;
+            if (resolved.targetAddrs.isEmpty) {
+              setDialogState(() {
+                errorText = 'QR URIs connect directly — tap Pair or Send Files.';
+              });
               return;
             }
+            setDialogState(() {
+              probing = true;
+              errorText = null;
+              probeResult = null;
+            });
+            try {
+              final res = await engine.probePeer(targetAddrs: resolved.targetAddrs);
+              if (!ctx.mounted) return;
+              setDialogState(() {
+                probing = false;
+                probeResult = res;
+              });
+            } catch (e) {
+              if (!ctx.mounted) return;
+              setDialogState(() {
+                probing = false;
+                errorText = 'Unreachable: ${e.toString().replaceFirst('Exception: ', '')}';
+              });
+            }
+          }
+
+          void submit({required String mode}) {
+            final resolved = parseOrSetError();
+            if (resolved == null) return;
             Navigator.pop(ctx);
+            if (mode == 'pair') {
+              try {
+                final session = engine.pairPeer(
+                  targetAddrs: resolved.qrUri != null ? const [] : resolved.targetAddrs,
+                  qrUri: resolved.qrUri,
+                );
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Starting pairing session #$session...')),
+                  );
+                }
+              } catch (e) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Pairing failed: $e'), backgroundColor: Colors.red),
+                  );
+                }
+              }
+              return;
+            }
+            final folder = mode == 'folder';
             if (resolved.qrUri != null) {
               if (folder) {
                 _pickAndSendFolder(targetAddrs: const [], qrUri: resolved.qrUri);
@@ -910,11 +994,53 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                   ),
                   keyboardType: TextInputType.url,
                   onChanged: (_) {
-                    if (errorText != null) {
-                      setDialogState(() => errorText = null);
+                    if (errorText != null || probeResult != null) {
+                      setDialogState(() {
+                        errorText = null;
+                        probeResult = null;
+                      });
                     }
                   },
                 ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: probing ? null : runProbe,
+                      icon: probing
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.network_check_rounded, size: 16),
+                      label: Text(probing ? 'Probing...' : 'Test Connection'),
+                    ),
+                  ],
+                ),
+                if (probeResult != null) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: Colors.green.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.check_circle_outline, color: Colors.green, size: 18),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '${probeResult!.displayName ?? (probeResult!.visibilityRestricted ? "Trusted-only device" : "Reachable peer")} '
+                            '(${probeResult!.rttMs} ms · ${probeResult!.trustLevel.name})',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 8),
                 const Text(
                   'Tip: Open "Show Pairing QR" on the receiving device to see its 6-digit code.',
@@ -925,12 +1051,17 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
             actions: [
               TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
               TextButton.icon(
+                icon: const Icon(Icons.verified_user_outlined, size: 18),
+                label: const Text('Pair'),
+                onPressed: () => submit(mode: 'pair'),
+              ),
+              TextButton.icon(
                 icon: const Icon(Icons.drive_folder_upload_outlined, size: 18),
                 label: const Text('Folder'),
-                onPressed: () => submit(folder: true),
+                onPressed: () => submit(mode: 'folder'),
               ),
               ElevatedButton(
-                onPressed: () => submit(folder: false),
+                onPressed: () => submit(mode: 'files'),
                 child: const Text('Send Files'),
               ),
             ],
@@ -1624,6 +1755,34 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
+                            if (!peer.isTrusted)
+                              IconButton(
+                                icon: const Icon(Icons.verified_user_outlined),
+                                tooltip: 'Pair Device',
+                                onPressed: peer.addresses.isEmpty
+                                    ? null
+                                    : () {
+                                        try {
+                                          final session = ref
+                                              .read(engineServiceProvider)
+                                              .pairPeer(targetAddrs: peer.addresses);
+                                          ScaffoldMessenger.of(context).showSnackBar(
+                                            SnackBar(
+                                              content: Text(
+                                                'Pairing with ${peer.displayName} (session #$session)...',
+                                              ),
+                                            ),
+                                          );
+                                        } catch (e) {
+                                          ScaffoldMessenger.of(context).showSnackBar(
+                                            SnackBar(
+                                              content: Text('Pairing failed: $e'),
+                                              backgroundColor: Colors.red,
+                                            ),
+                                          );
+                                        }
+                                      },
+                              ),
                             IconButton(
                               icon: const Icon(Icons.drive_folder_upload_outlined),
                               tooltip: 'Send Folder',

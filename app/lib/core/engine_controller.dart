@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -223,6 +224,16 @@ class SecureShareEngineService {
       _androidNotifCancelSub?.cancel();
       _androidNotifCancelSub =
           SecureSharePlatformChannel.notificationCancelStream.listen(_handleNotificationCancel);
+      if (_activeVisibility != FfiVisibilityMode.hidden) {
+        unawaited(SecureSharePlatformChannel.startStandbyDiscoveryService());
+      }
+    } else if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
+      SecureSharePlatformChannel.ensureNativeCallbacksRegistered();
+      _traySendClipboardSub?.cancel();
+      _traySendClipboardSub =
+          SecureSharePlatformChannel.traySendClipboardStream.listen(
+        (peerId) => unawaited(_handleTraySendClipboard(peerId)),
+      );
     }
 
     // Start 100 ms (10 Hz) decoupled ticker and event drain (§9.2)
@@ -261,6 +272,9 @@ class SecureShareEngineService {
   void dispose() {
     _androidNotifCancelSub?.cancel();
     _androidNotifCancelSub = null;
+    _traySendClipboardSub?.cancel();
+    _traySendClipboardSub = null;
+    _peersById.clear();
     _activeTransferSessions.clear();
     _syncTransferKeepAlive();
     _tickerTimer?.cancel();
@@ -366,9 +380,12 @@ class SecureShareEngineService {
   final Map<int, bool> _sessionHasExecutables = <int, bool>{};
   final Map<int, bool> _sessionIsClipboard = <int, bool>{};
   final Map<int, bool> _sessionAutoCopyClipboard = <int, bool>{};
+  final Map<int, String> _sessionPeerIds = <int, String>{};
   final Map<int, FfiCoreError> _sessionErrors = <int, FfiCoreError>{};
   final Map<String, FfiPeerInfo> _peersByAddr = <String, FfiPeerInfo>{};
   final Map<String, FfiPeerInfo> _peersByName = <String, FfiPeerInfo>{};
+  final Map<String, FfiPeerInfo> _peersById = <String, FfiPeerInfo>{};
+  StreamSubscription<String>? _traySendClipboardSub;
   final Set<int> _recordedHistorySessions = <int>{};
   final Map<int, TransferRecord> _completedRecordsBySession = <int, TransferRecord>{};
 
@@ -410,6 +427,7 @@ class SecureShareEngineService {
     _sessionCollisionPolicy.clear();
     _sessionIsClipboard.clear();
     _sessionAutoCopyClipboard.clear();
+    _sessionPeerIds.clear();
     _sessionPeerDeviceClass.clear();
     _sessionPeerDeviceOs.clear();
     _sessionPeerIdShort.clear();
@@ -584,20 +602,34 @@ class SecureShareEngineService {
       if (dest == null || dest.isEmpty) return;
       if (record.fileNames.length != 1) return;
       final name = record.fileNames.first;
-      if (!QuickTextHelper.isQuickTextFilename(name)) return;
+      final isClip = _sessionIsClipboard[record.session] == true;
+      final isTextPayload = QuickTextHelper.isQuickTextFilename(name) ||
+          (isClip && name.toLowerCase().endsWith('.txt'));
+      if (!isTextPayload) return;
       final file = File('$dest${Platform.pathSeparator}$name');
       if (!await file.exists()) return;
       final stat = await file.stat();
       if (stat.size <= 0 || stat.size > QuickTextHelper.inlineAutoPopupMaxBytes) return;
       final content = await file.readAsString();
       if (content.trim().isEmpty) return;
-      final shouldAutoCopy = _sessionAutoCopyClipboard[record.session] == true;
+      var shouldAutoCopy = _sessionAutoCopyClipboard[record.session] == true;
+      if (!shouldAutoCopy && isClip) {
+        final pid = _sessionPeerIds[record.session];
+        if (pid != null && pid.isNotEmpty) {
+          try {
+            final match = listTrustedPeers().where((p) => p.peerIdHex == pid);
+            if (match.isNotEmpty && match.first.autoCopyClipboard) {
+              shouldAutoCopy = true;
+            }
+          } catch (_) {}
+        }
+        if (!shouldAutoCopy && _sessionTransferMethod[record.session] == 'Clipboard Drop') {
+          shouldAutoCopy = true;
+        }
+      }
       var didAutoCopy = false;
       if (shouldAutoCopy) {
-        try {
-          await Clipboard.setData(ClipboardData(text: content));
-          didAutoCopy = true;
-        } catch (_) {}
+        didAutoCopy = await SecureSharePlatformChannel.writeClipboardText(content);
       }
       _quickTextController.add(
         ReceivedQuickTextEvent(
@@ -1180,6 +1212,11 @@ class SecureShareEngineService {
     if (peer.displayName.trim().isNotEmpty) {
       _peersByName[peer.displayName.trim().toLowerCase()] = peer;
     }
+    final prev = _peersById[peer.peerIdHex];
+    _peersById[peer.peerIdHex] = peer;
+    if (peer.isTrusted || (prev != null && prev.isTrusted)) {
+      _syncDesktopTray();
+    }
   }
 
   void _handleTransferLifecycle(FfiEngineEvent event) {
@@ -1187,6 +1224,11 @@ class SecureShareEngineService {
       _cacheDiscoveredPeer(event.peer);
     } else if (event is PeerUpdatedEvent) {
       _cacheDiscoveredPeer(event.peer);
+    } else if (event is PeerLostEvent) {
+      final removed = _peersById.remove(event.peerIdHex);
+      if (removed != null && removed.isTrusted) {
+        _syncDesktopTray();
+      }
     } else if (event is ErrorEvent) {
       _lastError = event.error;
       for (final activeSession in _activeTransferSessions) {
@@ -1209,6 +1251,7 @@ class SecureShareEngineService {
           event.isClipboard ? 'Clipboard Drop' : 'Incoming Offer';
       _sessionHasExecutables[event.session] = event.hasExecutables;
       _sessionIsClipboard[event.session] = event.isClipboard;
+      if (event.peerId.isNotEmpty) _sessionPeerIds[event.session] = event.peerId;
       final knownPeer = _peersByName[event.senderName.trim().toLowerCase()];
       if (knownPeer != null) {
         _sessionDiscoveredMedium[event.session] = knownPeer.linkClass.displayName;
@@ -1242,6 +1285,7 @@ class SecureShareEngineService {
               _sessionPeerNames[event.session] = pName.trim();
             }
             final pid = parsed['peer_id'] as String?;
+            if (pid != null && pid.isNotEmpty) _sessionPeerIds[event.session] = pid;
             if (pid != null && pid.length >= 8) {
               _sessionPeerIdShort[event.session] = pid.substring(0, 8);
             }
@@ -1392,9 +1436,13 @@ class SecureShareEngineService {
       _androidFgsStartTimer?.cancel();
       _androidFgsStartTimer = null;
       unawaited(WakelockPlus.disable().catchError((_) {}));
-      if (Platform.isAndroid && _androidFgsStarted) {
+      if (Platform.isAndroid) {
         _androidFgsStarted = false;
-        unawaited(SecureSharePlatformChannel.stopForegroundTransferService());
+        if (_activeVisibility != FfiVisibilityMode.hidden) {
+          unawaited(SecureSharePlatformChannel.startStandbyDiscoveryService());
+        } else {
+          unawaited(SecureSharePlatformChannel.stopForegroundTransferService());
+        }
       }
     }
   }
@@ -1519,23 +1567,143 @@ class SecureShareEngineService {
 
   void _syncDesktopTray() {
     if (!(Platform.isLinux || Platform.isWindows || Platform.isMacOS)) return;
+    final trayPeers = _peersById.values
+        .where((p) => p.isTrusted && p.addresses.isNotEmpty)
+        .toList()
+      ..sort((a, b) => a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase()));
+    final clipboardPeers = trayPeers
+        .map<Map<String, String>>((p) => {'peerId': p.peerIdHex, 'displayName': p.displayName})
+        .toList();
     unawaited(
       SecureSharePlatformChannel.configureSystemTray(
         enabled: _minimizeToTray,
         statusLabel: _trayStatusLabelForVisibility(_activeVisibility),
+        clipboardPeers: clipboardPeers,
       ),
     );
+  }
+
+  Future<void> _handleTraySendClipboard(String peerIdHex) async {
+    final peer = _peersById[peerIdHex];
+    if (peer == null || peer.addresses.isEmpty) {
+      unawaited(SecureSharePlatformChannel.showNotification(
+        title: 'Peer offline',
+        body: 'Selected device is no longer reachable on the local network.',
+      ));
+      return;
+    }
+    final rich = await SecureSharePlatformChannel.readRichClipboard();
+    if (rich.isEmpty) {
+      unawaited(SecureSharePlatformChannel.showNotification(
+        title: 'Clipboard empty',
+        body: 'Copy text, an image, or files before sending from the tray.',
+      ));
+      return;
+    }
+    final payload = rich.toPendingSharePayload();
+    if (payload == null) return;
+    try {
+      if (payload.paths.isNotEmpty) {
+        sendFiles(
+          targetAddrs: peer.addresses,
+          paths: payload.paths,
+          peerName: peer.displayName,
+          isClipboard: true,
+        );
+      } else if (payload.memoryBlobs.isNotEmpty) {
+        for (final blob in payload.memoryBlobs) {
+          sendMemoryBlob(
+            targetAddrs: peer.addresses,
+            name: blob.name,
+            bytes: blob.bytes,
+            mtimeNs: blob.mtimeNs == 0 ? null : blob.mtimeNs,
+            peerName: peer.displayName,
+            isClipboard: true,
+          );
+        }
+      } else if (payload.hasText) {
+        final trimmed = payload.sharedText!.trim();
+        final bytes = Uint8List.fromList(utf8.encode(trimmed));
+        if (bytes.length > QuickTextHelper.maxBytes) {
+          unawaited(SecureSharePlatformChannel.showNotification(
+            title: 'Clipboard too large',
+            body: 'Clipboard text exceeds the 1 MB Quick Text limit.',
+          ));
+          return;
+        }
+        final filename =
+            QuickTextHelper.buildTieredTextFilename(DateTime.now(), bytes.length);
+        sendMemoryBlob(
+          targetAddrs: peer.addresses,
+          name: filename,
+          bytes: bytes,
+          peerName: peer.displayName,
+          isClipboard: true,
+        );
+      }
+      unawaited(SecureSharePlatformChannel.showNotification(
+        title: 'Sending clipboard to ${peer.displayName}',
+        body: payload.summaryLabel,
+      ));
+    } catch (e) {
+      unawaited(SecureSharePlatformChannel.showNotification(
+        title: 'Clipboard send failed',
+        body: e.toString(),
+      ));
+    }
+  }
+
+  Future<void> refreshDiscoveryOnResume() async {
+    if (!_initialized) return;
+    if (Platform.isAndroid && _activeTransferSessions.isEmpty && _activeVisibility != FfiVisibilityMode.hidden) {
+      unawaited(SecureSharePlatformChannel.startStandbyDiscoveryService());
+    }
+    if (Platform.isAndroid) {
+      try {
+        await SecureSharePlatformChannel.acquireMulticastLock();
+      } catch (_) {}
+    }
+    try {
+      startDiscovery();
+    } catch (_) {}
   }
 
   void setVisibility(FfiVisibilityMode mode, {int durationSecs = 0}) {
     _activeVisibility = mode;
     _visibilityController.add(mode);
     _bindings.setVisibility(mode, durationSecs: durationSecs);
+    if (Platform.isAndroid && _activeTransferSessions.isEmpty) {
+      if (mode == FfiVisibilityMode.hidden) {
+        unawaited(SecureSharePlatformChannel.stopForegroundTransferService());
+      } else {
+        unawaited(SecureSharePlatformChannel.startStandbyDiscoveryService());
+      }
+    }
     _syncDesktopTray();
     unawaited(_writePersistedSettings());
   }
 
   List<FfiInterfaceInfo> scanInterfaces() => _bindings.scanInterfaces();
+
+  /// Lightweight TCP + Hello reachability probe executed off the UI isolate.
+  Future<FfiPeerProbeResult> probePeer({
+    required List<String> targetAddrs,
+    int timeoutMs = 3500,
+  }) {
+    final addrs = List<String>.from(targetAddrs);
+    return Isolate.run(() => SsFfiBindings().probePeer(
+          targetAddrs: addrs,
+          timeoutMs: timeoutMs,
+        ));
+  }
+
+  /// Starts a zero-file mutual SAS pairing session that promotes both peers to Trusted.
+  int pairPeer({
+    required List<String> targetAddrs,
+    String? qrUri,
+  }) {
+    return _bindings.pairPeer(targetAddrs: targetAddrs, qrUri: qrUri);
+  }
 
   void _recordOutgoingSessionMetadata({
     required int session,
@@ -2538,5 +2706,53 @@ void replacePendingShare(WidgetRef ref, PendingSharePayload? next) {
     if (toRelease.isNotEmpty) {
       unawaited(SecureSharePlatformChannel.releaseStagedFds(toRelease));
     }
+  }
+}
+
+
+final pendingOffersProvider =
+    StateNotifierProvider<PendingOffersNotifier, List<IncomingOfferEvent>>((ref) {
+  final engine = ref.watch(engineServiceProvider);
+  return PendingOffersNotifier(engine);
+});
+
+class PendingOffersNotifier extends StateNotifier<List<IncomingOfferEvent>> {
+  StreamSubscription<FfiEngineEvent>? _sub;
+  StreamSubscription<int>? _restartSub;
+
+  PendingOffersNotifier(SecureShareEngineService engine) : super(const []) {
+    _sub = engine.eventsStream.listen(_onEvent);
+    _restartSub = engine.engineRestartStream.listen((_) => state = const []);
+  }
+
+  void _onEvent(FfiEngineEvent event) {
+    if (event is IncomingOfferEvent) {
+      if (!state.any((o) => o.session == event.session)) {
+        state = [...state, event];
+      }
+    } else if (event is SessionCompletedEvent || event is PeerPairedEvent) {
+      final sess = event is SessionCompletedEvent
+          ? event.session
+          : (event as PeerPairedEvent).session;
+      removeSession(sess);
+    } else if (event is SessionStateEvent &&
+        event.state != FfiSessionState.waitingForAccept &&
+        event.state != FfiSessionState.connecting &&
+        event.state != FfiSessionState.handshaking) {
+      removeSession(event.session);
+    }
+  }
+
+  void removeSession(int session) {
+    if (state.any((o) => o.session == session)) {
+      state = state.where((o) => o.session != session).toList();
+    }
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    _restartSub?.cancel();
+    super.dispose();
   }
 }

@@ -20,11 +20,12 @@ use futures_util::FutureExt;
 use ss_crypto::identity::{IdentityKeyPair, PeerId};
 use ss_crypto::kdf::data_psk;
 use ss_crypto::noise::{
-    data_prologue, DataListenerHandshake, JoinAckPayload, MAX_HANDSHAKE_MSG_LEN,
+    control_prologue, data_prologue, ControlDialerHandshake, ControlListenerHandshake,
+    DataListenerHandshake, HandshakeMsg2Payload, JoinAckPayload, MAX_HANDSHAKE_MSG_LEN,
 };
 use ss_crypto::qr::{QrNonceRegistry, QrPairingPayload, WifiSecurity};
 use ss_crypto::sas::sas_commit;
-use ss_crypto::trust::TrustStore;
+use ss_crypto::trust::{TrustLevel, TrustStore};
 use ss_net::race::{
     connect_race_with_options, CandidateAddr, ConnectedLink, LinkMeta, RaceOptions,
 };
@@ -32,7 +33,7 @@ use ss_net::LinkClass;
 use ss_proto::frame::WireErrorCode;
 use ss_proto::hello::{
     negotiate, Hello, HelloIntent, TransportRole, CIPHER_AES_GCM_HW, CIPHER_CHACHA20_POLY1305,
-    FEATURE_MULTIPATH, FEATURE_ZSTD,
+    FEATURE_MULTIPATH, FEATURE_PAIR_ONLY, FEATURE_PROBE_ONLY, FEATURE_ZSTD,
 };
 use ss_proto::messages::CollisionPolicy;
 use ss_storage::source::SourceInput;
@@ -489,6 +490,31 @@ impl SecureShareEngine {
     }
 }
 
+/// Result returned by [`SecureShareEngine::probe_peer`] after a lightweight Msg1/Msg2 handshake.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PeerProbeResult {
+    /// Concrete `ip:port` socket address that answered the probe.
+    pub resolved_addr: SocketAddr,
+    /// Measured TCP + Hello round-trip time in milliseconds.
+    pub rtt_ms: u16,
+    /// Cryptographic 16-byte Peer ID derived from the responder's Noise static key.
+    pub peer_id: PeerId,
+    /// Responder's display name (if disclosed by visibility policy or known in local TrustStore).
+    pub display_name: Option<String>,
+    /// Responder's device class (e.g. `"desktop"`, `"phone"`).
+    pub device_class: String,
+    /// Responder's OS family (e.g. `"linux"`, `"android"`).
+    pub device_os: Option<String>,
+    /// Responder's coarse OS version.
+    pub os_version: Option<String>,
+    /// Responder's application version string.
+    pub app_version: String,
+    /// Current local trust classification for this peer.
+    pub trust_level: TrustLevel,
+    /// True when the remote peer withheld its display name (e.g., `Trusted Only` mode).
+    pub visibility_restricted: bool,
+}
+
 impl EngineInner {
     /// Dispatches an accepted raw TCP connection (§5.4, §5.7).
     async fn handle_incoming_connection(
@@ -687,6 +713,76 @@ impl EngineInner {
                 }
             }
             HelloIntent::Normal | HelloIntent::QrPair => {
+                if (dialer_hello.feature_bits & FEATURE_PROBE_ONLY) != 0 {
+                    let vis = *self.incoming_visibility.lock().unwrap();
+                    if vis == IncomingVisibility::Hidden {
+                        debug!("Ignoring peer probe from {} while Hidden", remote_addr);
+                        return;
+                    }
+                    let probe_listener_hello = Hello {
+                        proto_min: 1,
+                        proto_max: 1,
+                        role: TransportRole::Listener,
+                        cipher_caps: CIPHER_AES_GCM_HW | CIPHER_CHACHA20_POLY1305,
+                        feature_bits: FEATURE_MULTIPATH | FEATURE_ZSTD | FEATURE_PROBE_ONLY,
+                        intent: dialer_hello.intent,
+                        sas_commit: [0u8; 32],
+                        hint: [0u8; 16],
+                    };
+                    if write_hello(&mut stream, &probe_listener_hello)
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
+                    let negotiated = match negotiate(&dialer_hello, &probe_listener_hello) {
+                        Ok(n) => n,
+                        Err(_) => return,
+                    };
+                    let prologue =
+                        control_prologue(&dialer_hello.encode(), &probe_listener_hello.encode());
+                    let mut hs = match ControlListenerHandshake::new(
+                        &self.identity.static_sk,
+                        negotiated.cipher_suite,
+                        &prologue,
+                        dialer_hello.sas_commit,
+                    ) {
+                        Ok(h) => h,
+                        Err(_) => return,
+                    };
+                    let msg1 = match crate::session::read_handshake_msg(
+                        &mut stream,
+                        Duration::from_secs(4),
+                    )
+                    .await
+                    {
+                        Ok(m) => m,
+                        Err(_) => return,
+                    };
+                    if hs.read_msg1(&msg1).is_err() {
+                        return;
+                    }
+                    let msg2_payload = HandshakeMsg2Payload {
+                        nonce_r: rand::random(),
+                        session_id: rand::random(),
+                        app_ver: env!("CARGO_PKG_VERSION").to_string(),
+                        device_class: self.local_device_class.lock().unwrap().clone(),
+                        os: Some(std::env::consts::OS.to_string()),
+                        os_version: self.local_os_version.lock().unwrap().clone(),
+                        display_name: if vis == IncomingVisibility::Everyone {
+                            Some(self.config.display_name.clone())
+                        } else {
+                            None
+                        },
+                    };
+                    let mut msg2_buf = [0u8; MAX_HANDSHAKE_MSG_LEN];
+                    if let Ok(len2) = hs.write_msg2(&msg2_payload, &mut msg2_buf) {
+                        let _ = crate::session::write_handshake_msg(&mut stream, &msg2_buf[..len2])
+                            .await;
+                    }
+                    return;
+                }
+
                 // Primary control connection
                 if self.limiter.check_admission_capacity().is_err() {
                     debug!(
@@ -724,12 +820,17 @@ impl EngineInner {
                     .unwrap()
                     .insert(session_handle, Arc::clone(&telemetry));
 
+                let pair_flag = if (dialer_hello.feature_bits & FEATURE_PAIR_ONLY) != 0 {
+                    FEATURE_PAIR_ONLY
+                } else {
+                    0
+                };
                 let dummy_listener_hello = Hello {
                     proto_min: 1,
                     proto_max: 1,
                     role: TransportRole::Listener,
                     cipher_caps: CIPHER_AES_GCM_HW | CIPHER_CHACHA20_POLY1305,
-                    feature_bits: FEATURE_MULTIPATH | FEATURE_ZSTD,
+                    feature_bits: FEATURE_MULTIPATH | FEATURE_ZSTD | pair_flag,
                     intent: dialer_hello.intent,
                     sas_commit: [0u8; 32],
                     hint: [0u8; 16],
@@ -1467,6 +1568,258 @@ impl SecureShareEngine {
                     display_name,
                     offer_id,
                     is_clipboard,
+                );
+                tokio::select! {
+                    biased;
+                    _ = session_cancel.cancelled() => None,
+                    res = AssertUnwindSafe(session_fut).catch_unwind() => Some(res),
+                }
+            };
+            if result.is_none() {
+                tokio::task::yield_now().await;
+            }
+            inner_clone.finalize_session(
+                session_handle,
+                result,
+                session_cancel.is_cancelled(),
+                event_tx_clone,
+            );
+        });
+
+        Ok(session_handle)
+    }
+
+    /// Probes candidate addresses to verify reachability, RTT, and peer identity without popups.
+    pub async fn probe_peer(
+        &self,
+        candidates: Vec<CandidateAddr>,
+        timeout: Duration,
+    ) -> Result<PeerProbeResult, CoreError> {
+        if candidates.is_empty() {
+            return Err(CoreError::Connection(
+                "No candidate addresses provided".into(),
+            ));
+        }
+
+        let nonce_i: [u8; 16] = rand::random();
+        let commit = sas_commit(&self.inner.identity.static_pub, &nonce_i);
+        let dialer_hello = Hello {
+            proto_min: 1,
+            proto_max: 1,
+            role: TransportRole::Dialer,
+            cipher_caps: CIPHER_AES_GCM_HW | CIPHER_CHACHA20_POLY1305,
+            feature_bits: FEATURE_MULTIPATH | FEATURE_ZSTD | FEATURE_PROBE_ONLY,
+            intent: HelloIntent::Normal,
+            sas_commit: commit,
+            hint: [0u8; 16],
+        };
+        let effective_timeout = timeout.clamp(Duration::from_millis(500), Duration::from_secs(10));
+        let race_options = RaceOptions {
+            dialer_hello: Some(dialer_hello),
+            hello_timeout: effective_timeout,
+            stagger_interval: Duration::from_millis(50),
+            max_stagger: Duration::from_millis(300),
+        };
+
+        let mut link = connect_race_with_options(&candidates, effective_timeout, race_options)
+            .await
+            .map_err(CoreError::from)?;
+
+        let negotiated = negotiate(&dialer_hello, &link.peer_hello)?;
+        let prologue = control_prologue(&dialer_hello.encode(), &link.peer_hello.encode());
+        let mut hs = ControlDialerHandshake::new(
+            &self.inner.identity.static_sk,
+            negotiated.cipher_suite,
+            &prologue,
+        )?;
+
+        let mut msg1_buf = [0u8; MAX_HANDSHAKE_MSG_LEN];
+        let len1 = hs.write_msg1(&mut msg1_buf)?;
+        crate::session::write_handshake_msg(&mut link.stream, &msg1_buf[..len1]).await?;
+
+        let msg2_bytes =
+            crate::session::read_handshake_msg(&mut link.stream, effective_timeout).await?;
+        let (msg2, remote_static_pub) = hs.read_msg2(&msg2_bytes)?;
+        let peer_id = PeerId::from_public_key(&remote_static_pub);
+
+        let (trust_level, stored_name) = {
+            let store = self.inner.trust_store.lock().unwrap();
+            match store.get(&peer_id) {
+                Some(rec) => (rec.level, Some(rec.last_display_name.clone())),
+                None => (TrustLevel::Unknown, None),
+            }
+        };
+
+        let visibility_restricted =
+            msg2.display_name.is_none() && trust_level != TrustLevel::Trusted;
+        let display_name = msg2
+            .display_name
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| stored_name.filter(|s| !s.trim().is_empty()));
+
+        Ok(PeerProbeResult {
+            resolved_addr: link.candidate.remote_addr,
+            rtt_ms: link.rtt.as_millis().clamp(1, u16::MAX as u128) as u16,
+            peer_id,
+            display_name,
+            device_class: msg2.device_class,
+            device_os: msg2.os,
+            os_version: msg2.os_version,
+            app_version: msg2.app_ver,
+            trust_level,
+            visibility_restricted,
+        })
+    }
+
+    /// Starts a zero-file mutual SAS pairing session that promotes both peers to `Trusted`.
+    pub async fn pair_peer(
+        &self,
+        mut candidates: Vec<CandidateAddr>,
+        qr_payload: Option<QrPairingPayload>,
+    ) -> Result<u32, CoreError> {
+        if candidates.is_empty() {
+            if let Some(ref qr) = qr_payload {
+                let remote_addr: SocketAddr = format!("{}:{}", qr.ip, qr.port)
+                    .parse()
+                    .map_err(|e| CoreError::Connection(format!("Invalid QR IP/port: {e}")))?;
+                candidates.push(CandidateAddr {
+                    local_if_index: None,
+                    local_if_name: None,
+                    local_addr: None,
+                    remote_addr,
+                    link_class: LinkClass::Wifi5or6GHz,
+                    est_bps: 100_000_000,
+                });
+            } else {
+                return Err(CoreError::Connection(
+                    "No candidate addresses or QR provided".into(),
+                ));
+            }
+        }
+
+        let session_handle = self.inner.next_session_id.fetch_add(1, Ordering::SeqCst);
+        let _ = self.inner.event_tx.send(EngineEvent::SessionStateChanged {
+            session: session_handle,
+            state: SessionState::Connecting,
+            detail: Some("Pairing".into()),
+        });
+
+        let nonce_i: [u8; 16] = rand::random();
+        let commit = sas_commit(&self.inner.identity.static_pub, &nonce_i);
+        let dialer_hello = Hello {
+            proto_min: 1,
+            proto_max: 1,
+            role: TransportRole::Dialer,
+            cipher_caps: CIPHER_AES_GCM_HW | CIPHER_CHACHA20_POLY1305,
+            feature_bits: FEATURE_MULTIPATH | FEATURE_ZSTD | FEATURE_PAIR_ONLY,
+            intent: if qr_payload.is_some() {
+                HelloIntent::QrPair
+            } else {
+                HelloIntent::Normal
+            },
+            sas_commit: commit,
+            hint: [0u8; 16],
+        };
+
+        let race_options = RaceOptions {
+            dialer_hello: Some(dialer_hello),
+            hello_timeout: HELLO_TIMEOUT,
+            stagger_interval: Duration::from_millis(50),
+            max_stagger: Duration::from_millis(400),
+        };
+
+        let connected_link =
+            match connect_race_with_options(&candidates, Duration::from_secs(10), race_options)
+                .await
+            {
+                Ok(link) => link,
+                Err(e) => {
+                    let _ = self.inner.event_tx.send(EngineEvent::SessionStateChanged {
+                        session: session_handle,
+                        state: SessionState::Failed,
+                        detail: Some(format!("Connection failed: {e}")),
+                    });
+                    return Err(e.into());
+                }
+            };
+
+        let (sas_tx, sas_rx) = oneshot::channel();
+        let session_cancel = self.inner.cancel_token.child_token();
+        let telemetry = Arc::new(TransferTelemetry::new());
+        let session_state = Arc::new(Mutex::new(SessionState::Handshaking));
+
+        self.inner
+            .session_states
+            .lock()
+            .unwrap()
+            .insert(session_handle, Arc::clone(&session_state));
+        self.inner
+            .session_sas_channels
+            .lock()
+            .unwrap()
+            .insert(session_handle, sas_tx);
+        self.inner
+            .session_cancel_tokens
+            .lock()
+            .unwrap()
+            .insert(session_handle, session_cancel.clone());
+        self.inner
+            .active_telemetry
+            .lock()
+            .unwrap()
+            .insert(session_handle, Arc::clone(&telemetry));
+
+        let ctx = SessionContext {
+            session_handle,
+            session_state,
+            identity: Arc::clone(&self.inner.identity),
+            trust_store: Arc::clone(&self.inner.trust_store),
+            qr_registry: Arc::clone(&self.inner.qr_registry),
+            active_registry: Arc::clone(&self.inner.active_registry),
+            limiter: Arc::clone(&self.inner.limiter),
+            diagnostics: Arc::clone(&self.inner.diagnostics),
+            blocked_keys: Arc::clone(&self.inner.blocked_keys),
+            event_tx: self.inner.event_tx.clone(),
+            progress_tx: self.inner.progress_tx.clone(),
+            telemetry,
+            cancel_token: session_cancel.clone(),
+            sas_rx: Some(sas_rx),
+            offer_rx: None,
+            recent_accepted_offers: Arc::clone(&self.inner.recent_accepted_offers),
+            durability: self.inner.config.durability,
+            local_device_class: self.inner.local_device_class.lock().unwrap().clone(),
+            local_os_version: self.inner.local_os_version.lock().unwrap().clone(),
+            session_path_stats: Arc::clone(&self.inner.session_path_stats),
+            session_peer_device_class: Arc::clone(&self.inner.session_peer_device_class),
+            session_peer_device_os: Arc::clone(&self.inner.session_peer_device_os),
+            session_totals: Arc::clone(&self.inner.session_totals),
+            session_telemetry_meta: Arc::clone(&self.inner.session_telemetry_meta),
+            incoming_visibility: Arc::clone(&self.inner.incoming_visibility),
+            clipboard_pending_dir: self.inner.clipboard_pending_dir.lock().unwrap().clone(),
+        };
+
+        let display_name = self.inner.config.display_name.clone();
+        let num_data = self.inner.config.num_data_connections;
+        let event_tx_clone = self.inner.event_tx.clone();
+        let inner_clone = Arc::clone(&self.inner);
+
+        tokio::spawn(async move {
+            let result = {
+                let session_fut = execute_session(
+                    ctx,
+                    TransportRole::Dialer,
+                    DataRole::Sender,
+                    num_data,
+                    connected_link,
+                    dialer_hello,
+                    Some(nonce_i),
+                    qr_payload,
+                    Vec::new(),
+                    PathBuf::new(),
+                    CollisionPolicy::AutoRename,
+                    display_name,
+                    None,
+                    false,
                 );
                 tokio::select! {
                     biased;

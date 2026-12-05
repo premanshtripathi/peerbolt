@@ -44,6 +44,7 @@ fn run_full_session(suite: CipherSuite) -> Result<(), CryptoError> {
         device_class: "desktop".into(),
         os: None,
         os_version: None,
+        display_name: None,
     };
     let mut msg2_buf = [0u8; 2048];
     let len2 = ctrl_listener.write_msg2(&msg2_payload, &mut msg2_buf)?;

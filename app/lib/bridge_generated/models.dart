@@ -515,6 +515,14 @@ abstract class FfiEngineEvent {
         peerDeviceClass: st['peer_device_class'] as String?,
         peerDeviceOs: st['peer_device_os'] as String?,
       );
+    } else if (json.containsKey('PeerPaired')) {
+      final p = json['PeerPaired'] as Map<String, dynamic>;
+      return PeerPairedEvent(
+        session: (p['session'] as num).toInt(),
+        peerId: p['peer_id'] as String? ?? '',
+        peerName: p['peer_name'] as String? ?? 'Paired Device',
+        trustLevel: FfiTrustLevel.fromJson(p['trust_level']),
+      );
     } else if (json.containsKey('SessionCompleted')) {
       final c = json['SessionCompleted'] as Map<String, dynamic>;
       return SessionCompletedEvent(
@@ -857,3 +865,60 @@ class LoopbackBindResult {
   }
 }
 
+
+/// Emitted when zero-file mutual SAS pairing completes and promotes both peers to Trusted.
+class PeerPairedEvent extends FfiEngineEvent {
+  final int session;
+  final String peerId;
+  final String peerName;
+  final FfiTrustLevel trustLevel;
+
+  const PeerPairedEvent({
+    required this.session,
+    required this.peerId,
+    required this.peerName,
+    required this.trustLevel,
+  });
+}
+
+/// Lightweight TCP + Hello reachability probe result.
+class FfiPeerProbeResult {
+  final String resolvedAddr;
+  final int rttMs;
+  final String peerIdHex;
+  final String? displayName;
+  final String deviceClass;
+  final String? deviceOs;
+  final String? osVersion;
+  final String appVersion;
+  final FfiTrustLevel trustLevel;
+  final bool visibilityRestricted;
+
+  const FfiPeerProbeResult({
+    required this.resolvedAddr,
+    required this.rttMs,
+    required this.peerIdHex,
+    this.displayName,
+    required this.deviceClass,
+    this.deviceOs,
+    this.osVersion,
+    required this.appVersion,
+    required this.trustLevel,
+    required this.visibilityRestricted,
+  });
+
+  factory FfiPeerProbeResult.fromJson(Map<String, dynamic> json) {
+    return FfiPeerProbeResult(
+      resolvedAddr: json['resolved_addr'] as String? ?? '',
+      rttMs: (json['rtt_ms'] as num?)?.toInt() ?? 0,
+      peerIdHex: json['peer_id_hex'] as String? ?? '',
+      displayName: json['display_name'] as String?,
+      deviceClass: json['device_class'] as String? ?? 'desktop',
+      deviceOs: json['device_os'] as String?,
+      osVersion: json['os_version'] as String?,
+      appVersion: json['app_version'] as String? ?? '',
+      trustLevel: FfiTrustLevel.fromJson(json['trust_level']),
+      visibilityRestricted: json['visibility_restricted'] as bool? ?? false,
+    );
+  }
+}

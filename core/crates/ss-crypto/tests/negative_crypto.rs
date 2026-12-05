@@ -55,6 +55,7 @@ fn test_negative_tampered_hello_prologue_fails_handshake() {
         device_class: "desktop".into(),
         os: None,
         os_version: None,
+        display_name: None,
     };
     let mut msg2_buf = [0u8; 2048];
     let len2 = listener.write_msg2(&msg2_payload, &mut msg2_buf).unwrap();
@@ -105,6 +106,7 @@ fn test_negative_tampered_sas_commit_or_nonce_fails_sas_grinding_defense() {
         device_class: "desktop".into(),
         os: None,
         os_version: None,
+        display_name: None,
     };
     let mut msg2_buf = [0u8; 2048];
     let len2 = listener.write_msg2(&msg2_payload, &mut msg2_buf).unwrap();

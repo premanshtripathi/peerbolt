@@ -103,6 +103,12 @@ typedef _DartWrapIdentityKey = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _NativeUnwrapIdentityKey = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _DartUnwrapIdentityKey = Pointer<Utf8> Function(Pointer<Utf8>);
 
+typedef _NativeProbePeer = Pointer<Utf8> Function(Pointer<Utf8>);
+typedef _DartProbePeer = Pointer<Utf8> Function(Pointer<Utf8>);
+
+typedef _NativePairPeer = Pointer<Utf8> Function(Pointer<Utf8>);
+typedef _DartPairPeer = Pointer<Utf8> Function(Pointer<Utf8>);
+
 /// Low-level C-ABI FFI bindings for SecureShare (`libss_ffi`).
 ///
 /// Binds all 24 `ss_ffi_*` exported C functions, marshals UTF-8 C-strings safely,
@@ -142,6 +148,8 @@ class SsFfiBindings {
   late final _DartCheckNetworkBlockedReason _checkNetworkBlockedReason;
   late final _DartWrapIdentityKey _wrapIdentityKey;
   late final _DartUnwrapIdentityKey _unwrapIdentityKey;
+  late final _DartProbePeer _probePeer;
+  late final _DartPairPeer _pairPeer;
 
   SsFfiBindings([DynamicLibrary? lib]) : _lib = lib ?? _loadLibrary() {
     _freeString = _lib.lookupFunction<_NativeFreeString, _DartFreeString>('ss_ffi_free_string');
@@ -176,6 +184,8 @@ class SsFfiBindings {
     _checkNetworkBlockedReason = _lib.lookupFunction<_NativeCheckNetworkBlockedReason, _DartCheckNetworkBlockedReason>('ss_ffi_check_network_blocked_reason');
     _wrapIdentityKey = _lib.lookupFunction<_NativeWrapIdentityKey, _DartWrapIdentityKey>('ss_ffi_wrap_identity_key');
     _unwrapIdentityKey = _lib.lookupFunction<_NativeUnwrapIdentityKey, _DartUnwrapIdentityKey>('ss_ffi_unwrap_identity_key');
+    _probePeer = _lib.lookupFunction<_NativeProbePeer, _DartProbePeer>('ss_ffi_probe_peer');
+    _pairPeer = _lib.lookupFunction<_NativePairPeer, _DartPairPeer>('ss_ffi_pair_peer');
   }
 
   static DynamicLibrary _loadLibrary() {
@@ -578,6 +588,42 @@ class SsFfiBindings {
     try {
       final res = _invokeJson(() => _unwrapIdentityKey(cstr));
       return res as String;
+    } finally {
+      calloc.free(cstr);
+    }
+  }
+
+  /// Probes candidate `ip:port` addresses for reachability, RTT, and peer metadata.
+  FfiPeerProbeResult probePeer({
+    required List<String> targetAddrs,
+    int timeoutMs = 3500,
+  }) {
+    final payload = jsonEncode({
+      'target_addrs': targetAddrs,
+      'timeout_ms': timeoutMs,
+    });
+    final cstr = payload.toNativeUtf8();
+    try {
+      final res = _invokeJson(() => _probePeer(cstr)) as Map<String, dynamic>;
+      return FfiPeerProbeResult.fromJson(res);
+    } finally {
+      calloc.free(cstr);
+    }
+  }
+
+  /// Initiates zero-file mutual SAS pairing that promotes both peers to Trusted.
+  int pairPeer({
+    required List<String> targetAddrs,
+    String? qrUri,
+  }) {
+    final payload = jsonEncode({
+      'target_addrs': targetAddrs,
+      if (qrUri != null) 'qr_uri': qrUri,
+    });
+    final cstr = payload.toNativeUtf8();
+    try {
+      final res = _invokeJson(() => _pairPeer(cstr));
+      return (res as num).toInt();
     } finally {
       calloc.free(cstr);
     }

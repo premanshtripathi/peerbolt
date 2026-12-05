@@ -1163,3 +1163,89 @@ pub unsafe extern "C" fn ss_ffi_register_keywrap_callbacks(
 
     result.unwrap_or(-1)
 }
+
+#[derive(serde::Deserialize)]
+struct ProbePeerRequest {
+    target_addrs: Vec<String>,
+    #[serde(default = "default_probe_timeout_ms")]
+    timeout_ms: u64,
+}
+
+fn default_probe_timeout_ms() -> u64 {
+    3500
+}
+
+#[derive(serde::Deserialize)]
+struct PairPeerRequest {
+    target_addrs: Vec<String>,
+    #[serde(default)]
+    qr_uri: Option<String>,
+}
+
+/// Probes candidate `ip:port` addresses for reachability, RTT, and peer metadata.
+///
+/// # Safety
+///
+/// `req_json` must point to a valid null-terminated UTF-8 C string.
+/// The returned pointer must be freed with [`ss_ffi_free_string`].
+#[no_mangle]
+pub unsafe extern "C" fn ss_ffi_probe_peer(req_json: *const c_char) -> *mut c_char {
+    let result = catch_unwind(|| {
+        let json_str = match parse_c_str(req_json) {
+            Ok(s) => s,
+            Err(e) => return to_json_c_string(&serde_json::json!({ "err": e })),
+        };
+        let req: ProbePeerRequest = match serde_json::from_str(json_str) {
+            Ok(r) => r,
+            Err(e) => {
+                return to_json_c_string(&serde_json::json!({
+                    "err": FfiCoreError {
+                        code: "INVALID_ARGS".into(),
+                        message_key: "error.invalid_args".into(),
+                        retryable: false, wire_code: None,
+                        detail: Some(format!("Invalid ProbePeerRequest JSON: {e}")),
+                    }
+                }));
+            }
+        };
+        match crate::api::probe_peer(req.target_addrs, req.timeout_ms) {
+            Ok(info) => to_json_c_string(&serde_json::json!({ "ok": info })),
+            Err(e) => to_json_c_string(&serde_json::json!({ "err": e })),
+        }
+    });
+    result.unwrap_or_else(|_| panic_error_json())
+}
+
+/// Initiates a zero-file mutual SAS pairing session that promotes both peers to Trusted.
+///
+/// # Safety
+///
+/// `req_json` must point to a valid null-terminated UTF-8 C string.
+/// The returned pointer must be freed with [`ss_ffi_free_string`].
+#[no_mangle]
+pub unsafe extern "C" fn ss_ffi_pair_peer(req_json: *const c_char) -> *mut c_char {
+    let result = catch_unwind(|| {
+        let json_str = match parse_c_str(req_json) {
+            Ok(s) => s,
+            Err(e) => return to_json_c_string(&serde_json::json!({ "err": e })),
+        };
+        let req: PairPeerRequest = match serde_json::from_str(json_str) {
+            Ok(r) => r,
+            Err(e) => {
+                return to_json_c_string(&serde_json::json!({
+                    "err": FfiCoreError {
+                        code: "INVALID_ARGS".into(),
+                        message_key: "error.invalid_args".into(),
+                        retryable: false, wire_code: None,
+                        detail: Some(format!("Invalid PairPeerRequest JSON: {e}")),
+                    }
+                }));
+            }
+        };
+        match crate::api::pair_peer(req.target_addrs, req.qr_uri) {
+            Ok(session) => to_json_c_string(&serde_json::json!({ "ok": session })),
+            Err(e) => to_json_c_string(&serde_json::json!({ "err": e })),
+        }
+    });
+    result.unwrap_or_else(|_| panic_error_json())
+}

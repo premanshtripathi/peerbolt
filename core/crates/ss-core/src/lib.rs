@@ -23,7 +23,7 @@ pub use diagnostics::{
     is_unredacted_logging, set_unredacted_logging, DiagnosticEntry, DiagnosticLevel,
     DiagnosticsBuffer, Redacted, DIAGNOSTICS_CAPACITY,
 };
-pub use engine::{EngineConfig, IncomingVisibility, SecureShareEngine};
+pub use engine::{EngineConfig, IncomingVisibility, PeerProbeResult, SecureShareEngine};
 pub use error::CoreError;
 pub use events::{EngineEvent, PathStat, ProgressTick, SessionState};
 pub use limiter::{

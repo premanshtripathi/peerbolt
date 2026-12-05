@@ -214,6 +214,7 @@ impl FfiEngine {
                                         state: ss_core::SessionState::WaitingForAccept | ss_core::SessionState::Manifest,
                                         ..
                                     }
+                                    | EngineEvent::PeerPaired { .. }
                                     | EngineEvent::SessionCompleted { .. } => {
                                         let store = trust_clone.lock().unwrap();
                                         SecureShareEngine::save_trust_store(&data_dir_evt, &trust_mac_key, &store);
@@ -422,10 +423,10 @@ impl FfiEngine {
 
             let vis = *self.visibility.lock().unwrap();
             let epoch = current_discovery_epoch();
-            let token = if vis == FfiVisibilityMode::Contacts {
-                trusted_discovery_token(&self.core_engine.static_public_key(), epoch)
-            } else {
+            let token = if vis == FfiVisibilityMode::Hidden {
                 rand::random()
+            } else {
+                trusted_discovery_token(&self.core_engine.static_public_key(), epoch)
             };
             let disc_config = DiscoveryConfig {
                 display_name: self.config.device_name.clone(),
@@ -521,36 +522,38 @@ impl FfiEngine {
                                     let peer_epoch = peer.epoch;
                                     let mut ffi_peer = FfiPeerInfo::from(peer);
 
-                                    if contacts_only {
-                                        let now_epoch = current_discovery_epoch();
-                                        let matched = {
-                                            let store = trust_store_disc.lock().unwrap();
-                                            store
-                                                .find_by_trusted_token(now_epoch, &token)
-                                                .or_else(|| {
-                                                    if peer_epoch > 1 && peer_epoch != now_epoch {
-                                                        store.find_by_trusted_token(peer_epoch, &token)
-                                                    } else {
-                                                        None
-                                                    }
-                                                })
-                                                .map(|rec| {
-                                                    (
-                                                        to_hex(rec.peer_id.as_bytes()),
-                                                        rec.last_display_name.clone(),
-                                                    )
-                                                })
-                                        };
-                                        if let Some((trusted_id_hex, trusted_name)) = matched {
-                                            ffi_peer.is_trusted = true;
-                                            ffi_peer.trusted_peer_id_hex = Some(trusted_id_hex);
-                                            if !trusted_name.is_empty() {
-                                                ffi_peer.display_name = trusted_name;
-                                            }
-                                        } else {
-                                            // Hide untrusted contacts-only peers completely
-                                            continue;
+                                    let now_epoch = current_discovery_epoch();
+                                    let matched = {
+                                        let store = trust_store_disc.lock().unwrap();
+                                        store
+                                            .find_by_trusted_token(now_epoch, &token)
+                                            .or_else(|| {
+                                                if peer_epoch > 1 && peer_epoch != now_epoch {
+                                                    store.find_by_trusted_token(peer_epoch, &token)
+                                                } else {
+                                                    None
+                                                }
+                                            })
+                                            .map(|rec| {
+                                                (
+                                                    to_hex(rec.peer_id.as_bytes()),
+                                                    rec.last_display_name.clone(),
+                                                )
+                                            })
+                                    };
+                                    if let Some((trusted_id_hex, trusted_name)) = matched {
+                                        ffi_peer.is_trusted = true;
+                                        ffi_peer.trusted_peer_id_hex = Some(trusted_id_hex);
+                                        if (contacts_only
+                                            || ffi_peer.display_name.trim().is_empty()
+                                            || ffi_peer.display_name == "Unknown Peer")
+                                            && !trusted_name.is_empty()
+                                        {
+                                            ffi_peer.display_name = trusted_name;
                                         }
+                                    } else if contacts_only {
+                                        // Hide untrusted contacts-only peers completely
+                                        continue;
                                     }
 
                                     let id = ffi_peer.peer_id_hex.clone();
@@ -927,6 +930,73 @@ impl FfiEngine {
     pub fn sweep_clipboard_pending(&self, max_age_secs: u64) -> usize {
         let dir = self.core_engine.clipboard_pending_dir();
         SecureShareEngine::sweep_expired_clipboard_pending(&dir, Duration::from_secs(max_age_secs))
+    }
+
+    /// Probes candidate `ip:port` addresses for reachability, RTT, and identity without sending files.
+    pub fn probe_peer(
+        &self,
+        target_addrs: Vec<String>,
+        timeout_ms: u64,
+    ) -> Result<crate::types::FfiPeerProbeResult, FfiCoreError> {
+        let candidates: Vec<ss_net::race::CandidateAddr> = target_addrs
+            .into_iter()
+            .filter_map(|s| s.parse::<std::net::SocketAddr>().ok())
+            .map(|remote_addr| ss_net::race::CandidateAddr {
+                local_if_index: None,
+                local_if_name: None,
+                local_addr: None,
+                remote_addr,
+                link_class: ss_net::LinkClass::Wifi5or6GHz,
+                est_bps: 100_000_000,
+            })
+            .collect();
+        let timeout = Duration::from_millis(timeout_ms.clamp(500, 10_000));
+        let res = self
+            .runtime
+            .block_on(self.core_engine.probe_peer(candidates, timeout))
+            .map_err(FfiCoreError::from)?;
+        Ok(crate::types::FfiPeerProbeResult {
+            resolved_addr: res.resolved_addr.to_string(),
+            rtt_ms: res.rtt_ms,
+            peer_id_hex: to_hex(res.peer_id.as_bytes()),
+            display_name: res.display_name,
+            device_class: res.device_class,
+            device_os: res.device_os,
+            os_version: res.os_version,
+            app_version: res.app_version,
+            trust_level: res.trust_level.into(),
+            visibility_restricted: res.visibility_restricted,
+        })
+    }
+
+    /// Initiates a zero-file mutual SAS pairing session that promotes both peers to Trusted.
+    pub fn pair_peer(
+        &self,
+        target_addrs: Vec<String>,
+        qr_uri: Option<String>,
+    ) -> Result<u32, FfiCoreError> {
+        let candidates: Vec<ss_net::race::CandidateAddr> = target_addrs
+            .into_iter()
+            .filter_map(|s| s.parse::<std::net::SocketAddr>().ok())
+            .map(|remote_addr| ss_net::race::CandidateAddr {
+                local_if_index: None,
+                local_if_name: None,
+                local_addr: None,
+                remote_addr,
+                link_class: ss_net::LinkClass::Wifi5or6GHz,
+                est_bps: 100_000_000,
+            })
+            .collect();
+        let qr_payload = match qr_uri {
+            Some(uri) if !uri.trim().is_empty() => Some(
+                ss_crypto::qr::QrPairingPayload::parse_uri(&uri)
+                    .map_err(|e| FfiCoreError::from(ss_core::CoreError::from(e)))?,
+            ),
+            _ => None,
+        };
+        self.runtime
+            .block_on(self.core_engine.pair_peer(candidates, qr_payload))
+            .map_err(FfiCoreError::from)
     }
 
     /// Removes a peer from the trust store and persists `trust.bin` immediately.
@@ -1456,6 +1526,21 @@ pub fn parse_qr_uri(uri: String) -> Result<FfiQrInfo, FfiCoreError> {
         peer_id_hex: to_hex(&payload.host_pub_hash),
         nonce_hex: to_hex(&payload.pair_nonce),
     })
+}
+
+/// Probes candidate `ip:port` addresses for live reachability and peer metadata.
+pub fn probe_peer(
+    target_addrs: Vec<String>,
+    timeout_ms: u64,
+) -> Result<crate::types::FfiPeerProbeResult, FfiCoreError> {
+    let engine = get_active_engine()?;
+    engine.probe_peer(target_addrs, timeout_ms)
+}
+
+/// Starts a zero-file mutual SAS pairing session that promotes both peers to Trusted.
+pub fn pair_peer(target_addrs: Vec<String>, qr_uri: Option<String>) -> Result<u32, FfiCoreError> {
+    let engine = get_active_engine()?;
+    engine.pair_peer(target_addrs, qr_uri)
 }
 
 /// Lists all trusted peer records.

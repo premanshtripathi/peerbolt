@@ -1,5 +1,11 @@
 package dev.secureshare
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+
 import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
@@ -183,6 +189,7 @@ class TransferPlatformPlugin :
                 result.success(true)
             }
             "readRichClipboard" -> readRichClipboardInternal(result)
+            "writeClipboardText" -> writeClipboardTextInternal(call.argument<String>("text") ?: "", result)
             "pickDirectoryZeroCopy" -> pickDirectoryZeroCopyInternal(result)
             "clearPickerCache" -> {
                 context?.let { clearPickerFallbackCacheInternal(it) }
@@ -217,6 +224,14 @@ class TransferPlatformPlugin :
                 } ?: false
                 result.success(updated)
             }
+            "showNotification" -> {
+                val title = call.argument<String>("title") ?: "SecureShare"
+                val body = call.argument<String>("body") ?: ""
+                val urgent = call.argument<Boolean>("urgent") ?: false
+                val id = (call.argument<Number>("id"))?.toInt()
+                    ?: ((System.currentTimeMillis() and 0x7FFF).toInt() + 54000)
+                result.success(showOsNotificationInternal(title, body, urgent, id))
+            }
             "requestNotificationPermission" -> requestNotificationPermissionInternal(result)
             "consumeInitialShare" -> {
                 flutterReadyForShareEvents = true
@@ -225,6 +240,7 @@ class TransferPlatformPlugin :
                 result.success(payload)
             }
             "stopForegroundTransferService" -> stopForegroundService(result)
+            "startStandbyDiscoveryService" -> startStandbyDiscoveryServiceInternal(result)
             "getThermalStatus" -> result.success(getThermalStatusInternal())
             "setScreenDimmed" -> {
                 val dim = call.argument<Boolean>("dim") ?: false
@@ -996,6 +1012,22 @@ class TransferPlatformPlugin :
             return true
         }
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+            action == Intent.ACTION_PROCESS_TEXT
+        ) {
+            val selectedText = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)
+                ?.toString()
+                ?.takeIf { it.isNotBlank() }
+            intent.action = Intent.ACTION_MAIN
+            intent.removeExtra(Intent.EXTRA_PROCESS_TEXT)
+            if (selectedText == null) return false
+            deliverSharePayload(
+                mapOf("paths" to emptyList<String>(), "text" to selectedText, "qrUri" to null),
+                isWarmNewIntent
+            )
+            return true
+        }
+
         if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) {
             return false
         }
@@ -1207,6 +1239,27 @@ class TransferPlatformPlugin :
     private fun releaseAllStagedFdsInternal() {
         val keys = stagedFds.keys.toList()
         releaseStagedFdsInternal(keys)
+    }
+
+    private fun writeClipboardTextInternal(text: String, result: Result) {
+        val ctx = context?.applicationContext
+        if (ctx == null || text.isEmpty()) {
+            result.success(false)
+            return
+        }
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            try {
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                if (cm == null) {
+                    result.success(false)
+                } else {
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("SecureShare", text))
+                    result.success(true)
+                }
+            } catch (_: Exception) {
+                result.success(false)
+            }
+        }
     }
 
     private fun readRichClipboardInternal(result: Result) {
@@ -1757,6 +1810,72 @@ class TransferPlatformPlugin :
                     9001
                 )
             }
+            result.success(false)
+        }
+    }
+
+    private fun showOsNotificationInternal(
+        title: String,
+        body: String,
+        urgent: Boolean,
+        id: Int
+    ): Boolean {
+        val ctx = context ?: return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
+        val channelId = "secureshare_alerts_channel"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val mgr = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            val ch = NotificationChannel(
+                channelId,
+                "SecureShare Alerts",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Incoming transfer offers, pairing codes, and completion alerts"
+            }
+            mgr?.createNotificationChannel(ch)
+        }
+        val launchIntent = Intent(ctx, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+        val pendingIntent = PendingIntent.getActivity(ctx, id, launchIntent, piFlags)
+        val notif = NotificationCompat.Builder(ctx, channelId)
+            .setSmallIcon(ctx.applicationInfo.icon)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setAutoCancel(true)
+            .setPriority(
+                if (urgent) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT
+            )
+            .setContentIntent(pendingIntent)
+            .build()
+        return try {
+            NotificationManagerCompat.from(ctx).notify(id, notif)
+            true
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+
+    private fun startStandbyDiscoveryServiceInternal(result: Result) {
+        val ctx = context ?: run {
+            result.success(false)
+            return
+        }
+        try {
+            val intent = Intent(ctx, TransferService::class.java).apply {
+                action = TransferService.ACTION_START_STANDBY
+            }
+            ContextCompat.startForegroundService(ctx, intent)
+            result.success(true)
+        } catch (_: Exception) {
             result.success(false)
         }
     }

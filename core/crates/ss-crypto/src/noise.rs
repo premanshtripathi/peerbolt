@@ -124,6 +124,9 @@ pub struct HandshakeMsg2Payload {
     /// Optional coarse OS version (e.g. "Ubuntu 26.04", "Android 13", "Windows 11", "macOS 15").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os_version: Option<String>,
+    /// Optional responder display name (omitted during untrusted probes in TrustedOnly mode).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
 }
 
 /// CBOR payload exchanged in Message 3 of the control Noise `XX` handshake.
@@ -774,6 +777,7 @@ mod tests {
             device_class: "desktop".into(),
             os: None,
             os_version: None,
+            display_name: None,
         };
 
         let mut msg2_buf = [0u8; 2048];

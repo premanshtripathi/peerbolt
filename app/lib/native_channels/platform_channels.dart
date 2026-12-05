@@ -15,6 +15,8 @@ class SecureSharePlatformChannel {
       StreamController<PendingSharePayload>.broadcast();
   static final StreamController<bool> _dragHoverController =
       StreamController<bool>.broadcast();
+  static final StreamController<String> _traySendClipboardController =
+      StreamController<String>.broadcast();
 
   /// Fires when the user taps "Cancel" on the Android transfer notification (#29).
   static Stream<int> get notificationCancelStream =>
@@ -26,6 +28,10 @@ class SecureSharePlatformChannel {
 
   /// Fires while files are dragged over the desktop app window (#31).
   static Stream<bool> get dragHoverStream => _dragHoverController.stream;
+
+  /// Fires when the user selects a peer from the Linux tray "Send Clipboard" submenu.
+  static Stream<String> get traySendClipboardStream =>
+      _traySendClipboardController.stream;
 
   /// Registers the native-to-Dart method call handler idempotently.
   static void ensureNativeCallbacksRegistered() {
@@ -47,6 +53,12 @@ class SecureSharePlatformChannel {
         final args = call.arguments as Map<dynamic, dynamic>?;
         final dragging = args?['dragging'] as bool? ?? false;
         _dragHoverController.add(dragging);
+      } else if (call.method == 'onTraySendClipboard') {
+        final args = call.arguments as Map<dynamic, dynamic>?;
+        final peerId = args?['peerId'] as String?;
+        if (peerId != null && peerId.isNotEmpty) {
+          _traySendClipboardController.add(peerId);
+        }
       }
     });
   }
@@ -167,6 +179,26 @@ class SecureSharePlatformChannel {
   }
 
   /// Reads the OS clipboard with priority: copied files/folders -> image/screenshot bytes -> plain text.
+  /// Writes plain UTF-8 text natively to the OS clipboard (works unfocused on Wayland/Android).
+  static Future<bool> writeClipboardText(String text) async {
+    if (text.isEmpty) return false;
+    if (Platform.isAndroid || Platform.isLinux) {
+      try {
+        final ok = await _channel.invokeMethod<bool>(
+          'writeClipboardText',
+          {'text': text},
+        );
+        if (ok == true) return true;
+      } catch (_) {}
+    }
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<RichClipboardPayload> readRichClipboard() async {
     try {
       final raw = await _channel.invokeMapMethod<dynamic, dynamic>('readRichClipboard');
@@ -409,10 +441,45 @@ class SecureSharePlatformChannel {
     }
   }
 
+  /// Keeps Android discovery/listener alive in a lock-free standby FGS while visible.
+  static Future<bool> startStandbyDiscoveryService() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>('startStandbyDiscoveryService') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Posts a native OS notification on Android or Linux.
+  static Future<bool> showNotification({
+    required String title,
+    required String body,
+    bool urgent = false,
+    int? id,
+  }) async {
+    if (!(Platform.isAndroid || Platform.isLinux)) return false;
+    try {
+      final res = await _channel.invokeMethod<bool>(
+        'showNotification',
+        {
+          'title': title,
+          'body': body,
+          'urgent': urgent,
+          if (id != null) 'id': id,
+        },
+      );
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Configures the native desktop system tray / menu-bar icon & close-to-tray behavior (#35).
   static Future<bool> configureSystemTray({
     required bool enabled,
     required String statusLabel,
+    List<Map<String, String>>? clipboardPeers,
   }) async {
     if (!(Platform.isLinux || Platform.isWindows || Platform.isMacOS)) {
       return false;
@@ -423,6 +490,7 @@ class SecureSharePlatformChannel {
         {
           'enabled': enabled,
           'statusLabel': statusLabel,
+          if (clipboardPeers != null) 'clipboardPeers': clipboardPeers,
         },
       );
       return res ?? false;

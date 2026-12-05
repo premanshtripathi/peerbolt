@@ -1,3 +1,4 @@
+#include <unistd.h>
 #include "my_application.h"
 
 #include <flutter_linux/flutter_linux.h>
@@ -212,6 +213,133 @@ void show_main_window() {
   }
 }
 
+GtkWidget* g_tray_clipboard_item = nullptr;
+GtkMenu* g_tray_clipboard_submenu = nullptr;
+
+void on_tray_send_clipboard_clicked(GtkMenuItem* item, gpointer user_data) {
+  const char* peer_id =
+      static_cast<const char*>(g_object_get_data(G_OBJECT(item), "peer_id"));
+  if (peer_id == nullptr || g_native_channel == nullptr) return;
+  g_autoptr(FlValue) args = fl_value_new_map();
+  fl_value_set_string_take(args, "peerId", fl_value_new_string(peer_id));
+  fl_method_channel_invoke_method(g_native_channel, "onTraySendClipboard", args,
+                                  nullptr, nullptr, nullptr);
+}
+
+void rebuild_tray_clipboard_submenu(FlValue* peers_list) {
+  if (g_tray_clipboard_item == nullptr) return;
+  if (g_tray_clipboard_submenu != nullptr) {
+    GList* children =
+        gtk_container_get_children(GTK_CONTAINER(g_tray_clipboard_submenu));
+    for (GList* it = children; it != nullptr; it = it->next) {
+      gtk_widget_destroy(GTK_WIDGET(it->data));
+    }
+    g_list_free(children);
+  } else {
+    g_tray_clipboard_submenu = GTK_MENU(gtk_menu_new());
+    gtk_menu_item_set_submenu(GTK_MENU_ITEM(g_tray_clipboard_item),
+                              GTK_WIDGET(g_tray_clipboard_submenu));
+  }
+
+  size_t added = 0;
+  if (peers_list != nullptr && fl_value_get_type(peers_list) == FL_VALUE_TYPE_LIST) {
+    const size_t n = fl_value_get_length(peers_list);
+    for (size_t i = 0; i < n; ++i) {
+      FlValue* item_val = fl_value_get_list_value(peers_list, i);
+      if (item_val == nullptr || fl_value_get_type(item_val) != FL_VALUE_TYPE_MAP) {
+        continue;
+      }
+      FlValue* id_val = fl_value_lookup_string(item_val, "peerId");
+      FlValue* name_val = fl_value_lookup_string(item_val, "displayName");
+      if (id_val == nullptr || fl_value_get_type(id_val) != FL_VALUE_TYPE_STRING ||
+          name_val == nullptr || fl_value_get_type(name_val) != FL_VALUE_TYPE_STRING) {
+        continue;
+      }
+      const char* pid = fl_value_get_string(id_val);
+      const char* name = fl_value_get_string(name_val);
+      GtkWidget* mi = gtk_menu_item_new_with_label(name);
+      g_object_set_data_full(G_OBJECT(mi), "peer_id", g_strdup(pid), g_free);
+      g_signal_connect(mi, "activate",
+                       G_CALLBACK(on_tray_send_clipboard_clicked), nullptr);
+      gtk_menu_shell_append(GTK_MENU_SHELL(g_tray_clipboard_submenu), mi);
+      ++added;
+    }
+  }
+  if (added == 0) {
+    GtkWidget* empty_mi = gtk_menu_item_new_with_label("No online trusted peers");
+    gtk_widget_set_sensitive(empty_mi, FALSE);
+    gtk_menu_shell_append(GTK_MENU_SHELL(g_tray_clipboard_submenu), empty_mi);
+  }
+  gtk_widget_show_all(GTK_WIDGET(g_tray_clipboard_submenu));
+}
+
+static bool write_linux_clipboard_text(const char* text) {
+  if (text == nullptr || text[0] == '\0') return false;
+  bool ok = false;
+  const char* wayland = g_getenv("WAYLAND_DISPLAY");
+  if (wayland != nullptr && wayland[0] != '\0') {
+    gchar* wl_copy = g_find_program_in_path("wl-copy");
+    if (wl_copy != nullptr) {
+      const gchar* argv[] = {wl_copy, "--type", "text/plain;charset=utf-8", nullptr};
+      gint stdin_fd = -1;
+      GError* err = nullptr;
+      if (g_spawn_async_with_pipes(nullptr, const_cast<gchar**>(argv), nullptr,
+                                   G_SPAWN_DEFAULT, nullptr, nullptr, nullptr,
+                                   &stdin_fd, nullptr, nullptr, &err)) {
+        size_t len = strlen(text);
+        size_t written = 0;
+        while (written < len) {
+          ssize_t n = write(stdin_fd, text + written, len - written);
+          if (n <= 0) break;
+          written += static_cast<size_t>(n);
+        }
+        close(stdin_fd);
+        ok = (written == len);
+      } else if (err != nullptr) {
+        g_error_free(err);
+      }
+      g_free(wl_copy);
+    }
+  }
+  GtkClipboard* cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+  if (cb != nullptr) {
+    gtk_clipboard_set_text(cb, text, -1);
+    gtk_clipboard_store(cb);
+    if (wayland == nullptr || wayland[0] == '\0') ok = true;
+  }
+  return ok;
+}
+
+bool show_linux_notification(const char* title, const char* body, bool urgent) {
+  GError* err = nullptr;
+  GDBusConnection* bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &err);
+  if (err != nullptr) {
+    g_error_free(err);
+  }
+  if (bus == nullptr) return false;
+
+  GVariantBuilder actions_builder;
+  g_variant_builder_init(&actions_builder, G_VARIANT_TYPE("as"));
+  GVariantBuilder hints_builder;
+  g_variant_builder_init(&hints_builder, G_VARIANT_TYPE("a{sv}"));
+  g_variant_builder_add(&hints_builder, "{sv}", "urgency",
+                        g_variant_new_byte(urgent ? 2 : 1));
+
+  GVariant* params = g_variant_new(
+      "(susssasa{sv}i)", "SecureShare", static_cast<guint32>(0),
+      "network-transmit-receive", title != nullptr ? title : "SecureShare",
+      body != nullptr ? body : "", &actions_builder, &hints_builder,
+      urgent ? 8000 : 5000);
+
+  g_dbus_connection_call(bus, "org.freedesktop.Notifications",
+                         "/org/freedesktop/Notifications",
+                         "org.freedesktop.Notifications", "Notify", params,
+                         nullptr, G_DBUS_CALL_FLAGS_NONE, 2000, nullptr,
+                         nullptr, nullptr);
+  g_object_unref(bus);
+  return true;
+}
+
 void on_tray_open_clicked(GtkMenuItem* item, gpointer user_data) {
   show_main_window();
 }
@@ -273,6 +401,13 @@ bool ensure_linux_tray_initialized() {
   g_tray_status_item = gtk_menu_item_new_with_label("SecureShare — Ready");
   gtk_widget_set_sensitive(g_tray_status_item, FALSE);
   gtk_menu_shell_append(GTK_MENU_SHELL(g_tray_menu), g_tray_status_item);
+
+  gtk_menu_shell_append(GTK_MENU_SHELL(g_tray_menu),
+                        gtk_separator_menu_item_new());
+
+  g_tray_clipboard_item = gtk_menu_item_new_with_label("Send Clipboard");
+  rebuild_tray_clipboard_submenu(nullptr);
+  gtk_menu_shell_append(GTK_MENU_SHELL(g_tray_menu), g_tray_clipboard_item);
 
   gtk_menu_shell_append(GTK_MENU_SHELL(g_tray_menu),
                         gtk_separator_menu_item_new());
@@ -419,11 +554,52 @@ static void secureshare_method_call_cb(FlMethodChannel* channel,
       }
     }
     update_linux_tray(enabled, status_label);
+    if (g_tray_available && args != nullptr &&
+        fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
+      FlValue* peers_val = fl_value_lookup_string(args, "clipboardPeers");
+      if (peers_val != nullptr) {
+        rebuild_tray_clipboard_submenu(peers_val);
+      }
+    }
     g_autoptr(FlValue) result = fl_value_new_bool(g_tray_available);
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+  } else if (strcmp(method, "showNotification") == 0) {
+    FlValue* args = fl_method_call_get_args(method_call);
+    const char* title = "SecureShare";
+    const char* body = "";
+    bool urgent = false;
+    if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
+      FlValue* t_val = fl_value_lookup_string(args, "title");
+      if (t_val != nullptr && fl_value_get_type(t_val) == FL_VALUE_TYPE_STRING) {
+        title = fl_value_get_string(t_val);
+      }
+      FlValue* b_val = fl_value_lookup_string(args, "body");
+      if (b_val != nullptr && fl_value_get_type(b_val) == FL_VALUE_TYPE_STRING) {
+        body = fl_value_get_string(b_val);
+      }
+      FlValue* u_val = fl_value_lookup_string(args, "urgent");
+      if (u_val != nullptr && fl_value_get_type(u_val) == FL_VALUE_TYPE_BOOL) {
+        urgent = fl_value_get_bool(u_val);
+      }
+    }
+    bool ok = show_linux_notification(title, body, urgent);
+    g_autoptr(FlValue) result = fl_value_new_bool(ok);
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
   } else if (strcmp(method, "bringWindowToFront") == 0) {
     show_main_window();
     g_autoptr(FlValue) result = fl_value_new_bool(TRUE);
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+  } else if (strcmp(method, "writeClipboardText") == 0) {
+    FlValue* args = fl_method_call_get_args(method_call);
+    const char* text = "";
+    if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
+      FlValue* t_val = fl_value_lookup_string(args, "text");
+      if (t_val != nullptr && fl_value_get_type(t_val) == FL_VALUE_TYPE_STRING) {
+        text = fl_value_get_string(t_val);
+      }
+    }
+    bool ok = write_linux_clipboard_text(text);
+    g_autoptr(FlValue) result = fl_value_new_bool(ok);
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
   } else if (strcmp(method, "readRichClipboard") == 0) {
     g_autoptr(FlValue) result = read_linux_rich_clipboard();

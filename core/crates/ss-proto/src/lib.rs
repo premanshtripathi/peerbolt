@@ -24,7 +24,8 @@ pub use error::ProtoError;
 pub use frame::{FrameFlags, FrameHeader, FrameType, WireErrorCode};
 pub use hello::{
     negotiate, CipherSuite, Hello, HelloIntent, NegotiatedParams, TransportRole, CIPHER_AES_GCM_HW,
-    CIPHER_CHACHA20_POLY1305, FEATURE_AWARE_BRIDGE, FEATURE_MULTIPATH, FEATURE_ZSTD,
+    CIPHER_CHACHA20_POLY1305, FEATURE_AWARE_BRIDGE, FEATURE_MULTIPATH, FEATURE_PAIR_ONLY,
+    FEATURE_PROBE_ONLY, FEATURE_ZSTD,
 };
 pub use limits::*;
 pub use messages::{

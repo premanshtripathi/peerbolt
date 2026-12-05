@@ -92,7 +92,13 @@ class _HeaderRow extends ConsumerWidget {
       FfiSessionState.connecting => (Icons.wifi_find, Colors.blue, 'Connecting…'),
       FfiSessionState.handshaking => (Icons.lock_outline, Colors.blue, 'Securing connection…'),
       FfiSessionState.waitingForSas => (Icons.verified_user_outlined, Colors.indigo, 'Verifying security code…'),
-      FfiSessionState.waitingForAccept => (Icons.hourglass_top, Colors.amber.shade800, 'Waiting for receiver…'),
+      FfiSessionState.waitingForAccept => (
+        Icons.hourglass_top,
+        Colors.amber.shade800,
+        (session != null && ref.read(engineServiceProvider).isReceiveSession(session))
+            ? 'Waiting for your approval…'
+            : 'Waiting for receiver…',
+      ),
       FfiSessionState.manifest => (Icons.list_alt, Colors.blue, 'Preparing files…'),
       FfiSessionState.reconnecting => (
           Icons.refresh,

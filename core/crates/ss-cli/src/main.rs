@@ -795,6 +795,7 @@ fn measure_noise_resolver_speed(
         device_class: "desktop".into(),
         os: None,
         os_version: None,
+        display_name: None,
     };
     let mut msg2_buf = [0u8; 2048];
     let len2 = listener.write_msg2(&msg2_payload, &mut msg2_buf)?;

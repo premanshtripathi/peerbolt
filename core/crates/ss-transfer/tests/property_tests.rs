@@ -50,6 +50,7 @@ fn create_record_session_pair() -> (RecordSession, RecordSession) {
         device_class: "desktop".into(),
         os: None,
         os_version: None,
+        display_name: None,
     };
 
     let mut msg2_buf = [0u8; 2048];

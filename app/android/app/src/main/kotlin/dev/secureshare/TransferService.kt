@@ -36,6 +36,7 @@ class TransferService : Service() {
         const val TIMEOUT_NOTIFICATION_ID = 53331
         const val ACTION_START = "dev.secureshare.action.START"
         const val ACTION_STOP = "dev.secureshare.action.STOP"
+        const val ACTION_START_STANDBY = "dev.secureshare.action.START_STANDBY"
         const val ACTION_CANCEL_TRANSFER = "dev.secureshare.action.CANCEL_TRANSFER"
         const val ACTION_TIMEOUT_PAUSE = "dev.secureshare.action.TIMEOUT_PAUSE"
         const val ACTION_RESUME = "dev.secureshare.action.RESUME"
@@ -317,9 +318,12 @@ class TransferService : Service() {
         }
     }
 
+    @Volatile private var isStandbyMode: Boolean = false
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                isStandbyMode = false
                 releaseTransferLocks()
                 if (!isForegroundStarted) {
                     ensureForeground("SecureShare", "Finishing transfer...", indeterminate = false, includeCancelAction = false)
@@ -355,7 +359,17 @@ class TransferService : Service() {
                 sendBroadcast(cancelBroadcast)
                 return START_NOT_STICKY
             }
+            ACTION_START_STANDBY -> {
+                isStandbyMode = true
+                releaseTransferLocks()
+                if (!ensureForeground("SecureShare Ready", "Discoverable on local network", indeterminate = false, includeCancelAction = false)) {
+                    isStandbyMode = false
+                    stopSelf(startId)
+                }
+                return START_NOT_STICKY
+            }
             ACTION_START, null -> {
+                isStandbyMode = false
                 val intentGen = intent?.getLongExtra(EXTRA_GENERATION, -1L) ?: -1L
                 if (intentGen > 0L && intentGen != serviceGeneration.get()) {
                     Log.i(TAG, "Ignoring stale ACTION_START (gen=$intentGen, current=${serviceGeneration.get()})")
@@ -379,6 +393,16 @@ class TransferService : Service() {
             }
         }
         return START_NOT_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (!isForegroundStarted || isStandbyMode) {
+            isStandbyMode = false
+            releaseTransferLocks()
+            exitForeground()
+            stopSelf()
+        }
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {

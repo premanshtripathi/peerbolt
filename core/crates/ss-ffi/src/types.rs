@@ -646,6 +646,17 @@ pub enum FfiEngineEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         peer_device_os: Option<String>,
     },
+    /// Zero-file mutual pairing completed and peer was promoted to Trusted.
+    PeerPaired {
+        /// Session identifier.
+        session: u32,
+        /// Remote Peer ID string.
+        peer_id: String,
+        /// Verified remote peer display name.
+        peer_name: String,
+        /// Resulting trust level.
+        trust_level: FfiTrustLevel,
+    },
     /// Transfer session successfully completed and verified.
     SessionCompleted {
         /// Session identifier.
@@ -746,6 +757,17 @@ impl From<EngineEvent> for FfiEngineEvent {
                 digits,
                 words,
                 key_changed_warning,
+            },
+            EngineEvent::PeerPaired {
+                session,
+                peer_id,
+                peer_name,
+                trust_level,
+            } => FfiEngineEvent::PeerPaired {
+                session,
+                peer_id: peer_id.to_string(),
+                peer_name,
+                trust_level: trust_level.into(),
             },
             EngineEvent::SessionStateChanged {
                 session,
@@ -878,6 +900,35 @@ pub struct FfiTrustedPeer {
     /// Maximum auto-accept session size in bytes.
     #[serde(default)]
     pub max_session_bytes: u64,
+}
+
+/// Result of probing a remote peer for reachability and identity before sending/pairing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FfiPeerProbeResult {
+    /// Concrete `ip:port` address that answered the probe.
+    pub resolved_addr: String,
+    /// Measured TCP + Hello round-trip time in milliseconds.
+    pub rtt_ms: u16,
+    /// Cryptographic 16-byte Peer ID hex.
+    pub peer_id_hex: String,
+    /// Responder's display name if available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    /// Responder's device class (e.g. `"desktop"`, `"phone"`).
+    pub device_class: String,
+    /// Responder's OS family (e.g. `"linux"`, `"android"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_os: Option<String>,
+    /// Responder's coarse OS version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os_version: Option<String>,
+    /// Responder's application version string.
+    pub app_version: String,
+    /// Current local trust level for this peer.
+    pub trust_level: FfiTrustLevel,
+    /// True if remote peer is in `Trusted Only` mode and withheld its display name.
+    #[serde(default)]
+    pub visibility_restricted: bool,
 }
 
 #[cfg(test)]

@@ -24,6 +24,12 @@ pub const FEATURE_MULTIPATH: u16 = 1 << 1;
 /// Feature bit 2: Wi-Fi Aware bridge supported.
 pub const FEATURE_AWARE_BRIDGE: u16 = 1 << 2;
 
+/// Feature bit 3: Lightweight peer reachability probe (Msg1/Msg2 only, no transfer).
+pub const FEATURE_PROBE_ONLY: u16 = 1 << 3;
+
+/// Feature bit 4: Zero-file mutual SAS pairing session (promotes both peers to Trusted).
+pub const FEATURE_PAIR_ONLY: u16 = 1 << 4;
+
 /// Transport role of the peer on this TCP connection (§6.6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[repr(u8)]

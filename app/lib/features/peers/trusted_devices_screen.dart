@@ -290,7 +290,7 @@ class TrustedDevicesScreen extends ConsumerWidget {
                                       style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
                                     ),
                                     subtitle: const Text(
-                                      'Save safe files up to 2 GiB without an Offer popup',
+                                      'Save safe files up to the size limit below without an Offer popup',
                                       style: TextStyle(fontSize: 11),
                                     ),
                                     value: peer.autoAcceptFiles,
@@ -300,9 +300,50 @@ class TrustedDevicesScreen extends ConsumerWidget {
                                             autoAcceptFiles: val,
                                             autoAcceptClipboard: peer.autoAcceptClipboard,
                                             autoCopyClipboard: peer.autoCopyClipboard,
+                                            maxSessionBytes: peer.maxSessionBytes,
                                           );
                                     },
                                   ),
+                                  if (peer.autoAcceptFiles)
+                                    Padding(
+                                      padding: const EdgeInsets.only(left: 4, right: 4, bottom: 4),
+                                      child: Row(
+                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          const Text(
+                                            'Auto-accept max size',
+                                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+                                          ),
+                                          DropdownButton<int>(
+                                            isDense: true,
+                                            value: const [
+                                              2 * 1024 * 1024 * 1024,
+                                              10 * 1024 * 1024 * 1024,
+                                              50 * 1024 * 1024 * 1024,
+                                              10 * 1024 * 1024 * 1024 * 1024,
+                                            ].contains(peer.maxSessionBytes)
+                                                ? peer.maxSessionBytes
+                                                : 2 * 1024 * 1024 * 1024,
+                                            items: const [
+                                              DropdownMenuItem(value: 2 * 1024 * 1024 * 1024, child: Text('2 GiB')),
+                                              DropdownMenuItem(value: 10 * 1024 * 1024 * 1024, child: Text('10 GiB')),
+                                              DropdownMenuItem(value: 50 * 1024 * 1024 * 1024, child: Text('50 GiB')),
+                                              DropdownMenuItem(value: 10 * 1024 * 1024 * 1024 * 1024, child: Text('Unlimited')),
+                                            ],
+                                            onChanged: (cap) {
+                                              if (cap == null) return;
+                                              ref.read(trustedPeersProvider.notifier).setPolicy(
+                                                    peerId: peer.peerIdHex,
+                                                    autoAcceptFiles: peer.autoAcceptFiles,
+                                                    autoAcceptClipboard: peer.autoAcceptClipboard,
+                                                    autoCopyClipboard: peer.autoCopyClipboard,
+                                                    maxSessionBytes: cap,
+                                                  );
+                                            },
+                                          ),
+                                        ],
+                                      ),
+                                    ),
                                   SwitchListTile(
                                     dense: true,
                                     contentPadding: const EdgeInsets.only(left: 4, right: 0),
@@ -320,7 +361,8 @@ class TrustedDevicesScreen extends ConsumerWidget {
                                             peerId: peer.peerIdHex,
                                             autoAcceptFiles: peer.autoAcceptFiles,
                                             autoAcceptClipboard: val,
-                                            autoCopyClipboard: val ? peer.autoCopyClipboard : false,
+                                            autoCopyClipboard: peer.autoCopyClipboard,
+                                            maxSessionBytes: peer.maxSessionBytes,
                                           );
                                     },
                                   ),
@@ -332,20 +374,19 @@ class TrustedDevicesScreen extends ConsumerWidget {
                                       style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
                                     ),
                                     subtitle: const Text(
-                                      'Copy received text to OS clipboard automatically',
+                                      'Copy received clipboard text to OS clipboard automatically',
                                       style: TextStyle(fontSize: 11),
                                     ),
-                                    value: peer.autoAcceptClipboard && peer.autoCopyClipboard,
-                                    onChanged: peer.autoAcceptClipboard
-                                        ? (val) {
-                                            ref.read(trustedPeersProvider.notifier).setPolicy(
-                                                  peerId: peer.peerIdHex,
-                                                  autoAcceptFiles: peer.autoAcceptFiles,
-                                                  autoAcceptClipboard: peer.autoAcceptClipboard,
-                                                  autoCopyClipboard: val,
-                                                );
-                                          }
-                                        : null,
+                                    value: peer.autoCopyClipboard,
+                                    onChanged: (val) {
+                                      ref.read(trustedPeersProvider.notifier).setPolicy(
+                                            peerId: peer.peerIdHex,
+                                            autoAcceptFiles: peer.autoAcceptFiles,
+                                            autoAcceptClipboard: peer.autoAcceptClipboard,
+                                            autoCopyClipboard: val,
+                                            maxSessionBytes: peer.maxSessionBytes,
+                                          );
+                                    },
                                   ),
                                 ],
                               ],

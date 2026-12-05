@@ -74,8 +74,11 @@ class _SecureShareAppState extends ConsumerState<SecureShareApp>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && Platform.isAndroid) {
-      unawaited(_syncAndroidStorageOnResume());
+    if (state == AppLifecycleState.resumed) {
+      unawaited(ref.read(engineServiceProvider).refreshDiscoveryOnResume());
+      if (Platform.isAndroid) {
+        unawaited(_syncAndroidStorageOnResume());
+      }
     } else if (state == AppLifecycleState.detached) {
       ref.read(engineServiceProvider).dispose();
     }
@@ -138,6 +141,19 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
     }
     return '$bytes B';
   }
+  String _formatBytes(int bytes) {
+    if (bytes >= 1024 * 1024 * 1024) {
+      return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+    }
+    if (bytes >= 1024 * 1024) {
+      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+    if (bytes >= 1024) {
+      return '${(bytes / 1024).toStringAsFixed(0)} KB';
+    }
+    return '$bytes B';
+  }
+
   StreamSubscription<FfiEngineEvent>? _eventSub;
   StreamSubscription<int>? _restartSub;
   StreamSubscription<PendingSharePayload>? _shareSub;
@@ -148,6 +164,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
   final Set<int> _handledFailureSessions = <int>{};
   final Set<int> _shownOfferSessions = <int>{};
   final Set<int> _shownSasSessions = <int>{};
+  final Set<int> _terminalSessions = <int>{};
   final List<FfiEngineEvent> _modalQueue = <FfiEngineEvent>[];
   bool _modalShowing = false;
   int? _activeModalSession;
@@ -169,6 +186,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
       _handledFailureSessions.clear();
       _shownOfferSessions.clear();
       _shownSasSessions.clear();
+      _terminalSessions.clear();
       _modalQueue.clear();
       _dismissModalIfSessionMatches(_activeModalSession ?? -1);
       if (mounted) {
@@ -231,12 +249,32 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
 
   void _enqueueModal(FfiEngineEvent event) {
     _modalQueue.add(event);
-    _pumpModalQueue();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _pumpModalQueue();
+    });
   }
 
   void _pumpModalQueue() {
     if (_modalShowing || _modalQueue.isEmpty || !mounted) return;
-    final next = _modalQueue.removeAt(0);
+    if (Platform.isAndroid &&
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    FfiEngineEvent? next;
+    while (_modalQueue.isNotEmpty) {
+      final candidate = _modalQueue.removeAt(0);
+      final sess = candidate is IncomingOfferEvent
+          ? candidate.session
+          : (candidate is SasReadyEvent ? candidate.session : null);
+      if (sess != null && _terminalSessions.contains(sess)) continue;
+      if (candidate is IncomingOfferEvent &&
+          !ref.read(pendingOffersProvider).any((o) => o.session == candidate.session)) {
+        continue;
+      }
+      next = candidate;
+      break;
+    }
+    if (next == null) return;
     _modalShowing = true;
     _dismissActiveModal = null;
 
@@ -275,6 +313,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
   }
 
   void _dismissModalIfSessionMatches(int session) {
+    _terminalSessions.add(session);
     _modalQueue.removeWhere((ev) {
       if (ev is IncomingOfferEvent) return ev.session == session;
       if (ev is SasReadyEvent) return ev.session == session;
@@ -295,6 +334,18 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
         return;
       }
       if (_shownOfferSessions.add(event.session) && mounted) {
+        final isBg = WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed;
+        if (isBg) {
+          final kindLabel = event.isClipboard
+              ? 'Clipboard drop'
+              : '${event.totalFiles} file${event.totalFiles == 1 ? '' : 's'}';
+          unawaited(SecureSharePlatformChannel.showNotification(
+            title: 'Incoming from ${event.senderName}',
+            body: '$kindLabel — tap to review',
+            urgent: true,
+            id: 54000 + (event.session % 500),
+          ));
+        }
         unawaited(SecureSharePlatformChannel.bringWindowToFront());
         _enqueueModal(event);
       }
@@ -302,6 +353,14 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
     }
     if (event is SasReadyEvent) {
       if (_shownSasSessions.add(event.session) && mounted) {
+        if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+          unawaited(SecureSharePlatformChannel.showNotification(
+            title: 'Verify code with ${event.peerName}',
+            body: 'Pairing code: ${event.digits}',
+            urgent: true,
+            id: 54500 + (event.session % 500),
+          ));
+        }
         _enqueueModal(event);
       }
       return;
@@ -311,12 +370,37 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
             event.state == FfiSessionState.manifest)) {
       ref.read(trustedPeersProvider.notifier).refresh();
     }
+    if (event is SessionStateEvent && event.state == FfiSessionState.manifest) {
+      _dismissModalIfSessionMatches(event.session);
+    }
+    if (event is PeerPairedEvent) {
+      _dismissModalIfSessionMatches(event.session);
+      ref.read(trustedPeersProvider.notifier).refresh();
+      if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        unawaited(SecureSharePlatformChannel.showNotification(
+          title: 'Device paired',
+          body: '${event.peerName} is now trusted.',
+          id: 55500 + (event.session % 500),
+        ));
+      } else if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Paired & trusted: ${event.peerName}')),
+        );
+      }
+      return;
+    }
     if (event is SessionCompletedEvent) {
       _dismissModalIfSessionMatches(event.session);
       ref.read(partialTransfersProvider.notifier).loadActiveDir();
       ref.read(trustedPeersProvider.notifier).refresh();
       if (!event.success) {
         _handleFailedOrCancelledSession(event.session, cancelled: false);
+      } else if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        unawaited(SecureSharePlatformChannel.showNotification(
+          title: 'Transfer complete',
+          body: 'Session #${event.session} finished successfully.',
+          id: 55000 + (event.session % 500),
+        ));
       }
     } else if (event is SessionStateEvent &&
         (event.state == FfiSessionState.failed ||
@@ -543,6 +627,66 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
               ),
             ),
               // Decoupled 10 Hz Progress Card pinned above navigation bar (§9.2)
+              Builder(
+                builder: (ctx) {
+                  final pending = ref.watch(pendingOffersProvider);
+                  if (pending.isEmpty) return const SizedBox.shrink();
+                  final offer = pending.first;
+                  final engine = ref.read(engineServiceProvider);
+                  return Card(
+                    margin: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+                    color: Theme.of(ctx).colorScheme.primaryContainer,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      child: Row(
+                        children: [
+                          Icon(
+                            offer.isClipboard ? Icons.content_paste_go : Icons.download_rounded,
+                            color: Theme.of(ctx).colorScheme.onPrimaryContainer,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  '${offer.isClipboard ? "Clipboard" : "Incoming"} from ${offer.senderName}',
+                                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                Text(
+                                  '${offer.totalFiles} item(s) · ${_formatBytes(offer.totalBytes)}',
+                                  style: const TextStyle(fontSize: 11.5),
+                                ),
+                              ],
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () {
+                              ref.read(pendingOffersProvider.notifier).removeSession(offer.session);
+                              _dismissModalIfSessionMatches(offer.session);
+                              engine.declineOffer(offer.session, blockPeer: false);
+                            },
+                            child: const Text('Decline'),
+                          ),
+                          const SizedBox(width: 4),
+                          FilledButton(
+                            onPressed: () async {
+                              final (ok, destDir) = await engine.prepareReceiveDir(offer.session);
+                              if (!ok) return;
+                              ref.read(pendingOffersProvider.notifier).removeSession(offer.session);
+                              _dismissModalIfSessionMatches(offer.session);
+                              engine.acceptOffer(session: offer.session, destDir: destDir);
+                            },
+                            child: const Text('Accept'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
               const TransferProgressCard(),
             ],
           ),

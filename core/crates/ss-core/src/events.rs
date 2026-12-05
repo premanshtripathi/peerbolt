@@ -137,6 +137,18 @@ pub enum EngineEvent {
         detail: Option<String>,
     },
 
+    /// Zero-file mutual pairing completed and peer was promoted to Trusted.
+    PeerPaired {
+        /// Session identifier.
+        session: u32,
+        /// Derived remote Peer ID.
+        peer_id: PeerId,
+        /// Verified remote peer display name.
+        peer_name: String,
+        /// Resulting trust level (typically `TrustLevel::Trusted`).
+        trust_level: TrustLevel,
+    },
+
     /// Transfer session successfully completed.
     SessionCompleted {
         /// Session identifier.

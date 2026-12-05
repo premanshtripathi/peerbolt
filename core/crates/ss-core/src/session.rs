@@ -23,13 +23,13 @@ use ss_crypto::noise::{
 use ss_crypto::qr::{QrNonceRegistry, QrPairingPayload};
 use ss_crypto::trust::{PeerRecord, PeerVerificationResult, TrustLevel, TrustStore};
 use ss_net::race::ConnectedLink;
-use ss_proto::frame::WireErrorCode;
+use ss_proto::frame::{FrameHeader, FrameType, WireErrorCode};
 use ss_proto::hello::{
     negotiate, CipherSuite, Hello, HelloIntent, TransportRole, CIPHER_AES_GCM_HW,
-    CIPHER_CHACHA20_POLY1305, FEATURE_MULTIPATH,
+    CIPHER_CHACHA20_POLY1305, FEATURE_MULTIPATH, FEATURE_PAIR_ONLY,
 };
 use ss_proto::limits::HELLO_LEN;
-use ss_proto::messages::{CollisionPolicy, Offer};
+use ss_proto::messages::{decode_cbor, encode_cbor, CollisionPolicy, Offer, SessionEndPayload};
 use ss_storage::journal::Journal;
 use ss_storage::sink::LocalDirStorageProvider;
 use ss_storage::source::{SourceInput, SourceReader, SourceScanner};
@@ -504,6 +504,7 @@ pub async fn run_listener_control_handshake<S: AsyncRead + AsyncWrite + Unpin>(
         listener_hello,
         device_class,
         os_ver.as_deref(),
+        None,
     )
     .await
 }
@@ -516,6 +517,7 @@ pub async fn run_listener_control_handshake_with_os<S: AsyncRead + AsyncWrite + 
     listener_hello: &Hello,
     device_class: &str,
     os_version: Option<&str>,
+    display_name: Option<&str>,
 ) -> Result<(ControlHandshakeOutcome, Duration), CoreError> {
     let negotiated = negotiate(dialer_hello, listener_hello)?;
     let prologue = control_prologue(&dialer_hello.encode(), &listener_hello.encode());
@@ -540,6 +542,9 @@ pub async fn run_listener_control_handshake_with_os<S: AsyncRead + AsyncWrite + 
         device_class: device_class.to_string(),
         os: Some(std::env::consts::OS.to_string()),
         os_version: os_version.map(ToString::to_string),
+        display_name: display_name
+            .filter(|s| !s.trim().is_empty())
+            .map(ToString::to_string),
     };
     let mut msg2_buf = [0u8; MAX_HANDSHAKE_MSG_LEN];
     let len2 = handshake.write_msg2(&msg2_payload, &mut msg2_buf)?;
@@ -770,6 +775,7 @@ pub async fn execute_session(
                 &local_hello,
                 &ctx.local_device_class,
                 ctx.local_os_version.as_deref(),
+                Some(&display_name),
             )
             .await?
         }
@@ -812,7 +818,23 @@ pub async fn execute_session(
     let remote_static_pub = outcome.remote_static_pub;
     let remote_peer_id = PeerId::from_public_key(&remote_static_pub);
     let session_id = outcome.session_id;
-    let peer_name = outcome.msg3.display_name.clone();
+    let peer_name = match transport_role {
+        TransportRole::Listener => outcome.msg3.display_name.clone(),
+        TransportRole::Dialer => outcome
+            .msg2
+            .display_name
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| {
+                ctx.trust_store
+                    .lock()
+                    .unwrap()
+                    .get(&remote_peer_id)
+                    .map(|r| r.last_display_name.clone())
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| primary_link.candidate.remote_addr.ip().to_string())
+            }),
+    };
     let negotiated_suite = primary_link.negotiated.cipher_suite;
     let handshake_hash = outcome.handshake_hash;
     let (remote_os_version, remote_app_version) = match transport_role {
@@ -1090,7 +1112,80 @@ pub async fn execute_session(
         }
     }
 
-    let control_stream = FramedRecordStream::new(primary_link.stream, outcome.record_session);
+    let mut control_stream = FramedRecordStream::new(primary_link.stream, outcome.record_session);
+
+    let is_pair_only = ((local_hello.feature_bits & FEATURE_PAIR_ONLY) != 0)
+        || ((primary_link.peer_hello.feature_bits & FEATURE_PAIR_ONLY) != 0);
+    if is_pair_only {
+        let end_payload = encode_cbor(&SessionEndPayload {
+            files_transferred: 0,
+            bytes_transferred: 0,
+            failures: 0,
+        })?;
+        let end_hdr = FrameHeader {
+            ty: FrameType::SessionEnd,
+            flags: ss_proto::FrameFlags(0),
+            unit_id: 0,
+            offset: 0,
+            len: end_payload.len() as u32,
+        };
+        control_stream.send_frame(&end_hdr, &end_payload).await?;
+
+        let peer_frame =
+            tokio::time::timeout(Duration::from_secs(125), control_stream.recv_frame())
+                .await
+                .map_err(|_| {
+                    CoreError::Auth("Timed out waiting for remote pairing confirmation".into())
+                })??;
+
+        match peer_frame {
+            Some((hdr, body)) if hdr.ty == FrameType::SessionEnd => {
+                let _ = decode_cbor::<SessionEndPayload>(&body)?;
+            }
+            _ => {
+                return Err(CoreError::Auth(
+                    "Remote peer cancelled or rejected pairing".into(),
+                ));
+            }
+        }
+
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        {
+            let mut store = ctx.trust_store.lock().unwrap();
+            let existing_policy = store
+                .get(&remote_peer_id)
+                .and_then(|r| r.auto_accept_policy.clone());
+            let first_seen = store
+                .get(&remote_peer_id)
+                .map(|r| r.first_seen)
+                .unwrap_or(now);
+            let pair_secret = store
+                .get(&remote_peer_id)
+                .and_then(|r| r.pair_secret.clone());
+            store.insert(PeerRecord {
+                peer_id: remote_peer_id,
+                static_pub: remote_static_pub,
+                first_seen,
+                last_seen: now,
+                last_display_name: peer_name.clone(),
+                level: TrustLevel::Trusted,
+                auto_accept_policy: Some(existing_policy.unwrap_or_default()),
+                pair_secret,
+            });
+        }
+
+        let _ = ctx.event_tx.send(EngineEvent::PeerPaired {
+            session: session_handle,
+            peer_id: remote_peer_id,
+            peer_name: peer_name.clone(),
+            trust_level: TrustLevel::Trusted,
+        });
+        ctx.set_state(SessionState::Completed, Some("Paired and trusted".into()));
+        return Ok(());
+    }
 
     // 4. Data Connection Binding (NNpsk0 Multiplexer §5.4, #21)
     let negotiated_suite = primary_link.negotiated.cipher_suite;

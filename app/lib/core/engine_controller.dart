@@ -334,6 +334,9 @@ class SecureShareEngineService {
   bool _minimizeToTray = Platform.isLinux || Platform.isWindows || Platform.isMacOS;
   FfiVisibilityMode _activeVisibility = FfiVisibilityMode.everyone;
   FfiVisibilityMode get activeVisibility => _activeVisibility;
+  final StreamController<FfiVisibilityMode> _visibilityController =
+      StreamController<FfiVisibilityMode>.broadcast();
+  Stream<FfiVisibilityMode> get visibilityStream => _visibilityController.stream;
   String _androidThermalStatus = 'none';
   Timer? _androidThermalTimer;
   Timer? _clipboardSweepTimer;
@@ -773,6 +776,7 @@ class SecureShareEngineService {
         'unredactedLogging': _unredactedLogging,
         'dimScreenWhileTransferring': _dimScreenWhileTransferring,
         'minimizeToTray': _minimizeToTray,
+        'visibility': _activeVisibility.toJson(),
       });
       await _settingsFile.writeAsString(payload, flush: true);
     } catch (e) {
@@ -1064,6 +1068,10 @@ class SecureShareEngineService {
     _dimScreenWhileTransferring = (saved['dimScreenWhileTransferring'] as bool?) ?? false;
     final defaultTray = Platform.isLinux || Platform.isWindows || Platform.isMacOS;
     _minimizeToTray = (saved['minimizeToTray'] as bool?) ?? defaultTray;
+    if (saved['visibility'] != null) {
+      _activeVisibility = FfiVisibilityMode.fromJson(saved['visibility']);
+      _visibilityController.add(_activeVisibility);
+    }
 
     if (Platform.isAndroid) {
       await SecureSharePlatformChannel.acquireMulticastLock();
@@ -1448,7 +1456,14 @@ class SecureShareEngineService {
               )
               .toList();
         }
-        if (Platform.isAndroid &&
+        final isTerminalTick = tick.state == FfiSessionState.completed ||
+            tick.state == FfiSessionState.cancelled ||
+            tick.state == FfiSessionState.failed;
+        if (isTerminalTick) {
+          if (_activeTransferSessions.remove(tick.session)) {
+            _syncTransferKeepAlive();
+          }
+        } else if (Platform.isAndroid &&
             _androidFgsStarted &&
             _activeTransferSessions.contains(tick.session)) {
           final nowMs = DateTime.now().millisecondsSinceEpoch;
@@ -1514,8 +1529,10 @@ class SecureShareEngineService {
 
   void setVisibility(FfiVisibilityMode mode, {int durationSecs = 0}) {
     _activeVisibility = mode;
+    _visibilityController.add(mode);
     _bindings.setVisibility(mode, durationSecs: durationSecs);
     _syncDesktopTray();
+    unawaited(_writePersistedSettings());
   }
 
   List<FfiInterfaceInfo> scanInterfaces() => _bindings.scanInterfaces();

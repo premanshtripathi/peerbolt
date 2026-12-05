@@ -809,11 +809,13 @@ class TransferPlatformPlugin :
             return
         }
         try {
+            val gen = TransferService.beginGeneration()
             val intent = Intent(ctx, TransferService::class.java).apply {
                 action = TransferService.ACTION_START
                 putExtra(TransferService.EXTRA_TITLE, title)
                 putExtra(TransferService.EXTRA_CONTENT, content)
                 putExtra(TransferService.EXTRA_SESSION_ID, sessionId)
+                putExtra(TransferService.EXTRA_GENERATION, gen)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 ctx.startForegroundService(intent)
@@ -837,6 +839,7 @@ class TransferPlatformPlugin :
             return
         }
         try {
+            TransferService.cancelCurrentGeneration(ctx)
             val intent = Intent(ctx, TransferService::class.java).apply {
                 action = TransferService.ACTION_STOP
             }

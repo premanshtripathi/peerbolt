@@ -15,6 +15,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Android Foreground Service for SecureShare (§8.2, §9.4, Phase 5 #29 & Appendix C.2).
@@ -44,11 +45,30 @@ class TransferService : Service() {
         const val EXTRA_MAX = "extra_max"
         const val EXTRA_INDETERMINATE = "extra_indeterminate"
         const val EXTRA_SESSION_ID = "extra_session_id"
+        const val EXTRA_GENERATION = "extra_generation"
         // Safety cap on wake lock in case the process is never stopped cleanly (6 hours)
         private const val WAKE_LOCK_TIMEOUT_MS = 6L * 60L * 60L * 1000L
 
+        private val notifLock = Any()
+        private val serviceGeneration = AtomicLong(0L)
+
         @Volatile
         private var activeServiceRunning: Boolean = false
+
+        fun beginGeneration(): Long = synchronized(notifLock) {
+            serviceGeneration.incrementAndGet()
+        }
+
+        fun cancelCurrentGeneration(ctx: Context) = synchronized(notifLock) {
+            serviceGeneration.incrementAndGet()
+            activeServiceRunning = false
+            try {
+                val manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                manager?.cancel(NOTIFICATION_ID)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to cancel transfer notification: ${e.message}")
+            }
+        }
 
         fun updateProgressIfRunning(
             ctx: Context,
@@ -58,7 +78,7 @@ class TransferService : Service() {
             max: Int,
             indeterminate: Boolean,
             sessionId: Int
-        ): Boolean {
+        ): Boolean = synchronized(notifLock) {
             if (!activeServiceRunning) return false
             return try {
                 val manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
@@ -263,20 +283,27 @@ class TransferService : Service() {
         }
     }
 
-    private fun exitForeground() {
+    private fun exitForeground() = synchronized(notifLock) {
         activeServiceRunning = false
-        if (!isForegroundStarted) return
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-            } else {
-                @Suppress("DEPRECATION")
-                stopForeground(true)
+        if (isForegroundStarted) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                } else {
+                    @Suppress("DEPRECATION")
+                    stopForeground(true)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "stopForeground failed: ${e.message}")
+            } finally {
+                isForegroundStarted = false
             }
+        }
+        try {
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            manager?.cancel(NOTIFICATION_ID)
         } catch (e: Exception) {
-            Log.w(TAG, "stopForeground failed: ${e.message}")
-        } finally {
-            isForegroundStarted = false
+            Log.w(TAG, "cancel(NOTIFICATION_ID) failed: ${e.message}")
         }
     }
 
@@ -329,6 +356,14 @@ class TransferService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_START, null -> {
+                val intentGen = intent?.getLongExtra(EXTRA_GENERATION, -1L) ?: -1L
+                if (intentGen > 0L && intentGen != serviceGeneration.get()) {
+                    Log.i(TAG, "Ignoring stale ACTION_START (gen=$intentGen, current=${serviceGeneration.get()})")
+                    releaseTransferLocks()
+                    exitForeground()
+                    stopSelf(startId)
+                    return START_NOT_STICKY
+                }
                 val title = intent?.getStringExtra(EXTRA_TITLE) ?: "SecureShare Active"
                 val content = intent?.getStringExtra(EXTRA_CONTENT) ?: "File transfer in progress..."
                 val progress = intent?.getIntExtra(EXTRA_PROGRESS, 0) ?: 0

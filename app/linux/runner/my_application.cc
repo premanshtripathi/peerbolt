@@ -13,6 +13,9 @@
 static int g_sleep_inhibit_fd = -1;
 static FlMethodChannel* g_native_channel = nullptr;
 static GtkWindow* g_main_window = nullptr;
+static FlView* g_fl_view = nullptr;
+static int g_restore_w = 0;
+static int g_restore_h = 0;
 static GApplication* g_app_instance = nullptr;
 static gboolean g_is_drag_hovering = FALSE;
 static gboolean g_minimize_to_tray = FALSE;
@@ -143,11 +146,70 @@ FlValue* read_linux_rich_clipboard() {
   return map;
 }
 
+void queue_resize_recursive(GtkWidget* widget) {
+  if (widget == nullptr) return;
+  if (GTK_IS_CONTAINER(widget)) {
+    GList* children = gtk_container_get_children(GTK_CONTAINER(widget));
+    for (GList* it = children; it != nullptr; it = it->next) {
+      queue_resize_recursive(GTK_WIDGET(it->data));
+    }
+    g_list_free(children);
+  }
+  gtk_widget_queue_resize(widget);
+  gtk_widget_queue_draw(widget);
+}
+
+gboolean restore_wayland_size_cb(gpointer user_data) {
+  if (g_main_window != nullptr &&
+      gtk_widget_get_visible(GTK_WIDGET(g_main_window)) &&
+      g_restore_w > 1 && g_restore_h > 1) {
+    gtk_window_resize(g_main_window, g_restore_w, g_restore_h);
+    if (g_fl_view != nullptr) {
+      queue_resize_recursive(GTK_WIDGET(g_fl_view));
+    }
+    gtk_widget_queue_draw(GTK_WIDGET(g_main_window));
+  }
+  return G_SOURCE_REMOVE;
+}
+
+gboolean nudge_wayland_redraw_cb(gpointer user_data) {
+  if (g_main_window == nullptr ||
+      !gtk_widget_get_visible(GTK_WIDGET(g_main_window))) {
+    return G_SOURCE_REMOVE;
+  }
+  if (g_fl_view != nullptr) {
+    queue_resize_recursive(GTK_WIDGET(g_fl_view));
+  }
+  int w = 0, h = 0;
+  gtk_window_get_size(g_main_window, &w, &h);
+  if (w > 1 && h > 1) {
+    g_restore_w = w;
+    g_restore_h = h;
+    gtk_window_resize(g_main_window, w + 1, h);
+    g_timeout_add(20, restore_wayland_size_cb, nullptr);
+  }
+  return G_SOURCE_REMOVE;
+}
+
+gboolean on_window_map_event(GtkWidget* widget, GdkEvent* event, gpointer user_data) {
+  if (g_fl_view != nullptr) {
+    queue_resize_recursive(GTK_WIDGET(g_fl_view));
+  }
+  return FALSE;
+}
+
 void show_main_window() {
   if (g_main_window == nullptr) return;
+  const gboolean was_hidden = !gtk_widget_get_visible(GTK_WIDGET(g_main_window));
   gtk_widget_show(GTK_WIDGET(g_main_window));
   gtk_window_deiconify(g_main_window);
   gtk_window_present(g_main_window);
+  if (was_hidden) {
+    if (g_fl_view != nullptr) {
+      queue_resize_recursive(GTK_WIDGET(g_fl_view));
+    }
+    g_timeout_add(40, nudge_wayland_redraw_cb, nullptr);
+  }
 }
 
 void on_tray_open_clicked(GtkMenuItem* item, gpointer user_data) {
@@ -396,6 +458,8 @@ static void my_application_activate(GApplication* application) {
   gtk_window_set_default_size(window, 1280, 720);
   g_signal_connect(GTK_WIDGET(window), "delete-event",
                    G_CALLBACK(on_window_delete_event), nullptr);
+  g_signal_connect(GTK_WIDGET(window), "map-event",
+                   G_CALLBACK(on_window_map_event), nullptr);
 
   // If you want to use a header bar, uncomment the following lines.
   // Header bars are commonly used in GNOME based desktop environments and
@@ -413,6 +477,7 @@ static void my_application_activate(GApplication* application) {
       project, self->dart_entrypoint_arguments);
 
   FlView* view = fl_view_new(project);
+  g_fl_view = view;
   GdkRGBA background_color;
   // Background defaults to black, override it here if necessary, e.g. #00000000
   // for transparent.

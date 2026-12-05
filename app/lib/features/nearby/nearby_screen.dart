@@ -31,6 +31,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
   FfiVisibilityMode _lastVisibleMode = FfiVisibilityMode.everyone;
   Timer? _visibilityRevertTimer;
   int _visibilitySecondsRemaining = 0;
+  StreamSubscription<FfiVisibilityMode>? _visibilitySub;
   WindowsFirewallStatus _windowsFirewallStatus = WindowsFirewallStatus.notApplicable;
   bool _dismissedFirewallBanner = false;
   bool _applyingFirewallRules = false;
@@ -38,6 +39,25 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
   @override
   void initState() {
     super.initState();
+    final initialEngine = ref.read(engineServiceProvider);
+    _visibility = initialEngine.activeVisibility;
+    if (_visibility != FfiVisibilityMode.hidden) {
+      _lastVisibleMode = _visibility;
+    }
+    _visibilitySub = initialEngine.visibilityStream.listen((mode) {
+      if (!mounted || _visibility == mode) return;
+      setState(() {
+        _visibility = mode;
+        if (mode != FfiVisibilityMode.hidden) {
+          _lastVisibleMode = mode;
+        }
+        if (mode != FfiVisibilityMode.everyone) {
+          _visibilityRevertTimer?.cancel();
+          _visibilityRevertTimer = null;
+          _visibilitySecondsRemaining = 0;
+        }
+      });
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final eng = ref.read(engineServiceProvider);
       if (mounted && _visibility != eng.activeVisibility) {
@@ -120,6 +140,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
 
   @override
   void dispose() {
+    _visibilitySub?.cancel();
     _visibilityRevertTimer?.cancel();
     super.dispose();
   }

@@ -420,11 +420,12 @@ impl FfiEngine {
     /// Starts local mDNS and UDP broadcast discovery.
     pub fn start_discovery(&self) -> Result<(), FfiCoreError> {
         run_async(self.runtime, async {
-            let mut iface_addrs: Vec<String> =
-                ss_net::interfaces::scan_interfaces(&ss_net::interfaces::InterfaceFilterPolicy::default())
-                    .into_iter()
-                    .flat_map(|i| i.ipv4.into_iter().map(|v| v.addr.to_string()))
-                    .collect();
+            let mut iface_addrs: Vec<String> = ss_net::interfaces::scan_interfaces(
+                &ss_net::interfaces::InterfaceFilterPolicy::default(),
+            )
+            .into_iter()
+            .flat_map(|i| i.ipv4.into_iter().map(|v| v.addr.to_string()))
+            .collect();
             iface_addrs.sort();
             iface_addrs.dedup();
             let iface_sig = iface_addrs.join(",");

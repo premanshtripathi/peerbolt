@@ -150,6 +150,7 @@ async fn test_e2e_mixed_path_rawfd_and_memory_sources_in_single_session() {
         assert!(completed, "Sender did not complete mixed zero-copy session");
     });
 
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut inputs = vec![
         SourceInput::Path(disk_path),
         SourceInput::Memory {

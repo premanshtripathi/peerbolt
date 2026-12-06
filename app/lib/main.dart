@@ -304,7 +304,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
   }
 
   Future<bool> _isAppUnfocused() async {
-    if (Platform.isLinux) {
+    if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
       return !(await SecureSharePlatformChannel.isWindowFocused());
     }
     return WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed;

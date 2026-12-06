@@ -142,6 +142,7 @@ enum TargetAddrsHelper {
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(not(unix), allow(dead_code))]
 struct FfiFdSourceItem {
     fd: i32,
     name: String,

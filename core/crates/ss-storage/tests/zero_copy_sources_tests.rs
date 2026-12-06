@@ -2,6 +2,7 @@ use ss_crypto::hash::fold_root;
 use ss_proto::limits::SEGMENT_LEN;
 use ss_storage::{sanitize_virtual_filename, SourceInput, SourceReader, SourceScanner};
 use std::sync::Arc;
+#[cfg_attr(not(unix), allow(unused_imports))]
 use tempfile::tempdir;
 
 #[test]

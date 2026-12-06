@@ -562,6 +562,7 @@ async fn test_remote_sender_cancel_dismisses_pending_receiver_offer_immediately(
     let recv_engine = ss_core::SecureShareEngine::start_with_state(
         ss_core::EngineConfig {
             display_name: "CancelReceiver".into(),
+            bind_addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
             default_dest_dir: dst_dir,
             ..Default::default()
         },
@@ -573,6 +574,7 @@ async fn test_remote_sender_cancel_dismisses_pending_receiver_offer_immediately(
     let sender_engine = ss_core::SecureShareEngine::start_with_state(
         ss_core::EngineConfig {
             display_name: "CancelSender".into(),
+            bind_addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
             default_dest_dir: dir.path().join("sender_dst"),
             ..Default::default()
         },

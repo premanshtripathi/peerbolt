@@ -239,7 +239,7 @@ class SecureShareEngineService {
       );
     }
 
-    if (Platform.isAndroid || Platform.isLinux) {
+    if (Platform.isAndroid || Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
       _notifActionSub?.cancel();
       _notifActionSub = SecureSharePlatformChannel.notificationActionStream
           .listen((ev) => unawaited(_handleNotificationAction(ev)));

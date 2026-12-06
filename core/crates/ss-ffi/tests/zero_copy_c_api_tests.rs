@@ -1,5 +1,6 @@
 use std::ffi::{CStr, CString};
 
+#[cfg_attr(not(unix), allow(unused_imports))]
 use ss_ffi::c_api::{ss_ffi_free_string, ss_ffi_send_memory_blob, ss_ffi_send_to_peer};
 
 unsafe fn take_json(ptr: *mut std::os::raw::c_char) -> serde_json::Value {

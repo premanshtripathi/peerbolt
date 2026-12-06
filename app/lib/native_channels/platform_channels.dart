@@ -530,7 +530,7 @@ class SecureSharePlatformChannel {
     List<NotificationActionMap>? actions,
     String? copyText,
   }) async {
-    if (!(Platform.isAndroid || Platform.isLinux)) return false;
+    if (!(Platform.isAndroid || Platform.isLinux || Platform.isWindows || Platform.isMacOS)) return false;
     try {
       final res = await _channel.invokeMethod<bool>(
         'showNotification',
@@ -551,14 +551,14 @@ class SecureSharePlatformChannel {
   }
 
   static Future<void> dismissNotification(int id) async {
-    if (!(Platform.isAndroid || Platform.isLinux) || id == 0) return;
+    if (!(Platform.isAndroid || Platform.isLinux || Platform.isWindows || Platform.isMacOS) || id == 0) return;
     try {
       await _channel.invokeMethod<bool>('dismissNotification', {'id': id});
     } catch (_) {}
   }
 
   static Future<bool> isWindowFocused() async {
-    if (!Platform.isLinux) return true;
+    if (!(Platform.isLinux || Platform.isWindows || Platform.isMacOS)) return true;
     try {
       return await _channel.invokeMethod<bool>('isWindowFocused') ?? true;
     } catch (_) {

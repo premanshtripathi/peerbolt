@@ -92,7 +92,7 @@ fn test_nested_partial_list_delete_and_journal_cleanup() {
     )
     .unwrap();
 
-    let nested_dir = dest.join("folder/sub");
+    let nested_dir = dest.join("folder").join("sub");
     std::fs::create_dir_all(&nested_dir).unwrap();
     let nested_part = nested_dir.join("movie.mp4.part");
     std::fs::write(&nested_part, vec![0u8; 4096]).unwrap();

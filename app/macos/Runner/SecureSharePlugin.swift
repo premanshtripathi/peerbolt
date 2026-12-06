@@ -9,8 +9,9 @@ import Darwin
 import Network
 import CryptoKit
 import Security
+import UserNotifications
 
-public class SecureSharePlugin: NSObject, FlutterPlugin {
+public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCenterDelegate {
     private var channel: FlutterMethodChannel?
     private var nwBrowser: NWBrowser?
     private var nwListener: NWListener?
@@ -21,6 +22,9 @@ public class SecureSharePlugin: NSObject, FlutterPlugin {
     private var cachedWrappingKey: SymmetricKey?
     private var statusItem: NSStatusItem?
     private var statusMenuItem: NSMenuItem?
+    private var clipboardSubmenu: NSMenu?
+    private var trayClipboardPeers: [(id: String, name: String)] = []
+    private var notifAuthRequested = false
     private static var minimizeToTrayEnabled = false
     private static var forceQuitRequested = false
 
@@ -113,15 +117,46 @@ public class SecureSharePlugin: NSObject, FlutterPlugin {
         case "configureSystemTray":
             let args = call.arguments as? [String: Any]
             let enabled = args?["enabled"] as? Bool ?? false
-            let statusLabel = args?["statusLabel"] as? String ?? "SecureShare — Ready"
+            let statusLabel = args?["statusLabel"] as? String ?? "SecureShare - Ready"
+            var parsedPeers: [(id: String, name: String)]? = nil
+            if let rawPeers = args?["clipboardPeers"] as? [[String: Any]] {
+                parsedPeers = rawPeers.compactMap { item in
+                    let pid = (item["peerId"] as? String) ?? (item["id"] as? String) ?? (item["peer_id"] as? String) ?? ""
+                    let name = (item["name"] as? String) ?? (item["displayName"] as? String) ?? ""
+                    guard !pid.isEmpty, !name.isEmpty else { return nil }
+                    return (id: pid, name: name)
+                }
+            }
             DispatchQueue.main.async {
-                self.configureSystemTrayInternal(enabled: enabled, statusLabel: statusLabel)
+                self.configureSystemTrayInternal(enabled: enabled, statusLabel: statusLabel, clipboardPeers: parsedPeers)
                 result(enabled)
             }
 
         case "bringWindowToFront":
             DispatchQueue.main.async {
                 self.bringWindowToFrontInternal()
+                result(true)
+            }
+
+        case "isWindowFocused":
+            DispatchQueue.main.async {
+                let focused = NSApp.isActive && NSApp.windows.contains { win in
+                    win.isVisible && !win.isMiniaturized && win.isKeyWindow
+                }
+                result(focused)
+            }
+
+        case "showNotification":
+            let args = call.arguments as? [String: Any] ?? [:]
+            DispatchQueue.main.async {
+                self.showNotificationInternal(args: args, result: result)
+            }
+
+        case "dismissNotification":
+            let args = call.arguments as? [String: Any]
+            let id = (args?["id"] as? NSNumber)?.intValue ?? 0
+            DispatchQueue.main.async {
+                self.dismissNotificationInternal(id: id)
                 result(true)
             }
 
@@ -169,13 +204,21 @@ public class SecureSharePlugin: NSObject, FlutterPlugin {
 
     // MARK: - Menu-Bar System Tray (#35)
 
-    private func configureSystemTrayInternal(enabled: Bool, statusLabel: String) {
+    private func configureSystemTrayInternal(
+        enabled: Bool,
+        statusLabel: String,
+        clipboardPeers: [(id: String, name: String)]?
+    ) {
         SecureSharePlugin.minimizeToTrayEnabled = enabled
+        if let peers = clipboardPeers {
+            self.trayClipboardPeers = peers
+        }
         if !enabled {
             if let existing = statusItem {
                 NSStatusBar.system.removeStatusItem(existing)
                 statusItem = nil
                 statusMenuItem = nil
+                clipboardSubmenu = nil
             }
             return
         }
@@ -198,6 +241,12 @@ public class SecureSharePlugin: NSObject, FlutterPlugin {
             menu.addItem(stItem)
             menu.addItem(NSMenuItem.separator())
 
+            let sendClipRoot = NSMenuItem(title: "Send Clipboard", action: nil, keyEquivalent: "")
+            let clipSub = NSMenu()
+            sendClipRoot.submenu = clipSub
+            menu.addItem(sendClipRoot)
+            menu.addItem(NSMenuItem.separator())
+
             let openItem = NSMenuItem(title: "Open SecureShare", action: #selector(handleTrayOpen), keyEquivalent: "")
             openItem.target = self
             menu.addItem(openItem)
@@ -209,8 +258,149 @@ public class SecureSharePlugin: NSObject, FlutterPlugin {
             item.menu = menu
             self.statusItem = item
             self.statusMenuItem = stItem
+            self.clipboardSubmenu = clipSub
         } else {
             self.statusMenuItem?.title = statusLabel
+        }
+        rebuildClipboardSubmenu()
+    }
+
+    private func rebuildClipboardSubmenu() {
+        guard let sub = clipboardSubmenu else { return }
+        sub.removeAllItems()
+        if trayClipboardPeers.isEmpty {
+            let empty = NSMenuItem(title: "No online trusted peers", action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            sub.addItem(empty)
+            return
+        }
+        for peer in trayClipboardPeers {
+            let item = NSMenuItem(title: peer.name, action: #selector(handleTraySendClipboard(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = peer.id
+            sub.addItem(item)
+        }
+    }
+
+    @objc private func handleTraySendClipboard(_ sender: NSMenuItem) {
+        guard let peerId = sender.representedObject as? String, !peerId.isEmpty else { return }
+        channel?.invokeMethod("onTraySendClipboard", arguments: ["peerId": peerId])
+    }
+
+    // MARK: - Actionable Native Notifications (Phase 2A)
+
+    private func showNotificationInternal(args: [String: Any], result: @escaping FlutterResult) {
+        guard Bundle.main.bundleIdentifier != nil else {
+            result(false)
+            return
+        }
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        if !notifAuthRequested {
+            notifAuthRequested = true
+            center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        }
+
+        let title = (args["title"] as? String) ?? "SecureShare"
+        let body = (args["body"] as? String) ?? ""
+        let notifId = (args["id"] as? NSNumber)?.intValue ?? Int.random(in: 10000...999999)
+        let session = (args["session"] as? NSNumber)?.intValue ?? 0
+        let copyText = args["copyText"] as? String ?? ""
+        let rawActions = args["actions"] as? [[String: Any]] ?? []
+
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        content.userInfo = [
+            "session": session,
+            "notifId": notifId,
+            "copyText": copyText
+        ]
+
+        let reqId = "ss_\(notifId)"
+        if !rawActions.isEmpty {
+            let catId = "ss_cat_\(notifId)"
+            let unActions: [UNNotificationAction] = rawActions.compactMap { m in
+                let aid = (m["id"] as? String) ?? (m["actionId"] as? String) ?? ""
+                let lbl = (m["label"] as? String) ?? (m["title"] as? String) ?? ""
+                guard !aid.isEmpty, !lbl.isEmpty else { return nil }
+                return UNNotificationAction(identifier: aid, title: lbl, options: [])
+            }
+            if !unActions.isEmpty {
+                content.categoryIdentifier = catId
+                let category = UNNotificationCategory(
+                    identifier: catId,
+                    actions: unActions,
+                    intentIdentifiers: [],
+                    options: []
+                )
+                center.getNotificationCategories { existing in
+                    var updated = existing.filter { $0.identifier != catId }
+                    updated.insert(category)
+                    center.setNotificationCategories(updated)
+                    let req = UNNotificationRequest(identifier: reqId, content: content, trigger: nil)
+                    center.add(req, withCompletionHandler: nil)
+                }
+                result(true)
+                return
+            }
+        }
+
+        let req = UNNotificationRequest(identifier: reqId, content: content, trigger: nil)
+        center.add(req, withCompletionHandler: nil)
+        result(true)
+    }
+
+    private func dismissNotificationInternal(id: Int) {
+        guard Bundle.main.bundleIdentifier != nil, id != 0 else { return }
+        let reqId = "ss_\(id)"
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [reqId])
+        center.removeDeliveredNotifications(withIdentifiers: [reqId])
+    }
+
+    public func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        if #available(macOS 11.0, *) {
+            completionHandler([.banner, .sound, .list])
+        } else {
+            completionHandler([.alert, .sound])
+        }
+    }
+
+    public func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let actionId = response.actionIdentifier
+        let userInfo = response.notification.request.content.userInfo
+        let session = (userInfo["session"] as? NSNumber)?.intValue ?? 0
+        let copyText = (userInfo["copyText"] as? String) ?? ""
+
+        DispatchQueue.main.async {
+            if actionId == UNNotificationDefaultActionIdentifier {
+                self.bringWindowToFrontInternal()
+            } else if actionId != UNNotificationDismissActionIdentifier {
+                if actionId == "copy", !copyText.isEmpty {
+                    let pb = NSPasteboard.general
+                    pb.clearContents()
+                    pb.setString(copyText, forType: .string)
+                }
+                var payload: [String: Any] = [
+                    "actionId": actionId,
+                    "session": session
+                ]
+                if !copyText.isEmpty {
+                    payload["copyText"] = copyText
+                }
+                self.channel?.invokeMethod("onNotificationAction", arguments: payload)
+            }
+            completionHandler()
         }
     }
 

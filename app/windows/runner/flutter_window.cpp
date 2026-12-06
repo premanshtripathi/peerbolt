@@ -187,6 +187,14 @@ flutter::EncodableMap ReadWindowsRichClipboard(HWND hwnd) {
 }
 }  // namespace
 
+constexpr UINT kToastActionMsg = WM_APP + 2;
+constexpr UINT kTrayMenuClipboardBaseId = 2000;
+
+struct ToastActionDispatch {
+  std::string action_id;
+  int session = 0;
+  int notif_id = 0;
+};
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
 
@@ -208,6 +216,16 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+
+  notifications_ = std::make_unique<secureshare::windows::WindowsNotificationManager>();
+  HWND main_hwnd = GetHandle();
+  notifications_->Initialize([main_hwnd](const std::string& action_id, int session, int notif_id) {
+    if (!main_hwnd || !IsWindow(main_hwnd)) return;
+    auto* payload = new ToastActionDispatch{action_id, session, notif_id};
+    if (!PostMessageW(main_hwnd, kToastActionMsg, 0, reinterpret_cast<LPARAM>(payload))) {
+      delete payload;
+    }
+  });
 
   native_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
       flutter_controller_->engine()->messenger(),
@@ -270,6 +288,8 @@ bool FlutterWindow::OnCreate() {
         } else if (method == "configureSystemTray") {
           bool enabled = false;
           std::string status = "SecureShare - Ready";
+          bool has_peers = false;
+          std::vector<std::pair<std::string, std::string>> peers;
           if (const auto* args = std::get_if<flutter::EncodableMap>(call.arguments())) {
             auto en_it = args->find(flutter::EncodableValue("enabled"));
             if (en_it != args->end()) {
@@ -283,11 +303,125 @@ bool FlutterWindow::OnCreate() {
                 status = *s;
               }
             }
+            auto peers_it = args->find(flutter::EncodableValue("clipboardPeers"));
+            if (peers_it != args->end()) {
+              if (const auto* list = std::get_if<flutter::EncodableList>(&peers_it->second)) {
+                has_peers = true;
+                for (const auto& item : *list) {
+                  if (const auto* mp = std::get_if<flutter::EncodableMap>(&item)) {
+                    std::string pid;
+                    std::string pname;
+                    for (const char* k : {"peerId", "id", "peer_id"}) {
+                      auto pit = mp->find(flutter::EncodableValue(k));
+                      if (pit != mp->end()) {
+                        if (const auto* s = std::get_if<std::string>(&pit->second); s && !s->empty()) { pid = *s; break; }
+                      }
+                    }
+                    for (const char* k : {"name", "displayName"}) {
+                      auto nit = mp->find(flutter::EncodableValue(k));
+                      if (nit != mp->end()) {
+                        if (const auto* s = std::get_if<std::string>(&nit->second); s && !s->empty()) { pname = *s; break; }
+                      }
+                    }
+                    if (!pid.empty() && !pname.empty()) {
+                      peers.emplace_back(pid, pname);
+                    }
+                  }
+                }
+              }
+            }
           }
-          ConfigureSystemTray(enabled, status);
+          ConfigureSystemTray(enabled, status, has_peers ? &peers : nullptr);
           result->Success(flutter::EncodableValue(tray_active_));
         } else if (method == "bringWindowToFront") {
           BringToFront();
+          result->Success(flutter::EncodableValue(true));
+        } else if (method == "isWindowFocused") {
+          result->Success(flutter::EncodableValue(IsWindowFocusedNow()));
+        } else if (method == "showNotification") {
+          std::string title = "SecureShare";
+          std::string body;
+          bool urgent = false;
+          int notif_id = ++next_notif_id_;
+          int session = 0;
+          std::string copy_text;
+          std::vector<secureshare::windows::ToastAction> actions;
+          if (const auto* args = std::get_if<flutter::EncodableMap>(call.arguments())) {
+            auto get_str = [&](const char* key) -> std::string {
+              auto it = args->find(flutter::EncodableValue(key));
+              if (it != args->end()) {
+                if (const auto* s = std::get_if<std::string>(&it->second)) return *s;
+              }
+              return std::string();
+            };
+            auto get_int = [&](const char* key, int fallback) -> int {
+              auto it = args->find(flutter::EncodableValue(key));
+              if (it != args->end()) {
+                if (const auto* v32 = std::get_if<int32_t>(&it->second)) return *v32;
+                if (const auto* v64 = std::get_if<int64_t>(&it->second)) return static_cast<int>(*v64);
+              }
+              return fallback;
+            };
+            std::string t = get_str("title");
+            if (!t.empty()) title = t;
+            body = get_str("body");
+            copy_text = get_str("copyText");
+            notif_id = get_int("id", notif_id);
+            session = get_int("session", 0);
+            auto urg_it = args->find(flutter::EncodableValue("urgent"));
+            if (urg_it != args->end()) {
+              if (const auto* b = std::get_if<bool>(&urg_it->second)) urgent = *b;
+            }
+            auto act_it = args->find(flutter::EncodableValue("actions"));
+            if (act_it != args->end()) {
+              if (const auto* list = std::get_if<flutter::EncodableList>(&act_it->second)) {
+                for (const auto& elem : *list) {
+                  if (const auto* mp = std::get_if<flutter::EncodableMap>(&elem)) {
+                    std::string aid;
+                    std::string lbl;
+                    auto id_it = mp->find(flutter::EncodableValue("id"));
+                    if (id_it == mp->end()) id_it = mp->find(flutter::EncodableValue("actionId"));
+                    if (id_it != mp->end()) {
+                      if (const auto* s = std::get_if<std::string>(&id_it->second)) aid = *s;
+                    }
+                    auto lb_it = mp->find(flutter::EncodableValue("label"));
+                    if (lb_it == mp->end()) lb_it = mp->find(flutter::EncodableValue("title"));
+                    if (lb_it != mp->end()) {
+                      if (const auto* s = std::get_if<std::string>(&lb_it->second)) lbl = *s;
+                    }
+                    if (!aid.empty() && !lbl.empty()) {
+                      actions.push_back({aid, lbl});
+                    }
+                  }
+                }
+              }
+            }
+          }
+          if (!copy_text.empty()) {
+            notif_copy_text_[notif_id] = copy_text;
+          } else {
+            notif_copy_text_.erase(notif_id);
+          }
+          bool shown = notifications_ &&
+                       notifications_->ShowToast(notif_id, session, title, body, urgent, actions);
+          if (!shown) {
+            ShowTrayBalloonFallback(title, body);
+            shown = tray_active_;
+          }
+          result->Success(flutter::EncodableValue(shown));
+        } else if (method == "dismissNotification") {
+          int notif_id = 0;
+          if (const auto* args = std::get_if<flutter::EncodableMap>(call.arguments())) {
+            auto it = args->find(flutter::EncodableValue("id"));
+            if (it != args->end()) {
+              if (const auto* v32 = std::get_if<int32_t>(&it->second)) notif_id = *v32;
+              if (const auto* v64 = std::get_if<int64_t>(&it->second)) notif_id = static_cast<int>(*v64);
+            }
+          }
+          if (notif_id != 0) {
+            notif_copy_text_.erase(notif_id);
+            if (notifications_) notifications_->DismissToast(notif_id);
+          }
           result->Success(flutter::EncodableValue(true));
         } else if (method == "readRichClipboard") {
           result->Success(flutter::EncodableValue(ReadWindowsRichClipboard(GetHandle())));
@@ -311,11 +445,16 @@ bool FlutterWindow::OnCreate() {
   return true;
 }
 
-void FlutterWindow::ConfigureSystemTray(bool enabled,
-                                        const std::string& status_label) {
+void FlutterWindow::ConfigureSystemTray(
+    bool enabled,
+    const std::string& status_label,
+    const std::vector<std::pair<std::string, std::string>>* clipboard_peers) {
   minimize_to_tray_ = enabled;
   if (!status_label.empty()) {
     tray_status_label_ = Utf8ToWide(status_label);
+  }
+  if (clipboard_peers != nullptr) {
+    tray_clipboard_peers_ = *clipboard_peers;
   }
   HWND hwnd = GetHandle();
   if (!hwnd) return;
@@ -365,12 +504,56 @@ void FlutterWindow::BringToFront() {
   SetForegroundWindow(hwnd);
 }
 
+bool FlutterWindow::IsWindowFocusedNow() {
+  HWND hwnd = GetHandle();
+  if (!hwnd) return false;
+  if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) return false;
+  return GetForegroundWindow() == hwnd;
+}
+
+void FlutterWindow::ShowTrayBalloonFallback(const std::string& title,
+                                            const std::string& body) {
+  if (!tray_active_) return;
+  HWND hwnd = GetHandle();
+  if (!hwnd) return;
+  NOTIFYICONDATAW nid{};
+  nid.cbSize = sizeof(NOTIFYICONDATAW);
+  nid.hWnd = hwnd;
+  nid.uID = kTrayIconId;
+  nid.uFlags = NIF_INFO;
+  nid.dwInfoFlags = NIIF_INFO;
+  std::wstring wt = Utf8ToWide(title);
+  std::wstring wb = Utf8ToWide(body);
+  wcsncpy_s(nid.szInfoTitle, _countof(nid.szInfoTitle), wt.c_str(), _TRUNCATE);
+  wcsncpy_s(nid.szInfo, _countof(nid.szInfo), wb.c_str(), _TRUNCATE);
+  Shell_NotifyIconW(NIM_MODIFY, &nid);
+}
+
 void FlutterWindow::ShowTrayContextMenu(HWND hwnd) {
   HMENU menu = CreatePopupMenu();
   if (!menu) return;
   AppendMenuW(menu, MF_STRING | MF_GRAYED, kTrayMenuStatusId,
               tray_status_label_.c_str());
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+
+  HMENU clip_menu = CreatePopupMenu();
+  if (clip_menu) {
+    if (tray_clipboard_peers_.empty()) {
+      AppendMenuW(clip_menu, MF_STRING | MF_GRAYED, 0,
+                  L"No online trusted peers");
+    } else {
+      for (size_t i = 0; i < tray_clipboard_peers_.size(); ++i) {
+        std::wstring label = Utf8ToWide(tray_clipboard_peers_[i].second);
+        AppendMenuW(clip_menu, MF_STRING,
+                    kTrayMenuClipboardBaseId + static_cast<UINT>(i),
+                    label.c_str());
+      }
+    }
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(clip_menu),
+                L"Send Clipboard");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  }
+
   AppendMenuW(menu, MF_STRING, kTrayMenuOpenId, L"Open SecureShare");
   AppendMenuW(menu, MF_STRING, kTrayMenuQuitId, L"Quit SecureShare");
 
@@ -386,10 +569,22 @@ void FlutterWindow::ShowTrayContextMenu(HWND hwnd) {
     force_quit_ = true;
     RemoveSystemTray();
     PostMessage(hwnd, WM_CLOSE, 0, 0);
+  } else if (cmd >= kTrayMenuClipboardBaseId &&
+             cmd < kTrayMenuClipboardBaseId + tray_clipboard_peers_.size()) {
+    size_t idx = static_cast<size_t>(cmd - kTrayMenuClipboardBaseId);
+    if (native_channel_) {
+      flutter::EncodableMap args;
+      args[flutter::EncodableValue("peerId")] =
+          flutter::EncodableValue(tray_clipboard_peers_[idx].first);
+      native_channel_->InvokeMethod(
+          "onTraySendClipboard",
+          std::make_unique<flutter::EncodableValue>(args));
+    }
   }
 }
 
 void FlutterWindow::OnDestroy() {
+  if (notifications_) { notifications_->Shutdown(); notifications_.reset(); }
   RemoveSystemTray();
   DragAcceptFiles(GetHandle(), FALSE);
   secureshare::windows::SetTransferPowerLock(false);
@@ -405,6 +600,12 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  // Intercept WM_CLOSE before Flutter's lifecycle manager can invoke didRequestAppExit() and dispose the Rust engine.
+  if (message == WM_CLOSE && !force_quit_ && minimize_to_tray_ && tray_active_) {
+    ShowWindow(hwnd, SW_HIDE);
+    return 0;
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
@@ -418,17 +619,52 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   switch (message) {
     case WM_CLOSE:
       if (!force_quit_ && minimize_to_tray_ && tray_active_) {
-        ShowWindow(window, SW_HIDE);
+        ShowWindow(hwnd, SW_HIDE);
         return 0;
       }
       break;
     case kTrayCallbackMsg:
-      if (lparam == WM_LBUTTONUP || lparam == WM_LBUTTONDBLCLK) {
+      if (lparam == WM_LBUTTONUP || lparam == WM_LBUTTONDBLCLK ||
+          lparam == NIN_BALLOONUSERCLICK) {
         BringToFront();
       } else if (lparam == WM_RBUTTONUP || lparam == WM_CONTEXTMENU) {
-        ShowTrayContextMenu(window);
+        ShowTrayContextMenu(hwnd);
       }
       return 0;
+    case kToastActionMsg: {
+      std::unique_ptr<ToastActionDispatch> payload(
+          reinterpret_cast<ToastActionDispatch*>(lparam));
+      if (!payload) return 0;
+      if (payload->action_id == "open") {
+        BringToFront();
+      } else {
+        std::string copy_text;
+        auto it = notif_copy_text_.find(payload->notif_id);
+        if (it != notif_copy_text_.end()) {
+          copy_text = it->second;
+          if (payload->action_id == "copy") {
+            secureshare::windows::WindowsNotificationManager::CopyUtf8ToClipboard(
+                hwnd, copy_text);
+          }
+          notif_copy_text_.erase(it);
+        }
+        if (native_channel_) {
+          flutter::EncodableMap args;
+          args[flutter::EncodableValue("actionId")] =
+              flutter::EncodableValue(payload->action_id);
+          args[flutter::EncodableValue("session")] =
+              flutter::EncodableValue(payload->session);
+          if (!copy_text.empty()) {
+            args[flutter::EncodableValue("copyText")] =
+                flutter::EncodableValue(copy_text);
+          }
+          native_channel_->InvokeMethod(
+              "onNotificationAction",
+              std::make_unique<flutter::EncodableValue>(args));
+        }
+      }
+      return 0;
+    }
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
       break;

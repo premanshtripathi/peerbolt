@@ -1926,11 +1926,15 @@ class SecureShareEngineService {
   }
 
   /// Starts a zero-file mutual SAS pairing session that promotes both peers to Trusted.
-  int pairPeer({
+  Future<int> pairPeer({
     required List<String> targetAddrs,
     String? qrUri,
   }) {
-    return _bindings.pairPeer(targetAddrs: targetAddrs, qrUri: qrUri);
+    final addrs = List<String>.from(targetAddrs);
+    return Isolate.run(() => SsFfiBindings().pairPeer(
+          targetAddrs: addrs,
+          qrUri: qrUri,
+        ));
   }
 
   void _recordOutgoingSessionMetadata({

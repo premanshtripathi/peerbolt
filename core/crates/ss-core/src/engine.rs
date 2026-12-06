@@ -1476,20 +1476,23 @@ impl SecureShareEngine {
             max_stagger: Duration::from_millis(400),
         };
 
-        let connected_link =
-            match connect_race_with_options(&candidates, Duration::from_secs(10), race_options)
-                .await
-            {
-                Ok(link) => link,
-                Err(e) => {
-                    let _ = self.inner.event_tx.send(EngineEvent::SessionStateChanged {
-                        session: session_handle,
-                        state: SessionState::Failed,
-                        detail: Some(format!("Connection failed: {e}")),
-                    });
-                    return Err(e.into());
-                }
-            };
+        let connected_link = match connect_race_with_options(
+            &candidates,
+            Duration::from_secs(4),
+            race_options,
+        )
+        .await
+        {
+            Ok(link) => link,
+            Err(e) => {
+                let _ = self.inner.event_tx.send(EngineEvent::SessionStateChanged {
+                    session: session_handle,
+                    state: SessionState::Failed,
+                    detail: Some(format!("Connection failed: {e}")),
+                });
+                return Err(e.into());
+            }
+        };
 
         let (sas_tx, sas_rx) = oneshot::channel();
         let session_cancel = self.inner.cancel_token.child_token();
@@ -1728,20 +1731,23 @@ impl SecureShareEngine {
             max_stagger: Duration::from_millis(400),
         };
 
-        let connected_link =
-            match connect_race_with_options(&candidates, Duration::from_secs(10), race_options)
-                .await
-            {
-                Ok(link) => link,
-                Err(e) => {
-                    let _ = self.inner.event_tx.send(EngineEvent::SessionStateChanged {
-                        session: session_handle,
-                        state: SessionState::Failed,
-                        detail: Some(format!("Connection failed: {e}")),
-                    });
-                    return Err(e.into());
-                }
-            };
+        let connected_link = match connect_race_with_options(
+            &candidates,
+            Duration::from_secs(4),
+            race_options,
+        )
+        .await
+        {
+            Ok(link) => link,
+            Err(e) => {
+                let _ = self.inner.event_tx.send(EngineEvent::SessionStateChanged {
+                    session: session_handle,
+                    state: SessionState::Failed,
+                    detail: Some(format!("Connection failed: {e}")),
+                });
+                return Err(e.into());
+            }
+        };
 
         let (sas_tx, sas_rx) = oneshot::channel();
         let session_cancel = self.inner.cancel_token.child_token();

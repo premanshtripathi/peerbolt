@@ -47,12 +47,16 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
     super.dispose();
   }
 
-  void _onDetect(BarcodeCapture capture) {
+  Future<void> _onDetect(BarcodeCapture capture) async {
     if (_handled) return;
     for (final barcode in capture.barcodes) {
       final raw = barcode.rawValue?.trim();
       if (raw != null && raw.isNotEmpty) {
         _handled = true;
+        try {
+          await _controller?.stop();
+        } catch (_) {}
+        if (!mounted) return;
         Navigator.of(context).pop(raw);
         return;
       }

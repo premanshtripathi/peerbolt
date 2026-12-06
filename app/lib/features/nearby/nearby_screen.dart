@@ -574,38 +574,132 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
         ? 'SecureShare Pairing QR'
         : resolved.targetAddrs.join(', ');
 
+    List<String> qrProbeAddrs = resolved.targetAddrs;
+    if (qrProbeAddrs.isEmpty && resolved.qrUri != null) {
+      final qp = Uri.tryParse(resolved.qrUri!)?.queryParameters;
+      final ip = qp?['ip']?.trim();
+      final port = qp?['port']?.trim() ?? qp?['p']?.trim() ?? '${PairingCode.basePort}';
+      if (ip != null && ip.isNotEmpty) {
+        qrProbeAddrs = [ip.contains(':') ? '[$ip]:$port' : '$ip:$port'];
+      }
+    }
+
+    bool probing = false;
+    FfiPeerProbeResult? probeResult;
+    String? probeError;
+
     final choice = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Pairing QR Scanned'),
-        content: Text('Ready to send to $targetLabel. Choose what to send:'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          TextButton.icon(
-            onPressed: () => Navigator.pop(ctx, 'pair'),
-            icon: const Icon(Icons.verified_user_outlined),
-            label: const Text('Pair Only'),
-          ),
-          TextButton.icon(
-            onPressed: () => Navigator.pop(ctx, 'folder'),
-            icon: const Icon(Icons.folder_outlined),
-            label: const Text('Folder'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, 'files'),
-            child: const Text('Send Files'),
-          ),
-        ],
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          Future<void> testQrConnection() async {
+            if (qrProbeAddrs.isEmpty) {
+              setDialogState(() => probeError = 'No reachable IP/port found in QR code.');
+              return;
+            }
+            setDialogState(() {
+              probing = true;
+              probeError = null;
+              probeResult = null;
+            });
+            try {
+              final res = await engine.probePeer(targetAddrs: qrProbeAddrs);
+              if (!ctx.mounted) return;
+              setDialogState(() {
+                probing = false;
+                probeResult = res;
+              });
+            } catch (e) {
+              if (!ctx.mounted) return;
+              setDialogState(() {
+                probing = false;
+                probeError = 'Unreachable: ${e.toString().replaceFirst('Exception: ', '')}';
+              });
+            }
+          }
+
+          return AlertDialog(
+            title: const Text('Pairing QR Scanned'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Ready to connect to $targetLabel. Choose an action:'),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: probing ? null : testQrConnection,
+                  icon: probing
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.network_check, size: 18),
+                  label: Text(probing ? 'Testing...' : 'Test Connection'),
+                ),
+                if (probeResult != null) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: Colors.green.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.check_circle, size: 16, color: Colors.green),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Reachable: ${(probeResult!.displayName?.isNotEmpty ?? false) ? probeResult!.displayName! : "Peer"} • ${probeResult!.rttMs} ms (${probeResult!.resolvedAddr})',
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                if (probeError != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    probeError!,
+                    style: const TextStyle(fontSize: 12, color: Colors.red),
+                  ),
+                ],
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancel'),
+              ),
+              TextButton.icon(
+                onPressed: () => Navigator.pop(ctx, 'pair'),
+                icon: const Icon(Icons.verified_user_outlined),
+                label: const Text('Pair Only'),
+              ),
+              TextButton.icon(
+                onPressed: () => Navigator.pop(ctx, 'folder'),
+                icon: const Icon(Icons.folder_outlined),
+                label: const Text('Folder'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, 'files'),
+                child: const Text('Send Files'),
+              ),
+            ],
+          );
+        },
       ),
     );
 
     if (!mounted || choice == null) return;
     if (choice == 'pair') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Connecting to peer for pairing...')),
+      );
       try {
-        final session = engine.pairPeer(
+        final session = await engine.pairPeer(
           targetAddrs: resolved.qrUri != null ? const [] : resolved.targetAddrs,
           qrUri: resolved.qrUri,
         );
@@ -911,9 +1005,18 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
           Future<void> runProbe() async {
             final resolved = parseOrSetError();
             if (resolved == null) return;
-            if (resolved.targetAddrs.isEmpty) {
+            var probeAddrs = resolved.targetAddrs;
+            if (probeAddrs.isEmpty && resolved.qrUri != null) {
+              final qp = Uri.tryParse(resolved.qrUri!)?.queryParameters;
+              final ip = qp?['ip']?.trim();
+              final port = qp?['port']?.trim() ?? qp?['p']?.trim() ?? '${PairingCode.basePort}';
+              if (ip != null && ip.isNotEmpty) {
+                probeAddrs = [ip.contains(':') ? '[$ip]:$port' : '$ip:$port'];
+              }
+            }
+            if (probeAddrs.isEmpty) {
               setDialogState(() {
-                errorText = 'QR URIs connect directly — tap Pair or Send Files.';
+                errorText = 'No reachable IP/port found in input.';
               });
               return;
             }
@@ -923,7 +1026,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
               probeResult = null;
             });
             try {
-              final res = await engine.probePeer(targetAddrs: resolved.targetAddrs);
+              final res = await engine.probePeer(targetAddrs: probeAddrs);
               if (!ctx.mounted) return;
               setDialogState(() {
                 probing = false;
@@ -938,13 +1041,18 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
             }
           }
 
-          void submit({required String mode}) {
+          Future<void> submit({required String mode}) async {
             final resolved = parseOrSetError();
             if (resolved == null) return;
             Navigator.pop(ctx);
             if (mode == 'pair') {
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Connecting to peer for pairing...')),
+                );
+              }
               try {
-                final session = engine.pairPeer(
+                final session = await engine.pairPeer(
                   targetAddrs: resolved.qrUri != null ? const [] : resolved.targetAddrs,
                   qrUri: resolved.qrUri,
                 );
@@ -1761,11 +1869,12 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                                 tooltip: 'Pair Device',
                                 onPressed: peer.addresses.isEmpty
                                     ? null
-                                    : () {
+                                    : () async {
                                         try {
-                                          final session = ref
+                                          final session = await ref
                                               .read(engineServiceProvider)
                                               .pairPeer(targetAddrs: peer.addresses);
+                                          if (!context.mounted) return;
                                           ScaffoldMessenger.of(context).showSnackBar(
                                             SnackBar(
                                               content: Text(
@@ -1774,6 +1883,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                                             ),
                                           );
                                         } catch (e) {
+                                          if (!context.mounted) return;
                                           ScaffoldMessenger.of(context).showSnackBar(
                                             SnackBar(
                                               content: Text('Pairing failed: $e'),

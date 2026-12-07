@@ -1,7 +1,7 @@
 import Cocoa
 import FlutterMacOS
 
-class MainFlutterWindow: NSWindow, NSWindowDelegate {
+class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     let windowFrame = self.frame
@@ -26,7 +26,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
     return true
   }
 
-  override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+  func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
     let hasFiles = sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
     if hasFiles {
       SecureSharePlugin.emitDragState(true)
@@ -35,15 +35,15 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
     return []
   }
 
-  override func draggingExited(_ sender: NSDraggingInfo?) {
+  func draggingExited(_ sender: NSDraggingInfo?) {
     SecureSharePlugin.emitDragState(false)
   }
 
-  override func draggingEnded(_ sender: NSDraggingInfo) {
+  func draggingEnded(_ sender: NSDraggingInfo) {
     SecureSharePlugin.emitDragState(false)
   }
 
-  override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+  func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
     SecureSharePlugin.emitDragState(false)
     guard let urls = sender.draggingPasteboard.readObjects(
       forClasses: [NSURL.self],

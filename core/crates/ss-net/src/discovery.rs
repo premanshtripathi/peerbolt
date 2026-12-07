@@ -164,7 +164,7 @@ impl Default for DiscoveryConfig {
             enable_mdns: true,
             enable_udp_beacon: true,
             enable_sweep_fallback: false,
-            sweep_timeout: Duration::from_secs(8),
+            sweep_timeout: Duration::from_secs(20),
         }
     }
 }

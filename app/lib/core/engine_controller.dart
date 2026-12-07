@@ -220,6 +220,7 @@ class SecureShareEngineService {
 
     if (Platform.isAndroid) {
       SecureSharePlatformChannel.ensureNativeCallbacksRegistered();
+      unawaited(_loadCachedTrustedAddrs());
       _androidNotifCancelSub?.cancel();
       _androidNotifCancelSub =
           SecureSharePlatformChannel.notificationCancelStream.listen(_handleNotificationCancel);
@@ -429,6 +430,7 @@ class SecureShareEngineService {
   final Map<String, FfiPeerInfo> _peersByAddr = <String, FfiPeerInfo>{};
   final Map<String, FfiPeerInfo> _peersByName = <String, FfiPeerInfo>{};
   final Map<String, FfiPeerInfo> _peersById = <String, FfiPeerInfo>{};
+  final Map<String, List<String>> _cachedTrustedAddrs = {};
   StreamSubscription<String>? _traySendClipboardSub;
   StreamSubscription<NotificationActionEvent>? _notifActionSub;
   StreamSubscription<QuickClipboardSendEvent>? _quickClipSendSub;
@@ -1259,6 +1261,34 @@ class SecureShareEngineService {
     if (peer.displayName.trim().isNotEmpty) {
       _peersByName[peer.displayName.trim().toLowerCase()] = peer;
     }
+    final incomingHosts = peer.addresses
+        .map((a) => a.split(':').first)
+        .where((h) => h.isNotEmpty && h != '127.0.0.1' && h != '::1')
+        .toSet();
+    final staleKeys = _peersById.entries.where((e) {
+      if (e.key == peer.peerIdHex) return false;
+      final existing = e.value;
+      if (peer.trustedPeerIdHex != null &&
+          peer.trustedPeerIdHex!.isNotEmpty &&
+          existing.trustedPeerIdHex == peer.trustedPeerIdHex) {
+        return true;
+      }
+      return incomingHosts.isNotEmpty &&
+          existing.addresses.any((a) => incomingHosts.contains(a.split(':').first));
+    }).map((e) => e.key).toList();
+    for (final k in staleKeys) {
+      _peersById.remove(k);
+    }
+    if (peer.isTrusted && peer.addresses.isNotEmpty) {
+      final cacheKey = (peer.trustedPeerIdHex != null && peer.trustedPeerIdHex!.isNotEmpty)
+          ? peer.trustedPeerIdHex!
+          : peer.peerIdHex;
+      final prevCached = _cachedTrustedAddrs[cacheKey];
+      if (prevCached == null || prevCached.join(',') != peer.addresses.join(',')) {
+        _cachedTrustedAddrs[cacheKey] = List<String>.from(peer.addresses);
+        unawaited(_persistCachedTrustedAddrs());
+      }
+    }
     final prev = _peersById[peer.peerIdHex];
     _peersById[peer.peerIdHex] = peer;
     if (peer.isTrusted || (prev != null && prev.isTrusted)) {
@@ -1622,15 +1652,70 @@ class SecureShareEngineService {
     }
   }
 
+  File? _cachedTrustedAddrsFile() {
+    try {
+      final parent = File(clipboardPendingDir()).parent;
+      return File('${parent.path}${Platform.pathSeparator}trusted_addrs_v1.json');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _loadCachedTrustedAddrs() async {
+    try {
+      final file = _cachedTrustedAddrsFile();
+      if (file == null || !await file.exists()) return;
+      final raw = await file.readAsString();
+      if (raw.isEmpty) return;
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      decoded.forEach((k, v) {
+        if (v is List) {
+          final addrs = v.whereType<String>().where((s) => s.isNotEmpty).toList();
+          if (addrs.isNotEmpty) _cachedTrustedAddrs[k] = addrs;
+        }
+      });
+      _syncDesktopTray();
+    } catch (_) {}
+  }
+
+  Future<void> _persistCachedTrustedAddrs() async {
+    try {
+      final file = _cachedTrustedAddrsFile();
+      if (file == null) return;
+      await file.writeAsString(jsonEncode(_cachedTrustedAddrs));
+    } catch (_) {}
+  }
+
   void _syncDesktopTray() {
     if (!(Platform.isLinux || Platform.isWindows || Platform.isMacOS)) return;
     final trayPeers = _peersById.values
         .where((p) => p.isTrusted && p.addresses.isNotEmpty)
         .toList()
       ..sort((a, b) => a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase()));
-    final clipboardPeers = trayPeers
-        .map<Map<String, String>>((p) => {'peerId': p.peerIdHex, 'displayName': p.displayName})
-        .toList();
+    final seenTrustedIds = <String>{};
+    final clipboardPeers = <Map<String, String>>[];
+    for (final p in trayPeers) {
+      final key = (p.trustedPeerIdHex != null && p.trustedPeerIdHex!.isNotEmpty)
+          ? p.trustedPeerIdHex!
+          : p.peerIdHex;
+      seenTrustedIds.add(key);
+      clipboardPeers.add({'peerId': key, 'displayName': p.displayName});
+    }
+    try {
+      final cachedOffline = listTrustedPeers()
+          .where((tp) =>
+              tp.trustLevel == FfiTrustLevel.trusted &&
+              !seenTrustedIds.contains(tp.peerIdHex) &&
+              (_cachedTrustedAddrs[tp.peerIdHex]?.isNotEmpty ?? false))
+          .toList()
+        ..sort((a, b) => a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase()));
+      for (final tp in cachedOffline) {
+        clipboardPeers.add({
+          'peerId': tp.peerIdHex,
+          'displayName': '${tp.displayName} (last seen)',
+        });
+      }
+    } catch (_) {}
     unawaited(
       SecureSharePlatformChannel.configureSystemTray(
         enabled: _minimizeToTray,
@@ -1767,13 +1852,24 @@ class SecureShareEngineService {
   }
 
   Future<void> _handleTraySendClipboard(String peerIdHex) async {
-    final peer = _peersById[peerIdHex];
-    if (peer == null || peer.addresses.isEmpty) {
+    final onlinePeer = findOnlinePeerById(peerIdHex);
+    final cachedAddrs = _cachedTrustedAddrs[peerIdHex];
+    final targetAddrs = (onlinePeer != null && onlinePeer.addresses.isNotEmpty)
+        ? onlinePeer.addresses
+        : (cachedAddrs ?? const <String>[]);
+    if (targetAddrs.isEmpty) {
       unawaited(SecureSharePlatformChannel.showNotification(
         title: 'Peer offline',
         body: 'Selected device is no longer reachable on the local network.',
       ));
       return;
+    }
+    var peerDisplayName = onlinePeer?.displayName ?? 'Trusted Peer';
+    if (onlinePeer == null) {
+      try {
+        final match = listTrustedPeers().where((p) => p.peerIdHex == peerIdHex);
+        if (match.isNotEmpty) peerDisplayName = match.first.displayName;
+      } catch (_) {}
     }
     final rich = await SecureSharePlatformChannel.readRichClipboard();
     if (rich.isEmpty) {
@@ -1788,19 +1884,19 @@ class SecureShareEngineService {
     try {
       if (payload.paths.isNotEmpty) {
         sendFiles(
-          targetAddrs: peer.addresses,
+          targetAddrs: targetAddrs,
           paths: payload.paths,
-          peerName: peer.displayName,
+          peerName: peerDisplayName,
           isClipboard: true,
         );
       } else if (payload.memoryBlobs.isNotEmpty) {
         for (final blob in payload.memoryBlobs) {
           sendMemoryBlob(
-            targetAddrs: peer.addresses,
+            targetAddrs: targetAddrs,
             name: blob.name,
             bytes: blob.bytes,
             mtimeNs: blob.mtimeNs == 0 ? null : blob.mtimeNs,
-            peerName: peer.displayName,
+            peerName: peerDisplayName,
             isClipboard: true,
           );
         }
@@ -1817,15 +1913,15 @@ class SecureShareEngineService {
         final filename =
             QuickTextHelper.buildTieredTextFilename(DateTime.now(), bytes.length);
         sendMemoryBlob(
-          targetAddrs: peer.addresses,
+          targetAddrs: targetAddrs,
           name: filename,
           bytes: bytes,
-          peerName: peer.displayName,
+          peerName: peerDisplayName,
           isClipboard: true,
         );
       }
       unawaited(SecureSharePlatformChannel.showNotification(
-        title: 'Sending clipboard to ${peer.displayName}',
+        title: 'Sending clipboard to $peerDisplayName',
         body: payload.summaryLabel,
       ));
     } catch (e) {

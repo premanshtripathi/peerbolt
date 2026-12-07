@@ -265,18 +265,26 @@ class SecureShareEngineService {
       if (!_initialized) return;
       final sig = _currentIfaceSig();
       final epoch = DateTime.now().millisecondsSinceEpoch ~/ 600000;
-      final ifaceChanged = sig.isNotEmpty && sig != _lastWatchedIfaceSig;
+      final ifaceChanged = sig != _lastWatchedIfaceSig;
       if (ifaceChanged || epoch != _lastDiscoveryEpoch) {
         _lastWatchedIfaceSig = sig;
         _lastDiscoveryEpoch = epoch;
         _emptyPeerTicks = 0;
         if (ifaceChanged) {
+          final staleIds = _peersById.keys.toList();
           _peersById.clear();
           _peersByAddr.clear();
           _peersByName.clear();
+          for (final id in staleIds) {
+            if (!_engineEventsController.isClosed) {
+              _engineEventsController.add(PeerLostEvent(id));
+            }
+          }
           _syncDesktopTray();
         }
-        try { startDiscovery(); } catch (_) {}
+        if (sig.isNotEmpty) {
+          try { startDiscovery(); } catch (_) {}
+        }
         return;
       }
       if (_activeVisibility != FfiVisibilityMode.hidden && _peersById.isEmpty) {

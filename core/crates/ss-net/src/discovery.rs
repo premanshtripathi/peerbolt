@@ -164,7 +164,7 @@ impl Default for DiscoveryConfig {
             enable_mdns: true,
             enable_udp_beacon: true,
             enable_sweep_fallback: false,
-            sweep_timeout: Duration::from_secs(20),
+            sweep_timeout: Duration::from_secs(8),
         }
     }
 }
@@ -336,6 +336,28 @@ impl PeerTable {
 
     /// Removes peers whose `last_seen` timestamp is older than `max_age`,
     /// returning their 16-byte discovery tokens.
+    /// Returns `(token, addresses)` for peers whose `last_seen` is older than `max_age`.
+    pub fn stale_candidates(&self, max_age: Duration) -> Vec<([u8; 16], Vec<SocketAddr>)> {
+        let now = SystemTime::now();
+        self.peers
+            .iter()
+            .filter(|(_, peer)| {
+                now.duration_since(peer.last_seen)
+                    .map(|age| age > max_age)
+                    .unwrap_or(false)
+            })
+            .map(|(tok, peer)| (*tok, peer.addresses.clone()))
+            .collect()
+    }
+
+    /// Refreshes `last_seen` for a peer that responded to an active liveness probe.
+    pub fn touch(&mut self, token: &[u8; 16]) {
+        if let Some(peer) = self.peers.get_mut(token) {
+            peer.last_seen = SystemTime::now();
+        }
+    }
+
+    /// Removes peers whose `last_seen` timestamp is older than `max_age`.
     pub fn prune_stale(&mut self, max_age: Duration) -> Vec<[u8; 16]> {
         let now = SystemTime::now();
         let expired: Vec<[u8; 16]> = self
@@ -823,14 +845,14 @@ impl DiscoveryEngine {
             });
         }
 
-        // Periodic stale-peer pruner: evict peers silent longer than sweep_timeout (20 s)
+        // Periodic stale-peer pruner: probe silent peers (>8 s) via TCP before evicting
         {
             let table_prune = Arc::clone(&peer_table);
             let lifecycle_prune = lifecycle_tx.clone();
             let mut cancel_prune = cancel_tx.subscribe();
-            let stale_ttl = config.sweep_timeout.max(Duration::from_secs(15));
+            let stale_ttl = config.sweep_timeout.max(Duration::from_secs(8));
             tokio::spawn(async move {
-                let mut interval = tokio::time::interval(Duration::from_secs(3));
+                let mut interval = tokio::time::interval(Duration::from_secs(2));
                 interval.tick().await;
                 loop {
                     tokio::select! {
@@ -840,9 +862,26 @@ impl DiscoveryEngine {
                             }
                         }
                         _ = interval.tick() => {
-                            let expired = table_prune.write().await.prune_stale(stale_ttl);
-                            for tok in expired {
-                                let _ = lifecycle_prune.send(DiscoveryEvent::PeerRemoved { token: tok });
+                            let candidates = table_prune.read().await.stale_candidates(stale_ttl);
+                            for (tok, addrs) in candidates {
+                                let mut alive = false;
+                                if let Some(addr) = addrs.first().copied() {
+                                    if matches!(
+                                        tokio::time::timeout(
+                                            Duration::from_millis(1200),
+                                            tokio::net::TcpStream::connect(addr),
+                                        )
+                                        .await,
+                                        Ok(Ok(_))
+                                    ) {
+                                        alive = true;
+                                    }
+                                }
+                                if alive {
+                                    table_prune.write().await.touch(&tok);
+                                } else if table_prune.write().await.remove(&tok).is_some() {
+                                    let _ = lifecycle_prune.send(DiscoveryEvent::PeerRemoved { token: tok });
+                                }
                             }
                         }
                     }

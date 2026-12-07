@@ -334,6 +334,26 @@ impl PeerTable {
         self.peers.remove(token)
     }
 
+    /// Removes peers whose `last_seen` timestamp is older than `max_age`,
+    /// returning their 16-byte discovery tokens.
+    pub fn prune_stale(&mut self, max_age: Duration) -> Vec<[u8; 16]> {
+        let now = SystemTime::now();
+        let expired: Vec<[u8; 16]> = self
+            .peers
+            .iter()
+            .filter(|(_, peer)| {
+                now.duration_since(peer.last_seen)
+                    .map(|age| age > max_age)
+                    .unwrap_or(false)
+            })
+            .map(|(tok, _)| *tok)
+            .collect();
+        for tok in &expired {
+            self.peers.remove(tok);
+        }
+        expired
+    }
+
     /// Finds a peer token matching the 4-byte mDNS instance name prefix.
     pub fn find_token_by_prefix(&self, prefix: [u8; 4]) -> Option<[u8; 16]> {
         self.peers.keys().find(|tok| tok[0..4] == prefix).copied()
@@ -797,6 +817,33 @@ impl DiscoveryEngine {
                                 &lifecycle_clone,
                             )
                             .await;
+                        }
+                    }
+                }
+            });
+        }
+
+        // Periodic stale-peer pruner: evict peers silent longer than sweep_timeout (20 s)
+        {
+            let table_prune = Arc::clone(&peer_table);
+            let lifecycle_prune = lifecycle_tx.clone();
+            let mut cancel_prune = cancel_tx.subscribe();
+            let stale_ttl = config.sweep_timeout.max(Duration::from_secs(15));
+            tokio::spawn(async move {
+                let mut interval = tokio::time::interval(Duration::from_secs(3));
+                interval.tick().await;
+                loop {
+                    tokio::select! {
+                        _ = cancel_prune.changed() => {
+                            if *cancel_prune.borrow() {
+                                break;
+                            }
+                        }
+                        _ = interval.tick() => {
+                            let expired = table_prune.write().await.prune_stale(stale_ttl);
+                            for tok in expired {
+                                let _ = lifecycle_prune.send(DiscoveryEvent::PeerRemoved { token: tok });
+                            }
                         }
                     }
                 }

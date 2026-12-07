@@ -265,10 +265,17 @@ class SecureShareEngineService {
       if (!_initialized) return;
       final sig = _currentIfaceSig();
       final epoch = DateTime.now().millisecondsSinceEpoch ~/ 600000;
-      if ((sig.isNotEmpty && sig != _lastWatchedIfaceSig) || epoch != _lastDiscoveryEpoch) {
+      final ifaceChanged = sig.isNotEmpty && sig != _lastWatchedIfaceSig;
+      if (ifaceChanged || epoch != _lastDiscoveryEpoch) {
         _lastWatchedIfaceSig = sig;
         _lastDiscoveryEpoch = epoch;
         _emptyPeerTicks = 0;
+        if (ifaceChanged) {
+          _peersById.clear();
+          _peersByAddr.clear();
+          _peersByName.clear();
+          _syncDesktopTray();
+        }
         try { startDiscovery(); } catch (_) {}
         return;
       }
@@ -431,6 +438,7 @@ class SecureShareEngineService {
   final Map<String, FfiPeerInfo> _peersByName = <String, FfiPeerInfo>{};
   final Map<String, FfiPeerInfo> _peersById = <String, FfiPeerInfo>{};
   final Map<String, List<String>> _cachedTrustedAddrs = {};
+  String _lastTraySig = '';
   StreamSubscription<String>? _traySendClipboardSub;
   StreamSubscription<NotificationActionEvent>? _notifActionSub;
   StreamSubscription<QuickClipboardSendEvent>? _quickClipSendSub;
@@ -1716,10 +1724,14 @@ class SecureShareEngineService {
         });
       }
     } catch (_) {}
+    final statusLabel = _trayStatusLabelForVisibility(_activeVisibility);
+    final traySig = '$_minimizeToTray|$statusLabel|${clipboardPeers.map((e) => '${e['peerId']}:${e['displayName']}').join(',')}';
+    if (traySig == _lastTraySig) return;
+    _lastTraySig = traySig;
     unawaited(
       SecureSharePlatformChannel.configureSystemTray(
         enabled: _minimizeToTray,
-        statusLabel: _trayStatusLabelForVisibility(_activeVisibility),
+        statusLabel: statusLabel,
         clipboardPeers: clipboardPeers,
       ),
     );

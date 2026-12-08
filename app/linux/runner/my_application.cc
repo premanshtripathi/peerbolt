@@ -460,8 +460,29 @@ struct LinuxNotifMeta {
 
 static GDBusConnection* g_notif_bus = nullptr;
 static guint g_notif_signal_sub = 0;
+static guint g_notif_closed_sub = 0;
 static std::unordered_map<guint32, LinuxNotifMeta> g_dbus_notif_meta;
 static std::unordered_map<int, guint32> g_dart_to_dbus_notif;
+static std::unordered_map<int, bool> g_pending_dismiss_dart_ids;
+
+static void on_linux_notification_closed(GDBusConnection*, const gchar*,
+                                         const gchar*, const gchar*,
+                                         const gchar*, GVariant* params,
+                                         gpointer) {
+  guint32 dbus_id = 0;
+  guint32 reason = 0;
+  g_variant_get(params, "(uu)", &dbus_id, &reason);
+  (void)reason;
+  auto it = g_dbus_notif_meta.find(dbus_id);
+  if (it != g_dbus_notif_meta.end()) {
+    int dart_id = it->second.dart_id;
+    auto dit = g_dart_to_dbus_notif.find(dart_id);
+    if (dit != g_dart_to_dbus_notif.end() && dit->second == dbus_id) {
+      g_dart_to_dbus_notif.erase(dit);
+    }
+    g_dbus_notif_meta.erase(it);
+  }
+}
 
 static void on_linux_notification_action_invoked(GDBusConnection*, const gchar*,
                                                  const gchar*, const gchar*,
@@ -507,6 +528,10 @@ static bool ensure_notif_bus() {
       g_notif_bus, "org.freedesktop.Notifications", "org.freedesktop.Notifications",
       "ActionInvoked", "/org/freedesktop/Notifications", nullptr,
       G_DBUS_SIGNAL_FLAGS_NONE, on_linux_notification_action_invoked, nullptr, nullptr);
+  g_notif_closed_sub = g_dbus_connection_signal_subscribe(
+      g_notif_bus, "org.freedesktop.Notifications", "org.freedesktop.Notifications",
+      "NotificationClosed", "/org/freedesktop/Notifications", nullptr,
+      G_DBUS_SIGNAL_FLAGS_NONE, on_linux_notification_closed, nullptr, nullptr);
   return true;
 }
 
@@ -518,8 +543,19 @@ static void on_linux_notify_reply(GObject* src, GAsyncResult* res, gpointer user
     guint32 dbus_id = 0;
     g_variant_get(ret, "(u)", &dbus_id);
     if (dbus_id > 0) {
-      g_dbus_notif_meta[dbus_id] = *meta;
-      if (meta->dart_id != 0) g_dart_to_dbus_notif[meta->dart_id] = dbus_id;
+      if (meta->dart_id != 0 &&
+          g_pending_dismiss_dart_ids.erase(meta->dart_id) > 0) {
+        if (g_notif_bus != nullptr) {
+          g_dbus_connection_call(
+              g_notif_bus, "org.freedesktop.Notifications",
+              "/org/freedesktop/Notifications", "org.freedesktop.Notifications",
+              "CloseNotification", g_variant_new("(u)", dbus_id), nullptr,
+              G_DBUS_CALL_FLAGS_NONE, 2000, nullptr, nullptr, nullptr);
+        }
+      } else {
+        g_dbus_notif_meta[dbus_id] = *meta;
+        if (meta->dart_id != 0) g_dart_to_dbus_notif[meta->dart_id] = dbus_id;
+      }
     }
     g_variant_unref(ret);
   }
@@ -535,6 +571,7 @@ static bool show_linux_notification_ex(
 
   guint32 replaces_id = 0;
   if (dart_id != 0) {
+    g_pending_dismiss_dart_ids.erase(dart_id);
     auto it = g_dart_to_dbus_notif.find(dart_id);
     if (it != g_dart_to_dbus_notif.end()) replaces_id = it->second;
   }
@@ -550,8 +587,9 @@ static bool show_linux_notification_ex(
 
   GVariantBuilder hints_builder;
   g_variant_builder_init(&hints_builder, G_VARIANT_TYPE("a{sv}"));
+  const guchar urgency_level = (urgent && !actions.empty()) ? 2 : 1;
   g_variant_builder_add(&hints_builder, "{sv}", "urgency",
-                        g_variant_new_byte(urgent ? 2 : 1));
+                        g_variant_new_byte(urgency_level));
   g_variant_builder_add(&hints_builder, "{sv}", "desktop-entry",
                         g_variant_new_string("secureshare"));
   g_variant_builder_add(&hints_builder, "{sv}", "category",
@@ -575,7 +613,10 @@ static bool show_linux_notification_ex(
 static void dismiss_linux_notification(int dart_id) {
   if (!ensure_notif_bus() || dart_id == 0) return;
   auto it = g_dart_to_dbus_notif.find(dart_id);
-  if (it == g_dart_to_dbus_notif.end()) return;
+  if (it == g_dart_to_dbus_notif.end()) {
+    g_pending_dismiss_dart_ids[dart_id] = true;
+    return;
+  }
   guint32 dbus_id = it->second;
   g_dart_to_dbus_notif.erase(it);
   g_dbus_notif_meta.erase(dbus_id);
@@ -1026,6 +1067,17 @@ static void my_application_dispose(GObject* object) {
   if (g_sleep_inhibit_fd >= 0) {
     secureshare::linux_platform::ReleaseSleepInhibit(g_sleep_inhibit_fd);
     g_sleep_inhibit_fd = -1;
+  }
+  if (g_notif_bus != nullptr) {
+    if (g_notif_signal_sub != 0) {
+      g_dbus_connection_signal_unsubscribe(g_notif_bus, g_notif_signal_sub);
+      g_notif_signal_sub = 0;
+    }
+    if (g_notif_closed_sub != 0) {
+      g_dbus_connection_signal_unsubscribe(g_notif_bus, g_notif_closed_sub);
+      g_notif_closed_sub = 0;
+    }
+    g_clear_object(&g_notif_bus);
   }
   g_clear_object(&g_native_channel);
   MyApplication* self = MY_APPLICATION(object);

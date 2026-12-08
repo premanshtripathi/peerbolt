@@ -405,8 +405,17 @@ bool FlutterWindow::OnCreate() {
           bool shown = notifications_ &&
                        notifications_->ShowToast(notif_id, session, title, body, urgent, actions);
           if (!shown) {
-            ShowTrayBalloonFallback(title, body);
-            shown = tray_active_;
+            if (tray_active_) {
+              ShowTrayBalloonFallback(title, body);
+              shown = true;
+            } else if (!IsWindowFocusedNow()) {
+              FLASHWINFO fwi{};
+              fwi.cbSize = sizeof(FLASHWINFO);
+              fwi.hwnd = GetHandle();
+              fwi.dwFlags = FLASHW_TRAY | FLASHW_TIMERNOFG;
+              fwi.uCount = 3;
+              FlashWindowEx(&fwi);
+            }
           }
           result->Success(flutter::EncodableValue(shown));
         } else if (method == "dismissNotification") {
@@ -654,6 +663,8 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
               flutter::EncodableValue(payload->action_id);
           args[flutter::EncodableValue("session")] =
               flutter::EncodableValue(payload->session);
+          args[flutter::EncodableValue("id")] =
+              flutter::EncodableValue(payload->notif_id);
           if (!copy_text.empty()) {
             args[flutter::EncodableValue("copyText")] =
                 flutter::EncodableValue(copy_text);

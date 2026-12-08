@@ -1900,26 +1900,28 @@ class TransferPlatformPlugin :
         val channelId = if (urgent) "secureshare_alerts_v2" else "secureshare_info_v2"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val mgr = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            val ch = NotificationChannel(
-                channelId,
-                if (urgent) "SecureShare Incoming Alerts" else "SecureShare Updates",
-                if (urgent) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_DEFAULT
-            ).apply {
-                description = "Incoming offers, pairing codes, clipboard drops, and transfer status"
-                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
-                if (urgent) {
-                    enableVibration(true)
-                    val soundUri = android.media.RingtoneManager.getDefaultUri(
-                        android.media.RingtoneManager.TYPE_NOTIFICATION
-                    )
-                    val attrs = android.media.AudioAttributes.Builder()
-                        .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
-                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                    setSound(soundUri, attrs)
+            if (mgr != null && mgr.getNotificationChannel(channelId) == null) {
+                val ch = NotificationChannel(
+                    channelId,
+                    if (urgent) "SecureShare Incoming Alerts" else "SecureShare Updates",
+                    if (urgent) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_DEFAULT
+                ).apply {
+                    description = "Incoming offers, pairing codes, clipboard drops, and transfer status"
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                    if (urgent) {
+                        enableVibration(true)
+                        val soundUri = android.media.RingtoneManager.getDefaultUri(
+                            android.media.RingtoneManager.TYPE_NOTIFICATION
+                        )
+                        val attrs = android.media.AudioAttributes.Builder()
+                            .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
+                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                        setSound(soundUri, attrs)
+                    }
                 }
+                mgr.createNotificationChannel(ch)
             }
-            mgr?.createNotificationChannel(ch)
         }
         val launchIntent = Intent(ctx, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -1928,7 +1930,7 @@ class TransferPlatformPlugin :
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
         val pendingIntent = PendingIntent.getActivity(ctx, id, launchIntent, piFlags)
         val builder = NotificationCompat.Builder(ctx, channelId)
-            .setSmallIcon(ctx.applicationInfo.icon)
+            .setSmallIcon(R.drawable.ic_qs_clipboard)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))

@@ -1,6 +1,8 @@
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
+#include <roapi.h>
+#include <shobjidl.h>
 
 #include "flutter_window.h"
 #include "utils.h"
@@ -13,9 +15,13 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     CreateAndAttachConsole();
   }
 
-  // Initialize COM, so that it is available for use in the library and/or
-  // plugins.
-  ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  // Bind explicit AUMID and initialize WinRT/COM STA for Action Center Toasts.
+  ::SetCurrentProcessExplicitAppUserModelID(L"dev.secureshare.app");
+  const HRESULT ro_hr = ::RoInitialize(RO_INIT_SINGLETHREADED);
+  const bool ro_inited = SUCCEEDED(ro_hr);
+  if (!ro_inited) {
+    ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  }
 
   flutter::DartProject project(L"data");
 
@@ -38,6 +44,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     ::DispatchMessage(&msg);
   }
 
-  ::CoUninitialize();
+  if (ro_inited) {
+    ::RoUninitialize();
+  } else {
+    ::CoUninitialize();
+  }
   return EXIT_SUCCESS;
 }

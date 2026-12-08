@@ -56,6 +56,9 @@ class _SecureShareAppState extends ConsumerState<SecureShareApp>
       ref.read(appSettingsProvider.notifier).syncFromEngine();
       ref.read(partialTransfersProvider.notifier).loadActiveDir();
       ref.read(transferHistoryProvider.notifier).syncFromEngine();
+      if (Platform.isAndroid) {
+        unawaited(SecureSharePlatformChannel.requestNotificationPermission());
+      }
     });
   }
 
@@ -125,7 +128,8 @@ class MainNavigationShell extends ConsumerStatefulWidget {
       _MainNavigationShellState();
 }
 
-class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
+class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
+    with WidgetsBindingObserver {
   int _currentIndex = 0;
   bool _dismissedStalePartialsReminder = false;
 
@@ -180,6 +184,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     final engine = ref.read(engineServiceProvider);
     _eventSub = engine.eventsStream.listen(_onEngineEvent);
     _restartSub = engine.engineRestartStream.listen((_) {
@@ -206,6 +211,9 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
       if (unfocused) {
         final preview = qt.text.replaceAll(RegExp(r'\s+'), ' ').trim();
         final shortPreview = preview.length > 90 ? '${preview.substring(0, 90)}…' : preview;
+        final actions = QuickTextHelper.buildReceivedTextNotificationActions(
+          autoCopied: qt.autoCopied,
+        );
         unawaited(SecureSharePlatformChannel.showNotification(
           title: qt.autoCopied
               ? 'Copied from ${qt.senderName}'
@@ -214,16 +222,32 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
           urgent: true,
           id: 56000 + (qt.session % 500),
           session: qt.session,
-          copyText: qt.text,
-          actions: const [{'id': 'copy', 'label': 'Copy'}],
+          copyText: qt.autoCopied ? null : qt.text,
+          actions: actions,
         ));
         return;
       }
       if (mounted) showReceivedQuickTextSheet(context, qt);
     });
-    _clipboardMediaSub = engine.clipboardMediaStream.listen((media) {
+    _clipboardMediaSub = engine.clipboardMediaStream.listen((media) async {
       if (!mounted) return;
-      showReceivedClipboardMediaSheet(context, ref, media);
+      final unfocused = await _isAppUnfocused();
+      if (unfocused) {
+        final spec = QuickTextHelper.buildReceivedClipboardMediaNotification(
+          media,
+          _formatBytes(media.sizeBytes),
+        );
+        unawaited(SecureSharePlatformChannel.showNotification(
+          title: spec.title,
+          body: spec.body,
+          urgent: true,
+          id: 56500 + (media.session % 500),
+          session: media.session,
+          actions: spec.actions,
+        ));
+        return;
+      }
+      if (mounted) showReceivedClipboardMediaSheet(context, ref, media);
     });
     if (Platform.isAndroid) {
       WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -293,7 +317,15 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      _pumpModalQueue();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _eventSub?.cancel();
     _restartSub?.cancel();
     _shareSub?.cancel();
@@ -467,17 +499,19 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
     if (event is PeerPairedEvent) {
       _dismissModalIfSessionMatches(event.session);
       ref.read(trustedPeersProvider.notifier).refresh();
-      if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
-        unawaited(SecureSharePlatformChannel.showNotification(
-          title: 'Device paired',
-          body: '${event.peerName} is now trusted.',
-          id: 55500 + (event.session % 500),
-        ));
-      } else if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Paired & trusted: ${event.peerName}')),
-        );
-      }
+      unawaited(() async {
+        if (await _isAppUnfocused()) {
+          unawaited(SecureSharePlatformChannel.showNotification(
+            title: 'Device paired',
+            body: '${event.peerName} is now trusted.',
+            id: 55500 + (event.session % 500),
+          ));
+        } else if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Paired & trusted: ${event.peerName}')),
+          );
+        }
+      }());
       return;
     }
     if (event is SessionCompletedEvent) {
@@ -487,15 +521,19 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
       if (!event.success) {
         _handleFailedOrCancelledSession(event.session, cancelled: false);
       } else {
-        unawaited(() async {
-          if (await _isAppUnfocused()) {
-            unawaited(SecureSharePlatformChannel.showNotification(
-              title: 'Transfer complete',
-              body: '${event.filesTransferred} item(s) · ${_formatBytes(event.bytesTransferred)}',
-              id: 55000 + (event.session % 500),
-            ));
-          }
-        }());
+        final engine = ref.read(engineServiceProvider);
+        if (!(engine.isReceiveSession(event.session) &&
+            engine.isClipboardSession(event.session))) {
+          unawaited(() async {
+            if (await _isAppUnfocused()) {
+              unawaited(SecureSharePlatformChannel.showNotification(
+                title: 'Transfer complete',
+                body: '${event.filesTransferred} item(s) · ${_formatBytes(event.bytesTransferred)}',
+                id: 55000 + (event.session % 500),
+              ));
+            }
+          }());
+        }
       }
     } else if (event is SessionStateEvent &&
         (event.state == FfiSessionState.failed ||

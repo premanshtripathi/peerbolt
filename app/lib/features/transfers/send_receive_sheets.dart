@@ -689,7 +689,9 @@ Future<void> showReceivedClipboardMediaSheet(
                   CircleAvatar(
                     backgroundColor: Theme.of(ctx).colorScheme.primaryContainer,
                     child: Icon(
-                      Icons.image_outlined,
+                      media.isImage
+                          ? Icons.image_outlined
+                          : Icons.content_paste_go_rounded,
                       color: Theme.of(ctx).colorScheme.onPrimaryContainer,
                     ),
                   ),
@@ -699,7 +701,11 @@ Future<void> showReceivedClipboardMediaSheet(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Received Clipboard Image',
+                          media.isImage
+                              ? 'Received Clipboard Image'
+                              : (media.itemCount > 1
+                                  ? 'Received Clipboard Files'
+                                  : 'Received Clipboard File'),
                           style: Theme.of(ctx)
                               .textTheme
                               .titleMedium
@@ -719,28 +725,68 @@ Future<void> showReceivedClipboardMediaSheet(
                 ],
               ),
               const SizedBox(height: 14),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 260),
-                  child: Container(
-                    color: Theme.of(ctx)
-                        .colorScheme
-                        .surfaceContainerHighest
-                        .withValues(alpha: 0.5),
-                    child: Image.file(
-                      File(media.filePath),
-                      fit: BoxFit.contain,
-                      errorBuilder: (_, __, ___) => const Padding(
-                        padding: EdgeInsets.all(24),
-                        child: Center(
-                          child: Text('Preview unavailable — use Open or Save to Downloads.'),
+              if (media.isImage)
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 260),
+                    child: Container(
+                      color: Theme.of(ctx)
+                          .colorScheme
+                          .surfaceContainerHighest
+                          .withValues(alpha: 0.5),
+                      child: Image.file(
+                        File(media.filePath),
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, __, ___) => const Padding(
+                          padding: EdgeInsets.all(24),
+                          child: Center(
+                            child: Text('Preview unavailable — use Open or Save to Downloads.'),
+                          ),
                         ),
                       ),
                     ),
                   ),
+                )
+              else
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: Theme.of(ctx)
+                        .colorScheme
+                        .surfaceContainerHighest
+                        .withValues(alpha: 0.6),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.insert_drive_file_outlined, size: 28),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              media.itemCount > 1
+                                  ? '${media.fileName} (+${media.itemCount - 1} more)'
+                                  : media.fileName,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                                fontSize: 14,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            const SizedBox(height: 2),
+                            const Text(
+                              'Staged ephemerally — save to Downloads to keep permanently.',
+                              style: TextStyle(fontSize: 12, color: Colors.grey),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
               const SizedBox(height: 16),
               Row(
                 children: [
@@ -750,27 +796,56 @@ Future<void> showReceivedClipboardMediaSheet(
                       label: const Text('Save to Downloads'),
                       onPressed: () async {
                         try {
-                          final saved = await ref
-                              .read(engineServiceProvider)
-                              .saveStagedClipboardFileToDownloads(
-                                sourcePath: media.filePath,
-                                preferredFileName: media.fileName,
-                              );
-                          if (ctx.mounted) {
-                            Navigator.of(ctx).pop();
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  'Saved to ${saved.split(Platform.pathSeparator).last}',
+                          final engine = ref.read(engineServiceProvider);
+                          if (media.itemCount > 1) {
+                            final rec = engine.recordForSession(media.session);
+                            final srcDir = rec?.destDir ?? File(media.filePath).parent.path;
+                            var savedCount = 0;
+                            if (rec != null) {
+                              for (final name in rec.fileNames) {
+                                final f = File('$srcDir${Platform.pathSeparator}$name');
+                                if (await f.exists()) {
+                                  await engine.saveStagedClipboardFileToDownloads(
+                                    sourcePath: f.path,
+                                    preferredFileName: name,
+                                  );
+                                  savedCount++;
+                                }
+                              }
+                            }
+                            if (ctx.mounted) {
+                              Navigator.of(ctx).pop();
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    savedCount > 0
+                                        ? 'Saved $savedCount item${savedCount == 1 ? '' : 's'} to Downloads'
+                                        : 'Opened staging folder',
+                                  ),
                                 ),
-                              ),
+                              );
+                            }
+                          } else {
+                            final saved = await engine.saveStagedClipboardFileToDownloads(
+                              sourcePath: media.filePath,
+                              preferredFileName: media.fileName,
                             );
+                            if (ctx.mounted) {
+                              Navigator.of(ctx).pop();
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    'Saved to ${saved.split(Platform.pathSeparator).last}',
+                                  ),
+                                ),
+                              );
+                            }
                           }
                         } catch (e) {
                           if (ctx.mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
-                                content: Text('Could not save image: $e'),
+                                content: Text('Could not save item: $e'),
                                 backgroundColor: Colors.red,
                               ),
                             );
@@ -785,7 +860,15 @@ Future<void> showReceivedClipboardMediaSheet(
                       icon: const Icon(Icons.open_in_new_rounded, size: 18),
                       label: const Text('Open'),
                       onPressed: () async {
-                        await SecureSharePlatformChannel.openFile(media.filePath);
+                        if (media.itemCount > 1) {
+                          await SecureSharePlatformChannel.openFolder(
+                            File(media.filePath).parent.path,
+                          );
+                        } else if (await Directory(media.filePath).exists()) {
+                          await SecureSharePlatformChannel.openFolder(media.filePath);
+                        } else {
+                          await SecureSharePlatformChannel.openFile(media.filePath);
+                        }
                         if (ctx.mounted) {
                           Navigator.of(ctx).pop();
                         }

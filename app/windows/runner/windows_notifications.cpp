@@ -84,7 +84,24 @@ class ScopedHString {
   HSTRING hstr_ = nullptr;
 };
 
+void RegisterAumidInRegistry() {
+  HKEY hkey = nullptr;
+  const std::wstring subkey =
+      std::wstring(L"Software\Classes\AppUserModelId\") + kAppUserModelId;
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, subkey.c_str(), 0, nullptr, 0,
+                      KEY_WRITE, nullptr, &hkey, nullptr) != ERROR_SUCCESS) {
+    return;
+  }
+  const wchar_t display_name[] = L"SecureShare";
+  RegSetValueExW(hkey, L"DisplayName", 0, REG_SZ,
+                 reinterpret_cast<const BYTE*>(display_name),
+                 static_cast<DWORD>(sizeof(display_name)));
+  RegCloseKey(hkey);
+}
+
 void EnsureStartMenuShortcut() {
+  ::SetCurrentProcessExplicitAppUserModelID(kAppUserModelId);
+  RegisterAumidInRegistry();
   PWSTR programs_dir = nullptr;
   if (FAILED(SHGetKnownFolderPath(FOLDERID_Programs, 0, nullptr, &programs_dir)) ||
       !programs_dir) {

@@ -47,6 +47,11 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
         instance.channel = channel
         activeInstance = instance
         registrar.addMethodCallDelegate(instance, channel: channel)
+        if Bundle.main.bundleIdentifier != nil {
+            let center = UNUserNotificationCenter.current()
+            center.delegate = instance
+            instance.registerNotificationCategories()
+        }
     }
 
     public static func emitDragState(_ dragging: Bool) {
@@ -289,6 +294,62 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
 
     // MARK: - Actionable Native Notifications (Phase 2A)
 
+    private func registerNotificationCategories() {
+        let offerCat = UNNotificationCategory(
+            identifier: "ss_cat_offer",
+            actions: [
+                UNNotificationAction(identifier: "accept", title: "Accept", options: []),
+                UNNotificationAction(identifier: "decline", title: "Decline", options: [])
+            ],
+            intentIdentifiers: [],
+            options: []
+        )
+        let sasCat = UNNotificationCategory(
+            identifier: "ss_cat_sas",
+            actions: [
+                UNNotificationAction(identifier: "sas_confirm", title: "Match", options: []),
+                UNNotificationAction(identifier: "sas_reject", title: "Reject", options: [])
+            ],
+            intentIdentifiers: [],
+            options: []
+        )
+        let copyCat = UNNotificationCategory(
+            identifier: "ss_cat_copy",
+            actions: [
+                UNNotificationAction(identifier: "copy", title: "Copy", options: [])
+            ],
+            intentIdentifiers: [],
+            options: []
+        )
+        let clipMediaCat = UNNotificationCategory(
+            identifier: "ss_cat_clip_media",
+            actions: [
+                UNNotificationAction(identifier: "save_clip", title: "Save", options: []),
+                UNNotificationAction(identifier: "open_clip", title: "Open", options: [])
+            ],
+            intentIdentifiers: [],
+            options: []
+        )
+        UNUserNotificationCenter.current().setNotificationCategories([
+            offerCat, sasCat, copyCat, clipMediaCat
+        ])
+    }
+
+    private func staticCategoryIdentifier(for actionIds: [String]) -> String? {
+        switch actionIds {
+        case ["accept", "decline"]:
+            return "ss_cat_offer"
+        case ["sas_confirm", "sas_reject"]:
+            return "ss_cat_sas"
+        case ["copy"]:
+            return "ss_cat_copy"
+        case ["save_clip", "open_clip"]:
+            return "ss_cat_clip_media"
+        default:
+            return nil
+        }
+    }
+
     private func showNotificationInternal(args: [String: Any], result: @escaping FlutterResult) {
         guard Bundle.main.bundleIdentifier != nil else {
             result(false)
@@ -296,10 +357,6 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
         }
         let center = UNUserNotificationCenter.current()
         center.delegate = self
-        if !notifAuthRequested {
-            notifAuthRequested = true
-            center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
-        }
 
         let title = (args["title"] as? String) ?? "SecureShare"
         let body = (args["body"] as? String) ?? ""
@@ -319,16 +376,27 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
         ]
 
         let reqId = "ss_\(notifId)"
-        if !rawActions.isEmpty {
-            let catId = "ss_cat_\(notifId)"
-            let unActions: [UNNotificationAction] = rawActions.compactMap { m in
-                let aid = (m["id"] as? String) ?? (m["actionId"] as? String) ?? ""
-                let lbl = (m["label"] as? String) ?? (m["title"] as? String) ?? ""
-                guard !aid.isEmpty, !lbl.isEmpty else { return nil }
-                return UNNotificationAction(identifier: aid, title: lbl, options: [])
-            }
-            if !unActions.isEmpty {
+        let parsedActions: [(id: String, label: String)] = rawActions.compactMap { m in
+            let aid = (m["id"] as? String) ?? (m["actionId"] as? String) ?? ""
+            let lbl = (m["label"] as? String) ?? (m["title"] as? String) ?? ""
+            guard !aid.isEmpty, !lbl.isEmpty else { return nil }
+            return (id: aid, label: lbl)
+        }
+
+        let scheduleNotification = {
+            if !parsedActions.isEmpty {
+                let ids = parsedActions.map { $0.id }
+                if let staticCat = self.staticCategoryIdentifier(for: ids) {
+                    content.categoryIdentifier = staticCat
+                    let req = UNNotificationRequest(identifier: reqId, content: content, trigger: nil)
+                    center.add(req, withCompletionHandler: nil)
+                    return
+                }
+                let catId = "ss_cat_\(notifId)"
                 content.categoryIdentifier = catId
+                let unActions = parsedActions.map {
+                    UNNotificationAction(identifier: $0.id, title: $0.label, options: [])
+                }
                 let category = UNNotificationCategory(
                     identifier: catId,
                     actions: unActions,
@@ -342,13 +410,27 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
                     let req = UNNotificationRequest(identifier: reqId, content: content, trigger: nil)
                     center.add(req, withCompletionHandler: nil)
                 }
-                result(true)
                 return
             }
+            let req = UNNotificationRequest(identifier: reqId, content: content, trigger: nil)
+            center.add(req, withCompletionHandler: nil)
         }
 
-        let req = UNNotificationRequest(identifier: reqId, content: content, trigger: nil)
-        center.add(req, withCompletionHandler: nil)
+        center.getNotificationSettings { settings in
+            switch settings.authorizationStatus {
+            case .authorized, .provisional:
+                scheduleNotification()
+            case .notDetermined:
+                self.notifAuthRequested = true
+                center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+                    if granted {
+                        scheduleNotification()
+                    }
+                }
+            default:
+                break
+            }
+        }
         result(true)
     }
 
@@ -380,6 +462,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
         let actionId = response.actionIdentifier
         let userInfo = response.notification.request.content.userInfo
         let session = (userInfo["session"] as? NSNumber)?.intValue ?? 0
+        let notifId = (userInfo["notifId"] as? NSNumber)?.intValue ?? 0
         let copyText = (userInfo["copyText"] as? String) ?? ""
 
         DispatchQueue.main.async {
@@ -393,7 +476,8 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
                 }
                 var payload: [String: Any] = [
                     "actionId": actionId,
-                    "session": session
+                    "session": session,
+                    "id": notifId
                 ]
                 if !copyText.isEmpty {
                     payload["copyText"] = copyText
@@ -408,11 +492,15 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
         NSApp.activate(ignoringOtherApps: true)
         for window in NSApp.windows {
             if window is MainFlutterWindow {
+                if window.isMiniaturized { window.deminiaturize(nil) }
                 window.makeKeyAndOrderFront(nil)
                 return
             }
         }
-        NSApp.windows.first?.makeKeyAndOrderFront(nil)
+        if let first = NSApp.windows.first {
+            if first.isMiniaturized { first.deminiaturize(nil) }
+            first.makeKeyAndOrderFront(nil)
+        }
     }
 
     @objc private func handleTrayOpen() {

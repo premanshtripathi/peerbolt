@@ -440,6 +440,8 @@ class SecureShareEngineService {
   final Map<int, bool> _sessionHasExecutables = <int, bool>{};
   final Map<int, bool> _sessionIsClipboard = <int, bool>{};
   final Map<int, bool> _sessionAutoCopyClipboard = <int, bool>{};
+  final Map<int, ReceivedClipboardMediaEvent> _recentClipboardMedia =
+      <int, ReceivedClipboardMediaEvent>{};
   final Map<int, String> _sessionPeerIds = <int, String>{};
   final Map<int, FfiCoreError> _sessionErrors = <int, FfiCoreError>{};
   final Map<String, FfiPeerInfo> _peersByAddr = <String, FfiPeerInfo>{};
@@ -500,6 +502,7 @@ class SecureShareEngineService {
     _sessionErrors.clear();
     _recordedHistorySessions.clear();
     _completedRecordsBySession.clear();
+    _recentClipboardMedia.clear();
     _syncTransferKeepAlive();
     _engineRestartController.add(_engineEpoch);
   }
@@ -511,6 +514,7 @@ class SecureShareEngineService {
   List<TransferRecord> get transferHistory => _history;
   Stream<List<TransferRecord>> get historyStream => _historyController.stream;
   TransferRecord? recordForSession(int session) => _completedRecordsBySession[session];
+  bool isClipboardSession(int session) => _sessionIsClipboard[session] == true;
 
   File get _historyFile => File('$_dataDir/history.json');
 
@@ -654,44 +658,59 @@ class SecureShareEngineService {
       if (Platform.isAndroid && !isClip) {
         unawaited(_indexReceivedMediaFiles(session, record.destDir));
       }
-      unawaited(_checkReceivedQuickText(record));
-      if (isClip) {
-        unawaited(_checkReceivedClipboardMedia(record));
-      }
+      unawaited(_handleCompletedReceiveClipboard(record, isClip: isClip));
     }
   }
 
-  Future<void> _checkReceivedQuickText(TransferRecord record) async {
+  Future<void> _handleCompletedReceiveClipboard(
+    TransferRecord record, {
+    required bool isClip,
+  }) async {
+    final handledAsText = await _checkReceivedQuickText(record);
+    if (!handledAsText && isClip) {
+      await _checkReceivedClipboardMedia(record);
+    }
+  }
+
+  Future<bool> _checkReceivedQuickText(TransferRecord record) async {
     try {
       final dest = record.destDir;
-      if (dest == null || dest.isEmpty) return;
-      if (record.fileNames.length != 1) return;
+      if (dest == null || dest.isEmpty) return false;
+      if (record.fileNames.length != 1) return false;
       final name = record.fileNames.first;
       final isClip = _sessionIsClipboard[record.session] == true;
       final isTextPayload = QuickTextHelper.isQuickTextFilename(name) ||
           (isClip && name.toLowerCase().endsWith('.txt'));
-      if (!isTextPayload) return;
+      if (!isTextPayload) return false;
       final file = File('$dest${Platform.pathSeparator}$name');
-      if (!await file.exists()) return;
+      if (!await file.exists()) return false;
       final stat = await file.stat();
-      if (stat.size <= 0 || stat.size > QuickTextHelper.inlineAutoPopupMaxBytes) return;
+      if (stat.size <= 0 || stat.size > QuickTextHelper.inlineAutoPopupMaxBytes) {
+        return false;
+      }
       final content = await file.readAsString();
-      if (content.trim().isEmpty) return;
-      var shouldAutoCopy = _sessionAutoCopyClipboard[record.session] == true;
-      if (!shouldAutoCopy && isClip) {
+      if (content.trim().isEmpty) return false;
+      final engineFlag = _sessionAutoCopyClipboard[record.session];
+      var peerTrusted = false;
+      var peerAutoCopy = false;
+      if (engineFlag == null && isClip) {
         final pid = _sessionPeerIds[record.session];
         if (pid != null && pid.isNotEmpty) {
           try {
             final match = listTrustedPeers().where((p) => p.peerIdHex == pid);
-            if (match.isNotEmpty && match.first.autoCopyClipboard) {
-              shouldAutoCopy = true;
+            if (match.isNotEmpty) {
+              peerTrusted = match.first.trustLevel == FfiTrustLevel.trusted;
+              peerAutoCopy = match.first.autoCopyClipboard;
             }
           } catch (_) {}
         }
-        if (!shouldAutoCopy && _sessionTransferMethod[record.session] == 'Clipboard Drop') {
-          shouldAutoCopy = true;
-        }
       }
+      final shouldAutoCopy = QuickTextHelper.shouldAutoCopyReceivedClipboard(
+        engineAutoCopyFlag: engineFlag,
+        isClipboardSession: isClip,
+        peerIsTrusted: peerTrusted,
+        peerAutoCopyClipboard: peerAutoCopy,
+      );
       var didAutoCopy = false;
       if (shouldAutoCopy) {
         didAutoCopy = await SecureSharePlatformChannel.writeClipboardText(content);
@@ -706,8 +725,10 @@ class SecureShareEngineService {
           autoCopied: didAutoCopy,
         ),
       );
+      return true;
     } catch (_) {
-      // Best-effort Quick Text popup; file still remains safely in Downloads
+      // Best-effort Quick Text popup; file still remains safely in Downloads/staging
+      return false;
     }
   }
 
@@ -715,24 +736,42 @@ class SecureShareEngineService {
     try {
       final dest = record.destDir;
       if (dest == null || dest.isEmpty) return;
-      if (record.fileNames.length != 1) return;
+      if (record.fileNames.isEmpty) return;
       final name = record.fileNames.first;
-      if (!QuickTextHelper.isClipboardImageFilename(name)) return;
-      final file = File('$dest${Platform.pathSeparator}$name');
-      if (!await file.exists()) return;
-      final stat = await file.stat();
-      if (stat.size <= 0) return;
-      _clipboardMediaController.add(
-        ReceivedClipboardMediaEvent(
-          session: record.session,
-          senderName: record.peerName,
-          fileName: name,
-          filePath: file.path,
-          sizeBytes: stat.size,
-        ),
+      final fullPath = '$dest${Platform.pathSeparator}$name';
+      final file = File(fullPath);
+      final fileExists = await file.exists();
+      final dirExists = !fileExists && await Directory(fullPath).exists();
+      if (!fileExists && !dirExists) return;
+      final isImage = record.fileNames.length == 1 &&
+          fileExists &&
+          QuickTextHelper.isClipboardImageFilename(name);
+      int sizeBytes;
+      if (record.fileNames.length == 1 && fileExists) {
+        final stat = await file.stat();
+        if (stat.size <= 0) return;
+        sizeBytes = stat.size;
+      } else {
+        sizeBytes = record.bytesTransferred > 0
+            ? record.bytesTransferred
+            : record.totalBytes;
+      }
+      final mediaEvent = ReceivedClipboardMediaEvent(
+        session: record.session,
+        senderName: record.peerName,
+        fileName: name,
+        filePath: fullPath,
+        sizeBytes: sizeBytes,
+        isImage: isImage,
+        itemCount: record.fileNames.length,
       );
+      _recentClipboardMedia[record.session] = mediaEvent;
+      if (_recentClipboardMedia.length > 20) {
+        _recentClipboardMedia.remove(_recentClipboardMedia.keys.first);
+      }
+      _clipboardMediaController.add(mediaEvent);
     } catch (_) {
-      // Best-effort clipboard media preview
+      // Best-effort clipboard media / non-text drop notification & preview
     }
   }
 
@@ -1991,6 +2030,68 @@ class SecureShareEngineService {
         break;
       case 'sas_reject':
         if (ev.session > 0) confirmSas(ev.session, false);
+        break;
+      case 'open_clip':
+        final media = _recentClipboardMedia[ev.session];
+        if (media != null) {
+          if (media.itemCount > 1) {
+            unawaited(SecureSharePlatformChannel.openFolder(File(media.filePath).parent.path));
+          } else if (await Directory(media.filePath).exists()) {
+            unawaited(SecureSharePlatformChannel.openFolder(media.filePath));
+          } else {
+            unawaited(SecureSharePlatformChannel.openFile(media.filePath));
+          }
+        }
+        break;
+      case 'save_clip':
+        final media = _recentClipboardMedia[ev.session];
+        if (media != null) {
+          try {
+            if (media.itemCount == 1 && await File(media.filePath).exists()) {
+              final saved = await saveStagedClipboardFileToDownloads(
+                sourcePath: media.filePath,
+                preferredFileName: media.fileName,
+              );
+              final savedName = saved.split(Platform.pathSeparator).last;
+              unawaited(SecureSharePlatformChannel.showNotification(
+                title: 'Saved to Downloads',
+                body: savedName,
+                id: 56900 + (ev.session % 50),
+              ));
+            } else {
+              final rec = _completedRecordsBySession[ev.session];
+              final srcDir = rec?.destDir ?? File(media.filePath).parent.path;
+              var savedCount = 0;
+              if (rec != null) {
+                for (final item in rec.fileNames) {
+                  final candidate = File('$srcDir${Platform.pathSeparator}$item');
+                  if (await candidate.exists()) {
+                    await saveStagedClipboardFileToDownloads(
+                      sourcePath: candidate.path,
+                      preferredFileName: item,
+                    );
+                    savedCount++;
+                  }
+                }
+              }
+              if (savedCount > 0) {
+                unawaited(SecureSharePlatformChannel.showNotification(
+                  title: 'Saved to Downloads',
+                  body: '$savedCount item${savedCount == 1 ? '' : 's'} saved',
+                  id: 56900 + (ev.session % 50),
+                ));
+              } else {
+                unawaited(SecureSharePlatformChannel.openFolder(srcDir));
+              }
+            }
+          } catch (_) {
+            unawaited(SecureSharePlatformChannel.showNotification(
+              title: 'Could not save clipboard item',
+              body: 'The staged clipboard item may have expired.',
+              id: 56950 + (ev.session % 50),
+            ));
+          }
+        }
         break;
       default:
         break;

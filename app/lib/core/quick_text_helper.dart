@@ -131,6 +131,73 @@ class QuickTextHelper {
     await src.copy(candidate.path);
     return candidate.path;
   }
+
+  /// Authoritative policy decision for auto-copying received clipboard text.
+  ///
+  /// When Rust emitted an explicit `auto_copy` verdict on auto-accept, that
+  /// verdict is final. For manually accepted clipboard offers, auto-copy is
+  /// permitted strictly when the sender is `Trusted` AND has
+  /// `autoCopyClipboard == true`.
+  static bool shouldAutoCopyReceivedClipboard({
+    required bool? engineAutoCopyFlag,
+    required bool isClipboardSession,
+    required bool peerIsTrusted,
+    required bool peerAutoCopyClipboard,
+  }) {
+    if (engineAutoCopyFlag != null) {
+      return engineAutoCopyFlag;
+    }
+    return isClipboardSession && peerIsTrusted && peerAutoCopyClipboard;
+  }
+
+  /// Builds OS notification action buttons for a received text clipboard drop.
+  /// Suppresses the redundant `Copy` button whenever the text was already
+  /// auto-copied to the OS clipboard.
+  static List<Map<String, String>> buildReceivedTextNotificationActions({
+    required bool autoCopied,
+  }) {
+    if (autoCopied) {
+      return const <Map<String, String>>[];
+    }
+    return const <Map<String, String>>[
+      {'id': 'copy', 'label': 'Copy'},
+    ];
+  }
+
+  /// Builds OS notification title, body, and actions for a received clipboard
+  /// image or non-text clipboard drop staged in `clipboard_pending/`.
+  static ClipboardNotificationSpec buildReceivedClipboardMediaNotification(
+    ReceivedClipboardMediaEvent media,
+    String sizeLabel,
+  ) {
+    final title = media.isImage
+        ? 'Clipboard image from ${media.senderName}'
+        : 'Clipboard drop from ${media.senderName}';
+    final body = media.itemCount > 1
+        ? '${media.itemCount} items · $sizeLabel'
+        : '${media.fileName} · $sizeLabel';
+    return ClipboardNotificationSpec(
+      title: title,
+      body: body,
+      actions: const <Map<String, String>>[
+        {'id': 'save_clip', 'label': 'Save'},
+        {'id': 'open_clip', 'label': 'Open'},
+      ],
+    );
+  }
+}
+
+/// Formatted OS notification content for received clipboard drops.
+class ClipboardNotificationSpec {
+  final String title;
+  final String body;
+  final List<Map<String, String>> actions;
+
+  const ClipboardNotificationSpec({
+    required this.title,
+    required this.body,
+    required this.actions,
+  });
 }
 
 /// Payload emitted when a `.ssnote.txt` Quick Text drop completes on the receiver (#34).
@@ -154,13 +221,16 @@ class ReceivedQuickTextEvent {
   String? get primaryUrl => urls.isNotEmpty ? urls.first : null;
 }
 
-/// Payload emitted when an ephemeral clipboard image/screenshot completes in `clipboard_pending/`.
+/// Payload emitted when an ephemeral clipboard image/screenshot or non-text
+/// clipboard drop completes in `clipboard_pending/`.
 class ReceivedClipboardMediaEvent {
   final int session;
   final String senderName;
   final String fileName;
   final String filePath;
   final int sizeBytes;
+  final bool isImage;
+  final int itemCount;
 
   const ReceivedClipboardMediaEvent({
     required this.session,
@@ -168,5 +238,7 @@ class ReceivedClipboardMediaEvent {
     required this.fileName,
     required this.filePath,
     required this.sizeBytes,
+    this.isImage = true,
+    this.itemCount = 1,
   });
 }

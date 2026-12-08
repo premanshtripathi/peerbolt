@@ -109,6 +109,15 @@ typedef _DartProbePeer = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _NativePairPeer = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _DartPairPeer = Pointer<Utf8> Function(Pointer<Utf8>);
 
+typedef _NativeSetUnredactedLogging = Pointer<Utf8> Function(Bool);
+typedef _DartSetUnredactedLogging = Pointer<Utf8> Function(bool);
+
+typedef _NativeAppendLog = Pointer<Utf8> Function(Pointer<Utf8>);
+typedef _DartAppendLog = Pointer<Utf8> Function(Pointer<Utf8>);
+
+typedef _NativeIsTelemetryCompiledOut = Bool Function();
+typedef _DartIsTelemetryCompiledOut = bool Function();
+
 /// Low-level C-ABI FFI bindings for SecureShare (`libss_ffi`).
 ///
 /// Binds all 24 `ss_ffi_*` exported C functions, marshals UTF-8 C-strings safely,
@@ -150,6 +159,9 @@ class SsFfiBindings {
   late final _DartUnwrapIdentityKey _unwrapIdentityKey;
   late final _DartProbePeer _probePeer;
   late final _DartPairPeer _pairPeer;
+  late final _DartSetUnredactedLogging _setUnredactedLogging;
+  late final _DartAppendLog _appendLog;
+  late final _DartIsTelemetryCompiledOut _isTelemetryCompiledOut;
 
   SsFfiBindings([DynamicLibrary? lib]) : _lib = lib ?? _loadLibrary() {
     _freeString = _lib.lookupFunction<_NativeFreeString, _DartFreeString>('ss_ffi_free_string');
@@ -186,6 +198,9 @@ class SsFfiBindings {
     _unwrapIdentityKey = _lib.lookupFunction<_NativeUnwrapIdentityKey, _DartUnwrapIdentityKey>('ss_ffi_unwrap_identity_key');
     _probePeer = _lib.lookupFunction<_NativeProbePeer, _DartProbePeer>('ss_ffi_probe_peer');
     _pairPeer = _lib.lookupFunction<_NativePairPeer, _DartPairPeer>('ss_ffi_pair_peer');
+    _setUnredactedLogging = _lib.lookupFunction<_NativeSetUnredactedLogging, _DartSetUnredactedLogging>('ss_ffi_set_unredacted_logging');
+    _appendLog = _lib.lookupFunction<_NativeAppendLog, _DartAppendLog>('ss_ffi_append_log');
+    _isTelemetryCompiledOut = _lib.lookupFunction<_NativeIsTelemetryCompiledOut, _DartIsTelemetryCompiledOut>('ss_ffi_is_telemetry_compiled_out');
   }
 
   static DynamicLibrary _loadLibrary() {
@@ -628,5 +643,34 @@ class SsFfiBindings {
       calloc.free(cstr);
     }
   }
+
+  /// Toggles Rust-side unredacted logging mode (§9.5, #37).
+  void setUnredactedLogging(bool enabled) {
+    _invokeJson(() => _setUnredactedLogging(enabled));
+  }
+
+  /// Appends a sanitized Flutter-side diagnostic line into the engine buffer & rolling log (#37).
+  void appendLog({
+    required String level,
+    required String message,
+    int? session,
+    String? detail,
+  }) {
+    final payload = jsonEncode({
+      'level': level,
+      'message': message,
+      if (session != null) 'session': session,
+      if (detail != null) 'detail': detail,
+    });
+    final cstr = payload.toNativeUtf8();
+    try {
+      _invokeJson(() => _appendLog(cstr));
+    } finally {
+      calloc.free(cstr);
+    }
+  }
+
+  /// Returns `true` when `libss_ffi` was built with `--features disable-telemetry` (#39).
+  bool isTelemetryCompiledOut() => _isTelemetryCompiledOut();
 }
 

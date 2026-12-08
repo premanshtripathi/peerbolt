@@ -1250,3 +1250,73 @@ pub unsafe extern "C" fn ss_ffi_pair_peer(req_json: *const c_char) -> *mut c_cha
     });
     result.unwrap_or_else(|_| panic_error_json())
 }
+
+#[derive(serde::Deserialize)]
+struct AppendLogRequest {
+    #[serde(default)]
+    level: String,
+    #[serde(default)]
+    session: Option<u32>,
+    message: String,
+    #[serde(default)]
+    detail: Option<String>,
+}
+
+/// Toggles global unredacted diagnostic logging (§9.5, #37).
+///
+/// # Safety
+///
+/// The returned pointer must be freed with [`ss_ffi_free_string`].
+#[no_mangle]
+pub unsafe extern "C" fn ss_ffi_set_unredacted_logging(enabled: bool) -> *mut c_char {
+    let result = catch_unwind(|| {
+        crate::api::set_unredacted_logging_enabled(enabled);
+        to_json_c_string(&serde_json::json!({ "ok": enabled }))
+    });
+    result.unwrap_or_else(|_| panic_error_json())
+}
+
+/// Appends a sanitized Flutter-side diagnostic line into the engine ring buffer & rolling `secureshare.log` (#37).
+///
+/// # Safety
+///
+/// `req_json` must point to a valid null-terminated UTF-8 C string.
+/// The returned pointer must be freed with [`ss_ffi_free_string`].
+#[no_mangle]
+pub unsafe extern "C" fn ss_ffi_append_log(req_json: *const c_char) -> *mut c_char {
+    let result = catch_unwind(|| {
+        let json_str = match parse_c_str(req_json) {
+            Ok(s) => s,
+            Err(e) => return to_json_c_string(&serde_json::json!({ "err": e })),
+        };
+        let req: AppendLogRequest = match serde_json::from_str(json_str) {
+            Ok(r) => r,
+            Err(e) => {
+                return to_json_c_string(&serde_json::json!({
+                    "err": FfiCoreError {
+                        code: "INVALID_ARGS".into(),
+                        message_key: "error.invalid_args".into(),
+                        retryable: false,
+                        wire_code: None,
+                        detail: Some(format!("Invalid AppendLogRequest JSON: {e}")),
+                    }
+                }));
+            }
+        };
+        match crate::api::append_diagnostic_log(&req.level, req.session, req.message, req.detail) {
+            Ok(()) => to_json_c_string(&serde_json::json!({ "ok": true })),
+            Err(e) => to_json_c_string(&serde_json::json!({ "err": e })),
+        }
+    });
+    result.unwrap_or_else(|_| panic_error_json())
+}
+
+/// Returns `true` when compiled with Cargo feature `disable-telemetry` (#39).
+///
+/// # Safety
+///
+/// Always safe to invoke.
+#[no_mangle]
+pub unsafe extern "C" fn ss_ffi_is_telemetry_compiled_out() -> bool {
+    crate::api::is_telemetry_compiled_out()
+}

@@ -9,6 +9,10 @@ description = "Thin FFI bridge, hot-restart-safe engine singleton, and platform 
 [lib]
 crate-type = ["cdylib", "staticlib", "rlib"]
 
+[features]
+default = []
+disable-telemetry = ["ss-core/disable-telemetry"]
+
 [dependencies]
 ss-proto = { path = "../ss-proto" }
 ss-crypto = { path = "../ss-crypto" }

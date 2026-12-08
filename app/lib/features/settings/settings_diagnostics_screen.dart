@@ -7,8 +7,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../bridge_generated/models.dart';
+import '../../core/brand_config.dart';
+import '../../core/diagnostics_export.dart';
 import '../../core/engine_controller.dart';
 import '../../core/linux_firewall_helper.dart';
+import '../../core/windows_firewall_helper.dart';
 import '../../native_channels/platform_channels.dart';
 
 /// Settings, Device Identity, Receive Folder, and Diagnostics Screen (§9.5, §10.2).
@@ -185,26 +188,85 @@ class _SettingsDiagnosticsScreenState
     }
   }
 
+  Future<String> _detectFirewallSummary() async {
+    if (Platform.isWindows) {
+      final status = await WindowsFirewallHelper.checkStatus();
+      return 'windows_defender:${status.name}';
+    }
+    if (Platform.isLinux) {
+      final hint = LinuxFirewallHint.detectPreferred();
+      return 'linux:${hint.toolName}';
+    }
+    if (Platform.isMacOS) return 'macos:app_sandbox_local_network';
+    if (Platform.isAndroid) return 'android:local_network';
+    return 'unknown';
+  }
+
+  void _showPrivacyPolicyDialog() {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('${BrandConfig.appName} Privacy Policy'),
+        content: const SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '1. Offline-First & End-to-End Encrypted',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+              ),
+              SizedBox(height: 4),
+              Text(
+                'Transfers happen directly over your local network using Noise XX/NNpsk0 encryption. No server ever sees your files, folders, clipboard items, or device keys.',
+                style: TextStyle(fontSize: 12.5),
+              ),
+              SizedBox(height: 12),
+              Text(
+                '2. On-Device Data Only',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+              ),
+              SizedBox(height: 4),
+              Text(
+                'Settings, trusted peer fingerprints, transfer history, and the 5 MB rolling sanitized log stay strictly on your device. Ephemeral clipboard drops auto-expire after 15 minutes.',
+                style: TextStyle(fontSize: 12.5),
+              ),
+              SizedBox(height: 12),
+              Text(
+                '3. Optional Zero-PII Anonymous Stats (Default OFF)',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+              ),
+              SizedBox(height: 4),
+              Text(
+                'If you explicitly opt in, only coarse metrics (app version, OS, transport class, wire error code, size/speed bucket) are sent over HTTPS with IP headers stripped at the edge. No data is shared with third parties, and you can withdraw consent at any time in Settings.',
+                style: TextStyle(fontSize: 12.5),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              unawaited(SecureSharePlatformChannel.openUrl(BrandConfig.privacyPolicyUrl));
+              Navigator.of(ctx).pop();
+            },
+            child: const Text('Open Web Policy'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _showDiagnosticsModal() async {
     final engine = ref.read(engineServiceProvider);
-    dynamic diagData;
-    try {
-      diagData = engine.getDiagnostics();
-    } catch (e) {
-      diagData = {'error': e.toString()};
-    }
-
-    final cryptoBackend = engine.parseCryptoBackendSummary(diagData);
-    final report = <String, dynamic>{
-      'security': {
-        'hardware_keywrap_active': engine.hardwareKeyWrapActive,
-        'wrapped_identity_key_file': engine.hasWrappedIdentityKeyFile,
-        'plaintext_identity_key_file': engine.hasPlaintextIdentityKeyFile,
-        'default_collision_policy': engine.defaultCollisionPolicy.toJson(),
-        if (cryptoBackend != null) 'crypto_backend': cryptoBackend,
-      },
-      'engine_diagnostics': diagData,
-    };
+    final fwStatus = await _detectFirewallSummary();
+    final report = await engine.buildSanitizedDiagnosticsReport(
+      firewallStatus: fwStatus,
+    );
 
     final formattedJson = const JsonEncoder.withIndent('  ').convert(report);
     if (!mounted) return;
@@ -216,7 +278,7 @@ class _SettingsDiagnosticsScreenState
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (ctx) => DraggableScrollableSheet(
-        initialChildSize: 0.7,
+        initialChildSize: 0.72,
         maxChildSize: 0.95,
         minChildSize: 0.4,
         expand: false,
@@ -228,9 +290,44 @@ class _SettingsDiagnosticsScreenState
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text(
-                    'Redacted Diagnostics Export',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                  const Expanded(
+                    child: Text(
+                      'Sanitized Diagnostics Export',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.save_alt_rounded),
+                    tooltip: 'Save JSON file',
+                    onPressed: () async {
+                      try {
+                        final dir = engine.activeDownloadDir.isNotEmpty
+                            ? engine.activeDownloadDir
+                            : Directory.systemTemp.path;
+                        final savedPath = await DiagnosticsExporter.saveReportToDirectory(
+                          report: report,
+                          destDir: dir,
+                        );
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                'Saved ${savedPath.split(Platform.pathSeparator).last}',
+                              ),
+                            ),
+                          );
+                        }
+                      } catch (e) {
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Could not save diagnostics: $e'),
+                              backgroundColor: Colors.red,
+                            ),
+                          );
+                        }
+                      }
+                    },
                   ),
                   IconButton(
                     icon: const Icon(Icons.copy),
@@ -247,7 +344,7 @@ class _SettingsDiagnosticsScreenState
                 ],
               ),
               const Text(
-                'Confidential data (paths, device names, IPs) are hashed or redacted.',
+                'Includes OS/app version, crypto backend, interface summary, firewall status, and up to 200 sanitized wire error codes. Usernames, file paths, and IP addresses are stripped.',
                 style: TextStyle(fontSize: 12, color: Colors.grey),
               ),
               const Divider(),
@@ -505,12 +602,46 @@ class _SettingsDiagnosticsScreenState
           SwitchListTile(
             title: const Text('Unredacted Debug Logging'),
             subtitle: const Text(
-              'Includes exact file names and IP addresses in logs. Keep disabled for privacy.',
+              'Includes exact file paths and IP addresses in secureshare.log (5 MB rolling cap). Keep disabled for privacy.',
             ),
             value: settings.unredactedLogging,
             onChanged: (val) => ref
                 .read(appSettingsProvider.notifier)
                 .update(unredactedLogging: val),
+          ),
+          Builder(
+            builder: (context) {
+              final compiledOut =
+                  BrandConfig.telemetryCompiledOut ||
+                  ref.read(engineServiceProvider).isTelemetryCompiledOut;
+              return SwitchListTile(
+                title: const Text('Anonymous Usage Stats (Optional)'),
+                subtitle: Text(
+                  compiledOut
+                      ? 'Disabled at compile time (DISABLE_TELEMETRY).'
+                      : 'Default OFF. Sends only coarse version, OS, transport, error code, and size/speed buckets — zero filenames, IPs, or device IDs.',
+                ),
+                value: !compiledOut && settings.anonymousStatsEnabled,
+                onChanged: compiledOut
+                    ? null
+                    : (val) => ref.read(appSettingsProvider.notifier).update(
+                          anonymousStatsEnabled: val,
+                          anonymousStatsPromptDismissed: true,
+                        ),
+              );
+            },
+          ),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.privacy_tip_outlined, color: Colors.indigo),
+              title: const Text('Privacy Policy'),
+              subtitle: const Text(
+                'Offline-first P2P · Zero third-party sharing · ${BrandConfig.siteDomain}/privacy',
+                style: TextStyle(fontSize: 12),
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: _showPrivacyPolicyDialog,
+            ),
           ),
           const SizedBox(height: 12),
           Builder(
@@ -622,9 +753,9 @@ class _SettingsDiagnosticsScreenState
             ),
           ],
           const SizedBox(height: 12),
-          OutlinedButton.icon(
+          FilledButton.tonalIcon(
             icon: const Icon(Icons.analytics_outlined),
-            label: const Text('View Redacted Diagnostics Export'),
+            label: const Text('Export Sanitized Diagnostics'),
             onPressed: _showDiagnosticsModal,
           ),
         ],

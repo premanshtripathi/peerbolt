@@ -1,0 +1,34 @@
+/// Centralized product branding, web URLs, and compile-time privacy flags (#39, #40, #41).
+///
+/// Keeping all product-name and `<newname>.premansh.in` URLs in one file ensures
+/// the Phase 7 rebrand (#42) and Phase 8 website/API cutover (#49) require zero
+/// scattered string hunts across the codebase.
+class BrandConfig {
+  static const String appName = 'SecureShare';
+  static const String appVersion = '0.0.1-dev';
+
+  /// Public project site host (override via `--dart-define=SITE_DOMAIN=...`).
+  static const String siteDomain = String.fromEnvironment(
+    'SITE_DOMAIN',
+    defaultValue: 'secureshare.premansh.in',
+  );
+
+  static String get websiteUrl => 'https://$siteDomain';
+  static String get privacyPolicyUrl => 'https://$siteDomain/privacy';
+  static String get downloadsUrl => 'https://$siteDomain/downloads';
+  static String get updatesManifestUrl => 'https://$siteDomain/updates.json';
+
+  /// Compile-time kill switch for distro packagers (Flathub, AUR, Debian) (#39).
+  /// Pass `--dart-define=DISABLE_TELEMETRY=true` to compile out all optional stats networking.
+  static const bool telemetryCompiledOut = bool.fromEnvironment(
+    'DISABLE_TELEMETRY',
+    defaultValue: false,
+  );
+
+  /// Optional HTTPS endpoint for opt-in zero-PII stats (#40).
+  /// Stays empty (clean silent no-op) until deployed in Phase 8 (#49).
+  static const String statsEndpointUrl = String.fromEnvironment(
+    'STATS_ENDPOINT_URL',
+    defaultValue: '',
+  );
+}

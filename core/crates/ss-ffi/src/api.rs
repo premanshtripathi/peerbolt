@@ -178,6 +178,10 @@ impl FfiEngine {
             FfiVisibilityMode::Hidden => IncomingVisibility::Hidden,
         });
         core_engine.set_clipboard_pending_dir(data_dir.join("clipboard_pending"));
+        core_engine.diagnostics().attach_log_file(
+            data_dir.join("secureshare.log"),
+            ss_core::ROLLING_LOG_MAX_FILE_BYTES,
+        );
 
         let (cancel_tx, _) = tokio::sync::watch::channel(false);
         let event_queue = Arc::new(Mutex::new(VecDeque::new()));
@@ -1691,7 +1695,33 @@ pub fn get_diagnostics_json() -> Result<String, FfiCoreError> {
     engine.get_diagnostics_json()
 }
 
-/// Toggles global unredacted logging (§9.5).
+/// Toggles global unredacted logging (§9.5, #37).
 pub fn set_unredacted_logging_enabled(enabled: bool) {
     ss_core::diagnostics::set_unredacted_logging(enabled);
+}
+
+/// Appends a sanitized Flutter-side diagnostic entry to the engine's ring buffer and rolling log (#37).
+pub fn append_diagnostic_log(
+    level: &str,
+    session: Option<u32>,
+    message: String,
+    detail: Option<String>,
+) -> Result<(), FfiCoreError> {
+    let engine = get_active_engine()?;
+    let parsed_level = match level.trim().to_ascii_lowercase().as_str() {
+        "debug" => ss_core::DiagnosticLevel::Debug,
+        "warn" | "warning" => ss_core::DiagnosticLevel::Warn,
+        "error" => ss_core::DiagnosticLevel::Error,
+        _ => ss_core::DiagnosticLevel::Info,
+    };
+    engine
+        .core_engine
+        .diagnostics()
+        .record(parsed_level, session, message, detail);
+    Ok(())
+}
+
+/// Returns `true` when built with `--features disable-telemetry` (#39).
+pub const fn is_telemetry_compiled_out() -> bool {
+    ss_core::is_telemetry_compiled_out()
 }

@@ -6,6 +6,10 @@ authors.workspace = true
 license.workspace = true
 description = "Engine facade, multi-connection session coordinator, pre-auth limiter, and telemetry"
 
+[features]
+default = []
+disable-telemetry = []
+
 [dependencies]
 ss-proto = { path = "../ss-proto" }
 ss-crypto = { path = "../ss-crypto" }

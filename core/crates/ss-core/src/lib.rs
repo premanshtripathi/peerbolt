@@ -20,8 +20,9 @@ pub mod session;
 
 // Top-level public re-exports
 pub use diagnostics::{
-    is_unredacted_logging, set_unredacted_logging, DiagnosticEntry, DiagnosticLevel,
-    DiagnosticsBuffer, Redacted, DIAGNOSTICS_CAPACITY,
+    is_telemetry_compiled_out, is_unredacted_logging, sanitize_diagnostic_text,
+    set_unredacted_logging, DiagnosticEntry, DiagnosticLevel, DiagnosticsBuffer, Redacted,
+    DIAGNOSTICS_CAPACITY, ROLLING_LOG_MAX_FILE_BYTES, ROLLING_LOG_TOTAL_CAP_BYTES,
 };
 pub use engine::{EngineConfig, IncomingVisibility, PeerProbeResult, SecureShareEngine};
 pub use error::CoreError;

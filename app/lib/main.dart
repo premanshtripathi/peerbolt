@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'bridge_generated/models.dart';
+import 'core/brand_config.dart';
 import 'core/engine_controller.dart';
 import 'core/quick_text_helper.dart';
 import 'core/share_intent_model.dart';
@@ -701,7 +702,11 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
   @override
   Widget build(BuildContext context) {
     final partials = ref.watch(partialTransfersProvider);
-    final activeDir = ref.watch(appSettingsProvider).downloadDir;
+    final appSettings = ref.watch(appSettingsProvider);
+    final activeDir = appSettings.downloadDir;
+    final showStatsConsent = !BrandConfig.telemetryCompiledOut &&
+        !ref.read(engineServiceProvider).isTelemetryCompiledOut &&
+        !appSettings.anonymousStatsPromptDismissed;
     final engineDir = ref.read(engineServiceProvider).activeDownloadDir;
     final partialsDir = activeDir.isNotEmpty ? activeDir : engineDir;
     final stalePartials = _dismissedStalePartialsReminder
@@ -714,6 +719,58 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
           Column(
             children: [
               Expanded(child: _screens[_currentIndex]),
+              if (showStatsConsent)
+                Card(
+                  margin: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Row(
+                          children: [
+                            Icon(Icons.shield_outlined, size: 18),
+                            SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Help Improve ${BrandConfig.appName} (Optional)',
+                                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        const Text(
+                          'Offline-first P2P by default. Optional anonymous stats send only coarse metrics (app version, OS, transport type, error code, size/speed bucket) — never filenames, IPs, SSIDs, or device IDs.',
+                          style: TextStyle(fontSize: 11.5),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            TextButton(
+                              onPressed: () => ref.read(appSettingsProvider.notifier).update(
+                                    anonymousStatsEnabled: false,
+                                    anonymousStatsPromptDismissed: true,
+                                  ),
+                              child: const Text('No Thanks'),
+                            ),
+                            const SizedBox(width: 8),
+                            FilledButton.tonal(
+                              onPressed: () => ref.read(appSettingsProvider.notifier).update(
+                                    anonymousStatsEnabled: true,
+                                    anonymousStatsPromptDismissed: true,
+                                  ),
+                              child: const Text('Enable Anonymous Stats'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
           if (stalePartials.count > 0)
             Material(
               color: Theme.of(context).colorScheme.secondaryContainer,

@@ -11,6 +11,9 @@ import '../bridge_generated/models.dart';
 import '../bridge_generated/ss_ffi_bindings.dart';
 import '../native_channels/platform_channels.dart';
 import '../features/transfers/transfer_history_model.dart';
+import 'anonymous_stats.dart';
+import 'brand_config.dart';
+import 'diagnostics_export.dart';
 import 'quick_text_helper.dart';
 import 'share_intent_model.dart';
 
@@ -402,6 +405,9 @@ class SecureShareEngineService {
   bool _unredactedLogging = false;
   bool _dimScreenWhileTransferring = false;
   bool _minimizeToTray = Platform.isLinux || Platform.isWindows || Platform.isMacOS;
+  bool _anonymousStatsEnabled = false;
+  bool _anonymousStatsPromptDismissed = false;
+  late final AnonymousStatsClient _statsClient = AnonymousStatsClient();
   FfiVisibilityMode _activeVisibility = FfiVisibilityMode.everyone;
   FfiVisibilityMode get activeVisibility => _activeVisibility;
   final StreamController<FfiVisibilityMode> _visibilityController =
@@ -652,6 +658,7 @@ class SecureShareEngineService {
     _history = [record, ..._history].take(200).toList();
     _historyController.add(_history);
     unawaited(_saveTransferHistory());
+    _emitOptInStatsForRecord(record);
 
     if (isRecv && status == TransferStatus.completed) {
       final isClip = _sessionIsClipboard[session] == true;
@@ -881,6 +888,9 @@ class SecureShareEngineService {
         unredactedLogging: _unredactedLogging,
         dimScreenWhileTransferring: _dimScreenWhileTransferring,
         minimizeToTray: _minimizeToTray,
+        anonymousStatsEnabled: !isTelemetryCompiledOut && _anonymousStatsEnabled,
+        anonymousStatsPromptDismissed:
+            isTelemetryCompiledOut || _anonymousStatsPromptDismissed,
       );
 
   File get _settingsFile => File('$_dataDir/settings.json');
@@ -912,6 +922,8 @@ class SecureShareEngineService {
         'unredactedLogging': _unredactedLogging,
         'dimScreenWhileTransferring': _dimScreenWhileTransferring,
         'minimizeToTray': _minimizeToTray,
+        'anonymousStatsEnabled': _anonymousStatsEnabled,
+        'anonymousStatsPromptDismissed': _anonymousStatsPromptDismissed,
         'visibility': _activeVisibility.toJson(),
       });
       await _settingsFile.writeAsString(payload, flush: true);
@@ -1117,7 +1129,81 @@ class SecureShareEngineService {
     return Platform.isAndroid ? 'Android Device' : 'SecureShare Device';
   }
 
+  bool get isTelemetryCompiledOut {
+    if (BrandConfig.telemetryCompiledOut) return true;
+    try {
+      return _bindings.isTelemetryCompiledOut();
+    } catch (_) {
+      return BrandConfig.telemetryCompiledOut;
+    }
+  }
+
+  String get rollingLogPath =>
+      _dataDir.isEmpty ? '' : '$_dataDir${Platform.pathSeparator}secureshare.log';
+
+  int get rollingLogTotalBytes {
+    if (_dataDir.isEmpty) return 0;
+    var total = 0;
+    for (final p in [rollingLogPath, '$rollingLogPath.1']) {
+      try {
+        final f = File(p);
+        if (f.existsSync()) total += f.lengthSync();
+      } catch (_) {}
+    }
+    return total;
+  }
+
+  String get localOsVersion => _localOsVersion ?? Platform.operatingSystemVersion;
+
+  void appendDiagnosticLog({
+    required String level,
+    required String message,
+    int? session,
+    String? detail,
+  }) {
+    if (!_initialized) return;
+    try {
+      _bindings.appendLog(
+        level: level,
+        message: message,
+        session: session,
+        detail: detail,
+      );
+    } catch (_) {}
+  }
+
+  void _emitOptInStatsForRecord(TransferRecord record) {
+    if (isTelemetryCompiledOut || !_anonymousStatsEnabled) return;
+    final eventName = switch (record.status) {
+      TransferStatus.completed => 'transfer_completed',
+      TransferStatus.failed => 'transfer_failed',
+      TransferStatus.cancelled => 'transfer_cancelled',
+      TransferStatus.paused => 'transfer_cancelled',
+    };
+    final evt = AnonymousStatsEvent(
+      appVer: BrandConfig.appVersion,
+      os: Platform.operatingSystem,
+      event: eventName,
+      errorCode: AnonymousStatsEvent.sanitizeErrorCode(
+        record.errorCode,
+        record.wireErrorCode,
+      ),
+      transport: AnonymousStatsEvent.normalizeTransport(
+        record.transportMedium ?? record.discoveredMedium,
+      ),
+      sizeBucket: AnonymousStatsEvent.bucketSizeBytes(record.totalBytes),
+      speedBucket: AnonymousStatsEvent.bucketSpeedMBps(record.avgSpeedMBps),
+    );
+    unawaited(_statsClient.sendIfAllowed(
+      userOptedIn: _anonymousStatsEnabled,
+      event: evt,
+    ));
+  }
+
   String _bootEngineWithCurrentConfig() {
+    try {
+      _bindings.setUnredactedLogging(_unredactedLogging);
+    } catch (_) {}
     final cfg = FfiEngineConfig(
       listenPort: 0,
       deviceName: _activeDeviceName,
@@ -1204,6 +1290,10 @@ class SecureShareEngineService {
     _dimScreenWhileTransferring = (saved['dimScreenWhileTransferring'] as bool?) ?? false;
     final defaultTray = Platform.isLinux || Platform.isWindows || Platform.isMacOS;
     _minimizeToTray = (saved['minimizeToTray'] as bool?) ?? defaultTray;
+    _anonymousStatsEnabled = !BrandConfig.telemetryCompiledOut &&
+        ((saved['anonymousStatsEnabled'] as bool?) ?? false);
+    _anonymousStatsPromptDismissed = BrandConfig.telemetryCompiledOut ||
+        ((saved['anonymousStatsPromptDismissed'] as bool?) ?? false);
     if (saved['visibility'] != null) {
       _activeVisibility = FfiVisibilityMode.fromJson(saved['visibility']);
       _visibilityController.add(_activeVisibility);
@@ -1233,6 +1323,8 @@ class SecureShareEngineService {
     bool? unredactedLogging,
     bool? dimScreenWhileTransferring,
     bool? minimizeToTray,
+    bool? anonymousStatsEnabled,
+    bool? anonymousStatsPromptDismissed,
   }) async {
     bool needsEngineRestart = false;
 
@@ -1269,6 +1361,14 @@ class SecureShareEngineService {
     }
     if (unredactedLogging != null) {
       _unredactedLogging = unredactedLogging;
+      try {
+        _bindings.setUnredactedLogging(_unredactedLogging);
+      } catch (_) {}
+      appendDiagnosticLog(
+        level: 'info',
+        message: 'unredacted_logging_toggled',
+        detail: 'enabled=$_unredactedLogging',
+      );
     }
     if (dimScreenWhileTransferring != null) {
       _dimScreenWhileTransferring = dimScreenWhileTransferring;
@@ -1281,6 +1381,13 @@ class SecureShareEngineService {
     if (minimizeToTray != null) {
       _minimizeToTray = minimizeToTray;
       _syncDesktopTray();
+    }
+    if (anonymousStatsEnabled != null) {
+      _anonymousStatsEnabled = !isTelemetryCompiledOut && anonymousStatsEnabled;
+      _anonymousStatsPromptDismissed = true;
+    }
+    if (anonymousStatsPromptDismissed != null) {
+      _anonymousStatsPromptDismissed = anonymousStatsPromptDismissed;
     }
 
     await _writePersistedSettings();
@@ -2439,6 +2546,47 @@ class SecureShareEngineService {
 
   LoopbackBindResult loopbackBridgeBind() => _bindings.loopbackBridgeBind();
   dynamic getDiagnostics() => _bindings.getDiagnostics();
+
+  /// Builds the full sanitized diagnostics bundle (#38).
+  Future<Map<String, dynamic>> buildSanitizedDiagnosticsReport({
+    required String firewallStatus,
+  }) async {
+    dynamic diagData;
+    try {
+      diagData = getDiagnostics();
+    } catch (e) {
+      diagData = {'error': e.toString()};
+    }
+    List<FfiInterfaceInfo> ifaces = const <FfiInterfaceInfo>[];
+    try {
+      ifaces = scanInterfaces();
+    } catch (_) {}
+    final cryptoBackend = parseCryptoBackendSummary(diagData);
+    final logPath = rollingLogPath;
+    final logExists = logPath.isNotEmpty && File(logPath).existsSync();
+    return DiagnosticsExporter.buildReport(
+      appVersion: BrandConfig.appVersion,
+      osName: Platform.operatingSystem,
+      osVersion: localOsVersion,
+      telemetryCompiledOut: isTelemetryCompiledOut,
+      anonymousStatsEnabled: _anonymousStatsEnabled,
+      hardwareKeyWrapActive: hardwareKeyWrapActive,
+      hasWrappedIdentityKeyFile: hasWrappedIdentityKeyFile,
+      hasPlaintextIdentityKeyFile: hasPlaintextIdentityKeyFile,
+      defaultCollisionPolicy: _defaultCollisionPolicy.toJson(),
+      cryptoBackend: cryptoBackend,
+      localPort: localPort,
+      visibility: _activeVisibility.toJson(),
+      linkPreference: _linkPreference,
+      interfaces: ifaces,
+      firewallStatus: firewallStatus,
+      unredactedLogging: _unredactedLogging,
+      logFileExists: logExists,
+      logSizeBytes: rollingLogTotalBytes,
+      engineDiagnostics: diagData,
+      history: _history,
+    );
+  }
 }
 
 // ==========================================
@@ -3040,6 +3188,8 @@ class AppSettings {
   final bool unredactedLogging;
   final bool dimScreenWhileTransferring;
   final bool minimizeToTray;
+  final bool anonymousStatsEnabled;
+  final bool anonymousStatsPromptDismissed;
 
   const AppSettings({
     required this.deviceName,
@@ -3050,6 +3200,8 @@ class AppSettings {
     this.unredactedLogging = false,
     this.dimScreenWhileTransferring = false,
     this.minimizeToTray = false,
+    this.anonymousStatsEnabled = false,
+    this.anonymousStatsPromptDismissed = true,
   });
 }
 
@@ -3078,6 +3230,8 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
     bool? unredactedLogging,
     bool? dimScreenWhileTransferring,
     bool? minimizeToTray,
+    bool? anonymousStatsEnabled,
+    bool? anonymousStatsPromptDismissed,
   }) async {
     final appliedImmediately = await _engine.updateSettings(
       deviceName: deviceName,
@@ -3089,6 +3243,8 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
       unredactedLogging: unredactedLogging,
       dimScreenWhileTransferring: dimScreenWhileTransferring,
       minimizeToTray: minimizeToTray,
+      anonymousStatsEnabled: anonymousStatsEnabled,
+      anonymousStatsPromptDismissed: anonymousStatsPromptDismissed,
     );
     state = _engine.currentSettings;
     return appliedImmediately;

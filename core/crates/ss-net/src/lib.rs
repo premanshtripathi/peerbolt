@@ -14,6 +14,7 @@ pub mod error;
 pub mod interfaces;
 pub mod race;
 pub mod scoring;
+pub mod tcp_info;
 
 // Public re-exports for convenient top-level usage across SecureShare crates.
 pub use discovery::{

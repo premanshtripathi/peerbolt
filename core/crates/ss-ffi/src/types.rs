@@ -587,7 +587,7 @@ impl From<DiscoveredPeer> for FfiPeerInfo {
 }
 
 /// Discrete low-frequency engine events (§9.1).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum FfiEngineEvent {
     /// A new peer was discovered on local network interfaces.
     PeerFound(FfiPeerInfo),
@@ -710,6 +710,12 @@ pub enum FfiEngineEvent {
         /// Logical bytes restored from existing partial files on resume.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resumed_bytes: Option<u64>,
+        /// Per-stage bottleneck attribution summary (#41c / B2).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stage_attribution: Option<ss_transfer::StageAttributionSummary>,
+        /// Kernel TCP socket telemetry summary on Linux/Android (#41c / B3).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tcp_stats: Option<ss_net::tcp_info::TcpSocketStats>,
     },
     /// Non-fatal operational warning.
     Warning {
@@ -807,6 +813,8 @@ impl From<EngineEvent> for FfiEngineEvent {
                 streams_peak: None,
                 hash_retries: None,
                 resumed_bytes: None,
+                stage_attribution: None,
+                tcp_stats: None,
             },
             EngineEvent::Warning { session, message } => {
                 FfiEngineEvent::Warning { session, message }

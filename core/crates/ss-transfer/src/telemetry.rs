@@ -4,6 +4,7 @@
 
 use crossbeam_utils::CachePadded;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -77,6 +78,187 @@ struct EmaState {
 /// Callback invoked on session lifecycle state transitions.
 pub type StateChangeCallback = Arc<dyn Fn(SessionState) + Send + Sync>;
 
+/// Per-stage bottleneck attribution summary computed from zero-alloc microsecond timers (#41c / B2).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct StageAttributionSummary {
+    /// `"sender"` or `"receiver"`.
+    pub role: String,
+    /// Primary classified bottleneck: `"network"`, `"sender_cpu"`, `"receiver_cpu"`,
+    /// `"receiver_disk"`, `"peer"`, or `"balanced"`.
+    pub bottleneck: String,
+    /// Percentage of accumulated stage time spent in each stage (0.0..=100.0).
+    pub stage_pct: BTreeMap<String, f32>,
+    /// Total accumulated stage time across workers in milliseconds.
+    pub total_stage_ms: u64,
+}
+
+/// Zero-allocation lock-free microsecond stage accumulators (#41c / B2).
+#[derive(Default)]
+pub struct StageTimers {
+    // Sender stages
+    read_us: AtomicU64,
+    compress_us: AtomicU64,
+    encrypt_send_us: AtomicU64,
+    ack_wait_us: AtomicU64,
+    // Receiver stages
+    recv_wait_us: AtomicU64,
+    decrypt_us: AtomicU64,
+    hash_us: AtomicU64,
+    write_us: AtomicU64,
+    journal_fsync_us: AtomicU64,
+    commit_send_us: AtomicU64,
+}
+
+impl StageTimers {
+    /// Accumulates sender source-read microseconds.
+    #[inline]
+    pub fn add_read_us(&self, us: u64) {
+        self.read_us.fetch_add(us, Ordering::Relaxed);
+    }
+
+    /// Accumulates sender Zstd compression microseconds.
+    #[inline]
+    pub fn add_compress_us(&self, us: u64) {
+        self.compress_us.fetch_add(us, Ordering::Relaxed);
+    }
+
+    /// Accumulates sender Noise encryption and socket write microseconds.
+    #[inline]
+    pub fn add_encrypt_send_us(&self, us: u64) {
+        self.encrypt_send_us.fetch_add(us, Ordering::Relaxed);
+    }
+
+    /// Accumulates sender wait time for receiver `UNIT_COMMIT` ACKs in microseconds.
+    #[inline]
+    pub fn add_ack_wait_us(&self, us: u64) {
+        self.ack_wait_us.fetch_add(us, Ordering::Relaxed);
+    }
+
+    /// Accumulates receiver socket read and Noise decrypt wait microseconds.
+    #[inline]
+    pub fn add_recv_wait_us(&self, us: u64) {
+        self.recv_wait_us.fetch_add(us, Ordering::Relaxed);
+    }
+
+    /// Accumulates receiver payload decompression microseconds.
+    #[inline]
+    pub fn add_decrypt_us(&self, us: u64) {
+        self.decrypt_us.fetch_add(us, Ordering::Relaxed);
+    }
+
+    /// Accumulates receiver BLAKE3 verification microseconds.
+    #[inline]
+    pub fn add_hash_us(&self, us: u64) {
+        self.hash_us.fetch_add(us, Ordering::Relaxed);
+    }
+
+    /// Accumulates receiver positional disk write microseconds.
+    #[inline]
+    pub fn add_write_us(&self, us: u64) {
+        self.write_us.fetch_add(us, Ordering::Relaxed);
+    }
+
+    /// Accumulates receiver group-commit journal and `sync_data` microseconds.
+    #[inline]
+    pub fn add_journal_fsync_us(&self, us: u64) {
+        self.journal_fsync_us.fetch_add(us, Ordering::Relaxed);
+    }
+
+    /// Accumulates receiver `UNIT_COMMIT` frame send microseconds.
+    #[inline]
+    pub fn add_commit_send_us(&self, us: u64) {
+        self.commit_send_us.fetch_add(us, Ordering::Relaxed);
+    }
+
+    /// Produces a normalized sender-side stage attribution summary.
+    #[must_use]
+    pub fn summarize_sender(&self) -> Option<StageAttributionSummary> {
+        let read = self.read_us.load(Ordering::Relaxed);
+        let compress = self.compress_us.load(Ordering::Relaxed);
+        let encrypt_send = self.encrypt_send_us.load(Ordering::Relaxed);
+        let ack_wait = self.ack_wait_us.load(Ordering::Relaxed);
+        let total = read + compress + encrypt_send + ack_wait;
+        if total == 0 {
+            return None;
+        }
+        let pct = |v: u64| ((v as f64 / total as f64) * 1000.0).round() as f32 / 10.0;
+        let read_p = pct(read);
+        let comp_p = pct(compress);
+        let send_p = pct(encrypt_send);
+        let ack_p = pct(ack_wait);
+
+        let bottleneck = if send_p >= 45.0 {
+            "network"
+        } else if ack_p >= 45.0 {
+            "peer"
+        } else if comp_p + read_p >= 45.0 {
+            "sender_cpu"
+        } else {
+            "balanced"
+        };
+
+        let mut stage_pct = BTreeMap::new();
+        stage_pct.insert("read".into(), read_p);
+        stage_pct.insert("compress".into(), comp_p);
+        stage_pct.insert("encrypt_send".into(), send_p);
+        stage_pct.insert("ack_wait".into(), ack_p);
+
+        Some(StageAttributionSummary {
+            role: "sender".into(),
+            bottleneck: bottleneck.into(),
+            stage_pct,
+            total_stage_ms: total / 1000,
+        })
+    }
+
+    /// Produces a normalized receiver-side stage attribution summary.
+    #[must_use]
+    pub fn summarize_receiver(&self) -> Option<StageAttributionSummary> {
+        let recv_wait = self.recv_wait_us.load(Ordering::Relaxed);
+        let decrypt = self.decrypt_us.load(Ordering::Relaxed);
+        let hash = self.hash_us.load(Ordering::Relaxed);
+        let write = self.write_us.load(Ordering::Relaxed);
+        let fsync = self.journal_fsync_us.load(Ordering::Relaxed);
+        let commit_send = self.commit_send_us.load(Ordering::Relaxed);
+        let total = recv_wait + decrypt + hash + write + fsync + commit_send;
+        if total == 0 {
+            return None;
+        }
+        let pct = |v: u64| ((v as f64 / total as f64) * 1000.0).round() as f32 / 10.0;
+        let recv_p = pct(recv_wait);
+        let dec_p = pct(decrypt);
+        let hash_p = pct(hash);
+        let write_p = pct(write);
+        let fsync_p = pct(fsync);
+        let commit_p = pct(commit_send);
+
+        let bottleneck = if recv_p + commit_p >= 45.0 {
+            "network"
+        } else if write_p + fsync_p >= 40.0 {
+            "receiver_disk"
+        } else if dec_p + hash_p >= 40.0 {
+            "receiver_cpu"
+        } else {
+            "balanced"
+        };
+
+        let mut stage_pct = BTreeMap::new();
+        stage_pct.insert("recv_wait".into(), recv_p);
+        stage_pct.insert("decrypt".into(), dec_p);
+        stage_pct.insert("hash".into(), hash_p);
+        stage_pct.insert("write".into(), write_p);
+        stage_pct.insert("journal_fsync".into(), fsync_p);
+        stage_pct.insert("commit_send".into(), commit_p);
+
+        Some(StageAttributionSummary {
+            role: "receiver".into(),
+            bottleneck: bottleneck.into(),
+            stage_pct,
+            total_stage_ms: total / 1000,
+        })
+    }
+}
+
 /// Lock-free cache-padded telemetry counters supporting up to 16 parallel connections (§9.2).
 pub struct TransferTelemetry {
     conn_bytes: [CachePadded<AtomicU64>; 16],
@@ -84,6 +266,7 @@ pub struct TransferTelemetry {
     files_total: AtomicU32,
     bytes_total: AtomicU64,
     current_speed_bps: AtomicU64,
+    stage_timers: StageTimers,
     ema: Mutex<EmaState>,
     state: Mutex<SessionState>,
     state_callback: Mutex<Option<StateChangeCallback>>,
@@ -105,6 +288,7 @@ impl TransferTelemetry {
             files_total: AtomicU32::new(0),
             bytes_total: AtomicU64::new(0),
             current_speed_bps: AtomicU64::new(0),
+            stage_timers: StageTimers::default(),
             ema: Mutex::new(EmaState {
                 instant_bps: 0.0,
                 eta_bps: 0.0,
@@ -225,6 +409,13 @@ impl TransferTelemetry {
     #[inline]
     pub fn current_goodput_bytes_per_sec(&self) -> u64 {
         self.current_speed_bps.load(Ordering::Relaxed) / 8
+    }
+
+    /// Access zero-alloc per-stage bottleneck timers (#41c / B2).
+    #[must_use]
+    #[inline]
+    pub fn stage_timers(&self) -> &StageTimers {
+        &self.stage_timers
     }
 
     /// Executes a 10 Hz ticker step, recalculating per-stream time-normalized EMAs and
@@ -456,5 +647,33 @@ mod tests {
         assert_eq!(telem.current_speed_bps(), tick.speed_bps);
         assert_eq!(telem.current_goodput_bytes_per_sec(), tick.speed_bps / 8);
         assert!(telem.current_goodput_bytes_per_sec() >= 9_000_000);
+    }
+
+    #[test]
+    fn test_stage_timers_bottleneck_classification() {
+        let sender = StageTimers::default();
+        assert!(sender.summarize_sender().is_none());
+        sender.add_read_us(10_000);
+        sender.add_compress_us(5_000);
+        sender.add_encrypt_send_us(80_000);
+        sender.add_ack_wait_us(5_000);
+        let s = sender.summarize_sender().expect("sender summary");
+        assert_eq!(s.role, "sender");
+        assert_eq!(s.bottleneck, "network");
+        assert_eq!(s.total_stage_ms, 100);
+        assert_eq!(s.stage_pct.get("encrypt_send"), Some(&80.0));
+
+        let recv = StageTimers::default();
+        recv.add_recv_wait_us(15_000);
+        recv.add_decrypt_us(5_000);
+        recv.add_hash_us(10_000);
+        recv.add_write_us(40_000);
+        recv.add_journal_fsync_us(25_000);
+        recv.add_commit_send_us(5_000);
+        let r = recv.summarize_receiver().expect("receiver summary");
+        assert_eq!(r.role, "receiver");
+        assert_eq!(r.bottleneck, "receiver_disk");
+        assert_eq!(r.stage_pct.get("write"), Some(&40.0));
+        assert_eq!(r.stage_pct.get("journal_fsync"), Some(&25.0));
     }
 }

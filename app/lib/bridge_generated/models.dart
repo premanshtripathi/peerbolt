@@ -551,6 +551,12 @@ abstract class FfiEngineEvent {
         streamsPeak: (c['streams_peak'] as num?)?.toInt(),
         hashRetries: (c['hash_retries'] as num?)?.toInt(),
         resumedBytes: (c['resumed_bytes'] as num?)?.toInt(),
+        stageAttribution: c['stage_attribution'] is Map
+            ? Map<String, dynamic>.from(c['stage_attribution'] as Map)
+            : null,
+        tcpStats: c['tcp_stats'] is Map
+            ? Map<String, dynamic>.from(c['tcp_stats'] as Map)
+            : null,
       );
     } else if (json.containsKey('Warning')) {
       final w = json['Warning'] as Map<String, dynamic>;
@@ -668,6 +674,8 @@ class SessionCompletedEvent extends FfiEngineEvent {
   final int? streamsPeak;
   final int? hashRetries;
   final int? resumedBytes;
+  final Map<String, dynamic>? stageAttribution;
+  final Map<String, dynamic>? tcpStats;
 
   const SessionCompletedEvent({
     required this.session,
@@ -688,6 +696,8 @@ class SessionCompletedEvent extends FfiEngineEvent {
     this.streamsPeak,
     this.hashRetries,
     this.resumedBytes,
+    this.stageAttribution,
+    this.tcpStats,
   });
 }
 

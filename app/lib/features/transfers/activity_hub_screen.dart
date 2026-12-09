@@ -303,6 +303,25 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                       _MetricPill(label: 'Streams', value: '${rec.connectionCount} TCP'),
                     if (rec.rttMs != null)
                       _MetricPill(label: 'RTT', value: '${rec.rttMs} ms'),
+                    if (rec.stageAttribution != null &&
+                          rec.stageAttribution!['bottleneck'] != null)
+                      _MetricPill(
+                        label: 'Bottleneck',
+                        value: rec.stageAttribution!['bottleneck'].toString(),
+                      ),
+                    if (rec.tcpStats != null &&
+                          (rec.tcpStats!['total_retrans'] as num?) != null)
+                      _MetricPill(
+                        label: 'TCP Retrans',
+                        value: '${rec.tcpStats!['total_retrans']}',
+                      ),
+                    if (rec.tcpStats != null &&
+                          ((rec.tcpStats!['rtt_us'] as num?)?.toInt() ?? 0) > 0)
+                      _MetricPill(
+                        label: 'Kernel RTT',
+                        value:
+                            '${(((rec.tcpStats!['rtt_us'] as num).toDouble()) / 1000.0).toStringAsFixed(1)} ms',
+                      ),
                     if (rec.collisionPolicy != null)
                       _MetricPill(
                         label: 'Collision',

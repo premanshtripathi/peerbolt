@@ -32,7 +32,7 @@ use crate::error::TransferError;
 use crate::scheduler::{
     AdaptiveParallelismController, LinkClass, ParallelismAction, WorkQueue, WorkUnit, WorkUnitKey,
 };
-use crate::telemetry::{SessionState, TransferTelemetry};
+use crate::telemetry::{SessionState, StageAttributionSummary, TransferTelemetry};
 use crate::wire::FramedRecordStream;
 
 /// Async callback used by the sender to dial an additional authenticated data stream (#21).
@@ -196,7 +196,7 @@ impl Default for SenderConfig {
 }
 
 /// Final summary outcome of a sender transfer session.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SenderOutcome {
     /// Count of files successfully transferred.
     pub files_transferred: u64,
@@ -214,6 +214,8 @@ pub struct SenderOutcome {
     pub resumed_bytes: u64,
     /// Peak concurrent data streams active in this session.
     pub streams_peak: u8,
+    /// Per-stage bottleneck attribution summary (#41c / B2).
+    pub stage_attribution: Option<StageAttributionSummary>,
 }
 
 /// Decision returned by an offer gate callback.
@@ -277,7 +279,7 @@ impl Default for ReceiverConfig {
 }
 
 /// Final summary outcome of a receiver transfer session.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ReceiverOutcome {
     /// Count of files successfully verified and stored.
     pub files_transferred: u64,
@@ -295,6 +297,8 @@ pub struct ReceiverOutcome {
     pub resumed_bytes: u64,
     /// Peak concurrent data streams active in this session.
     pub streams_peak: u8,
+    /// Per-stage bottleneck attribution summary (#41c / B2).
+    pub stage_attribution: Option<StageAttributionSummary>,
 }
 
 enum ReadUnitData {
@@ -609,10 +613,17 @@ where
 
                 let r_clone = reader.clone();
                 let u_clone = current_unit.clone();
-                let mut current_read =
-                    tokio::task::spawn_blocking(move || read_work_unit(&r_clone, &u_clone))
-                        .await
-                        .map_err(|e| TransferError::Protocol(e.to_string()))??;
+                let t_telem = telem.clone();
+                let mut current_read = tokio::task::spawn_blocking(move || {
+                    let t_read = Instant::now();
+                    let res = read_work_unit(&r_clone, &u_clone);
+                    t_telem
+                        .stage_timers()
+                        .add_read_us(t_read.elapsed().as_micros() as u64);
+                    res
+                })
+                .await
+                .map_err(|e| TransferError::Protocol(e.to_string()))??;
 
                 loop {
                     let should_retire_before_prefetch =
@@ -626,8 +637,14 @@ where
                     let next_read_handle = if let Some(ref next_u) = next_unit_opt {
                         let r_clone = reader.clone();
                         let u_clone = next_u.clone();
+                        let t_telem = telem.clone();
                         Some(tokio::task::spawn_blocking(move || {
-                            read_work_unit(&r_clone, &u_clone)
+                            let t_read = Instant::now();
+                            let res = read_work_unit(&r_clone, &u_clone);
+                            t_telem
+                                .stage_timers()
+                                .add_read_us(t_read.elapsed().as_micros() as u64);
+                            res
                         }))
                     } else {
                         None
@@ -684,12 +701,14 @@ where
                                             0 => cfg.link_speed_bps,
                                             live => live,
                                         };
+                                    let t_comp = Instant::now();
                                     let (payload, is_comp) = maybe_compress_unit(
                                         raw_chunk,
                                         false,
                                         effective_goodput_bytes_s,
                                         cfg.compression_level,
                                     );
+                                    telem.stage_timers().add_compress_us(t_comp.elapsed().as_micros() as u64);
                                     if is_comp {
                                         missed_zstd = 0;
                                         Some(payload)
@@ -725,9 +744,11 @@ where
                                 }
                                 wire_bytes_c
                                     .fetch_add(payload_slice.len() as u64, Ordering::Relaxed);
+                                let t_send = Instant::now();
                                 data_stream
                                     .send_frame(&chunk_hdr, payload_slice)
                                     .await?;
+                                telem.stage_timers().add_encrypt_send_us(t_send.elapsed().as_micros() as u64);
 
                                 chunk_offset += cur_chunk_len as u64;
                                 sent_in_seg += cur_chunk_len;
@@ -823,12 +844,17 @@ where
                                             0 => cfg.link_speed_bps,
                                             live => live,
                                         };
-                                    maybe_compress_unit(
-                                        raw_block,
-                                        false,
-                                        effective_goodput_bytes_s,
-                                        cfg.compression_level,
-                                    )
+                                    {
+                                        let t_comp = Instant::now();
+                                        let res = maybe_compress_unit(
+                                            raw_block,
+                                            false,
+                                            effective_goodput_bytes_s,
+                                            cfg.compression_level,
+                                        );
+                                        telem.stage_timers().add_compress_us(t_comp.elapsed().as_micros() as u64);
+                                        res
+                                    }
                                 } else {
                                     (raw_block.to_vec(), false)
                                 };
@@ -852,9 +878,11 @@ where
                                 }
                                 wire_bytes_c
                                     .fetch_add(payload_to_send.len() as u64, Ordering::Relaxed);
+                                let t_send = Instant::now();
                                 data_stream
                                     .send_frame(&block_hdr, &payload_to_send)
                                     .await?;
+                                telem.stage_timers().add_encrypt_send_us(t_send.elapsed().as_micros() as u64);
 
                                 block_offset += cur_len as u64;
                                 sent_in_pack += cur_len;
@@ -871,7 +899,9 @@ where
                                 .send_frame(&pack_end_hdr, &outcome.pack_hash)
                                 .await?;
 
+                            let t_ack = Instant::now();
                             let (resp_hdr, _) = recv_frame_with_liveness(&mut data_stream).await?;
+                            telem.stage_timers().add_ack_wait_us(t_ack.elapsed().as_micros() as u64);
                             if resp_hdr.ty != FrameType::UnitCommit {
                                 return Err(TransferError::Protocol(format!(
                                     "Unexpected frame after PACK_END: {resp_hdr:?}"
@@ -1003,9 +1033,15 @@ where
                             Some(u) => {
                                 let r_clone = reader.clone();
                                 let u_clone = u.clone();
+                                let t_telem = telem.clone();
                                 current_unit = u;
                                 current_read = tokio::task::spawn_blocking(move || {
-                                    read_work_unit(&r_clone, &u_clone)
+                                    let t_read = Instant::now();
+                                    let res = read_work_unit(&r_clone, &u_clone);
+                                    t_telem
+                                        .stage_timers()
+                                        .add_read_us(t_read.elapsed().as_micros() as u64);
+                                    res
                                 })
                                 .await
                                 .map_err(|e| TransferError::Protocol(e.to_string()))??;
@@ -1294,6 +1330,7 @@ where
         hash_retries: sender_hash_retries.load(Ordering::Relaxed),
         resumed_bytes: sender_resumed_bytes,
         streams_peak: sender_streams_peak.load(Ordering::Relaxed),
+        stage_attribution: telemetry.stage_timers().summarize_sender(),
     })
 }
 
@@ -1324,7 +1361,11 @@ where
         None => return Ok(()),
     };
 
+    let t_ack = Instant::now();
     let (resp_hdr, _) = recv_frame_with_liveness(data_stream).await?;
+    telem
+        .stage_timers()
+        .add_ack_wait_us(t_ack.elapsed().as_micros() as u64);
     match resp_hdr.ty {
         FrameType::SegmentNack => {
             hash_retries.fetch_add(1, Ordering::Relaxed);
@@ -2095,6 +2136,7 @@ where
                 let mut pack_buffers: HashMap<u32, Vec<u8>> = HashMap::new();
 
                 loop {
+                    let t_recv = Instant::now();
                     let frame_res = match tokio::time::timeout(
                         Duration::from_secs(10),
                         data_stream.recv_frame(),
@@ -2105,6 +2147,9 @@ where
                         Ok(Err(e)) => return Err(e),
                         Err(_) => return Err(TransferError::Wire(WireErrorCode::Timeout)),
                     };
+                    telem
+                        .stage_timers()
+                        .add_recv_wait_us(t_recv.elapsed().as_micros() as u64);
 
                     let (hdr, payload) = match frame_res {
                         Some(pair) => pair,
@@ -2153,7 +2198,11 @@ where
                                 .or_insert_with(|| Vec::with_capacity(expected_seg_len));
                             let added_len = if hdr.flags.is_zstd() {
                                 zstd_used_r.store(true, Ordering::Relaxed);
+                                let t_dec = Instant::now();
                                 let uncomp_bytes = decompress_bounded(&payload, remaining_in_seg)?;
+                                telem
+                                    .stage_timers()
+                                    .add_decrypt_us(t_dec.elapsed().as_micros() as u64);
                                 let len = uncomp_bytes.len();
                                 seg_buf.extend_from_slice(&uncomp_bytes);
                                 len
@@ -2222,18 +2271,27 @@ where
                                 (sink, key)
                             };
 
+                            let telem_blk = telem.clone();
                             let verified_cv = tokio::task::spawn_blocking(move || {
+                                let t_hash = Instant::now();
                                 let computed_cv = if total_segments <= 1 {
                                     *blake3::hash(&seg_bytes).as_bytes()
                                 } else {
                                     ss_crypto::hash::segment_cv(seg_index as u64, &seg_bytes)
                                 };
+                                telem_blk
+                                    .stage_timers()
+                                    .add_hash_us(t_hash.elapsed().as_micros() as u64);
                                 if computed_cv != expected_cv {
                                     return Ok::<Option<[u8; 32]>, TransferError>(None);
                                 }
+                                let t_write = Instant::now();
                                 let guard = sink_arc.blocking_read();
                                 let sink = guard.as_ref().unwrap();
                                 sink.write_at(seg_offset, &seg_bytes)?;
+                                telem_blk
+                                    .stage_timers()
+                                    .add_write_us(t_write.elapsed().as_micros() as u64);
                                 Ok(Some(computed_cv))
                             })
                             .await
@@ -2287,6 +2345,7 @@ where
                             }
 
                             // Group Commit Invariant J1: Flush every 64 MiB, 1s, or abort trigger
+                            let t_fsync = Instant::now();
                             flush_group_commit_if_needed(
                                 &shared,
                                 &journal,
@@ -2294,6 +2353,9 @@ where
                                 force_flush,
                             )
                             .await?;
+                            telem
+                                .stage_timers()
+                                .add_journal_fsync_us(t_fsync.elapsed().as_micros() as u64);
 
                             // Send UNIT_COMMIT
                             let commit_hdr = FrameHeader {
@@ -2303,7 +2365,11 @@ where
                                 offset: seg_offset,
                                 len: 0,
                             };
+                            let t_commit = Instant::now();
                             data_stream.send_frame(&commit_hdr, &[]).await?;
+                            telem
+                                .stage_timers()
+                                .add_commit_send_us(t_commit.elapsed().as_micros() as u64);
 
                             // Check test hook for mid-transfer abort after commit is sent
                             if let Some(abort_limit) = abort_cap {
@@ -2543,7 +2609,11 @@ where
                                 offset: 0,
                                 len: 0,
                             };
+                            let t_commit = Instant::now();
                             data_stream.send_frame(&commit_hdr, &[]).await?;
+                            telem
+                                .stage_timers()
+                                .add_commit_send_us(t_commit.elapsed().as_micros() as u64);
 
                             {
                                 let mut s = shared.lock().await;
@@ -2712,6 +2782,7 @@ where
         hash_retries: recv_hash_retries.load(Ordering::Relaxed),
         resumed_bytes: recv_resumed_bytes,
         streams_peak: recv_streams_peak.load(Ordering::Relaxed),
+        stage_attribution: telemetry.stage_timers().summarize_receiver(),
     })
 }
 

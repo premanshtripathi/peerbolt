@@ -78,6 +78,8 @@ class TransferRecord {
   final int? filesCompleted;
   final int? filesTotal;
   final bool? hasExecutables;
+  final Map<String, dynamic>? stageAttribution;
+  final Map<String, dynamic>? tcpStats;
   final String? errorCode;
   final int? wireErrorCode;
   final String? errorDetail;
@@ -122,6 +124,8 @@ class TransferRecord {
     this.filesCompleted,
     this.filesTotal,
     this.hasExecutables,
+    this.stageAttribution,
+    this.tcpStats,
     this.errorCode,
     this.wireErrorCode,
     this.errorDetail,
@@ -205,6 +209,8 @@ class TransferRecord {
         if (resumedBytes != null) 'resumedBytes': resumedBytes,
         if (wasResumed) 'wasResumed': true,
         if (hasExecutables != null) 'hasExecutables': hasExecutables,
+        if (stageAttribution != null) 'stageAttribution': stageAttribution,
+        if (tcpStats != null) 'tcpStats': tcpStats,
         if (errorCode != null) 'errorCode': errorCode,
         if (wireErrorCode != null) 'wireErrorCode': wireErrorCode,
         if (errorDetail != null) 'errorDetail': errorDetail,
@@ -269,6 +275,8 @@ class TransferRecord {
       'durationMs': durationMs,
       'avgSpeedMBps': double.parse(avgSpeedMBps.toStringAsFixed(3)),
       'peakSpeedMBps': double.parse(peakSpeedMBps.toStringAsFixed(3)),
+      if (stageAttribution != null) 'stageAttribution': stageAttribution,
+      if (tcpStats != null) 'tcpStats': tcpStats,
       if (errorCode != null) 'errorCode': errorCode,
       if (wireErrorCode != null) 'wireErrorCode': wireErrorCode,
       if (errorDetail != null) 'errorDetail': _redactSensitiveTokens(errorDetail!),
@@ -329,6 +337,12 @@ class TransferRecord {
       filesCompleted: (json['filesCompleted'] as num?)?.toInt(),
       filesTotal: (json['filesTotal'] as num?)?.toInt(),
       hasExecutables: json['hasExecutables'] as bool?,
+      stageAttribution: json['stageAttribution'] is Map
+          ? Map<String, dynamic>.from(json['stageAttribution'] as Map)
+          : null,
+      tcpStats: json['tcpStats'] is Map
+          ? Map<String, dynamic>.from(json['tcpStats'] as Map)
+          : null,
       errorCode: json['errorCode'] as String?,
       wireErrorCode: (json['wireErrorCode'] as num?)?.toInt(),
       errorDetail: json['errorDetail'] as String?,

@@ -675,6 +675,8 @@ class SecureShareEngineService {
       streamsPeak: completed?.streamsPeak,
       hashRetries: completed?.hashRetries,
       resumedBytes: completed?.resumedBytes,
+      stageAttribution: completed?.stageAttribution,
+      tcpStats: completed?.tcpStats,
       filesCompleted: filesDone,
       filesTotal: filesTotal,
       hasExecutables: _sessionHasExecutables[session],

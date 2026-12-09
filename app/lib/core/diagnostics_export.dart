@@ -178,6 +178,17 @@ class DiagnosticsExporter {
         'log_size_bytes': logSizeBytes,
         'log_cap_bytes': rollingLogTotalCapBytes,
       },
+      'recent_transfer_telemetry': history
+          .where((r) => r.stageAttribution != null || r.tcpStats != null)
+          .take(10)
+          .map((r) => {
+                'session': r.session,
+                'direction': r.direction.name,
+                'avg_speed_mbps': double.parse(r.avgSpeedMBps.toStringAsFixed(2)),
+                if (r.stageAttribution != null) 'stage_attribution': r.stageAttribution,
+                if (r.tcpStats != null) 'tcp_stats': r.tcpStats,
+              })
+          .toList(),
       'recent_wire_errors': extractRecentWireErrors(
         engineDiagnostics: engineDiagnostics,
         history: history,

@@ -33,4 +33,5 @@ pub use scheduler::{
     AdaptiveParallelismController, LinkClass, ParallelismAction, WorkQueue, WorkUnit, WorkUnitKey,
 };
 pub use telemetry::{ProgressTick, SessionState, TransferTelemetry};
+pub use telemetry::{StageAttributionSummary, StageTimers};
 pub use wire::FramedRecordStream;

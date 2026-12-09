@@ -14,29 +14,49 @@ class SpeedTimelineSample {
   /// Active parallel TCP data stream count at [sec].
   final int streams;
 
+  /// Optional live Wi-Fi RSSI in dBm sampled at 1 Hz on Android (#41d / C1).
+  final int? rssiDbm;
+
+  /// Optional live Wi-Fi PHY link speed in Mbps sampled at 1 Hz on Android (#41d / C1).
+  final int? linkSpeedMbps;
+
   const SpeedTimelineSample({
     required this.sec,
     required this.mbps,
     required this.streams,
+    this.rssiDbm,
+    this.linkSpeedMbps,
   });
 
-  /// Compact 3-element JSON tuple `[sec, speed_1dp, streams]` to stay <= ~1 KB/hr.
-  List<num> toCompactJson() => <num>[
-        sec,
-        double.parse(mbps.toStringAsFixed(1)),
-        streams,
-      ];
+  /// Compact JSON tuple `[sec, speed_1dp, streams]` (or 5-element when radio metrics present).
+  List<num?> toCompactJson() => (rssiDbm != null || linkSpeedMbps != null)
+      ? <num?>[
+          sec,
+          double.parse(mbps.toStringAsFixed(1)),
+          streams,
+          rssiDbm,
+          linkSpeedMbps,
+        ]
+      : <num?>[
+          sec,
+          double.parse(mbps.toStringAsFixed(1)),
+          streams,
+        ];
 
   static SpeedTimelineSample? fromCompactJson(dynamic raw) {
     if (raw is List && raw.length >= 3) {
       final sec = (raw[0] as num?)?.toInt();
       final mbps = (raw[1] as num?)?.toDouble();
       final streams = (raw[2] as num?)?.toInt();
+      final rssiDbm = raw.length >= 4 ? (raw[3] as num?)?.toInt() : null;
+      final linkSpeedMbps = raw.length >= 5 ? (raw[4] as num?)?.toInt() : null;
       if (sec != null && mbps != null && streams != null) {
         return SpeedTimelineSample(
           sec: sec < 0 ? 0 : sec,
           mbps: mbps.isFinite && mbps >= 0 ? mbps : 0.0,
           streams: streams < 1 ? 1 : streams,
+          rssiDbm: rssiDbm,
+          linkSpeedMbps: linkSpeedMbps,
         );
       }
     }
@@ -55,8 +75,8 @@ List<SpeedTimelineSample> decodeSpeedTimeline(dynamic raw) {
   return out;
 }
 
-/// Encodes a speed timeline into compact JSON triples.
-List<List<num>> encodeSpeedTimeline(List<SpeedTimelineSample> samples) =>
+/// Encodes a speed timeline into compact JSON tuples.
+List<List<num?>> encodeSpeedTimeline(List<SpeedTimelineSample> samples) =>
     samples.map((s) => s.toCompactJson()).toList();
 
 /// Accumulates 1 Hz speed & stream-count samples while bounding memory and
@@ -76,6 +96,8 @@ class SpeedTimelineTracker {
     required int timestampMs,
     required double speedMBps,
     required int streams,
+    int? rssiDbm,
+    int? linkSpeedMbps,
   }) {
     _startMs ??= timestampMs;
     final cleanStreams = streams < 1 ? 1 : streams;
@@ -96,12 +118,16 @@ class SpeedTimelineTracker {
         sec: sec,
         mbps: cleanSpeed,
         streams: cleanStreams,
+        rssiDbm: rssiDbm,
+        linkSpeedMbps: linkSpeedMbps,
       );
     } else {
       _samples.add(SpeedTimelineSample(
         sec: sec,
         mbps: cleanSpeed,
         streams: cleanStreams,
+        rssiDbm: rssiDbm,
+        linkSpeedMbps: linkSpeedMbps,
       ));
     }
     _lastRecordedMs = timestampMs;
@@ -129,6 +155,8 @@ class SpeedTimelineTracker {
             sec: next.sec,
             mbps: (cur.mbps + next.mbps) / 2.0,
             streams: next.streams,
+            rssiDbm: next.rssiDbm ?? cur.rssiDbm,
+            linkSpeedMbps: next.linkSpeedMbps ?? cur.linkSpeedMbps,
           ));
         }
         i += 2;

@@ -113,12 +113,25 @@ pub fn classify_link(
         .unwrap_or_default();
     let lower_type = if_type.to_ascii_lowercase();
 
-    // 1. Thunderbolt or USB4 bridge:
-    // macOS bridge* over Thunderbolt, Linux thunderbolt*, Windows Thunderbolt Networking, or speed >= 10 Gbps.
+    let looks_like_wired_eth = lower_type.contains("ethernet")
+        || lower_type.contains("gigabit")
+        || lower_name.starts_with("eth")
+        || lower_name.starts_with("eno")
+        || lower_name.starts_with("enp")
+        || lower_name.starts_with("ens")
+        || lower_desc.contains("10gbe")
+        || lower_desc.contains("10 gigabit")
+        || lower_desc.contains("ethernet");
+
+    // 1. Thunderbolt or USB4 bridge (#41d / C1):
+    // Distinguish genuine Thunderbolt/USB4 links from 10 GbE wired Ethernet NICs.
     if lower_name.contains("thunderbolt")
         || lower_desc.contains("thunderbolt")
-        || (lower_name.starts_with("bridge") && lower_desc.contains("thunderbolt"))
-        || speed_bps.is_some_and(|s| s >= 10_000_000_000)
+        || lower_name.contains("usb4")
+        || lower_desc.contains("usb4")
+        || (lower_name.starts_with("bridge")
+            && (lower_desc.contains("thunderbolt") || lower_desc.contains("usb4")))
+        || (!looks_like_wired_eth && speed_bps.is_some_and(|s| s >= 20_000_000_000))
     {
         return LinkClass::ThunderboltOrUsb4;
     }
@@ -547,8 +560,19 @@ mod tests {
             LinkClass::ThunderboltOrUsb4
         );
         assert_eq!(
-            classify_link("eth1", None, "Ethernet", Some(10_000_000_000), None),
+            classify_link(
+                "usb4net0",
+                Some("USB4 P2P Bridge"),
+                "Ethernet",
+                Some(20_000_000_000),
+                None
+            ),
             LinkClass::ThunderboltOrUsb4
+        );
+        // 10 GbE Ethernet stays WiredEthernet2_5GPlus (not misclassified as Thunderbolt/USB4)
+        assert_eq!(
+            classify_link("eth1", None, "Ethernet", Some(10_000_000_000), None),
+            LinkClass::WiredEthernet2_5GPlus
         );
 
         // USB tether

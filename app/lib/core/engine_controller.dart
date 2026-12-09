@@ -20,6 +20,7 @@ import 'quick_text_helper.dart';
 import 'share_intent_model.dart';
 import 'speed_units.dart';
 import 'speed_timeline.dart';
+import 'link_intelligence.dart';
 
 /// User actionable remedy mapping from §10.4 Error Catalog.
 class UserRemedy {
@@ -429,6 +430,18 @@ class SecureShareEngineService {
 
   List<SpeedTimelineSample> liveTimelineForSession(int session) =>
       _sessionTimelines[session]?.samples ?? const <SpeedTimelineSample>[];
+
+  final Map<int, WifiLinkTelemetry> _sessionWifiTelemetry =
+      <int, WifiLinkTelemetry>{};
+  WifiLinkTelemetry? _latestWifiTelemetry;
+  int _lastWifiPollMs = 0;
+  final StreamController<WifiLinkTelemetry?> _wifiTelemetryController =
+      StreamController<WifiLinkTelemetry?>.broadcast();
+
+  Stream<WifiLinkTelemetry?> get wifiTelemetryStream =>
+      _wifiTelemetryController.stream;
+
+  WifiLinkTelemetry? get latestWifiTelemetry => _latestWifiTelemetry;
   bool _unredactedLogging = false;
   bool _dimScreenWhileTransferring = false;
   bool _minimizeToTray = Platform.isLinux || Platform.isWindows || Platform.isMacOS;
@@ -691,6 +704,7 @@ class SecureShareEngineService {
       tcpStats: completed?.tcpStats,
       speedTimeline: _sessionTimelines.remove(session)?.samples ??
           const <SpeedTimelineSample>[],
+      wifiTelemetry: _sessionWifiTelemetry.remove(session)?.toJson(),
       filesCompleted: filesDone,
       filesTotal: filesTotal,
       hasExecutables: _sessionHasExecutables[session],
@@ -1841,10 +1855,27 @@ class SecureShareEngineService {
         final activeStreams = tick.paths.isNotEmpty
             ? tick.paths.fold<int>(0, (sum, p) => sum + p.connections)
             : (_sessionConnectionCount[tick.session] ?? 1);
+        final nowTickMs = DateTime.now().millisecondsSinceEpoch;
+        if (Platform.isAndroid && (nowTickMs - _lastWifiPollMs) >= 1000) {
+          _lastWifiPollMs = nowTickMs;
+          final sId = tick.session;
+          SecureSharePlatformChannel.getAndroidWifiInfo().then((info) {
+            _latestWifiTelemetry = info;
+            if (info != null) {
+              _sessionWifiTelemetry[sId] = info;
+            }
+            if (!_wifiTelemetryController.isClosed) {
+              _wifiTelemetryController.add(info);
+            }
+          });
+        }
+        final cachedWifi = _sessionWifiTelemetry[tick.session] ?? _latestWifiTelemetry;
         if (timelineTracker.recordTick(
-          timestampMs: DateTime.now().millisecondsSinceEpoch,
+          timestampMs: nowTickMs,
           speedMBps: spd,
           streams: activeStreams < 1 ? 1 : activeStreams,
+          rssiDbm: cachedWifi?.rssiDbm,
+          linkSpeedMbps: cachedWifi?.linkSpeedMbps,
         )) {
           _timelineController.add((
             session: tick.session,
@@ -3570,4 +3601,11 @@ final liveSpeedTimelineProvider =
     StreamProvider<({int session, List<SpeedTimelineSample> samples})?>((ref) {
   final engine = ref.watch(engineServiceProvider);
   return engine.timelineStream;
+});
+
+
+/// 1 Hz live Wi-Fi radio telemetry stream (Android WifiInfo, #41d / C1).
+final liveWifiTelemetryProvider = StreamProvider<WifiLinkTelemetry?>((ref) {
+  final engine = ref.watch(engineServiceProvider);
+  return engine.wifiTelemetryStream;
 });

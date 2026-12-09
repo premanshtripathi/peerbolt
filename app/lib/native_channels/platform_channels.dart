@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/services.dart';
 import '../core/share_intent_model.dart';
+import '../core/link_intelligence.dart';
 
 /// Dart wrapper over native platform method channel (`dev.secureshare/native`)
 /// per §3.6, §8.1, §8.2, §8.3, and Phase 5 (#29, #30).
@@ -427,6 +428,17 @@ class SecureSharePlatformChannel {
   }
 
   /// Reads Android `PowerManager.getCurrentThermalStatus()` (API 29+, `#17`).
+  /// Queries live Android `WifiInfo` telemetry (RSSI dBm, band, Wi-Fi standard, PHY rate) (#41d / C1).
+  static Future<WifiLinkTelemetry?> getAndroidWifiInfo() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final raw = await _channel.invokeMethod<dynamic>('getAndroidWifiInfo');
+      return WifiLinkTelemetry.fromJson(raw);
+    } catch (_) {
+      return null;
+    }
+  }
+
   static Future<String> getAndroidThermalStatus() async {
     if (!Platform.isAndroid) return 'none';
     try {

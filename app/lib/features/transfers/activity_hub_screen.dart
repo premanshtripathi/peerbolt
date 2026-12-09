@@ -323,6 +323,30 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                         value:
                             '${(((rec.tcpStats!['rtt_us'] as num).toDouble()) / 1000.0).toStringAsFixed(1)} ms',
                       ),
+                    if (rec.wifiTelemetry != null &&
+                        (rec.wifiTelemetry!['wifiStandard'] != null ||
+                            rec.wifiTelemetry!['band'] != null))
+                      _MetricPill(
+                        label: 'Wi-Fi',
+                        value: [
+                          if (rec.wifiTelemetry!['wifiStandard'] != null)
+                            rec.wifiTelemetry!['wifiStandard'].toString(),
+                          if (rec.wifiTelemetry!['band'] != null)
+                            rec.wifiTelemetry!['band'].toString(),
+                        ].join(' · '),
+                      ),
+                    if (rec.wifiTelemetry != null &&
+                        rec.wifiTelemetry!['rssiDbm'] != null)
+                      _MetricPill(
+                        label: 'Signal',
+                        value: '${rec.wifiTelemetry!['rssiDbm']} dBm',
+                      ),
+                    if (rec.wifiTelemetry != null &&
+                        rec.wifiTelemetry!['linkSpeedMbps'] != null)
+                      _MetricPill(
+                        label: 'PHY Link',
+                        value: '${rec.wifiTelemetry!['linkSpeedMbps']} Mbps',
+                      ),
                     if (rec.collisionPolicy != null)
                       _MetricPill(
                         label: 'Collision',

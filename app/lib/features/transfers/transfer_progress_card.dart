@@ -7,6 +7,7 @@ import '../../core/engine_controller.dart';
 import 'transfer_history_model.dart';
 import '../../core/speed_units.dart';
 import '../../core/speed_timeline.dart';
+import '../../core/link_intelligence.dart';
 
 bool _isTerminalState(FfiSessionState state) =>
     state == FfiSessionState.completed ||
@@ -61,6 +62,7 @@ class TransferProgressCard extends ConsumerWidget {
               _ConnectionDiagnosticBanner(),
               SizedBox(height: 12),
               _ActivePathsRow(),
+              _SmartLinkHintBanner(),
               SizedBox(height: 8),
               _ControlsRow(),
             ],
@@ -445,24 +447,136 @@ class _ActivePathsRow extends ConsumerWidget {
     final paths = ref.watch(
       progressTickProvider.select((t) => t?.paths ?? const <FfiPathStat>[]),
     );
+    final wifi = ref.watch(liveWifiTelemetryProvider).valueOrNull ??
+        ref.read(engineServiceProvider).latestWifiTelemetry;
 
-    if (paths.isEmpty) return const SizedBox.shrink();
+    if (paths.isEmpty && wifi == null) return const SizedBox.shrink();
 
-    return Wrap(
-      spacing: 6,
-      runSpacing: 4,
-      children: paths.map((p) {
-        return Chip(
+    final colorScheme = Theme.of(context).colorScheme;
+    final chips = <Widget>[];
+
+    for (final p in paths) {
+      final linkLabel = formatLinkClassLabel(p);
+      final topology = describePathTopology(p, wifi: wifi);
+      chips.add(
+        Chip(
           visualDensity: VisualDensity.compact,
           padding: EdgeInsets.zero,
           labelPadding: const EdgeInsets.symmetric(horizontal: 6),
           label: Text(
-            '${p.class_.displayName} (${p.connections} conns, ${p.rttMs} ms)',
+            '$linkLabel · $topology (${p.connections} TCP, ${p.rttMs} ms)',
             style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold),
           ),
-          backgroundColor: Colors.grey.shade100,
+          backgroundColor: colorScheme.surfaceContainerHighest,
+        ),
+      );
+    }
+
+    if (wifi != null) {
+      final radio = wifi.radioSummary;
+      if (radio != null) {
+        chips.add(
+          Chip(
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            labelPadding: const EdgeInsets.symmetric(horizontal: 6),
+            label: Text(
+              wifi.interfaceName != null && wifi.interfaceName!.isNotEmpty
+                  ? '${wifi.interfaceName} · $radio'
+                  : radio,
+              style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600),
+            ),
+            backgroundColor: colorScheme.secondaryContainer,
+          ),
         );
-      }).toList(),
+      }
+      if (wifi.rssiDbm != null) {
+        final weak = wifi.rssiDbm! < -70;
+        chips.add(
+          Chip(
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            labelPadding: const EdgeInsets.symmetric(horizontal: 6),
+            label: Text(
+              wifi.linkSpeedMbps != null
+                  ? '${wifi.rssiDbm} dBm · ${wifi.linkSpeedMbps} Mbps PHY'
+                  : '${wifi.rssiDbm} dBm',
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w600,
+                color: weak ? Colors.orange.shade900 : null,
+              ),
+            ),
+            backgroundColor:
+                weak ? Colors.orange.shade50 : colorScheme.surfaceContainerHigh,
+          ),
+        );
+      }
+    }
+
+    return Wrap(
+      spacing: 6,
+      runSpacing: 4,
+      children: chips,
+    );
+  }
+}
+
+class _SmartLinkHintBanner extends ConsumerWidget {
+  const _SmartLinkHintBanner();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final (paths, speedMBps, state) = ref.watch(
+      progressTickProvider.select(
+        (t) => (
+          t?.paths ?? const <FfiPathStat>[],
+          t?.speedMBps,
+          t?.state ?? FfiSessionState.streaming,
+        ),
+      ),
+    );
+    if (state != FfiSessionState.streaming) return const SizedBox.shrink();
+
+    final wifi = ref.watch(liveWifiTelemetryProvider).valueOrNull ??
+        ref.read(engineServiceProvider).latestWifiTelemetry;
+    final hint = evaluateSmartLinkHint(
+      paths: paths,
+      wifi: wifi,
+      currentSpeedMBps: speedMBps,
+    );
+    if (hint == null) return const SizedBox.shrink();
+
+    final isWarn = hint.severity == SmartLinkHintSeverity.warning;
+    final bg = isWarn ? Colors.amber.shade50 : Colors.blue.shade50;
+    final border = isWarn ? Colors.amber.shade300 : Colors.blue.shade200;
+    final fg = isWarn ? Colors.amber.shade900 : Colors.blue.shade900;
+
+    return Container(
+      margin: const EdgeInsets.only(top: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: border),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            isWarn ? Icons.wifi_tethering_error_rounded : Icons.tips_and_updates_outlined,
+            size: 15,
+            color: fg,
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              hint.message,
+              style: TextStyle(fontSize: 11.5, color: fg),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

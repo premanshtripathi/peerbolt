@@ -17,6 +17,8 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.Uri
+import android.net.wifi.ScanResult
+import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.net.wifi.p2p.WifiP2pConfig
 import android.net.wifi.p2p.WifiP2pManager
@@ -309,6 +311,7 @@ class TransferPlatformPlugin :
             "stopForegroundTransferService" -> stopForegroundService(result)
             "startStandbyDiscoveryService" -> startStandbyDiscoveryServiceInternal(result)
             "getThermalStatus" -> result.success(getThermalStatusInternal())
+            "getAndroidWifiInfo" -> result.success(getAndroidWifiInfoInternal())
             "setScreenDimmed" -> {
                 val dim = call.argument<Boolean>("dim") ?: false
                 setScreenDimmedInternal(dim, result)
@@ -2083,6 +2086,89 @@ class TransferPlatformPlugin :
     private fun getPublicDownloadsDirInternal(): String {
         val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
         return File(downloads, "SecureShare").absolutePath
+    }
+
+
+    /**
+     * Queries live Android Wi-Fi telemetry (RSSI dBm, frequency/band, link speed, Wi-Fi 4/5/6/6E/7
+     * standard, interface name, and direct-vs-router status) without disclosing SSID or BSSID (#41d / C1).
+     */
+    private fun getAndroidWifiInfoInternal(): Map<String, Any?>? {
+        return try {
+            val ctx = context ?: return null
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val wm = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            val activeNet = cm?.activeNetwork
+            val caps = if (activeNet != null) cm.getNetworkCapabilities(activeNet) else null
+            val linkProps = if (activeNet != null) cm.getLinkProperties(activeNet) else null
+            val ifaceName = linkProps?.interfaceName
+
+            var wifiInfo: WifiInfo? = null
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && caps != null) {
+                wifiInfo = caps.transportInfo as? WifiInfo
+            }
+            if (wifiInfo == null && wm != null) {
+                @Suppress("DEPRECATION")
+                wifiInfo = wm.connectionInfo
+            }
+
+            val lowerIf = ifaceName?.lowercase() ?: ""
+            val isDirectIface = lowerIf.startsWith("ap") ||
+                lowerIf.startsWith("swlan") ||
+                lowerIf.startsWith("softap") ||
+                lowerIf.startsWith("p2p-") ||
+                lowerIf.startsWith("rndis") ||
+                lowerIf.startsWith("usb")
+
+            if (wifiInfo == null && !isDirectIface) {
+                return null
+            }
+
+            val rawRssi = wifiInfo?.rssi ?: -127
+            val rssiDbm: Int? = if (rawRssi in -126..-1) rawRssi else null
+            val rawFreq = wifiInfo?.frequency ?: -1
+            val frequencyMhz: Int? = if (rawFreq in 2400..7200) rawFreq else null
+            val band: String? = when {
+                frequencyMhz == null -> null
+                frequencyMhz < 3000 -> "2.4 GHz"
+                frequencyMhz < 5925 -> "5 GHz"
+                else -> "6 GHz"
+            }
+
+            val linkSpeedMbps: Int? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && wifiInfo != null) {
+                val tx = wifiInfo.txLinkSpeedMbps
+                val rx = wifiInfo.rxLinkSpeedMbps
+                val fallback = wifiInfo.linkSpeed
+                listOf(tx, rx, fallback).firstOrNull { it > 0 }
+            } else {
+                wifiInfo?.linkSpeed?.takeIf { it > 0 }
+            }
+
+            val wifiStandard: String? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && wifiInfo != null) {
+                when (wifiInfo.wifiStandard) {
+                    ScanResult.WIFI_STANDARD_11N -> "Wi-Fi 4"
+                    ScanResult.WIFI_STANDARD_11AC -> "Wi-Fi 5"
+                    ScanResult.WIFI_STANDARD_11AX -> if ((frequencyMhz ?: 0) >= 5925) "Wi-Fi 6E" else "Wi-Fi 6"
+                    8 -> "Wi-Fi 7" // ScanResult.WIFI_STANDARD_11BE (API 33+)
+                    ScanResult.WIFI_STANDARD_LEGACY -> "Legacy Wi-Fi"
+                    else -> null
+                }
+            } else {
+                null
+            }
+
+            mapOf(
+                "rssiDbm" to rssiDbm,
+                "frequencyMhz" to frequencyMhz,
+                "band" to band,
+                "linkSpeedMbps" to linkSpeedMbps,
+                "wifiStandard" to wifiStandard,
+                "interfaceName" to ifaceName,
+                "isDirect" to isDirectIface
+            )
+        } catch (_: Exception) {
+            null
+        }
     }
 
 }

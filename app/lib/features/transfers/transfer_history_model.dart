@@ -82,6 +82,7 @@ class TransferRecord {
   final Map<String, dynamic>? stageAttribution;
   final Map<String, dynamic>? tcpStats;
   final List<SpeedTimelineSample> speedTimeline;
+  final Map<String, dynamic>? wifiTelemetry;
   final String? errorCode;
   final int? wireErrorCode;
   final String? errorDetail;
@@ -129,6 +130,7 @@ class TransferRecord {
     this.stageAttribution,
     this.tcpStats,
     this.speedTimeline = const <SpeedTimelineSample>[],
+    this.wifiTelemetry,
     this.errorCode,
     this.wireErrorCode,
     this.errorDetail,
@@ -215,6 +217,7 @@ class TransferRecord {
         if (stageAttribution != null) 'stageAttribution': stageAttribution,
         if (tcpStats != null) 'tcpStats': tcpStats,
         if (speedTimeline.isNotEmpty) 'speedTimeline': encodeSpeedTimeline(speedTimeline),
+        if (wifiTelemetry != null) 'wifiTelemetry': wifiTelemetry,
         if (errorCode != null) 'errorCode': errorCode,
         if (wireErrorCode != null) 'wireErrorCode': wireErrorCode,
         if (errorDetail != null) 'errorDetail': errorDetail,
@@ -282,6 +285,7 @@ class TransferRecord {
       if (stageAttribution != null) 'stageAttribution': stageAttribution,
       if (tcpStats != null) 'tcpStats': tcpStats,
       if (speedTimeline.isNotEmpty) 'speedTimeline': encodeSpeedTimeline(speedTimeline),
+      if (wifiTelemetry != null) 'wifiTelemetry': wifiTelemetry,
       if (errorCode != null) 'errorCode': errorCode,
       if (wireErrorCode != null) 'wireErrorCode': wireErrorCode,
       if (errorDetail != null) 'errorDetail': _redactSensitiveTokens(errorDetail!),
@@ -349,6 +353,9 @@ class TransferRecord {
           ? Map<String, dynamic>.from(json['tcpStats'] as Map)
           : null,
       speedTimeline: decodeSpeedTimeline(json['speedTimeline']),
+      wifiTelemetry: json['wifiTelemetry'] is Map
+          ? Map<String, dynamic>.from(json['wifiTelemetry'] as Map)
+          : null,
       errorCode: json['errorCode'] as String?,
       wireErrorCode: (json['wireErrorCode'] as num?)?.toInt(),
       errorDetail: json['errorDetail'] as String?,

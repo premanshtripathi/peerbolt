@@ -69,8 +69,12 @@ pub enum CoreError {
 
 impl From<ProtoError> for CoreError {
     fn from(err: ProtoError) -> Self {
+        let code = match err {
+            ProtoError::NoCommonVersion { .. } => WireErrorCode::Version,
+            _ => WireErrorCode::Protocol,
+        };
         CoreError::Wire {
-            code: WireErrorCode::Protocol,
+            code,
             message: err.to_string(),
             retryable: false,
         }
@@ -98,7 +102,10 @@ impl From<StorageError> for CoreError {
 
 impl From<NetError> for CoreError {
     fn from(err: NetError) -> Self {
-        CoreError::Connection(err.to_string())
+        match err {
+            NetError::Proto(proto_err) => CoreError::from(proto_err),
+            other => CoreError::Connection(other.to_string()),
+        }
     }
 }
 

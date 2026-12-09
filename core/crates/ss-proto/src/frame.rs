@@ -265,63 +265,83 @@ impl FrameHeader {
 }
 
 /// Wire error codes (§6.14).
+///
+/// Unrecognized future error bytes decode into `Self::Unknown(u8)` so additive
+/// error codes introduced in newer minor versions never break message parsing (N6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u8)]
 pub enum WireErrorCode {
     /// 0x01 E_PROTOCOL: Malformed or illegal frame.
-    Protocol = 0x01,
+    Protocol,
     /// 0x02 E_VERSION: No common protocol version.
-    Version = 0x02,
+    Version,
     /// 0x03 E_AUTH: Handshake, QR, or SAS commitment failure.
-    Auth = 0x03,
+    Auth,
     /// 0x04 E_REJECTED: User declined offer.
-    Rejected = 0x04,
+    Rejected,
     /// 0x05 E_BUSY: Peer is currently busy in another session.
-    Busy = 0x05,
+    Busy,
     /// 0x06 E_NO_SPACE: Insufficient destination free space.
-    NoSpace = 0x06,
+    NoSpace,
     /// 0x07 E_PATH_INVALID: An entry violates path security rules.
-    PathInvalid = 0x07,
+    PathInvalid,
     /// 0x08 E_LIMIT: Protocol limit exceeded (depth, count, size).
-    Limit = 0x08,
+    Limit,
     /// 0x09 E_HASH_MISMATCH: Integrity failure (chaining value or root mismatch).
-    HashMismatch = 0x09,
+    HashMismatch,
     /// 0x0A E_IO: Disk or storage I/O error.
-    Io = 0x0A,
+    Io,
     /// 0x0B E_CANCELLED: Transfer cancelled by user or peer.
-    Cancelled = 0x0B,
+    Cancelled,
     /// 0x0C E_TIMEOUT: Liveness failure (keepalive or ping timeout).
-    Timeout = 0x0C,
+    Timeout,
     /// 0x0D E_SOURCE_CHANGED: Source file changed during read.
-    SourceChanged = 0x0D,
+    SourceChanged,
     /// 0x0E E_UNSUPPORTED: Target filesystem or feature cannot hold entry.
-    Unsupported = 0x0E,
+    Unsupported,
+    /// Unrecognized wire error code from a newer peer (preserved for logging/UI).
+    Unknown(u8),
 }
 
 impl WireErrorCode {
     /// Returns the numeric wire code byte.
     pub const fn as_u8(&self) -> u8 {
-        *self as u8
+        match self {
+            Self::Protocol => 0x01,
+            Self::Version => 0x02,
+            Self::Auth => 0x03,
+            Self::Rejected => 0x04,
+            Self::Busy => 0x05,
+            Self::NoSpace => 0x06,
+            Self::PathInvalid => 0x07,
+            Self::Limit => 0x08,
+            Self::HashMismatch => 0x09,
+            Self::Io => 0x0A,
+            Self::Cancelled => 0x0B,
+            Self::Timeout => 0x0C,
+            Self::SourceChanged => 0x0D,
+            Self::Unsupported => 0x0E,
+            Self::Unknown(code) => *code,
+        }
     }
 
-    /// Converts a wire byte into a `WireErrorCode`.
-    pub fn from_u8(code: u8) -> Result<Self, ProtoError> {
+    /// Converts a wire byte into a `WireErrorCode`, preserving unknown future codes as `Unknown(u8)`.
+    pub const fn from_u8(code: u8) -> Self {
         match code {
-            0x01 => Ok(Self::Protocol),
-            0x02 => Ok(Self::Version),
-            0x03 => Ok(Self::Auth),
-            0x04 => Ok(Self::Rejected),
-            0x05 => Ok(Self::Busy),
-            0x06 => Ok(Self::NoSpace),
-            0x07 => Ok(Self::PathInvalid),
-            0x08 => Ok(Self::Limit),
-            0x09 => Ok(Self::HashMismatch),
-            0x0A => Ok(Self::Io),
-            0x0B => Ok(Self::Cancelled),
-            0x0C => Ok(Self::Timeout),
-            0x0D => Ok(Self::SourceChanged),
-            0x0E => Ok(Self::Unsupported),
-            other => Err(ProtoError::UnknownWireErrorCode(other)),
+            0x01 => Self::Protocol,
+            0x02 => Self::Version,
+            0x03 => Self::Auth,
+            0x04 => Self::Rejected,
+            0x05 => Self::Busy,
+            0x06 => Self::NoSpace,
+            0x07 => Self::PathInvalid,
+            0x08 => Self::Limit,
+            0x09 => Self::HashMismatch,
+            0x0A => Self::Io,
+            0x0B => Self::Cancelled,
+            0x0C => Self::Timeout,
+            0x0D => Self::SourceChanged,
+            0x0E => Self::Unsupported,
+            other => Self::Unknown(other),
         }
     }
 
@@ -347,6 +367,7 @@ impl WireErrorCode {
             Self::Timeout => "E_TIMEOUT",
             Self::SourceChanged => "E_SOURCE_CHANGED",
             Self::Unsupported => "E_UNSUPPORTED",
+            Self::Unknown(_) => "E_UNKNOWN",
         }
     }
 }
@@ -357,10 +378,8 @@ impl From<WireErrorCode> for u8 {
     }
 }
 
-impl TryFrom<u8> for WireErrorCode {
-    type Error = ProtoError;
-
-    fn try_from(code: u8) -> Result<Self, Self::Error> {
+impl From<u8> for WireErrorCode {
+    fn from(code: u8) -> Self {
         Self::from_u8(code)
     }
 }
@@ -380,7 +399,7 @@ impl<'de> Deserialize<'de> for WireErrorCode {
         D: serde::Deserializer<'de>,
     {
         let code = u8::deserialize(deserializer)?;
-        Self::from_u8(code).map_err(serde::de::Error::custom)
+        Ok(Self::from_u8(code))
     }
 }
 

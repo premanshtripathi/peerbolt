@@ -20,6 +20,20 @@ use crate::sas::{derive_sas, verify_sas_commit, SasCode};
 /// Maximum allowable handshake message size on the wire (2 KiB).
 pub const MAX_HANDSHAKE_MSG_LEN: usize = 2048;
 
+/// Returns the normative `Hello.cipher_caps` bitmask for the current CPU (A10).
+///
+/// Advertises `CIPHER_AES_GCM_HW` if and only if runtime CPU detection confirms
+/// hardware AES + carryless multiplication; always advertises `CIPHER_CHACHA20_POLY1305`.
+#[inline]
+#[must_use]
+pub fn local_cipher_caps() -> u8 {
+    if has_hw_aes() {
+        ss_proto::CIPHER_AES_GCM_HW | ss_proto::CIPHER_CHACHA20_POLY1305
+    } else {
+        ss_proto::CIPHER_CHACHA20_POLY1305
+    }
+}
+
 /// Returns true if the host CPU supports hardware-accelerated AES and carryless multiplication.
 #[inline]
 pub fn has_hw_aes() -> bool {

@@ -16,10 +16,7 @@ use tokio::task::JoinHandle;
 use tracing::{debug, trace};
 
 use socket2::{Domain, Protocol, SockAddr, Socket, TcpKeepalive, Type};
-use ss_proto::{
-    negotiate, Hello, HelloIntent, NegotiatedParams, TransportRole, CIPHER_AES_GCM_HW,
-    CIPHER_CHACHA20_POLY1305, FEATURE_MULTIPATH, FEATURE_ZSTD,
-};
+use ss_proto::{negotiate, Hello, HelloIntent, NegotiatedParams, TransportRole, FEATURE_ZSTD};
 
 use crate::error::NetError;
 use crate::interfaces::is_ipv6_link_local;
@@ -192,15 +189,15 @@ pub async fn connect_race_with_options(
         proto_min: 1,
         proto_max: 1,
         role: TransportRole::Dialer,
-        cipher_caps: CIPHER_AES_GCM_HW | CIPHER_CHACHA20_POLY1305,
-        feature_bits: FEATURE_ZSTD | FEATURE_MULTIPATH,
+        cipher_caps: ss_crypto::local_cipher_caps(),
+        feature_bits: FEATURE_ZSTD,
         intent: HelloIntent::Normal,
         sas_commit: [0u8; 32],
         hint: [0u8; 16],
     });
 
     let (win_tx, mut win_rx) = tokio::sync::mpsc::channel::<ConnectedLink>(1);
-    let (fail_tx, mut fail_rx) = tokio::sync::mpsc::channel::<()>(sorted.len());
+    let (fail_tx, mut fail_rx) = tokio::sync::mpsc::channel::<NetError>(sorted.len());
 
     let mut handles: Vec<JoinHandle<()>> = Vec::new();
 
@@ -224,7 +221,7 @@ pub async fn connect_race_with_options(
                 }
                 Err(err) => {
                     trace!("Candidate attempt failed: {}", err);
-                    let _ = fail_tx.send(()).await;
+                    let _ = fail_tx.send(err).await;
                 }
             }
         });
@@ -238,6 +235,7 @@ pub async fn connect_race_with_options(
 
     let total_candidates = handles.len();
     let mut failed_count = 0;
+    let mut version_err: Option<NetError> = None;
 
     let race_fut = async {
         loop {
@@ -245,14 +243,17 @@ pub async fn connect_race_with_options(
                 Some(winner) = win_rx.recv() => {
                     return Ok(winner);
                 }
-                Some(()) = fail_rx.recv() => {
+                Some(err) = fail_rx.recv() => {
+                    if matches!(err, NetError::Proto(ss_proto::ProtoError::NoCommonVersion { .. })) {
+                        version_err = Some(err);
+                    }
                     failed_count += 1;
                     if failed_count >= total_candidates {
-                        return Err(NetError::AllCandidatesFailed);
+                        return Err(version_err.unwrap_or(NetError::AllCandidatesFailed));
                     }
                 }
                 else => {
-                    return Err(NetError::AllCandidatesFailed);
+                    return Err(version_err.unwrap_or(NetError::AllCandidatesFailed));
                 }
             }
         }
@@ -474,7 +475,8 @@ mod tests {
                         proto_min: 1,
                         proto_max: 1,
                         role: TransportRole::Listener,
-                        cipher_caps: CIPHER_AES_GCM_HW | CIPHER_CHACHA20_POLY1305,
+                        cipher_caps: ss_proto::CIPHER_AES_GCM_HW
+                            | ss_proto::CIPHER_CHACHA20_POLY1305,
                         feature_bits: FEATURE_ZSTD,
                         intent: HelloIntent::Normal,
                         sas_commit: [0u8; 32],

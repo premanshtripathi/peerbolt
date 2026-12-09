@@ -6,6 +6,7 @@ import 'package:secureshare/bridge_generated/models.dart';
 import 'package:secureshare/core/anonymous_stats.dart';
 import 'package:secureshare/core/brand_config.dart';
 import 'package:secureshare/core/diagnostics_export.dart';
+import 'package:secureshare/core/engine_controller.dart';
 import 'package:secureshare/features/transfers/transfer_history_model.dart';
 
 void main() {
@@ -185,5 +186,27 @@ void main() {
       expect(calls, 1);
       expect(captured?.keys.toSet(), AnonymousStatsEvent.allowedKeys);
     });
+  });
+
+  test('mapWireErrorToUserRemedy handles E_VERSION (0x02) and unknown future wire codes (N6/N7)', () {
+    final ver = mapWireErrorToUserRemedy(const FfiCoreError(
+      code: 'Version',
+      wireCode: 0x02,
+      retryable: false,
+      messageKey: 'error.wire.version',
+      detail: 'no common version',
+    ));
+    expect(ver.title, 'Update Required');
+    expect(ver.shortExplanation, contains('incompatible protocol version'));
+
+    final future = mapWireErrorToUserRemedy(const FfiCoreError(
+      code: 'Unknown(0x42)',
+      wireCode: 0x42,
+      retryable: false,
+      messageKey: 'error.wire.unknown',
+      detail: 'future error',
+    ));
+    expect(future.title, 'Unsupported Error (0x42)');
+    expect(future.shortExplanation, contains('0x42'));
   });
 }

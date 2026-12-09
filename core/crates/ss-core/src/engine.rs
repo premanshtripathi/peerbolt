@@ -32,8 +32,8 @@ use ss_net::race::{
 use ss_net::LinkClass;
 use ss_proto::frame::WireErrorCode;
 use ss_proto::hello::{
-    negotiate, Hello, HelloIntent, TransportRole, CIPHER_AES_GCM_HW, CIPHER_CHACHA20_POLY1305,
-    FEATURE_MULTIPATH, FEATURE_PAIR_ONLY, FEATURE_PROBE_ONLY, FEATURE_ZSTD,
+    negotiate, Hello, HelloIntent, TransportRole, FEATURE_PAIR_ONLY, FEATURE_PROBE_ONLY,
+    FEATURE_ZSTD,
 };
 use ss_proto::messages::CollisionPolicy;
 use ss_storage::source::SourceInput;
@@ -378,6 +378,19 @@ impl SecureShareEngine {
             }
         }
 
+        // Loopback listeners with listen_port == 0 bind ephemeral OS port 0 directly
+        // to eliminate port-range contention across concurrent local engines/tests (N1).
+        if config.listen_port == 0 && config.bind_addr.is_loopback() {
+            let addr = SocketAddr::new(config.bind_addr, 0);
+            let l = Self::bind_tcp_reuse(addr)
+                .map_err(|e| CoreError::Connection(format!("Failed to bind TCP listener: {e}")))?;
+            let port = l
+                .local_addr()
+                .map_err(|e| CoreError::Connection(e.to_string()))?
+                .port();
+            return Ok((l, port));
+        }
+
         // Fallback across normative range 53330..=53349 (Appendix A)
         for port in 53330..=53349 {
             let addr = SocketAddr::new(config.bind_addr, port);
@@ -523,22 +536,53 @@ impl EngineInner {
         remote_addr: SocketAddr,
     ) {
         // 1. Acquire PreAuthLimiter guard (rate limits and concurrency caps §5.7)
-        let pre_auth_guard = match self.limiter.acquire_connection(remote_addr.ip()) {
-            Ok(g) => g,
+        // and 2. Read dialer's 64-byte pre-handshake Hello.
+        // When an authenticated session is active, allow a tight-timeout peek on
+        // per-source rate/concurrency overflow ONLY for verified JoinData/RejoinControl
+        // sockets carrying a registered session_id so parallel data bursts never flake (N1).
+        let (pre_auth_guard, dialer_hello) = match self.limiter.acquire_connection(remote_addr.ip())
+        {
+            Ok(g) => {
+                let h = match read_hello(&mut stream, HELLO_TIMEOUT).await {
+                    Ok(h) => h,
+                    Err(e) => {
+                        debug!("Failed to read Hello from {}: {}", remote_addr, e);
+                        return;
+                    }
+                };
+                (g, h)
+            }
+            Err(e)
+                if matches!(
+                    e,
+                    crate::limiter::LimiterError::SourceRateLimitExceeded
+                        | crate::limiter::LimiterError::SourceConcurrentLimitExceeded
+                ) && self.active_registry.has_active_sessions() =>
+            {
+                let h = match read_hello(&mut stream, Duration::from_millis(500)).await {
+                    Ok(h)
+                        if matches!(
+                            h.intent,
+                            HelloIntent::JoinData | HelloIntent::RejoinControl
+                        ) && self.active_registry.get(&h.hint).is_some() =>
+                    {
+                        h
+                    }
+                    _ => {
+                        debug!(
+                            "PreAuthLimiter rejected connection from {}: {}",
+                            remote_addr, e
+                        );
+                        return;
+                    }
+                };
+                (self.limiter.bypass_guard(remote_addr.ip()), h)
+            }
             Err(e) => {
                 debug!(
                     "PreAuthLimiter rejected connection from {}: {}",
                     remote_addr, e
                 );
-                return;
-            }
-        };
-
-        // 2. Read dialer's 64-byte pre-handshake Hello within 5s
-        let dialer_hello = match read_hello(&mut stream, HELLO_TIMEOUT).await {
-            Ok(h) => h,
-            Err(e) => {
-                debug!("Failed to read Hello from {}: {}", remote_addr, e);
                 return;
             }
         };
@@ -573,8 +617,8 @@ impl EngineInner {
                     proto_min: 1,
                     proto_max: 1,
                     role: TransportRole::Listener,
-                    cipher_caps: CIPHER_AES_GCM_HW | CIPHER_CHACHA20_POLY1305,
-                    feature_bits: FEATURE_MULTIPATH,
+                    cipher_caps: ss_crypto::local_cipher_caps(),
+                    feature_bits: 0,
                     intent: HelloIntent::JoinData,
                     sas_commit: [0u8; 32],
                     hint: session_id,
@@ -661,8 +705,8 @@ impl EngineInner {
                     proto_min: 1,
                     proto_max: 1,
                     role: TransportRole::Listener,
-                    cipher_caps: CIPHER_AES_GCM_HW | CIPHER_CHACHA20_POLY1305,
-                    feature_bits: FEATURE_MULTIPATH,
+                    cipher_caps: ss_crypto::local_cipher_caps(),
+                    feature_bits: 0,
                     intent: HelloIntent::RejoinControl,
                     sas_commit: [0u8; 32],
                     hint: session_id,
@@ -723,8 +767,8 @@ impl EngineInner {
                         proto_min: 1,
                         proto_max: 1,
                         role: TransportRole::Listener,
-                        cipher_caps: CIPHER_AES_GCM_HW | CIPHER_CHACHA20_POLY1305,
-                        feature_bits: FEATURE_MULTIPATH | FEATURE_ZSTD | FEATURE_PROBE_ONLY,
+                        cipher_caps: ss_crypto::local_cipher_caps(),
+                        feature_bits: FEATURE_ZSTD | FEATURE_PROBE_ONLY,
                         intent: dialer_hello.intent,
                         sas_commit: [0u8; 32],
                         hint: [0u8; 16],
@@ -829,8 +873,8 @@ impl EngineInner {
                     proto_min: 1,
                     proto_max: 1,
                     role: TransportRole::Listener,
-                    cipher_caps: CIPHER_AES_GCM_HW | CIPHER_CHACHA20_POLY1305,
-                    feature_bits: FEATURE_MULTIPATH | FEATURE_ZSTD | pair_flag,
+                    cipher_caps: ss_crypto::local_cipher_caps(),
+                    feature_bits: FEATURE_ZSTD | pair_flag,
                     intent: dialer_hello.intent,
                     sas_commit: [0u8; 32],
                     hint: [0u8; 16],
@@ -1458,8 +1502,8 @@ impl SecureShareEngine {
             proto_min: 1,
             proto_max: 1,
             role: TransportRole::Dialer,
-            cipher_caps: CIPHER_AES_GCM_HW | CIPHER_CHACHA20_POLY1305,
-            feature_bits: FEATURE_MULTIPATH | FEATURE_ZSTD,
+            cipher_caps: ss_crypto::local_cipher_caps(),
+            feature_bits: FEATURE_ZSTD,
             intent: if qr_payload.is_some() {
                 HelloIntent::QrPair
             } else {
@@ -1610,8 +1654,8 @@ impl SecureShareEngine {
             proto_min: 1,
             proto_max: 1,
             role: TransportRole::Dialer,
-            cipher_caps: CIPHER_AES_GCM_HW | CIPHER_CHACHA20_POLY1305,
-            feature_bits: FEATURE_MULTIPATH | FEATURE_ZSTD | FEATURE_PROBE_ONLY,
+            cipher_caps: ss_crypto::local_cipher_caps(),
+            feature_bits: FEATURE_ZSTD | FEATURE_PROBE_ONLY,
             intent: HelloIntent::Normal,
             sas_commit: commit,
             hint: [0u8; 16],
@@ -1713,8 +1757,8 @@ impl SecureShareEngine {
             proto_min: 1,
             proto_max: 1,
             role: TransportRole::Dialer,
-            cipher_caps: CIPHER_AES_GCM_HW | CIPHER_CHACHA20_POLY1305,
-            feature_bits: FEATURE_MULTIPATH | FEATURE_ZSTD | FEATURE_PAIR_ONLY,
+            cipher_caps: ss_crypto::local_cipher_caps(),
+            feature_bits: FEATURE_ZSTD | FEATURE_PAIR_ONLY,
             intent: if qr_payload.is_some() {
                 HelloIntent::QrPair
             } else {

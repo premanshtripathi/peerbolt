@@ -33,10 +33,10 @@ pub use kdf::{
     CTX_DATA_CONN_PSK, CTX_PAIR, CTX_SAFETY, CTX_SAS, CTX_SAS_COMMIT,
 };
 pub use noise::{
-    active_crypto_backend_info, control_prologue, data_prologue, has_hw_aes, noise_pattern_name,
-    ControlDialerHandshake, ControlHandshakeOutcome, ControlListenerHandshake, CryptoBackendInfo,
-    DataDialerHandshake, DataListenerHandshake, HandshakeMsg2Payload, HandshakeMsg3Payload,
-    JoinAckPayload, JoinPayload, RecordSession, MAX_HANDSHAKE_MSG_LEN,
+    active_crypto_backend_info, control_prologue, data_prologue, has_hw_aes, local_cipher_caps,
+    noise_pattern_name, ControlDialerHandshake, ControlHandshakeOutcome, ControlListenerHandshake,
+    CryptoBackendInfo, DataDialerHandshake, DataListenerHandshake, HandshakeMsg2Payload,
+    HandshakeMsg3Payload, JoinAckPayload, JoinPayload, RecordSession, MAX_HANDSHAKE_MSG_LEN,
 };
 pub use qr::{QrNonceRegistry, QrPairingPayload, WifiSecurity};
 pub use sas::{derive_sas, sas_commit, verify_sas_commit, SasCode};

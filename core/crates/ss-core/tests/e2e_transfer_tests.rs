@@ -903,6 +903,25 @@ async fn test_clipboard_policy_staging_and_ttl_sweeper() {
         )
         .unwrap();
 
+    // Wait for declined session teardown before dialing the second session back-to-back (N1)
+    timeout(Duration::from_secs(5), async {
+        loop {
+            match rx_events.recv().await {
+                Ok(EngineEvent::Error { session, .. }) if session == Some(prompted_session) => {
+                    break
+                }
+                Ok(EngineEvent::SessionStateChanged {
+                    session,
+                    state: ss_core::SessionState::Failed,
+                    ..
+                }) if session == prompted_session => break,
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("Declined clipboard offer should finish teardown cleanly");
+
     // 2. Enable auto_accept_clipboard + auto_copy_clipboard -> auto-accepts into clipboard_pending/
     {
         let ts = rx_engine.trust_store();

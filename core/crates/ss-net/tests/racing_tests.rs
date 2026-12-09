@@ -98,10 +98,9 @@ async fn test_happy_eyeballs_racing_with_slow_and_fast_listeners() {
     // Fast candidate should win
     assert_eq!(winner.candidate.remote_addr, fast_addr);
     assert_eq!(winner.meta.class, LinkClass::ThunderboltOrUsb4);
-    assert_eq!(
-        winner.negotiated.common_features,
-        FEATURE_ZSTD | FEATURE_MULTIPATH
-    );
+    // Dialer no longer advertises unimplemented FEATURE_MULTIPATH (N5),
+    // so common_features masks out the listener's unimplemented bit.
+    assert_eq!(winner.negotiated.common_features, FEATURE_ZSTD);
 }
 
 #[tokio::test]

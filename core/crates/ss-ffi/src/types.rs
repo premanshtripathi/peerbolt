@@ -110,10 +110,16 @@ impl From<CoreError> for FfiCoreError {
                 message,
                 retryable,
             } => FfiCoreError {
-                code: format!("{:?}", code),
-                wire_code: Some(code as u8),
+                code: match code {
+                    WireErrorCode::Unknown(raw) => format!("Unknown(0x{raw:02X})"),
+                    other => format!("{other:?}"),
+                },
+                wire_code: Some(code.as_u8()),
                 retryable,
-                message_key: format!("error.wire.{:?}", code).to_lowercase(),
+                message_key: match code {
+                    WireErrorCode::Unknown(_) => "error.wire.unknown".into(),
+                    other => format!("error.wire.{other:?}").to_lowercase(),
+                },
                 detail: Some(message),
             },
             CoreError::SessionNotFound(session) => FfiCoreError {
@@ -132,28 +138,28 @@ impl From<CoreError> for FfiCoreError {
             },
             CoreError::Limiter(msg) => FfiCoreError {
                 code: "LIMITER_EXCEEDED".into(),
-                wire_code: Some(WireErrorCode::Busy as u8),
+                wire_code: Some(WireErrorCode::Busy.as_u8()),
                 retryable: true,
                 message_key: "error.limiter".into(),
                 detail: Some(msg),
             },
             CoreError::Connection(msg) => FfiCoreError {
                 code: "CONNECTION_ERROR".into(),
-                wire_code: Some(WireErrorCode::Timeout as u8),
+                wire_code: Some(WireErrorCode::Timeout.as_u8()),
                 retryable: true,
                 message_key: "error.connection".into(),
                 detail: Some(msg),
             },
             CoreError::Handshake(msg) => FfiCoreError {
                 code: "HANDSHAKE_ERROR".into(),
-                wire_code: Some(WireErrorCode::Auth as u8),
+                wire_code: Some(WireErrorCode::Auth.as_u8()),
                 retryable: false,
                 message_key: "error.handshake".into(),
                 detail: Some(msg),
             },
             CoreError::Auth(msg) => FfiCoreError {
                 code: "AUTH_ERROR".into(),
-                wire_code: Some(WireErrorCode::Auth as u8),
+                wire_code: Some(WireErrorCode::Auth.as_u8()),
                 retryable: false,
                 message_key: "error.auth".into(),
                 detail: Some(msg),
@@ -174,7 +180,7 @@ impl From<CoreError> for FfiCoreError {
             },
             CoreError::Cancelled => FfiCoreError {
                 code: "CANCELLED".into(),
-                wire_code: Some(WireErrorCode::Cancelled as u8),
+                wire_code: Some(WireErrorCode::Cancelled.as_u8()),
                 retryable: false,
                 message_key: "error.cancelled".into(),
                 detail: None,
@@ -811,10 +817,16 @@ impl From<EngineEvent> for FfiEngineEvent {
                 retryable,
                 message,
             } => FfiEngineEvent::Error(FfiCoreError {
-                code: format!("{:?}", code),
-                wire_code: Some(code as u8),
+                code: match code {
+                    WireErrorCode::Unknown(raw) => format!("Unknown(0x{raw:02X})"),
+                    other => format!("{other:?}"),
+                },
+                wire_code: Some(code.as_u8()),
                 retryable,
-                message_key: format!("error.wire.{:?}", code).to_lowercase(),
+                message_key: match code {
+                    WireErrorCode::Unknown(_) => "error.wire.unknown".into(),
+                    other => format!("error.wire.{other:?}").to_lowercase(),
+                },
                 detail: Some(message),
             }),
         }

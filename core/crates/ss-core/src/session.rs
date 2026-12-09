@@ -25,8 +25,7 @@ use ss_crypto::trust::{PeerRecord, PeerVerificationResult, TrustLevel, TrustStor
 use ss_net::race::ConnectedLink;
 use ss_proto::frame::{FrameHeader, FrameType, WireErrorCode};
 use ss_proto::hello::{
-    negotiate, CipherSuite, Hello, HelloIntent, TransportRole, CIPHER_AES_GCM_HW,
-    CIPHER_CHACHA20_POLY1305, FEATURE_MULTIPATH, FEATURE_PAIR_ONLY,
+    negotiate, CipherSuite, Hello, HelloIntent, TransportRole, FEATURE_PAIR_ONLY,
 };
 use ss_proto::limits::HELLO_LEN;
 use ss_proto::messages::{decode_cbor, encode_cbor, CollisionPolicy, Offer, SessionEndPayload};
@@ -105,6 +104,11 @@ impl ActiveSessionRegistry {
     /// Looks up a session by its 16-byte session ID.
     pub fn get(&self, session_id: &[u8; 16]) -> Option<RegisteredSession> {
         self.sessions.lock().unwrap().get(session_id).cloned()
+    }
+
+    /// Returns true if at least one authenticated session is currently active.
+    pub fn has_active_sessions(&self) -> bool {
+        !self.sessions.lock().unwrap().is_empty()
     }
 
     /// Derives PSK for the n-th control rejoin: label = 0x8000_0000 + n (§5.4, §6.12).
@@ -186,8 +190,8 @@ async fn dial_one_data_stream(
         proto_min: 1,
         proto_max: 1,
         role: TransportRole::Dialer,
-        cipher_caps: CIPHER_AES_GCM_HW | CIPHER_CHACHA20_POLY1305,
-        feature_bits: FEATURE_MULTIPATH,
+        cipher_caps: ss_crypto::local_cipher_caps(),
+        feature_bits: 0,
         intent: HelloIntent::JoinData,
         sas_commit: [0u8; 32],
         hint: session_id,

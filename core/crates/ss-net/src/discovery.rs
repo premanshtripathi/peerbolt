@@ -156,7 +156,7 @@ impl Default for DiscoveryConfig {
             tcp_port: 53330,
             token: [0xaa; 16],
             epoch: 1,
-            cipher_caps: 0x03,  // AES-HW | ChaCha20
+            cipher_caps: ss_crypto::local_cipher_caps(),
             feature_bits: 0x03, // ZSTD | MULTIPATH
             is_busy: false,
             contacts_only: false,

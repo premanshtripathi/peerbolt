@@ -45,9 +45,10 @@ UserRemedy mapWireErrorToUserRemedy(FfiCoreError error) {
         );
       case 0x02:
         return const UserRemedy(
-          title: 'Incompatible Version',
-          shortExplanation: 'The two devices do not share a compatible protocol version.',
-          actionLabel: 'Update App',
+          title: 'Update Required',
+          shortExplanation:
+              'The other device uses an incompatible protocol version. Update the older app to connect.',
+          actionLabel: 'Check for Updates',
         );
       case 0x03:
         return const UserRemedy(
@@ -120,6 +121,14 @@ UserRemedy mapWireErrorToUserRemedy(FfiCoreError error) {
           title: 'Unsupported by Filesystem',
           shortExplanation: 'A file exceeds destination filesystem limits (e.g. 4 GB on FAT32).',
           actionLabel: 'Choose Another Drive',
+        );
+      default:
+        final hex = error.wireCode!.toRadixString(16).toUpperCase().padLeft(2, '0');
+        return UserRemedy(
+          title: 'Unsupported Error (0x$hex)',
+          shortExplanation:
+              'The other device reported a newer error code (0x$hex). Update the app if this keeps happening.',
+          actionLabel: 'Dismiss',
         );
     }
   }

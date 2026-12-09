@@ -127,6 +127,8 @@ fn arb_wire_error_code() -> impl Strategy<Value = WireErrorCode> {
         Just(WireErrorCode::Timeout),
         Just(WireErrorCode::SourceChanged),
         Just(WireErrorCode::Unsupported),
+        Just(WireErrorCode::Unknown(0x42)),
+        Just(WireErrorCode::Unknown(0xFF)),
     ]
 }
 

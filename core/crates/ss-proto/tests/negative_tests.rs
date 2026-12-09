@@ -450,18 +450,17 @@ fn test_cbor_negative_oversize() {
 
 #[test]
 fn test_wire_error_code_negative() {
-    assert_eq!(
-        WireErrorCode::from_u8(0x00),
-        Err(ProtoError::UnknownWireErrorCode(0x00))
-    );
-    assert_eq!(
-        WireErrorCode::from_u8(0x0F),
-        Err(ProtoError::UnknownWireErrorCode(0x0F))
-    );
-    assert_eq!(
-        WireErrorCode::from_u8(0xFF),
-        Err(ProtoError::UnknownWireErrorCode(0xFF))
-    );
+    // Unknown future wire error codes degrade gracefully to Unknown(u8) (N6)
+    for raw in [0x00u8, 0x0F, 0x42, 0xFF] {
+        let code = WireErrorCode::from_u8(raw);
+        assert_eq!(code, WireErrorCode::Unknown(raw));
+        assert_eq!(code.as_u8(), raw);
+        assert_eq!(code.name(), "E_UNKNOWN");
+        assert!(!code.is_retryable());
+        let encoded = encode_cbor(&code).unwrap();
+        let decoded: WireErrorCode = decode_cbor(&encoded).unwrap();
+        assert_eq!(decoded, WireErrorCode::Unknown(raw));
+    }
 }
 
 #[test]

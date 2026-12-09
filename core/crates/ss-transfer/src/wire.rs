@@ -180,6 +180,11 @@ where
                     // We have the entire frame assembled
                     self.plaintext_buf.advance(FRAME_HEADER_LEN);
                     let payload = self.plaintext_buf.split_to(header.len as usize).freeze();
+                    if header.ty.is_extension() {
+                        // §6.3 / N7: Forward-compatible ignorable extension frames (0xE0..=0xEF)
+                        // are transparently discarded so v2 peers interoperate with v1 engines.
+                        continue;
+                    }
                     return Ok(Some((header, payload)));
                 }
             }
@@ -342,6 +347,37 @@ mod tests {
         let (recv_header, recv_payload) = server.recv_frame().await.unwrap().unwrap();
         assert_eq!(recv_header, header);
         assert_eq!(&recv_payload[..], payload);
+    }
+
+    #[tokio::test]
+    async fn test_framed_stream_ignores_extension_frames() {
+        let (rec_d, rec_l) = create_test_session_pair().await;
+        let (s1, s2) = duplex(1024 * 1024);
+
+        let mut client = FramedRecordStream::new(s1, rec_d);
+        let mut server = FramedRecordStream::new(s2, rec_l);
+
+        let ext_header = FrameHeader {
+            ty: FrameType::Extension(0xE5),
+            flags: FrameFlags::empty(),
+            unit_id: 7,
+            offset: 99,
+            len: 5,
+        };
+        client.send_frame(&ext_header, b"v2ext").await.unwrap();
+
+        let real_header = FrameHeader {
+            ty: FrameType::Offer,
+            flags: FrameFlags::empty(),
+            unit_id: 1,
+            offset: 0,
+            len: 4,
+        };
+        client.send_frame(&real_header, b"real").await.unwrap();
+
+        let (recv_header, recv_payload) = server.recv_frame().await.unwrap().unwrap();
+        assert_eq!(recv_header, real_header);
+        assert_eq!(&recv_payload[..], b"real");
     }
 
     #[tokio::test]

@@ -283,6 +283,15 @@ impl PreAuthLimiter {
     pub fn pending_offer_count(&self) -> usize {
         self.state.lock().unwrap().pending_offers
     }
+
+    /// Returns a no-op guard for verified active-session `JoinData`/`RejoinControl` bursts (N1).
+    pub(crate) fn bypass_guard(&self, ip: IpAddr) -> PreAuthGuard {
+        PreAuthGuard {
+            state: Arc::clone(&self.state),
+            key: SourceKey::from_ip(ip),
+            active: false,
+        }
+    }
 }
 
 /// RAII guard holding an unauthenticated connection slot.
@@ -298,6 +307,9 @@ impl PreAuthGuard {
     /// Refunds the rate limit slot when the connection is confirmed as an auxiliary data connection
     /// belonging to an already authenticated session (§5.4, §5.7).
     pub fn mark_data_join(&self) {
+        if !self.active {
+            return;
+        }
         let mut state = self.state.lock().unwrap();
         state.global_rate_window.pop_back();
         if let Some(source_window) = state.per_source_rate_windows.get_mut(&self.key) {

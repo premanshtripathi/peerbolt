@@ -2250,7 +2250,7 @@ where
                                     len: 1,
                                 };
                                 data_stream
-                                    .send_frame(&nack_hdr, &[WireErrorCode::HashMismatch as u8])
+                                    .send_frame(&nack_hdr, &[WireErrorCode::HashMismatch.as_u8()])
                                     .await?;
                                 continue;
                             };

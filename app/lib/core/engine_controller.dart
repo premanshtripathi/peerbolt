@@ -18,6 +18,7 @@ import 'brand_config.dart';
 import 'diagnostics_export.dart';
 import 'quick_text_helper.dart';
 import 'share_intent_model.dart';
+import 'speed_units.dart';
 
 /// User actionable remedy mapping from §10.4 Error Catalog.
 class UserRemedy {
@@ -413,6 +414,9 @@ class SecureShareEngineService {
   String? _localOsVersion;
   String _activeDeviceName = 'SecureShare Device';
   String _linkPreference = 'all';
+  SpeedUnit _speedUnit = SpeedUnit.mbPerSec;
+  final Map<int, PeakSpeedWindowTracker> _sessionPeakTrackers =
+      <int, PeakSpeedWindowTracker>{};
   bool _unredactedLogging = false;
   bool _dimScreenWhileTransferring = false;
   bool _minimizeToTray = Platform.isLinux || Platform.isWindows || Platform.isMacOS;
@@ -612,13 +616,14 @@ class SecureShareEngineService {
     final filesDone = filesTransferred ?? (_sessionFilesDone[session] ?? 0);
 
     final durationSecs = finalDurationMs / 1000.0;
+    final tracker = _sessionPeakTrackers.remove(session);
+    final peakCandidate = tracker?.peakMBps ?? (_sessionPeakSpeedMBps[session] ?? 0.0);
     final avgMBps = bytes == 0
         ? 0.0
         : ((durationSecs > 0.05)
-            ? (bytes / (1024.0 * 1024.0)) / durationSecs
-            : (_sessionPeakSpeedMBps[session] ?? 0.0));
-    final peakRaw = _sessionPeakSpeedMBps[session] ?? 0.0;
-    final peakMBps = peakRaw > avgMBps ? peakRaw : avgMBps;
+            ? (bytes / kDecimalMegabyte) / durationSecs
+            : peakCandidate);
+    final peakMBps = peakCandidate > avgMBps ? peakCandidate : avgMBps;
 
     final isRecv = _receiveSessions.contains(session);
     final filesTotal = _sessionFilesTotal[session] ??
@@ -878,6 +883,7 @@ class SecureShareEngineService {
   String get defaultDownloadDir => _defaultDownloadDir;
   String get activeDeviceName => _activeDeviceName;
   String get linkPreference => _linkPreference;
+  SpeedUnit get speedUnit => _speedUnit;
   FfiCollisionPolicy get defaultCollisionPolicy => _defaultCollisionPolicy;
   bool get unredactedLogging => _unredactedLogging;
   bool get dimScreenWhileTransferring => _dimScreenWhileTransferring;
@@ -909,6 +915,7 @@ class SecureShareEngineService {
         defaultDownloadDir: _defaultDownloadDir,
         collisionPolicy: _defaultCollisionPolicy,
         linkPreference: _linkPreference,
+        speedUnit: _speedUnit,
         unredactedLogging: _unredactedLogging,
         dimScreenWhileTransferring: _dimScreenWhileTransferring,
         minimizeToTray: _minimizeToTray,
@@ -953,6 +960,7 @@ class SecureShareEngineService {
           'downloadDirBookmark': _downloadDirBookmark,
         'collisionPolicy': _defaultCollisionPolicy.toJson(),
         'linkPreference': _linkPreference,
+        'speedUnit': _speedUnit.toJson(),
         'unredactedLogging': _unredactedLogging,
         'dimScreenWhileTransferring': _dimScreenWhileTransferring,
         'minimizeToTray': _minimizeToTray,
@@ -1341,6 +1349,7 @@ class SecureShareEngineService {
       saved['collisionPolicy'],
     );
     _linkPreference = (saved['linkPreference'] as String?) ?? 'all';
+    _speedUnit = SpeedUnit.fromJson(saved['speedUnit']);
     _unredactedLogging = (saved['unredactedLogging'] as bool?) ?? false;
     _dimScreenWhileTransferring = (saved['dimScreenWhileTransferring'] as bool?) ?? false;
     final defaultTray = Platform.isLinux || Platform.isWindows || Platform.isMacOS;
@@ -1377,6 +1386,7 @@ class SecureShareEngineService {
     bool clearDownloadDirBookmark = false,
     FfiCollisionPolicy? collisionPolicy,
     String? linkPreference,
+    SpeedUnit? speedUnit,
     bool? unredactedLogging,
     bool? dimScreenWhileTransferring,
     bool? minimizeToTray,
@@ -1416,6 +1426,9 @@ class SecureShareEngineService {
     }
     if (linkPreference != null) {
       _linkPreference = linkPreference;
+    }
+    if (speedUnit != null) {
+      _speedUnit = speedUnit;
     }
     if (unredactedLogging != null) {
       _unredactedLogging = unredactedLogging;
@@ -1783,9 +1796,23 @@ class SecureShareEngineService {
           _sessionFilesTotal[tick.session] = tick.filesTotal;
         }
         final spd = tick.speedMBps;
+        if (_sessionPeakTrackers.length > 32 &&
+            !_sessionPeakTrackers.containsKey(tick.session)) {
+          _sessionPeakTrackers.remove(_sessionPeakTrackers.keys.first);
+        }
+        final tracker = _sessionPeakTrackers.putIfAbsent(
+          tick.session,
+          PeakSpeedWindowTracker.new,
+        );
+        tracker.addSample(
+          timestampMs: DateTime.now().millisecondsSinceEpoch,
+          bytesDone: tick.bytesDone,
+          emaSpeedMBps: spd,
+        );
+        final trackedPeak = tracker.peakMBps;
         final prevPeak = _sessionPeakSpeedMBps[tick.session] ?? 0.0;
-        if (spd > prevPeak) {
-          _sessionPeakSpeedMBps[tick.session] = spd;
+        if (trackedPeak > prevPeak) {
+          _sessionPeakSpeedMBps[tick.session] = trackedPeak;
         }
         if (tick.paths.isNotEmpty) {
           final totalConns =
@@ -1834,6 +1861,7 @@ class SecureShareEngineService {
               filesTotal: tick.filesTotal > 0
                   ? tick.filesTotal
                   : (_sessionFilesTotal[tick.session] ?? 0),
+              speedUnit: _speedUnit,
             );
             unawaited(
               SecureSharePlatformChannel.updateForegroundTransferNotification(
@@ -3246,6 +3274,7 @@ class AppSettings {
   final String defaultDownloadDir;
   final FfiCollisionPolicy collisionPolicy;
   final String linkPreference;
+  final SpeedUnit speedUnit;
   final bool unredactedLogging;
   final bool dimScreenWhileTransferring;
   final bool minimizeToTray;
@@ -3259,6 +3288,7 @@ class AppSettings {
     required this.defaultDownloadDir,
     this.collisionPolicy = FfiCollisionPolicy.autoRename,
     this.linkPreference = 'all',
+    this.speedUnit = SpeedUnit.mbPerSec,
     this.unredactedLogging = false,
     this.dimScreenWhileTransferring = false,
     this.minimizeToTray = false,
@@ -3290,6 +3320,7 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
     bool clearDownloadDirBookmark = false,
     FfiCollisionPolicy? collisionPolicy,
     String? linkPreference,
+    SpeedUnit? speedUnit,
     bool? unredactedLogging,
     bool? dimScreenWhileTransferring,
     bool? minimizeToTray,
@@ -3304,6 +3335,7 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
       clearDownloadDirBookmark: clearDownloadDirBookmark,
       collisionPolicy: collisionPolicy,
       linkPreference: linkPreference,
+      speedUnit: speedUnit,
       unredactedLogging: unredactedLogging,
       dimScreenWhileTransferring: dimScreenWhileTransferring,
       minimizeToTray: minimizeToTray,

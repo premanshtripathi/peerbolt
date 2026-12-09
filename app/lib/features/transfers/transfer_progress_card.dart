@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../bridge_generated/models.dart';
 import '../../core/engine_controller.dart';
 import 'transfer_history_model.dart';
+import '../../core/speed_units.dart';
 
 bool _isTerminalState(FfiSessionState state) =>
     state == FfiSessionState.completed ||
@@ -161,6 +162,9 @@ class _SpeedBadge extends ConsumerWidget {
     final speedMBps = ref.watch(
       progressTickProvider.select((t) => t?.speedMBps ?? 0.0),
     );
+    final speedUnit = ref.watch(
+      appSettingsProvider.select((s) => s.speedUnit),
+    );
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -170,7 +174,7 @@ class _SpeedBadge extends ConsumerWidget {
         border: Border.all(color: Colors.blue.shade200),
       ),
       child: Text(
-        '${speedMBps.toStringAsFixed(1)} MB/s',
+        formatSpeedFromMBps(speedMBps, speedUnit),
         style: TextStyle(
           fontWeight: FontWeight.bold,
           fontSize: 12,
@@ -298,6 +302,9 @@ class _StatsRow extends ConsumerWidget {
     final outcome = session == null
         ? null
         : ref.watch(sessionOutcomesProvider.select((m) => m[session]));
+    final speedUnit = ref.watch(
+      appSettingsProvider.select((s) => s.speedUnit),
+    );
     final state = outcome?.state ?? tickState;
 
     final displayBytesDone = state == FfiSessionState.completed
@@ -327,7 +334,7 @@ class _StatsRow extends ConsumerWidget {
             : '');
     final etaText = switch (state) {
       FfiSessionState.completed => (outcome != null && outcome.durationMs > 0)
-          ? 'Avg ${outcome.avgSpeedMBps.toStringAsFixed(1)} · Peak ${outcome.peakSpeedMBps.toStringAsFixed(1)} MB/s · ${formatDurationMs(outcome.durationMs)}'
+          ? 'Avg ${formatSpeedValueFromMBps(outcome.avgSpeedMBps, speedUnit)} · Peak ${formatSpeedFromMBps(outcome.peakSpeedMBps, speedUnit)} · ${formatDurationMs(outcome.durationMs)}'
           : 'Completed',
       FfiSessionState.cancelled => 'Cancelled',
       FfiSessionState.failed => 'Failed',

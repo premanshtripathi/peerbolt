@@ -53,9 +53,11 @@ pub struct ProgressTick {
     pub files_done: u32,
     /// Count of total files.
     pub files_total: u32,
-    /// Instantaneous speed in bits per second (EMA alpha = 0.2 at 10 Hz).
+    /// Instantaneous aggregate speed in bits per second (per-stream continuous-time EMA,
+    /// `tau = 1.2s` over `UnitCommit`-confirmed goodput with bounded stall-decay; #22c/#41b).
     pub speed_bps: u64,
-    /// Estimated time to completion in seconds (EMA alpha = 0.05, `None` for first 2s).
+    /// Estimated time to completion in seconds (per-stream continuous-time EMA, `tau = 2.0s`;
+    /// `None` during the initial 2 s warmup).
     pub eta_seconds: Option<u32>,
 }
 

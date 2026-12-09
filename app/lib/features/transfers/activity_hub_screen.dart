@@ -7,6 +7,7 @@ import '../../core/engine_controller.dart';
 import '../../native_channels/platform_channels.dart';
 import 'partial_transfers_screen.dart';
 import 'transfer_history_model.dart';
+import '../../core/speed_units.dart';
 
 /// Unified Transfers Hub combining History & Metrics, Received Files Browser, and Partials.
 class ActivityHubScreen extends ConsumerStatefulWidget {
@@ -277,8 +278,20 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                           : formatTransferBytes(rec.bytesTransferred),
                     ),
                     _MetricPill(label: 'Duration', value: formatDurationMs(rec.durationMs)),
-                    _MetricPill(label: 'Avg Speed', value: '${rec.avgSpeedMBps.toStringAsFixed(1)} MB/s'),
-                    _MetricPill(label: 'Peak Speed', value: '${rec.peakSpeedMBps.toStringAsFixed(1)} MB/s'),
+                    _MetricPill(
+                      label: 'Avg Speed',
+                      value: formatSpeedFromMBps(
+                        rec.avgSpeedMBps,
+                        ref.read(appSettingsProvider).speedUnit,
+                      ),
+                    ),
+                    _MetricPill(
+                      label: 'Peak Speed',
+                      value: formatSpeedFromMBps(
+                        rec.peakSpeedMBps,
+                        ref.read(appSettingsProvider).speedUnit,
+                      ),
+                    ),
                     _MetricPill(label: 'Files', value: filesLabel),
                     if (rec.transferMethod != null)
                       _MetricPill(label: 'Method', value: rec.transferMethod!),
@@ -414,6 +427,9 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
   @override
   Widget build(BuildContext context) {
     final history = ref.watch(transferHistoryProvider);
+    final speedUnit = ref.watch(
+      appSettingsProvider.select((s) => s.speedUnit),
+    );
     final validIds = history.map((r) => r.id).toSet();
     _selectedIds.removeWhere((id) => !validIds.contains(id));
 
@@ -636,8 +652,8 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                           const SizedBox(height: 2),
                           Text(
                             '${formatTransferBytes(rec.bytesTransferred)} · '
-                            'Avg ${rec.avgSpeedMBps.toStringAsFixed(1)} MB/s · '
-                            'Peak ${rec.peakSpeedMBps.toStringAsFixed(1)} MB/s · '
+                            'Avg ${formatSpeedFromMBps(rec.avgSpeedMBps, speedUnit)} · '
+                            'Peak ${formatSpeedFromMBps(rec.peakSpeedMBps, speedUnit)} · '
                             '${formatDurationMs(rec.durationMs)}',
                             style: TextStyle(
                               fontSize: 11,

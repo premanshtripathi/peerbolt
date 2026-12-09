@@ -313,7 +313,7 @@ async fn cmd_send(
             }) => {
                 if session == session_handle {
                     let elapsed = start_time.elapsed().as_secs_f64();
-                    let mb = bytes as f64 / 1_048_576.0;
+                    let mb = bytes as f64 / 1_000_000.0;
                     let speed = if elapsed > 0.0 { mb / elapsed } else { 0.0 };
                     println!(
                         "\n\nTransfer completed successfully: {} files, {:.2} MB in {:.2}s (avg {:.2} MB/s)",
@@ -533,7 +533,7 @@ async fn cmd_recv(
             }
             Ok(EngineEvent::SessionCompleted { files, bytes, .. }) => {
                 let elapsed = start_time.elapsed().as_secs_f64();
-                let mb = bytes as f64 / 1_048_576.0;
+                let mb = bytes as f64 / 1_000_000.0;
                 let speed = if elapsed > 0.0 { mb / elapsed } else { 0.0 };
                 println!(
                     "\n\nTransfer received successfully: {} files, {:.2} MB in {:.2}s (avg {:.2} MB/s)",
@@ -956,7 +956,13 @@ async fn bench_large_file_mode(
     }
 
     let elapsed = start_time.elapsed().as_secs_f64();
-    let goodput = (large_mb as f64) / elapsed;
+    // Payload file is `large_mb` MiB; report exact decimal MB/s (1e6 bytes/s, #41b).
+    let total_bytes = (large_mb * 1024 * 1024) as f64;
+    let goodput = if elapsed > 0.0 {
+        (total_bytes / 1_000_000.0) / elapsed
+    } else {
+        0.0
+    };
 
     engine_a.shutdown();
     engine_b.shutdown();
@@ -1064,7 +1070,7 @@ async fn bench_small_files(
     let root_name = src_temp.path().file_name().unwrap();
     let recv_root = dst_temp.path().join(root_name);
     let stats = verify_directories_match(src_temp.path(), &recv_root)?;
-    let total_mb = stats.total_bytes as f64 / 1_048_576.0;
+    let total_mb = stats.total_bytes as f64 / 1_000_000.0;
     let goodput = if elapsed > 0.0 {
         total_mb / elapsed
     } else {

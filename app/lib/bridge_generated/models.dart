@@ -275,7 +275,14 @@ class FfiProgressTick {
   }
 
   double get fraction => bytesTotal > 0 ? (bytesDone / bytesTotal).clamp(0.0, 1.0) : 0.0;
-  double get speedMBps => speedBps / (8.0 * 1024.0 * 1024.0);
+  /// Instantaneous speed in decimal MB/s (`1 MB/s = 1,000,000 B/s`, #41b).
+  double get speedMBps => speedBps / 8000000.0;
+
+  /// Instantaneous speed in binary MiB/s (`1 MiB/s = 1,048,576 B/s`, #41b).
+  double get speedMiBps => speedBps / (8.0 * 1024.0 * 1024.0);
+
+  /// Instantaneous speed in megabits per second (`1 Mbps = 1,000,000 bit/s`, #41b).
+  double get speedMbps => speedBps / 1000000.0;
 }
 
 /// Trust classification levels for remote devices (§5.6, §9.1).

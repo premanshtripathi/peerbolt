@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'speed_units.dart';
 
 /// Reference to a seekable Android `content://` descriptor held natively by token
 /// so zero bytes are copied into app cache before transfer.
@@ -323,6 +324,7 @@ TransferNotificationPayload buildTransferNotification({
   required double speedMBps,
   required int filesDone,
   required int filesTotal,
+  SpeedUnit speedUnit = SpeedUnit.mbPerSec,
 }) {
   final verb = isReceiving ? 'Receiving' : 'Sending';
   final peer = (peerName != null && peerName.trim().isNotEmpty)
@@ -343,11 +345,11 @@ TransferNotificationPayload buildTransferNotification({
     parts.add(formatNotificationBytes(bytesDone));
   }
   if (speedMBps >= 0.05) {
-    parts.add('${speedMBps.toStringAsFixed(1)} MB/s');
+    parts.add(formatSpeedFromMBps(speedMBps, speedUnit));
   }
   if (hasTotal && speedMBps >= 0.05 && bytesDone < bytesTotal) {
     final remainingBytes = bytesTotal - bytesDone;
-    final etaSecs = (remainingBytes / (speedMBps * 1024 * 1024)).round();
+    final etaSecs = (remainingBytes / (speedMBps * kDecimalMegabyte)).round();
     if (etaSecs >= 0 && etaSecs < 24 * 3600) {
       parts.add(formatNotificationEta(etaSecs));
     }

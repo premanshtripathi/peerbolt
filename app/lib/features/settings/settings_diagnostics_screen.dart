@@ -14,6 +14,7 @@ import '../../core/engine_controller.dart';
 import '../../core/linux_firewall_helper.dart';
 import '../../core/windows_firewall_helper.dart';
 import '../../native_channels/platform_channels.dart';
+import '../../core/speed_units.dart';
 
 /// Settings, Device Identity, Receive Folder, and Diagnostics Screen (§9.5, §10.2).
 class SettingsDiagnosticsScreen extends ConsumerStatefulWidget {
@@ -671,6 +672,49 @@ class _SettingsDiagnosticsScreenState
                 ),
               ],
             ),
+          ),
+
+          const Divider(height: 32),
+
+          // Speed Units (#41b / B5)
+          Text(
+            'Speed Display Units',
+            style: Theme.of(context)
+                .textTheme
+                .titleMedium
+                ?.copyWith(fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 8),
+          SegmentedButton<SpeedUnit>(
+            segments: const [
+              ButtonSegment<SpeedUnit>(
+                value: SpeedUnit.mbPerSec,
+                label: Text('MB/s'),
+              ),
+              ButtonSegment<SpeedUnit>(
+                value: SpeedUnit.mibPerSec,
+                label: Text('MiB/s'),
+              ),
+              ButtonSegment<SpeedUnit>(
+                value: SpeedUnit.mbps,
+                label: Text('Mbps'),
+              ),
+            ],
+            selected: {settings.speedUnit},
+            onSelectionChanged: (selection) {
+              if (selection.isNotEmpty) {
+                ref
+                    .read(appSettingsProvider.notifier)
+                    .update(speedUnit: selection.first);
+              }
+            },
+          ),
+          const SizedBox(height: 6),
+          Text(
+            settings.speedUnit.description,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
           ),
 
           const Divider(height: 32),

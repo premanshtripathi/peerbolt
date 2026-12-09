@@ -1,4 +1,5 @@
 import 'dart:convert';
+import '../../core/speed_timeline.dart';
 
 /// Persisted transfer history record and formatting helpers.
 enum TransferDirection { sent, received }
@@ -80,6 +81,7 @@ class TransferRecord {
   final bool? hasExecutables;
   final Map<String, dynamic>? stageAttribution;
   final Map<String, dynamic>? tcpStats;
+  final List<SpeedTimelineSample> speedTimeline;
   final String? errorCode;
   final int? wireErrorCode;
   final String? errorDetail;
@@ -126,6 +128,7 @@ class TransferRecord {
     this.hasExecutables,
     this.stageAttribution,
     this.tcpStats,
+    this.speedTimeline = const <SpeedTimelineSample>[],
     this.errorCode,
     this.wireErrorCode,
     this.errorDetail,
@@ -211,6 +214,7 @@ class TransferRecord {
         if (hasExecutables != null) 'hasExecutables': hasExecutables,
         if (stageAttribution != null) 'stageAttribution': stageAttribution,
         if (tcpStats != null) 'tcpStats': tcpStats,
+        if (speedTimeline.isNotEmpty) 'speedTimeline': encodeSpeedTimeline(speedTimeline),
         if (errorCode != null) 'errorCode': errorCode,
         if (wireErrorCode != null) 'wireErrorCode': wireErrorCode,
         if (errorDetail != null) 'errorDetail': errorDetail,
@@ -277,6 +281,7 @@ class TransferRecord {
       'peakSpeedMBps': double.parse(peakSpeedMBps.toStringAsFixed(3)),
       if (stageAttribution != null) 'stageAttribution': stageAttribution,
       if (tcpStats != null) 'tcpStats': tcpStats,
+      if (speedTimeline.isNotEmpty) 'speedTimeline': encodeSpeedTimeline(speedTimeline),
       if (errorCode != null) 'errorCode': errorCode,
       if (wireErrorCode != null) 'wireErrorCode': wireErrorCode,
       if (errorDetail != null) 'errorDetail': _redactSensitiveTokens(errorDetail!),
@@ -343,6 +348,7 @@ class TransferRecord {
       tcpStats: json['tcpStats'] is Map
           ? Map<String, dynamic>.from(json['tcpStats'] as Map)
           : null,
+      speedTimeline: decodeSpeedTimeline(json['speedTimeline']),
       errorCode: json['errorCode'] as String?,
       wireErrorCode: (json['wireErrorCode'] as num?)?.toInt(),
       errorDetail: json['errorDetail'] as String?,

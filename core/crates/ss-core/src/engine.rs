@@ -32,8 +32,8 @@ use ss_net::race::{
 use ss_net::LinkClass;
 use ss_proto::frame::WireErrorCode;
 use ss_proto::hello::{
-    negotiate, Hello, HelloIntent, TransportRole, FEATURE_PAIR_ONLY, FEATURE_PROBE_ONLY,
-    FEATURE_ZSTD,
+    negotiate, Hello, HelloIntent, TransportRole, FEATURE_LINK_TEST, FEATURE_PAIR_ONLY,
+    FEATURE_PROBE_ONLY, FEATURE_ZSTD,
 };
 use ss_proto::messages::CollisionPolicy;
 use ss_storage::source::SourceInput;
@@ -590,6 +590,38 @@ pub struct PeerProbeResult {
     pub visibility_restricted: bool,
 }
 
+/// Extension frame carrying synthetic memory-only link-test bytes (#41c / B10).
+const EXT_LINK_TEST_DATA: u8 = 0xE1;
+/// Extension frame signaling end-of-burst and returning confirmed receive totals (#41c / B10).
+const EXT_LINK_TEST_DONE: u8 = 0xE2;
+
+/// Result of an authenticated, zero-disk-I/O memory-only link speed test (#41c / B10).
+#[derive(Clone, Debug)]
+pub struct LinkSpeedTestResult {
+    /// Concrete `ip:port` socket address tested.
+    pub resolved_addr: SocketAddr,
+    /// Remote peer display name (if disclosed or known in TrustStore).
+    pub peer_name: Option<String>,
+    /// Negotiated Noise cipher suite.
+    pub cipher_suite: String,
+    /// Measured TCP + Hello round-trip time in milliseconds.
+    pub rtt_ms: u16,
+    /// Total bytes confirmed received in memory by the remote peer.
+    pub bytes_transferred: u64,
+    /// Actual streaming duration in milliseconds.
+    pub duration_ms: u64,
+    /// Raw encrypted-channel throughput in bits per second.
+    pub throughput_bps: u64,
+    /// Kernel TCP RTT in microseconds (Linux/Android `TCP_INFO`, if available).
+    pub kernel_rtt_us: Option<u32>,
+    /// TCP retransmits observed during the link test burst (Linux/Android `TCP_INFO`).
+    pub tcp_retransmits: Option<u32>,
+    /// Sender congestion window in segments (Linux/Android `TCP_INFO`).
+    pub snd_cwnd: Option<u32>,
+    /// Kernel-estimated delivery rate in bits per second (Linux/Android `TCP_INFO`).
+    pub delivery_rate_bps: Option<u64>,
+}
+
 impl EngineInner {
     /// Dispatches an accepted raw TCP connection (§5.4, §5.7).
     async fn handle_incoming_connection(
@@ -885,6 +917,151 @@ impl EngineInner {
                     if let Ok(len2) = hs.write_msg2(&msg2_payload, &mut msg2_buf) {
                         let _ = crate::session::write_handshake_msg(&mut stream, &msg2_buf[..len2])
                             .await;
+                    }
+                    return;
+                }
+
+                if (dialer_hello.feature_bits & FEATURE_LINK_TEST) != 0 {
+                    let vis = *self.incoming_visibility.lock().unwrap();
+                    if vis == IncomingVisibility::Hidden {
+                        debug!("Ignoring link speed test from {} while Hidden", remote_addr);
+                        return;
+                    }
+                    if self.limiter.check_admission_capacity().is_err() {
+                        return;
+                    }
+                    let lt_listener_hello = Hello {
+                        proto_min: 1,
+                        proto_max: 1,
+                        role: TransportRole::Listener,
+                        cipher_caps: ss_crypto::local_cipher_caps(),
+                        feature_bits: FEATURE_ZSTD | FEATURE_LINK_TEST,
+                        intent: dialer_hello.intent,
+                        sas_commit: [0u8; 32],
+                        hint: [0u8; 16],
+                    };
+                    if write_hello(&mut stream, &lt_listener_hello).await.is_err() {
+                        return;
+                    }
+                    let negotiated = match negotiate(&dialer_hello, &lt_listener_hello) {
+                        Ok(n) => n,
+                        Err(_) => return,
+                    };
+                    let prologue =
+                        control_prologue(&dialer_hello.encode(), &lt_listener_hello.encode());
+                    let mut hs = match ControlListenerHandshake::new(
+                        &self.identity.static_sk,
+                        negotiated.cipher_suite,
+                        &prologue,
+                        dialer_hello.sas_commit,
+                    ) {
+                        Ok(h) => h,
+                        Err(_) => return,
+                    };
+                    let msg1 = match crate::session::read_handshake_msg(
+                        &mut stream,
+                        Duration::from_secs(4),
+                    )
+                    .await
+                    {
+                        Ok(m) => m,
+                        Err(_) => return,
+                    };
+                    if hs.read_msg1(&msg1).is_err() {
+                        return;
+                    }
+                    let msg2_payload = HandshakeMsg2Payload {
+                        nonce_r: rand::random(),
+                        session_id: rand::random(),
+                        app_ver: env!("CARGO_PKG_VERSION").to_string(),
+                        device_class: self.local_device_class.lock().unwrap().clone(),
+                        os: Some(std::env::consts::OS.to_string()),
+                        os_version: self.local_os_version.lock().unwrap().clone(),
+                        display_name: if vis == IncomingVisibility::Everyone {
+                            Some(self.config.display_name.clone())
+                        } else {
+                            None
+                        },
+                    };
+                    let mut msg2_buf = [0u8; MAX_HANDSHAKE_MSG_LEN];
+                    let len2 = match hs.write_msg2(&msg2_payload, &mut msg2_buf) {
+                        Ok(l) => l,
+                        Err(_) => return,
+                    };
+                    if crate::session::write_handshake_msg(&mut stream, &msg2_buf[..len2])
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
+                    let msg3 = match crate::session::read_handshake_msg(
+                        &mut stream,
+                        Duration::from_secs(4),
+                    )
+                    .await
+                    {
+                        Ok(m) => m,
+                        Err(_) => return,
+                    };
+                    let outcome = match hs.read_msg3(&msg3) {
+                        Ok(o) => o,
+                        Err(_) => return,
+                    };
+                    if vis == IncomingVisibility::TrustedOnly {
+                        let remote_pid = PeerId::from_public_key(&outcome.remote_static_pub);
+                        let is_trusted = self
+                            .trust_store
+                            .lock()
+                            .unwrap()
+                            .get(&remote_pid)
+                            .is_some_and(|r| r.level == TrustLevel::Trusted);
+                        if !is_trusted {
+                            debug!(
+                                "Rejecting link speed test from untrusted peer in TrustedOnly mode"
+                            );
+                            return;
+                        }
+                    }
+
+                    crate::session::tune_tcp_stream(&stream);
+                    let mut framed = FramedRecordStream::new(stream, outcome.record_session);
+                    let mut rx_bytes: u64 = 0;
+                    let mut first_rx: Option<Instant> = None;
+                    let deadline = Instant::now() + Duration::from_secs(15);
+                    let max_bytes: u64 = 4 * 1024 * 1024 * 1024;
+
+                    while Instant::now() < deadline && rx_bytes < max_bytes {
+                        let rem = deadline.saturating_duration_since(Instant::now());
+                        match tokio::time::timeout(rem, framed.recv_frame_raw()).await {
+                            Ok(Ok(Some((hdr, payload)))) => match hdr.ty {
+                                ss_proto::frame::FrameType::Extension(EXT_LINK_TEST_DATA) => {
+                                    if first_rx.is_none() {
+                                        first_rx = Some(Instant::now());
+                                    }
+                                    rx_bytes = rx_bytes.saturating_add(payload.len() as u64);
+                                }
+                                ss_proto::frame::FrameType::Extension(EXT_LINK_TEST_DONE) => {
+                                    let rx_ms = first_rx
+                                        .map_or(1u64, |s| s.elapsed().as_millis().max(1) as u64);
+                                    let mut ack = [0u8; 16];
+                                    ack[..8].copy_from_slice(&rx_bytes.to_be_bytes());
+                                    ack[8..16].copy_from_slice(&rx_ms.to_be_bytes());
+                                    let ack_hdr = ss_proto::frame::FrameHeader {
+                                        ty: ss_proto::frame::FrameType::Extension(
+                                            EXT_LINK_TEST_DONE,
+                                        ),
+                                        flags: ss_proto::frame::FrameFlags::empty(),
+                                        unit_id: 0,
+                                        offset: rx_bytes,
+                                        len: 16,
+                                    };
+                                    let _ = framed.send_frame(&ack_hdr, &ack).await;
+                                    break;
+                                }
+                                _ => {}
+                            },
+                            _ => break,
+                        }
                     }
                     return;
                 }
@@ -1777,6 +1954,168 @@ impl SecureShareEngine {
             app_version: msg2.app_ver,
             trust_level,
             visibility_restricted,
+        })
+    }
+
+    /// Runs an authenticated, zero-disk-I/O memory-only link speed test against a peer (#41c / B10).
+    pub async fn test_link_speed(
+        &self,
+        candidates: Vec<CandidateAddr>,
+        duration: Duration,
+    ) -> Result<LinkSpeedTestResult, CoreError> {
+        if candidates.is_empty() {
+            return Err(CoreError::Connection(
+                "No candidate addresses provided".into(),
+            ));
+        }
+        let test_duration = duration.clamp(Duration::from_secs(1), Duration::from_secs(10));
+        let connect_timeout = Duration::from_secs(5);
+
+        let nonce_i: [u8; 16] = rand::random();
+        let commit = sas_commit(&self.inner.identity.static_pub, &nonce_i);
+        let dialer_hello = Hello {
+            proto_min: 1,
+            proto_max: 1,
+            role: TransportRole::Dialer,
+            cipher_caps: ss_crypto::local_cipher_caps(),
+            feature_bits: FEATURE_ZSTD | FEATURE_LINK_TEST,
+            intent: HelloIntent::Normal,
+            sas_commit: commit,
+            hint: [0u8; 16],
+        };
+        let race_options = RaceOptions {
+            dialer_hello: Some(dialer_hello),
+            hello_timeout: connect_timeout,
+            stagger_interval: Duration::from_millis(50),
+            max_stagger: Duration::from_millis(300),
+        };
+
+        let mut link = connect_race_with_options(&candidates, connect_timeout, race_options)
+            .await
+            .map_err(CoreError::from)?;
+
+        if (link.peer_hello.feature_bits & FEATURE_LINK_TEST) == 0 {
+            return Err(CoreError::Connection(
+                "Remote peer does not support in-app link speed test yet".into(),
+            ));
+        }
+
+        let negotiated = negotiate(&dialer_hello, &link.peer_hello)?;
+        let cipher_name = match negotiated.cipher_suite {
+            ss_proto::hello::CipherSuite::Aes256Gcm => "AES-256-GCM",
+            ss_proto::hello::CipherSuite::ChaCha20Poly1305 => "ChaCha20-Poly1305",
+        }
+        .to_string();
+
+        let prologue = control_prologue(&dialer_hello.encode(), &link.peer_hello.encode());
+        let mut hs = ControlDialerHandshake::new(
+            &self.inner.identity.static_sk,
+            negotiated.cipher_suite,
+            &prologue,
+        )?;
+
+        let mut msg1_buf = [0u8; MAX_HANDSHAKE_MSG_LEN];
+        let len1 = hs.write_msg1(&mut msg1_buf)?;
+        crate::session::write_handshake_msg(&mut link.stream, &msg1_buf[..len1]).await?;
+
+        let msg2_bytes =
+            crate::session::read_handshake_msg(&mut link.stream, connect_timeout).await?;
+        let (msg2, remote_static_pub) = hs.read_msg2(&msg2_bytes)?;
+        let peer_id = PeerId::from_public_key(&remote_static_pub);
+        let stored_name = self
+            .inner
+            .trust_store
+            .lock()
+            .unwrap()
+            .get(&peer_id)
+            .map(|r| r.last_display_name.clone());
+        let peer_name = msg2
+            .display_name
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| stored_name.filter(|s| !s.trim().is_empty()));
+
+        let msg3_payload = ss_crypto::noise::HandshakeMsg3Payload {
+            nonce_i,
+            pair_nonce: None,
+            app_ver: env!("CARGO_PKG_VERSION").to_string(),
+            device_class: self.inner.local_device_class.lock().unwrap().clone(),
+            display_name: self.inner.config.display_name.clone(),
+            os: Some(std::env::consts::OS.to_string()),
+            os_version: self.inner.local_os_version.lock().unwrap().clone(),
+        };
+        let mut msg3_buf = [0u8; MAX_HANDSHAKE_MSG_LEN];
+        let (len3, outcome) = hs.write_msg3(&msg3_payload, &mut msg3_buf)?;
+        crate::session::write_handshake_msg(&mut link.stream, &msg3_buf[..len3]).await?;
+
+        crate::session::tune_tcp_stream(&link.stream);
+        let tcp_before = ss_net::tcp_info::sample_tcp_info(&link.stream);
+        let mut framed = FramedRecordStream::new(link.stream, outcome.record_session);
+
+        let chunk = vec![0x5Au8; 256 * 1024];
+        let data_hdr = ss_proto::frame::FrameHeader {
+            ty: ss_proto::frame::FrameType::Extension(EXT_LINK_TEST_DATA),
+            flags: ss_proto::frame::FrameFlags::empty(),
+            unit_id: 0,
+            offset: 0,
+            len: chunk.len() as u32,
+        };
+
+        let start = Instant::now();
+        let mut sent_bytes: u64 = 0;
+        loop {
+            framed.send_frame(&data_hdr, &chunk).await?;
+            sent_bytes = sent_bytes.saturating_add(chunk.len() as u64);
+            if start.elapsed() >= test_duration {
+                break;
+            }
+        }
+
+        let done_hdr = ss_proto::frame::FrameHeader {
+            ty: ss_proto::frame::FrameType::Extension(EXT_LINK_TEST_DONE),
+            flags: ss_proto::frame::FrameFlags::empty(),
+            unit_id: 0,
+            offset: sent_bytes,
+            len: 0,
+        };
+        framed.send_frame(&done_hdr, &[]).await?;
+
+        let mut confirmed_bytes = sent_bytes;
+        if let Ok(Ok(Some((ack_hdr, ack_payload)))) =
+            tokio::time::timeout(Duration::from_secs(5), framed.recv_frame_raw()).await
+        {
+            if ack_hdr.ty == ss_proto::frame::FrameType::Extension(EXT_LINK_TEST_DONE)
+                && ack_payload.len() >= 8
+            {
+                confirmed_bytes = u64::from_be_bytes(ack_payload[..8].try_into().unwrap());
+            }
+        }
+
+        let elapsed_ms = start.elapsed().as_millis().max(1) as u64;
+        let tcp_after = ss_net::tcp_info::sample_tcp_info(framed.get_ref());
+        let throughput_bps =
+            ((u128::from(confirmed_bytes) * 8 * 1000) / u128::from(elapsed_ms)) as u64;
+
+        let tcp_retransmits = match (&tcp_before, &tcp_after) {
+            (Some(b), Some(a)) => Some(a.total_retrans.saturating_sub(b.total_retrans)),
+            (None, Some(a)) => Some(a.total_retrans),
+            _ => None,
+        };
+
+        Ok(LinkSpeedTestResult {
+            resolved_addr: link.candidate.remote_addr,
+            peer_name,
+            cipher_suite: cipher_name,
+            rtt_ms: link.rtt.as_millis().clamp(1, u16::MAX as u128) as u16,
+            bytes_transferred: confirmed_bytes,
+            duration_ms: elapsed_ms,
+            throughput_bps,
+            kernel_rtt_us: tcp_after.as_ref().map(|t| t.rtt_us),
+            tcp_retransmits,
+            snd_cwnd: tcp_after.as_ref().map(|t| t.snd_cwnd),
+            delivery_rate_bps: tcp_after
+                .as_ref()
+                .map(|t| t.delivery_rate_bps)
+                .filter(|&v| v > 0),
         })
     }
 

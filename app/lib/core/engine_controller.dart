@@ -19,6 +19,7 @@ import 'diagnostics_export.dart';
 import 'quick_text_helper.dart';
 import 'share_intent_model.dart';
 import 'speed_units.dart';
+import 'speed_timeline.dart';
 
 /// User actionable remedy mapping from §10.4 Error Catalog.
 class UserRemedy {
@@ -417,6 +418,17 @@ class SecureShareEngineService {
   SpeedUnit _speedUnit = SpeedUnit.mbPerSec;
   final Map<int, PeakSpeedWindowTracker> _sessionPeakTrackers =
       <int, PeakSpeedWindowTracker>{};
+  final Map<int, SpeedTimelineTracker> _sessionTimelines =
+      <int, SpeedTimelineTracker>{};
+  final StreamController<({int session, List<SpeedTimelineSample> samples})>
+      _timelineController =
+      StreamController<({int session, List<SpeedTimelineSample> samples})>.broadcast();
+
+  Stream<({int session, List<SpeedTimelineSample> samples})> get timelineStream =>
+      _timelineController.stream;
+
+  List<SpeedTimelineSample> liveTimelineForSession(int session) =>
+      _sessionTimelines[session]?.samples ?? const <SpeedTimelineSample>[];
   bool _unredactedLogging = false;
   bool _dimScreenWhileTransferring = false;
   bool _minimizeToTray = Platform.isLinux || Platform.isWindows || Platform.isMacOS;
@@ -677,6 +689,8 @@ class SecureShareEngineService {
       resumedBytes: completed?.resumedBytes,
       stageAttribution: completed?.stageAttribution,
       tcpStats: completed?.tcpStats,
+      speedTimeline: _sessionTimelines.remove(session)?.samples ??
+          const <SpeedTimelineSample>[],
       filesCompleted: filesDone,
       filesTotal: filesTotal,
       hasExecutables: _sessionHasExecutables[session],
@@ -1816,6 +1830,27 @@ class SecureShareEngineService {
         if (trackedPeak > prevPeak) {
           _sessionPeakSpeedMBps[tick.session] = trackedPeak;
         }
+        if (_sessionTimelines.length > 32 &&
+            !_sessionTimelines.containsKey(tick.session)) {
+          _sessionTimelines.remove(_sessionTimelines.keys.first);
+        }
+        final timelineTracker = _sessionTimelines.putIfAbsent(
+          tick.session,
+          SpeedTimelineTracker.new,
+        );
+        final activeStreams = tick.paths.isNotEmpty
+            ? tick.paths.fold<int>(0, (sum, p) => sum + p.connections)
+            : (_sessionConnectionCount[tick.session] ?? 1);
+        if (timelineTracker.recordTick(
+          timestampMs: DateTime.now().millisecondsSinceEpoch,
+          speedMBps: spd,
+          streams: activeStreams < 1 ? 1 : activeStreams,
+        )) {
+          _timelineController.add((
+            session: tick.session,
+            samples: timelineTracker.samples,
+          ));
+        }
         if (tick.paths.isNotEmpty) {
           final totalConns =
               tick.paths.fold<int>(0, (sum, p) => sum + p.connections);
@@ -2337,6 +2372,17 @@ class SecureShareEngineService {
     return Isolate.run(() => SsFfiBindings().probePeer(
           targetAddrs: addrs,
           timeoutMs: timeoutMs,
+        ));
+  }
+
+  /// Runs an authenticated, memory-only link speed test against [targetAddrs] (#41c / B10).
+  Future<FfiLinkSpeedTestResult> testLinkSpeed({
+    required List<String> targetAddrs,
+    int durationMs = 3000,
+  }) async {
+    return Isolate.run(() => SsFfiBindings().testLinkSpeed(
+          targetAddrs: targetAddrs,
+          durationMs: durationMs,
         ));
   }
 
@@ -3517,3 +3563,11 @@ class PendingOffersNotifier extends StateNotifier<List<IncomingOfferEvent>> {
     super.dispose();
   }
 }
+
+
+/// 1 Hz live speed & stream-count timeline stream for active transfers (#41c / B4).
+final liveSpeedTimelineProvider =
+    StreamProvider<({int session, List<SpeedTimelineSample> samples})?>((ref) {
+  final engine = ref.watch(engineServiceProvider);
+  return engine.timelineStream;
+});

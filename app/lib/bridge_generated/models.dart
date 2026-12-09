@@ -939,3 +939,52 @@ class FfiPeerProbeResult {
     );
   }
 }
+
+
+/// Result of an authenticated, memory-only link speed test (#41c / B10).
+class FfiLinkSpeedTestResult {
+  final String resolvedAddr;
+  final String? peerName;
+  final String cipherSuite;
+  final int rttMs;
+  final int bytesTransferred;
+  final int durationMs;
+  final int throughputBps;
+  final int? kernelRttUs;
+  final int? tcpRetransmits;
+  final int? sndCwnd;
+  final int? deliveryRateBps;
+
+  const FfiLinkSpeedTestResult({
+    required this.resolvedAddr,
+    this.peerName,
+    required this.cipherSuite,
+    required this.rttMs,
+    required this.bytesTransferred,
+    required this.durationMs,
+    required this.throughputBps,
+    this.kernelRttUs,
+    this.tcpRetransmits,
+    this.sndCwnd,
+    this.deliveryRateBps,
+  });
+
+  /// Canonical decimal MB/s (`1 MB/s = 1,000,000 B/s = 8,000,000 bit/s`).
+  double get throughputMBps => throughputBps / 8000000.0;
+
+  factory FfiLinkSpeedTestResult.fromJson(Map<String, dynamic> json) {
+    return FfiLinkSpeedTestResult(
+      resolvedAddr: json['resolved_addr'] as String? ?? '',
+      peerName: json['peer_name'] as String?,
+      cipherSuite: json['cipher_suite'] as String? ?? 'Unknown',
+      rttMs: (json['rtt_ms'] as num?)?.toInt() ?? 0,
+      bytesTransferred: (json['bytes_transferred'] as num?)?.toInt() ?? 0,
+      durationMs: (json['duration_ms'] as num?)?.toInt() ?? 0,
+      throughputBps: (json['throughput_bps'] as num?)?.toInt() ?? 0,
+      kernelRttUs: (json['kernel_rtt_us'] as num?)?.toInt(),
+      tcpRetransmits: (json['tcp_retransmits'] as num?)?.toInt(),
+      sndCwnd: (json['snd_cwnd'] as num?)?.toInt(),
+      deliveryRateBps: (json['delivery_rate_bps'] as num?)?.toInt(),
+    );
+  }
+}

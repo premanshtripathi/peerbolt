@@ -8,6 +8,7 @@ import '../../native_channels/platform_channels.dart';
 import 'partial_transfers_screen.dart';
 import 'transfer_history_model.dart';
 import '../../core/speed_units.dart';
+import '../../core/speed_timeline.dart';
 
 /// Unified Transfers Hub combining History & Metrics, Received Files Browser, and Partials.
 class ActivityHubScreen extends ConsumerStatefulWidget {
@@ -362,6 +363,21 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                       ),
                   ],
                 ),
+                if (rec.speedTimeline.length >= 2) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    'Throughput Timeline (1 Hz)',
+                    style: Theme.of(ctx).textTheme.labelMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                  ),
+                  const SizedBox(height: 6),
+                  SpeedSparklineChart(
+                    samples: rec.speedTimeline,
+                    speedUnit: ref.read(appSettingsProvider).speedUnit,
+                    height: 68,
+                  ),
+                ],
                 if (rec.errorCode != null || rec.errorDetail != null) ...[
                   const SizedBox(height: 12),
                   Container(

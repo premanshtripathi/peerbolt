@@ -106,6 +106,9 @@ typedef _DartUnwrapIdentityKey = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _NativeProbePeer = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _DartProbePeer = Pointer<Utf8> Function(Pointer<Utf8>);
 
+typedef _NativeTestLinkSpeed = Pointer<Utf8> Function(Pointer<Utf8>);
+typedef _DartTestLinkSpeed = Pointer<Utf8> Function(Pointer<Utf8>);
+
 typedef _NativePairPeer = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _DartPairPeer = Pointer<Utf8> Function(Pointer<Utf8>);
 
@@ -158,6 +161,7 @@ class SsFfiBindings {
   late final _DartWrapIdentityKey _wrapIdentityKey;
   late final _DartUnwrapIdentityKey _unwrapIdentityKey;
   late final _DartProbePeer _probePeer;
+  late final _DartTestLinkSpeed _testLinkSpeed;
   late final _DartPairPeer _pairPeer;
   late final _DartSetUnredactedLogging _setUnredactedLogging;
   late final _DartAppendLog _appendLog;
@@ -197,6 +201,7 @@ class SsFfiBindings {
     _wrapIdentityKey = _lib.lookupFunction<_NativeWrapIdentityKey, _DartWrapIdentityKey>('ss_ffi_wrap_identity_key');
     _unwrapIdentityKey = _lib.lookupFunction<_NativeUnwrapIdentityKey, _DartUnwrapIdentityKey>('ss_ffi_unwrap_identity_key');
     _probePeer = _lib.lookupFunction<_NativeProbePeer, _DartProbePeer>('ss_ffi_probe_peer');
+    _testLinkSpeed = _lib.lookupFunction<_NativeTestLinkSpeed, _DartTestLinkSpeed>('ss_ffi_test_link_speed');
     _pairPeer = _lib.lookupFunction<_NativePairPeer, _DartPairPeer>('ss_ffi_pair_peer');
     _setUnredactedLogging = _lib.lookupFunction<_NativeSetUnredactedLogging, _DartSetUnredactedLogging>('ss_ffi_set_unredacted_logging');
     _appendLog = _lib.lookupFunction<_NativeAppendLog, _DartAppendLog>('ss_ffi_append_log');
@@ -621,6 +626,24 @@ class SsFfiBindings {
     try {
       final res = _invokeJson(() => _probePeer(cstr)) as Map<String, dynamic>;
       return FfiPeerProbeResult.fromJson(res);
+    } finally {
+      calloc.free(cstr);
+    }
+  }
+
+  /// Runs an authenticated, memory-only link speed test against candidate `ip:port` addresses (#41c / B10).
+  FfiLinkSpeedTestResult testLinkSpeed({
+    required List<String> targetAddrs,
+    int durationMs = 3000,
+  }) {
+    final payload = jsonEncode({
+      'target_addrs': targetAddrs,
+      'duration_ms': durationMs,
+    });
+    final cstr = payload.toNativeUtf8();
+    try {
+      final res = _invokeJson(() => _testLinkSpeed(cstr)) as Map<String, dynamic>;
+      return FfiLinkSpeedTestResult.fromJson(res);
     } finally {
       calloc.free(cstr);
     }

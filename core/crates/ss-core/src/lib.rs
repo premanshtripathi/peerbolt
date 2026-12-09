@@ -24,7 +24,9 @@ pub use diagnostics::{
     set_unredacted_logging, DiagnosticEntry, DiagnosticLevel, DiagnosticsBuffer, Redacted,
     DIAGNOSTICS_CAPACITY, ROLLING_LOG_MAX_FILE_BYTES, ROLLING_LOG_TOTAL_CAP_BYTES,
 };
-pub use engine::{EngineConfig, IncomingVisibility, PeerProbeResult, SecureShareEngine};
+pub use engine::{
+    EngineConfig, IncomingVisibility, LinkSpeedTestResult, PeerProbeResult, SecureShareEngine,
+};
 pub use error::CoreError;
 pub use events::{EngineEvent, PathStat, ProgressTick, SessionState};
 pub use limiter::{

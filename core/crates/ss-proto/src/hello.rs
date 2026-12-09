@@ -30,6 +30,9 @@ pub const FEATURE_PROBE_ONLY: u16 = 1 << 3;
 /// Feature bit 4: Zero-file mutual SAS pairing session (promotes both peers to Trusted).
 pub const FEATURE_PAIR_ONLY: u16 = 1 << 4;
 
+/// Feature bit 5: Memory-only authenticated link speed test via `0xE1`/`0xE2` extension frames (#41c / B10).
+pub const FEATURE_LINK_TEST: u16 = 1 << 5;
+
 /// Transport role of the peer on this TCP connection (§6.6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[repr(u8)]

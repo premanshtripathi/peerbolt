@@ -1172,6 +1172,17 @@ struct ProbePeerRequest {
     timeout_ms: u64,
 }
 
+#[derive(serde::Deserialize)]
+struct TestLinkSpeedRequest {
+    target_addrs: Vec<String>,
+    #[serde(default = "default_link_test_duration_ms")]
+    duration_ms: u64,
+}
+
+fn default_link_test_duration_ms() -> u64 {
+    3000
+}
+
 fn default_probe_timeout_ms() -> u64 {
     3500
 }
@@ -1210,6 +1221,40 @@ pub unsafe extern "C" fn ss_ffi_probe_peer(req_json: *const c_char) -> *mut c_ch
             }
         };
         match crate::api::probe_peer(req.target_addrs, req.timeout_ms) {
+            Ok(info) => to_json_c_string(&serde_json::json!({ "ok": info })),
+            Err(e) => to_json_c_string(&serde_json::json!({ "err": e })),
+        }
+    });
+    result.unwrap_or_else(|_| panic_error_json())
+}
+
+/// Runs an authenticated, memory-only link speed test against candidate `ip:port` addresses (#41c / B10).
+///
+/// # Safety
+///
+/// `req_json` must point to a valid null-terminated UTF-8 C string.
+/// The returned pointer must be freed with [`ss_ffi_free_string`].
+#[no_mangle]
+pub unsafe extern "C" fn ss_ffi_test_link_speed(req_json: *const c_char) -> *mut c_char {
+    let result = catch_unwind(|| {
+        let json_str = match parse_c_str(req_json) {
+            Ok(s) => s,
+            Err(e) => return to_json_c_string(&serde_json::json!({ "err": e })),
+        };
+        let req: TestLinkSpeedRequest = match serde_json::from_str(json_str) {
+            Ok(r) => r,
+            Err(e) => {
+                return to_json_c_string(&serde_json::json!({
+                    "err": FfiCoreError {
+                        code: "INVALID_ARGS".into(),
+                        message_key: "error.invalid_args".into(),
+                        retryable: false, wire_code: None,
+                        detail: Some(format!("Invalid TestLinkSpeedRequest JSON: {e}")),
+                    }
+                }));
+            }
+        };
+        match crate::api::test_link_speed(req.target_addrs, req.duration_ms) {
             Ok(info) => to_json_c_string(&serde_json::json!({ "ok": info })),
             Err(e) => to_json_c_string(&serde_json::json!({ "err": e })),
         }

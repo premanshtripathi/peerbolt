@@ -153,11 +153,25 @@ where
         self.send_frame(&header, &cbor_bytes).await
     }
 
-    /// Receives a single L3 frame, accumulating decrypted L2 Noise records until `header.len` payload bytes arrive.
+    /// Receives a single L3 frame, skipping forward-compatible extension frames (`0xE0..=0xEF`).
     ///
     /// Returns `Ok(None)` cleanly on EOF before any frame header bytes arrive.
     /// Rejects malformed headers, reserved non-zero fields, or unexpected EOF mid-frame with `WireErrorCode::Protocol`.
     pub async fn recv_frame(&mut self) -> Result<Option<(FrameHeader, Bytes)>, TransferError> {
+        loop {
+            match self.recv_frame_raw().await? {
+                Some((header, _)) if header.ty.is_extension() => {
+                    // §6.3 / N7: Forward-compatible ignorable extension frames (0xE0..=0xEF)
+                    // are transparently discarded by normal transfer loops.
+                    continue;
+                }
+                other => return Ok(other),
+            }
+        }
+    }
+
+    /// Receives a single L3 frame, returning extension frames (`0xE0..=0xEF`) verbatim (#41c / B10).
+    pub async fn recv_frame_raw(&mut self) -> Result<Option<(FrameHeader, Bytes)>, TransferError> {
         loop {
             // Check if we have at least the 20-byte FrameHeader
             if self.plaintext_buf.len() >= FRAME_HEADER_LEN {
@@ -180,11 +194,6 @@ where
                     // We have the entire frame assembled
                     self.plaintext_buf.advance(FRAME_HEADER_LEN);
                     let payload = self.plaintext_buf.split_to(header.len as usize).freeze();
-                    if header.ty.is_extension() {
-                        // §6.3 / N7: Forward-compatible ignorable extension frames (0xE0..=0xEF)
-                        // are transparently discarded so v2 peers interoperate with v1 engines.
-                        continue;
-                    }
                     return Ok(Some((header, payload)));
                 }
             }

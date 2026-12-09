@@ -1397,6 +1397,7 @@ name = "ss-net"
 version = "0.0.1-dev"
 dependencies = [
  "if-addrs",
+ "libc",
  "mdns-sd",
  "netdev",
  "proptest",

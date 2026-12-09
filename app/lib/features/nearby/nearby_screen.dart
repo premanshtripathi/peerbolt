@@ -16,6 +16,7 @@ import '../../core/engine_controller.dart';
 import '../../core/quick_text_helper.dart';
 import '../../core/share_intent_model.dart';
 import '../../native_channels/platform_channels.dart';
+import '../../core/speed_units.dart';
 
 /// Nearby screen displaying discovered LAN peers, visibility selector,
 /// QR pairing modal, and manual IP connect (§10.2).
@@ -1342,6 +1343,103 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     );
   }
 
+
+  Future<void> _runLinkSpeedTest(FfiPeerInfo peer) async {
+    if (peer.addresses.isEmpty) return;
+    final speedUnit = ref.read(appSettingsProvider).speedUnit;
+
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: Text('Testing Link to ${peer.displayName}'),
+        content: const Row(
+          children: [
+            SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(strokeWidth: 2.5),
+            ),
+            SizedBox(width: 16),
+            Expanded(
+              child: Text(
+                'Streaming 3 s encrypted memory-only burst (zero disk I/O)…',
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    try {
+      final res = await ref.read(engineServiceProvider).testLinkSpeed(
+            targetAddrs: peer.addresses,
+            durationMs: 3000,
+          );
+      if (!mounted) return;
+      Navigator.of(context, rootNavigator: true).pop();
+
+      final speedLabel = formatSpeedFromMBps(res.throughputMBps, speedUnit);
+      final retrans = res.tcpRetransmits;
+      final rttText = res.kernelRttUs != null && res.kernelRttUs! > 0
+          ? '${(res.kernelRttUs! / 1000.0).toStringAsFixed(1)} ms kernel (${res.rttMs} ms handshake)'
+          : '${res.rttMs} ms';
+      final verdict = (retrans != null && retrans > 20)
+          ? 'High TCP retransmits ($retrans) detected — Wi-Fi interference or weak signal is limiting speed.'
+          : (res.throughputMBps < 20.0
+              ? 'Raw link ceiling is under 20 MB/s — likely 2.4 GHz Wi-Fi or distant router.'
+              : 'Healthy encrypted link — slower file transfers point to disk I/O rather than Wi-Fi.');
+
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Link Test: ${res.peerName ?? peer.displayName}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                speedLabel,
+                style: Theme.of(ctx).textTheme.headlineSmall?.copyWith(
+                      fontWeight: FontWeight.bold,
+                      color: Theme.of(ctx).colorScheme.primary,
+                    ),
+              ),
+              const SizedBox(height: 8),
+              Text('Endpoint: ${res.resolvedAddr}'),
+              Text('RTT: $rttText'),
+              Text('Cipher: ${res.cipherSuite}'),
+              if (retrans != null) Text('TCP Retransmits: $retrans'),
+              if (res.sndCwnd != null) Text('Congestion Window: ${res.sndCwnd} segs'),
+              const SizedBox(height: 10),
+              Text(
+                verdict,
+                style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                    ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      Navigator.of(context, rootNavigator: true).pop();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Link speed test failed: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final peers = ref.watch(peersProvider);
@@ -1893,6 +1991,13 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                                         }
                                       },
                               ),
+                            IconButton(
+                              icon: const Icon(Icons.speed_outlined),
+                              tooltip: 'Test Link Speed',
+                              onPressed: peer.addresses.isEmpty
+                                  ? null
+                                  : () => _runLinkSpeedTest(peer),
+                            ),
                             IconButton(
                               icon: const Icon(Icons.drive_folder_upload_outlined),
                               tooltip: 'Send Folder',

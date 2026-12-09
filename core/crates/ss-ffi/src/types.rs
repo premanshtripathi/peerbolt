@@ -922,6 +922,38 @@ pub struct FfiTrustedPeer {
     pub max_session_bytes: u64,
 }
 
+/// Result of an authenticated, memory-only link speed test (#41c / B10).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FfiLinkSpeedTestResult {
+    /// Concrete `ip:port` address tested.
+    pub resolved_addr: String,
+    /// Remote peer display name if available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer_name: Option<String>,
+    /// Negotiated Noise cipher suite.
+    pub cipher_suite: String,
+    /// Measured TCP + Hello RTT in milliseconds.
+    pub rtt_ms: u16,
+    /// Total bytes confirmed received in memory.
+    pub bytes_transferred: u64,
+    /// Streaming duration in milliseconds.
+    pub duration_ms: u64,
+    /// Raw link throughput in bits per second.
+    pub throughput_bps: u64,
+    /// Kernel TCP RTT in microseconds (Linux/Android).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kernel_rtt_us: Option<u32>,
+    /// TCP retransmits during burst (Linux/Android).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tcp_retransmits: Option<u32>,
+    /// Congestion window in segments (Linux/Android).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snd_cwnd: Option<u32>,
+    /// Kernel-estimated delivery rate in bits per second (Linux/Android).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_rate_bps: Option<u64>,
+}
+
 /// Result of probing a remote peer for reachability and identity before sending/pairing.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FfiPeerProbeResult {

@@ -6,6 +6,7 @@ import '../../bridge_generated/models.dart';
 import '../../core/engine_controller.dart';
 import 'transfer_history_model.dart';
 import '../../core/speed_units.dart';
+import '../../core/speed_timeline.dart';
 
 bool _isTerminalState(FfiSessionState state) =>
     state == FfiSessionState.completed ||
@@ -56,6 +57,7 @@ class TransferProgressCard extends ConsumerWidget {
               _AnimatedProgressBar(),
               SizedBox(height: 8),
               _StatsRow(),
+              _LiveSpeedSparkline(),
               _ConnectionDiagnosticBanner(),
               SizedBox(height: 12),
               _ActivePathsRow(),
@@ -547,6 +549,33 @@ class _ControlsRow extends ConsumerWidget {
           child: const Text('Cancel & Delete', style: TextStyle(color: Colors.red)),
         ),
       ],
+    );
+  }
+}
+
+
+class _LiveSpeedSparkline extends ConsumerWidget {
+  const _LiveSpeedSparkline();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final session = ref.watch(progressTickProvider.select((t) => t?.session));
+    if (session == null) return const SizedBox.shrink();
+
+    final timelineEvt = ref.watch(liveSpeedTimelineProvider).valueOrNull;
+    final samples = (timelineEvt != null && timelineEvt.session == session)
+        ? timelineEvt.samples
+        : ref.read(engineServiceProvider).liveTimelineForSession(session);
+    if (samples.length < 2) return const SizedBox.shrink();
+
+    final speedUnit = ref.watch(appSettingsProvider.select((s) => s.speedUnit));
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: SpeedSparklineChart(
+        samples: samples,
+        speedUnit: speedUnit,
+        height: 48,
+      ),
     );
   }
 }

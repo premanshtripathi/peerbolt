@@ -245,3 +245,69 @@ async fn test_pair_peer_rejected_sas_does_not_trust_either_side() {
     dialer.shutdown_and_wait().await;
     listener.shutdown_and_wait().await;
 }
+
+#[tokio::test]
+async fn test_memory_only_link_speed_test_loopback() {
+    let dir_a = tempfile::tempdir().unwrap();
+    let dir_b = tempfile::tempdir().unwrap();
+
+    let eng_a = SecureShareEngine::start(EngineConfig {
+        display_name: "LinkTest Dialer".into(),
+        listen_port: 0,
+        bind_addr: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+        default_dest_dir: dir_a.path().to_path_buf(),
+        default_collision_policy: ss_proto::messages::CollisionPolicy::AutoRename,
+        num_data_connections: 2,
+        durability: ss_core::DurabilityMode::Safe,
+    })
+    .await
+    .unwrap();
+
+    let eng_b = SecureShareEngine::start(EngineConfig {
+        display_name: "LinkTest Responder".into(),
+        listen_port: 0,
+        bind_addr: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+        default_dest_dir: dir_b.path().to_path_buf(),
+        default_collision_policy: ss_proto::messages::CollisionPolicy::AutoRename,
+        num_data_connections: 2,
+        durability: ss_core::DurabilityMode::Safe,
+    })
+    .await
+    .unwrap();
+
+    let cand = vec![ss_net::race::CandidateAddr {
+        local_if_index: None,
+        local_if_name: None,
+        local_addr: None,
+        remote_addr: std::net::SocketAddr::from(([127, 0, 0, 1], eng_b.local_port())),
+        link_class: ss_net::LinkClass::Wifi5or6GHz,
+        est_bps: 1_000_000_000,
+    }];
+
+    let res = eng_a
+        .test_link_speed(cand.clone(), std::time::Duration::from_secs(1))
+        .await
+        .expect("memory-only link speed test should succeed");
+
+    assert!(
+        res.bytes_transferred >= 256 * 1024,
+        "expected >= 256 KiB transferred"
+    );
+    assert!(res.throughput_bps > 0, "expected positive throughput");
+    assert_eq!(res.peer_name.as_deref(), Some("LinkTest Responder"));
+    // Verify zero disk I/O occurred in receiver dest dir
+    assert_eq!(std::fs::read_dir(dir_b.path()).unwrap().count(), 0);
+
+    // Verify Hidden mode rejects link speed test
+    eng_b.set_incoming_visibility(ss_core::IncomingVisibility::Hidden);
+    let hidden_res = eng_a
+        .test_link_speed(cand, std::time::Duration::from_secs(1))
+        .await;
+    assert!(
+        hidden_res.is_err(),
+        "Hidden responder must reject link speed test"
+    );
+
+    eng_a.shutdown_and_wait().await;
+    eng_b.shutdown_and_wait().await;
+}

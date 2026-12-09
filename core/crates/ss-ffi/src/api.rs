@@ -1026,6 +1026,44 @@ impl FfiEngine {
         })
     }
 
+    /// Runs an authenticated, memory-only link speed test against candidate `ip:port` addresses (#41c / B10).
+    pub fn test_link_speed(
+        &self,
+        target_addrs: Vec<String>,
+        duration_ms: u64,
+    ) -> Result<crate::types::FfiLinkSpeedTestResult, FfiCoreError> {
+        let candidates: Vec<ss_net::race::CandidateAddr> = target_addrs
+            .into_iter()
+            .filter_map(|s| s.parse::<std::net::SocketAddr>().ok())
+            .map(|remote_addr| ss_net::race::CandidateAddr {
+                local_if_index: None,
+                local_if_name: None,
+                local_addr: None,
+                remote_addr,
+                link_class: ss_net::LinkClass::Wifi5or6GHz,
+                est_bps: 100_000_000,
+            })
+            .collect();
+        let duration = Duration::from_millis(duration_ms.clamp(1000, 10_000));
+        let res = self
+            .runtime
+            .block_on(self.core_engine.test_link_speed(candidates, duration))
+            .map_err(FfiCoreError::from)?;
+        Ok(crate::types::FfiLinkSpeedTestResult {
+            resolved_addr: res.resolved_addr.to_string(),
+            peer_name: res.peer_name,
+            cipher_suite: res.cipher_suite,
+            rtt_ms: res.rtt_ms,
+            bytes_transferred: res.bytes_transferred,
+            duration_ms: res.duration_ms,
+            throughput_bps: res.throughput_bps,
+            kernel_rtt_us: res.kernel_rtt_us,
+            tcp_retransmits: res.tcp_retransmits,
+            snd_cwnd: res.snd_cwnd,
+            delivery_rate_bps: res.delivery_rate_bps,
+        })
+    }
+
     /// Initiates a zero-file mutual SAS pairing session that promotes both peers to Trusted.
     pub fn pair_peer(
         &self,
@@ -1592,6 +1630,15 @@ pub fn probe_peer(
 ) -> Result<crate::types::FfiPeerProbeResult, FfiCoreError> {
     let engine = get_active_engine()?;
     engine.probe_peer(target_addrs, timeout_ms)
+}
+
+/// Runs an authenticated, memory-only link speed test against candidate `ip:port` addresses (#41c / B10).
+pub fn test_link_speed(
+    target_addrs: Vec<String>,
+    duration_ms: u64,
+) -> Result<crate::types::FfiLinkSpeedTestResult, FfiCoreError> {
+    let engine = get_active_engine()?;
+    engine.test_link_speed(target_addrs, duration_ms)
 }
 
 /// Starts a zero-file mutual SAS pairing session that promotes both peers to Trusted.

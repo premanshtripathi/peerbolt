@@ -1,0 +1,50 @@
+name: Scheduled Deep Fuzzing (cargo-fuzz)
+
+on:
+  schedule:
+    - cron: '0 3 * * 0' # Weekly Sunday 03:00 UTC
+  workflow_dispatch:
+    inputs:
+      max_total_time:
+        description: 'Fuzz duration per target (seconds)'
+        required: false
+        default: '120'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cargo-fuzz:
+    name: Fuzz (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - fuzz_zstd_decompress
+          - fuzz_noise_handshake
+          - fuzz_manifest_cbor
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Nightly Rust Toolchain
+        uses: dtolnay/rust-toolchain@nightly
+
+      - name: Install cargo-fuzz
+        uses: taiki-e/install-action@cargo-fuzz
+
+      - name: Restore Fuzz Corpus Cache
+        uses: actions/cache@v4
+        with:
+          path: core/fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: |
+            fuzz-corpus-${{ matrix.target }}-
+
+      - name: Run cargo fuzz
+        working-directory: core
+        run: |
+          DURATION="${{ github.event.inputs.max_total_time || '120' }}"
+          cargo +nightly fuzz run "${{ matrix.target }}" -- -max_total_time="${DURATION}" -rss_limit_mb=2048

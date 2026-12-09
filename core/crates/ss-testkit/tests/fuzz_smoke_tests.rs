@@ -199,7 +199,22 @@ fn exercise_all_targets(data: &[u8], test_journal: bool) {
         let _ = SafeRelativePath::from_wire_path(s, TargetOsProfile::Unix);
     }
 
-    // Target 5: Journal Replay
+    // Target 5: Zstd Bounded Decompressor (E1)
+    let _ = ss_transfer::compress::decompress_bounded(data, 64 * 1024);
+
+    // Target 6: Noise Control Listener Handshake msg1 parser (E1)
+    if let Ok(id) = ss_crypto::identity::IdentityKeyPair::from_secret_bytes([0x42u8; 32]) {
+        if let Ok(mut listener) = ss_crypto::noise::ControlListenerHandshake::new(
+            id.secret_key(),
+            ss_proto::hello::CipherSuite::ChaCha20Poly1305,
+            b"fuzz-prologue",
+            [0x11u8; 32],
+        ) {
+            let _ = listener.read_msg1(data);
+        }
+    }
+
+    // Target 7: Journal Replay
     if test_journal {
         if let Ok(mut tmp) = NamedTempFile::new() {
             if tmp.write_all(data).is_ok() && tmp.flush().is_ok() {

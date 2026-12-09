@@ -358,6 +358,13 @@ impl LocalDirStorageProvider {
         self.caps.clone()
     }
 
+    /// Overrides probed filesystem capabilities (used by tests simulating Windows/macOS filesystems).
+    #[must_use]
+    pub fn with_fs_caps(mut self, caps: FsCaps) -> Self {
+        self.caps = caps;
+        self
+    }
+
     /// Returns available free space in bytes at the destination root.
     ///
     /// # Errors

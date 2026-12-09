@@ -900,3 +900,113 @@ async fn test_adaptive_parallelism_scales_up_mid_transfer() {
     let received_root = dst_temp.path().join(src_temp.path().file_name().unwrap());
     verify_directories_match(src_temp.path(), &received_root);
 }
+
+#[tokio::test]
+async fn test_same_transfer_case_insensitive_collision_auto_rename() {
+    let src_tmp = TempDir::new().unwrap();
+    let dst_tmp = TempDir::new().unwrap();
+
+    let bundle_dir = src_tmp.path().join("case_bundle");
+    std::fs::create_dir_all(&bundle_dir).unwrap();
+    std::fs::write(bundle_dir.join("A.txt"), b"PAYLOAD_UPPERCASE_A").unwrap();
+    std::fs::write(bundle_dir.join("a.txt"), b"PAYLOAD_LOWERCASE_a").unwrap();
+
+    // If the host filesystem itself is case-insensitive, both writes hit one file;
+    // only run the dual-file assertion when the source FS can hold both names.
+    if std::fs::read_dir(&bundle_dir).unwrap().count() < 2 {
+        return;
+    }
+
+    let scan_result = SourceScanner::scan(&[bundle_dir]).unwrap();
+    // 1 directory entry (`case_bundle`) + 2 file entries (`A.txt` and `a.txt`).
+    assert_eq!(scan_result.entries.len(), 3);
+    let source_reader = Arc::new(SourceReader::new(&scan_result));
+
+    // Simulate a Windows/macOS case-insensitive, normalization-insensitive destination.
+    let mut simulated_caps = LocalDirStorageProvider::open(dst_tmp.path())
+        .unwrap()
+        .fs_caps();
+    simulated_caps.case_sensitive = false;
+    simulated_caps.normalization_insensitive = true;
+    let storage_provider = Arc::new(
+        LocalDirStorageProvider::open(dst_tmp.path())
+            .unwrap()
+            .with_fs_caps(simulated_caps),
+    );
+
+    let journal_path = dst_tmp.path().join(".secureshare.journal");
+    let journal = Arc::new(Mutex::new(Journal::open_or_create(&journal_path).unwrap()));
+    let sender_peer_id = [0x55u8; 16];
+
+    let (c_send, c_recv) = create_stream_pair(512 * 1024);
+    let (d_send0, d_recv0) = create_stream_pair(1024 * 1024);
+
+    let rx_tel = Arc::new(TransferTelemetry::new());
+    let tx_tel = Arc::new(TransferTelemetry::new());
+
+    let rx_task = tokio::spawn(run_receiver_session(
+        c_recv,
+        vec![d_recv0],
+        storage_provider,
+        journal,
+        dst_tmp.path().to_path_buf(),
+        sender_peer_id,
+        rx_tel,
+        ReceiverConfig {
+            collision_policy: CollisionPolicy::AutoRename,
+            reserve_bytes: 1024 * 1024,
+            durability: DurabilityMode::Safe,
+            abort_after_committed_segments: None,
+            offer_gate: None,
+        },
+    ));
+
+    let tx_task = tokio::spawn(run_sender_session(
+        c_send,
+        vec![d_send0],
+        scan_result,
+        source_reader,
+        sender_peer_id,
+        tx_tel,
+        SenderConfig::default(),
+    ));
+
+    let (rx_res, tx_res) = tokio::join!(rx_task, tx_task);
+    let rx_out = rx_res.unwrap().unwrap();
+    let _tx_out = tx_res.unwrap().unwrap();
+    assert_eq!(rx_out.files_transferred, 2);
+
+    let recv_dir = dst_tmp.path().join("case_bundle");
+    let mut received_files: Vec<(String, Vec<u8>)> = std::fs::read_dir(&recv_dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().is_file())
+        .map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            let data = std::fs::read(e.path()).unwrap();
+            (name, data)
+        })
+        .collect();
+    received_files.sort_by(|a, b| a.0.cmp(&b.0));
+
+    assert_eq!(
+        received_files.len(),
+        2,
+        "Expected 2 distinct files after case-insensitive collision auto-rename, got: {:?}",
+        received_files.iter().map(|(n, _)| n).collect::<Vec<_>>()
+    );
+    assert!(
+        received_files.iter().any(|(n, _)| n.contains("(1)")),
+        "Expected one colliding file to be auto-renamed with (1): {:?}",
+        received_files.iter().map(|(n, _)| n).collect::<Vec<_>>()
+    );
+    let mut payloads: Vec<Vec<u8>> = received_files.into_iter().map(|(_, d)| d).collect();
+    payloads.sort();
+    assert_eq!(
+        payloads,
+        vec![
+            b"PAYLOAD_LOWERCASE_a".to_vec(),
+            b"PAYLOAD_UPPERCASE_A".to_vec()
+        ]
+    );
+}

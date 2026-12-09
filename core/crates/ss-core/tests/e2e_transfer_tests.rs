@@ -988,3 +988,185 @@ async fn test_clipboard_policy_staging_and_ttl_sweeper() {
     tx_engine.shutdown();
     rx_engine.shutdown();
 }
+
+#[tokio::test]
+async fn test_nested_small_file_pack_cancel_and_delete_zero_leak() {
+    let sender_dest = tempdir().unwrap();
+    let src_dir = tempdir().unwrap();
+    let dst_dir = tempdir().unwrap();
+
+    // Multi-nested folder tree of small files (packed) + uncompressible 32 MiB file
+    // so .part allocation is active when Cancel & Delete fires.
+    let nested_root = src_dir.path().join("project_tree");
+    for d in ["a/b/c", "x/y/z", "docs/specs"] {
+        let p = nested_root.join(d);
+        std::fs::create_dir_all(&p).unwrap();
+        for i in 0..8 {
+            std::fs::write(
+                p.join(format!("note_{i}.txt")),
+                format!("nested small payload {d}/{i}"),
+            )
+            .unwrap();
+        }
+    }
+    let big_dir = nested_root.join("media/raw");
+    std::fs::create_dir_all(&big_dir).unwrap();
+    let mut big_data = vec![0u8; 32 * 1024 * 1024];
+    let mut state: u64 = 0xD1B5_4A32_D192_ED03;
+    for chunk in big_data.chunks_mut(8) {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        let bytes = state.to_le_bytes();
+        chunk.copy_from_slice(&bytes[..chunk.len()]);
+    }
+    std::fs::write(big_dir.join("clip_32mb.bin"), big_data).unwrap();
+
+    let cfg_b = EngineConfig {
+        display_name: "CancelReceiver".to_string(),
+        listen_port: 0,
+        bind_addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
+        default_dest_dir: dst_dir.path().to_path_buf(),
+        default_collision_policy: CollisionPolicy::AutoRename,
+        num_data_connections: 3,
+        durability: ss_core::DurabilityMode::Safe,
+    };
+    let engine_b = SecureShareEngine::start(cfg_b).await.unwrap();
+
+    let cfg_a = EngineConfig {
+        display_name: "CancelSender".to_string(),
+        listen_port: 0,
+        bind_addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
+        default_dest_dir: sender_dest.path().to_path_buf(),
+        default_collision_policy: CollisionPolicy::AutoRename,
+        num_data_connections: 3,
+        durability: ss_core::DurabilityMode::Safe,
+    };
+    let engine_a = SecureShareEngine::start(cfg_a).await.unwrap();
+
+    let mut rx_a = engine_a.subscribe_events();
+    let mut rx_b = engine_b.subscribe_events();
+
+    let candidate_b = CandidateAddr {
+        local_if_index: None,
+        local_if_name: None,
+        local_addr: None,
+        remote_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), engine_b.local_port()),
+        link_class: LinkClass::WiredEthernet1G,
+        est_bps: 1_000_000_000,
+    };
+
+    let _sess_a = engine_a
+        .send_files(vec![candidate_b], vec![nested_root], None)
+        .await
+        .unwrap();
+
+    // Confirm SAS on both sides, accept offer on receiver, then Cancel & Delete during streaming.
+    // Note: engine.rs emits SessionState::Cancelled (not SessionCompleted) on user cancel.
+    let mut rx_session: Option<u32> = None;
+    let mut cancelled = false;
+    let mut rx_done = false;
+
+    timeout(Duration::from_secs(15), async {
+        while !rx_done {
+            tokio::select! {
+                Ok(ev) = rx_a.recv() => {
+                    if let EngineEvent::SasReady { session, .. } = ev {
+                        let _ = engine_a.confirm_sas(session, true);
+                    }
+                }
+                Ok(ev) = rx_b.recv() => {
+                    match ev {
+                        EngineEvent::SasReady { session, .. } => {
+                            let _ = engine_b.confirm_sas(session, true);
+                        }
+                        EngineEvent::IncomingOffer { session, .. } => {
+                            rx_session = Some(session);
+                            let _ = engine_b.respond_to_offer(
+                                session,
+                                true,
+                                None,
+                                CollisionPolicy::AutoRename,
+                            );
+                        }
+                        EngineEvent::SessionStateChanged { session, state, .. }
+                            if rx_session == Some(session) =>
+                        {
+                            if !cancelled && state == ss_core::SessionState::Streaming {
+                                cancelled = true;
+                                let _ = engine_b.cancel_session(session, true);
+                            } else if state == ss_core::SessionState::Cancelled {
+                                rx_done = true;
+                            }
+                        }
+                        EngineEvent::SessionCompleted { session, .. }
+                            if rx_session == Some(session) =>
+                        {
+                            rx_done = true;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    })
+    .await
+    .expect("cancel & delete E2E timed out");
+
+    assert!(
+        cancelled,
+        "Expected receiver session to be cancelled mid-transfer"
+    );
+
+    fn collect_parts(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                if p.is_dir() {
+                    collect_parts(&p, out);
+                } else if p.extension().and_then(|e| e.to_str()) == Some("part") {
+                    out.push(p);
+                }
+            }
+        }
+    }
+
+    fn collect_empty_dirs(dir: &Path, is_root: bool, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let entries: Vec<_> = rd.flatten().collect();
+        if entries.is_empty() && !is_root {
+            out.push(dir.to_path_buf());
+            return;
+        }
+        for entry in entries {
+            let p = entry.path();
+            if p.is_dir() {
+                collect_empty_dirs(&p, false, out);
+            }
+        }
+    }
+
+    // Wait briefly for finalize_session()'s async cleanup_session_partials() to complete.
+    let journal_path = dst_dir.path().join(".secureshare.journal");
+    let cleanup_deadline = std::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        let mut leftover_parts = Vec::new();
+        collect_parts(dst_dir.path(), &mut leftover_parts);
+        let mut empty_dirs = Vec::new();
+        collect_empty_dirs(dst_dir.path(), true, &mut empty_dirs);
+
+        if leftover_parts.is_empty() && empty_dirs.is_empty() && !journal_path.exists() {
+            break;
+        }
+        if std::time::Instant::now() >= cleanup_deadline {
+            panic!(
+                "Cancel & Delete leaked artifacts: parts={leftover_parts:?}, empty_dirs={empty_dirs:?}, journal_exists={}",
+                journal_path.exists()
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+
+    engine_a.shutdown_and_wait().await;
+    engine_b.shutdown_and_wait().await;
+}

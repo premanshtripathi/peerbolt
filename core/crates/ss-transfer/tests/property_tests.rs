@@ -136,3 +136,101 @@ proptest! {
         }
     }
 }
+
+// =========================================================================
+// E1: Protocol State-Machine Proptest (Arbitrary Frame Ordering)
+// =========================================================================
+
+fn frame_type_from_index(idx: u8) -> FrameType {
+    match idx % 19 {
+        0 => FrameType::Offer,
+        1 => FrameType::OfferReply,
+        2 => FrameType::ManifestPage,
+        3 => FrameType::ManifestAck,
+        4 => FrameType::ManifestEnd,
+        5 => FrameType::FileChunk,
+        6 => FrameType::PackBlock,
+        7 => FrameType::SegmentEnd,
+        8 => FrameType::PackEnd,
+        9 => FrameType::FileEnd,
+        10 => FrameType::UnitCommit,
+        11 => FrameType::SegmentNack,
+        12 => FrameType::FileVerified,
+        13 => FrameType::Control,
+        14 => FrameType::Ping,
+        15 => FrameType::Pong,
+        16 => FrameType::Error,
+        17 => FrameType::SessionEnd,
+        _ => FrameType::Extension(0xE0 + (idx % 16)),
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(32))]
+
+    #[test]
+    fn prop_receiver_state_machine_arbitrary_frame_ordering_never_panics_or_hangs(
+        frames in prop::collection::vec(
+            (any::<u8>(), any::<u32>(), any::<u32>(), prop::collection::vec(any::<u8>(), 0..96)),
+            1..8
+        )
+    ) {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        rt.block_on(async move {
+            let dst_tmp = tempfile::TempDir::new().unwrap();
+            let storage_provider = std::sync::Arc::new(
+                ss_storage::sink::LocalDirStorageProvider::open(dst_tmp.path()).unwrap(),
+            );
+            let journal_path = dst_tmp.path().join(".secureshare.journal");
+            let journal = std::sync::Arc::new(tokio::sync::Mutex::new(
+                ss_storage::journal::Journal::open_or_create(&journal_path).unwrap(),
+            ));
+
+            let (c_send_sess, c_recv_sess) = create_record_session_pair();
+            let (io_send, io_recv) = tokio::io::duplex(256 * 1024);
+            let mut sender_ctrl = FramedRecordStream::new(io_send, c_send_sess);
+            let recv_ctrl = FramedRecordStream::new(io_recv, c_recv_sess);
+
+            let rx_tel = std::sync::Arc::new(ss_transfer::telemetry::TransferTelemetry::new());
+            let rx_task = tokio::spawn(ss_transfer::pipeline::run_receiver_session(
+                recv_ctrl,
+                vec![],
+                storage_provider,
+                journal,
+                dst_tmp.path().to_path_buf(),
+                [0x77u8; 16],
+                rx_tel,
+                ss_transfer::pipeline::ReceiverConfig {
+                    collision_policy: ss_proto::CollisionPolicy::AutoRename,
+                    reserve_bytes: 1024,
+                    durability: ss_storage::sink::DurabilityMode::Fast,
+                    abort_after_committed_segments: None,
+                    offer_gate: None,
+                },
+            ));
+
+            for (ft_idx, entry_id, seg_idx, payload) in frames {
+                let hdr = FrameHeader {
+                    ty: frame_type_from_index(ft_idx),
+                    flags: ss_proto::FrameFlags(0),
+                    unit_id: entry_id,
+                    offset: seg_idx.into(),
+                    len: payload.len() as u32,
+                };
+                if sender_ctrl.send_frame(&hdr, &payload).await.is_err() {
+                    break;
+                }
+            }
+            drop(sender_ctrl);
+
+            let outcome = tokio::time::timeout(std::time::Duration::from_secs(3), rx_task)
+                .await
+                .expect("receiver state machine must never hang on arbitrary frame ordering");
+            let _ = outcome.expect("receiver state machine task must never panic");
+        });
+    }
+}

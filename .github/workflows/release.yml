@@ -1,0 +1,365 @@
+name: SecureShare Release Pipeline
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Dry-run tag label (does not create a GitHub Release on workflow_dispatch)"
+        required: false
+        default: "v0.0.1-dev-manual"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-android:
+    name: Build Android arm64-v8a APK
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Rust Toolchain (Android arm64-v8a)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@cargo-ndk
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Ensure Android NDK 28.2.13676358
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          NDK_DIR="${SDK_ROOT}/ndk/28.2.13676358"
+          if [[ ! -d "${NDK_DIR}" ]]; then
+            yes | "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"
+          fi
+          echo "ANDROID_NDK_HOME=${NDK_DIR}" >> "${GITHUB_ENV}"
+
+      - name: Build Android arm64-v8a libss_ffi.so
+        working-directory: core
+        run: |
+          mkdir -p ../app/android/app/src/main/jniLibs/arm64-v8a
+          cargo ndk -t arm64-v8a -P 26 -o ../app/android/app/src/main/jniLibs build --release -p ss-ffi
+
+      - name: Verify Android 16 KB ELF Page-Alignment
+        run: bash tools/check_16kb_alignment.sh app/android/app/src/main/jniLibs/arm64-v8a/libss_ffi.so
+
+      - name: Build Android Release APK (arm64-v8a)
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter build apk --release --target-platform android-arm64
+
+      - name: Stage Artifact
+        run: |
+          mkdir -p release-artifacts
+          cp app/build/app/outputs/flutter-apk/app-release.apk release-artifacts/secureshare-android-arm64.apk
+
+      - name: Upload Android Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: artifact-android-arm64
+          path: release-artifacts/secureshare-android-arm64.apk
+          if-no-files-found: error
+
+  build-linux:
+    name: Build Portable Linux x64 (Ubuntu 22.04 / GLIBC <= 2.35)
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Install Linux GTK Build Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev \
+            libstdc++-12-dev binutils
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Build Linux Release FFI & CLI
+        working-directory: core
+        run: cargo build --release -p ss-ffi -p ss-cli
+
+      - name: Verify Linux 16 KB Alignment & GLIBC <= 2.35 Ceiling
+        run: |
+          bash tools/check_16kb_alignment.sh core/target/release/libss_ffi.so
+          python3 - <<'GLIBC_CHECK_PY'
+          import re, subprocess, sys
+          for bin_path in ["core/target/release/libss_ffi.so", "core/target/release/secureshare"]:
+              out = subprocess.check_output(["objdump", "-T", bin_path], text=True)
+              vers = [tuple(int(x) for x in m.split(".")) for m in re.findall(r"GLIBC_(\d+\.\d+)", out)]
+              max_v = max(vers) if vers else (0, 0)
+              print(f"{bin_path}: max GLIBC = {max_v[0]}.{max_v[1]}")
+              if max_v > (2, 35):
+                  sys.exit(f"FAIL: {bin_path} requires GLIBC_{max_v[0]}.{max_v[1]} > 2.35")
+          GLIBC_CHECK_PY
+
+      - name: Build Flutter Linux Release Bundle
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter build linux --release
+
+      - name: Package Portable Linux Tarball
+        run: |
+          mkdir -p release-artifacts/secureshare-linux-x64/packaging
+          cp -a app/build/linux/x64/release/bundle/. release-artifacts/secureshare-linux-x64/
+          cp core/target/release/libss_ffi.so release-artifacts/secureshare-linux-x64/lib/
+          cp core/target/release/secureshare release-artifacts/secureshare-linux-x64/secureshare-cli
+          cp -a tools/packaging/linux/. release-artifacts/secureshare-linux-x64/packaging/
+          tar -C release-artifacts -czf release-artifacts/secureshare-linux-x64.tar.gz secureshare-linux-x64
+
+      - name: Upload Linux Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: artifact-linux-x64
+          path: release-artifacts/secureshare-linux-x64.tar.gz
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows x64 Portable Zip
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Build Windows Release FFI & CLI
+        working-directory: core
+        run: cargo build --release -p ss-ffi -p ss-cli
+
+      - name: Build Flutter Windows Release
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter build windows --release
+
+      - name: Package Windows Portable Zip
+        shell: pwsh
+        run: |
+          $stage = "release-artifacts\secureshare-windows-x64"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item -Recurse -Force "app\build\windows\x64\runner\Release\*" $stage
+          Copy-Item -Force "core\target\release\ss_ffi.dll" $stage
+          Copy-Item -Force "core\target\release\secureshare.exe" (Join-Path $stage "secureshare-cli.exe")
+          Copy-Item -Force "tools\packaging\windows\setup_firewall.bat" $stage
+          Compress-Archive -Path "$stage\*" -DestinationPath "release-artifacts\secureshare-windows-x64.zip" -Force
+
+      - name: Upload Windows Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: artifact-windows-x64
+          path: release-artifacts/secureshare-windows-x64.zip
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS Apple Silicon (arm64) Zip
+    runs-on: macos-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Build macOS Release FFI & CLI
+        working-directory: core
+        run: cargo build --release -p ss-ffi -p ss-cli
+
+      - name: Build Flutter macOS Release
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter build macos --release
+
+      - name: Embed libss_ffi.dylib, Ad-Hoc Sign & Archive via ditto
+        run: |
+          APP_BUNDLE="app/build/macos/Build/Products/Release/secureshare_app.app"
+          mkdir -p "${APP_BUNDLE}/Contents/Frameworks" release-artifacts
+          cp core/target/release/libss_ffi.dylib "${APP_BUNDLE}/Contents/Frameworks/libss_ffi.dylib"
+          /usr/bin/install_name_tool -id "@rpath/libss_ffi.dylib" "${APP_BUNDLE}/Contents/Frameworks/libss_ffi.dylib"
+          codesign --force --deep --sign - --entitlements app/macos/Runner/Release.entitlements "${APP_BUNDLE}"
+          codesign --verify --deep --strict "${APP_BUNDLE}"
+          ditto -c -k --sequesterRsrc --keepParent "${APP_BUNDLE}" release-artifacts/secureshare-macos-arm64.zip
+
+      - name: Upload macOS Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: artifact-macos-arm64
+          path: release-artifacts/secureshare-macos-arm64.zip
+          if-no-files-found: error
+
+  sbom-sign-and-release:
+    name: SBOM, Checksums, Signatures & GitHub Release
+    needs: [build-android, build-linux, build-windows, build-macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-cyclonedx
+        uses: taiki-e/install-action@cargo-cyclonedx
+
+      - name: Install Cosign (Keyless OIDC Signing)
+        uses: sigstore/cosign-installer@v3
+
+      - name: Download Built Platform Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate CycloneDX SBOMs (Rust Workspace + Flutter/Dart)
+        run: |
+          cargo cyclonedx --manifest-path core/Cargo.toml --format json --override-filename secureshare-rust-sbom
+          RUST_SBOM="$(find core -maxdepth 1 -name 'secureshare-rust-sbom*.json' | head -n 1)"
+          cp "${RUST_SBOM}" dist/secureshare-rust-sbom.cdx.json
+
+          python3 - <<'FLUTTER_SBOM_PY'
+          import datetime, json, re
+          from pathlib import Path
+
+          lock = Path("app/pubspec.lock").read_text(encoding="utf-8")
+          components = []
+          current = None
+          for line in lock.splitlines():
+              m_pkg = re.match(r"^  ([a-zA-Z0-9_]+):\s*$", line)
+              if m_pkg:
+                  current = m_pkg.group(1)
+                  continue
+              m_ver = re.match(r'^    version:\s*"([^"]+)"', line)
+              if m_ver and current:
+                  ver = m_ver.group(1)
+                  components.append({
+                      "type": "library",
+                      "name": current,
+                      "version": ver,
+                      "purl": f"pkg:pub/{current}@{ver}",
+                  })
+                  current = None
+
+          sbom = {
+              "bomFormat": "CycloneDX",
+              "specVersion": "1.5",
+              "version": 1,
+              "metadata": {
+                  "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                  "component": {
+                      "type": "application",
+                      "name": "secureshare-app",
+                  },
+              },
+              "components": components,
+          }
+          Path("dist/secureshare-flutter-sbom.cdx.json").write_text(
+              json.dumps(sbom, indent=2) + "\n", encoding="utf-8"
+          )
+          print(f"Generated dist/secureshare-flutter-sbom.cdx.json with {len(components)} Dart/Flutter packages.")
+          FLUTTER_SBOM_PY
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: dist
+        run: |
+          sha256sum \
+            secureshare-android-arm64.apk \
+            secureshare-linux-x64.tar.gz \
+            secureshare-windows-x64.zip \
+            secureshare-macos-arm64.zip \
+            secureshare-rust-sbom.cdx.json \
+            secureshare-flutter-sbom.cdx.json \
+            > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Sign SHA256SUMS.txt with Cosign (Keyless OIDC Bundle)
+        working-directory: dist
+        run: |
+          cosign sign-blob --yes --bundle SHA256SUMS.txt.sigstore.json SHA256SUMS.txt
+
+      - name: Sign SHA256SUMS.txt with Minisign (Optional Secret Key)
+        env:
+          MINISIGN_PRIVATE_KEY: ${{ secrets.MINISIGN_PRIVATE_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        working-directory: dist
+        run: |
+          if [[ -z "${MINISIGN_PRIVATE_KEY:-}" ]]; then
+            echo "Skipping optional Minisign signature (MINISIGN_PRIVATE_KEY secret not set)."
+            exit 0
+          fi
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends minisign
+          printf "%s\n" "${MINISIGN_PRIVATE_KEY}" > /tmp/minisign.key
+          chmod 600 /tmp/minisign.key
+          printf "%s\n" "${MINISIGN_PASSWORD:-}" | minisign -S -s /tmp/minisign.key -m SHA256SUMS.txt -x SHA256SUMS.txt.minisig
+          rm -f /tmp/minisign.key
+
+      - name: Upload Complete Release Bundle Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: secureshare-release-bundle
+          path: dist/
+
+      - name: Publish GitHub Release (Tag Events Only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
+          files: |
+            dist/secureshare-android-arm64.apk
+            dist/secureshare-linux-x64.tar.gz
+            dist/secureshare-windows-x64.zip
+            dist/secureshare-macos-arm64.zip
+            dist/secureshare-rust-sbom.cdx.json
+            dist/secureshare-flutter-sbom.cdx.json
+            dist/SHA256SUMS.txt*

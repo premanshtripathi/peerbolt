@@ -12,12 +12,13 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  RUSTFLAGS: "-D warnings"
 
 jobs:
   lint-and-audit:
     name: Lint & Supply-Chain Audit
     runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: "-D warnings"
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -39,38 +40,74 @@ jobs:
       - name: Supply-Chain Policy Check (cargo-deny)
         run: cargo deny check --config core/deny.toml
 
-  test-and-fuzz-smoke:
-    name: Test Suite & Fuzz Smoke
+  flutter-analyze-and-test:
+    name: Flutter Analyze & Test
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Setup Rust Toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
 
-      - name: Run Workspace Tests & Fuzz Smoke
-        run: cargo test --manifest-path core/Cargo.toml --workspace
+      - name: Install Dart Dependencies
+        working-directory: app
+        run: flutter pub get
+
+      - name: Flutter Analyze
+        working-directory: app
+        run: flutter analyze
+
+      - name: Flutter Test Suite
+        working-directory: app
+        run: flutter test
 
   alignment-and-release-build:
-    name: 16 KB Alignment & Release Build
+    name: 16 KB ELF Alignment (Linux + Android NDK arm64-v8a)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Setup Rust Toolchain
+      - name: Setup Rust Toolchain (Host + Android arm64-v8a)
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
 
-      - name: Build Release FFI and CLI
-        run: cargo build --release --manifest-path core/Cargo.toml -p ss-ffi -p ss-cli
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@cargo-ndk
 
-      - name: Verify Android 16 KB ELF Page-Alignment
+      - name: Install Android NDK 28.2.13676358
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          NDK_DIR="${SDK_ROOT}/ndk/28.2.13676358"
+          if [[ ! -d "${NDK_DIR}" ]]; then
+            yes | "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"
+          fi
+          echo "ANDROID_NDK_HOME=${NDK_DIR}" >> "${GITHUB_ENV}"
+
+      - name: Build Host Release FFI and CLI
+        working-directory: core
+        run: cargo build --release -p ss-ffi -p ss-cli
+
+      - name: Verify Linux Host 16 KB ELF Page-Alignment
         run: bash tools/check_16kb_alignment.sh core/target/release/libss_ffi.so
 
+      - name: Build Android arm64-v8a Release FFI (API 26)
+        working-directory: core
+        run: cargo ndk -t arm64-v8a -P 26 build --release -p ss-ffi
+
+      - name: Verify Android arm64-v8a 16 KB ELF Page-Alignment
+        run: bash tools/check_16kb_alignment.sh core/target/aarch64-linux-android/release/libss_ffi.so
+
   cross-platform-matrix:
-    name: Cross-Platform Matrix (${{ matrix.os }})
+    name: Full Workspace Test Matrix (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    env:
+      RUSTFLAGS: "-D warnings"
     strategy:
       fail-fast: false
       matrix:
@@ -82,6 +119,30 @@ jobs:
       - name: Setup Rust Toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Test Core Protocol & Transfer Engine
-        run: cargo test --manifest-path core/Cargo.toml -p ss-proto -p ss-crypto -p ss-storage -p ss-transfer
+      - name: Run Full 9-Crate Workspace Test Suite & Fuzz Smoke
+        run: cargo test --manifest-path core/Cargo.toml --workspace
 
+  perf-loopback-advisory:
+    name: Loopback Throughput Smoke (Advisory / tmpfs)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run tmpfs Loopback Benchmark Gate (Alert-Only)
+        env:
+          BENCH_LARGE_MB: "128"
+          BENCH_SMALL_COUNT: "200"
+          BENCH_CONNS: "4"
+          MIN_LARGE_FAST_MBS: "200"
+          MIN_LARGE_SAFE_MBS: "150"
+          MIN_SMALL_FILES_PER_SEC: "500"
+        run: |
+          if ! bash tools/bisect_perf.sh; then
+            echo "::warning::Advisory tmpfs loopback perf check fell below floor on shared runner."
+            exit 1
+          fi

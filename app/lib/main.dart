@@ -9,6 +9,7 @@ import 'bridge_generated/models.dart';
 import 'core/brand_config.dart';
 import 'core/engine_controller.dart';
 import 'core/quick_text_helper.dart';
+import 'core/update_checker.dart';
 import 'core/share_intent_model.dart';
 import 'native_channels/platform_channels.dart';
 import 'features/nearby/nearby_screen.dart';
@@ -37,6 +38,9 @@ void main() {
   );
 }
 
+final availableUpdateProvider = StateProvider<UpdateCheckResult?>((ref) => null);
+final updateBannerDismissedProvider = StateProvider<bool>((ref) => false);
+
 class SecureShareApp extends ConsumerStatefulWidget {
   const SecureShareApp({super.key});
 
@@ -57,6 +61,16 @@ class _SecureShareAppState extends ConsumerState<SecureShareApp>
       ref.read(appSettingsProvider.notifier).syncFromEngine();
       ref.read(partialTransfersProvider.notifier).loadActiveDir();
       ref.read(transferHistoryProvider.notifier).syncFromEngine();
+      if (!BrandConfig.updateCheckCompiledOut) {
+        unawaited(() async {
+          final result = await ref
+              .read(engineServiceProvider)
+              .checkForUpdates(manual: false);
+          if (mounted && result.hasUpdate) {
+            ref.read(availableUpdateProvider.notifier).state = result;
+          }
+        }());
+      }
       if (Platform.isAndroid) {
         unawaited(SecureSharePlatformChannel.requestNotificationPermission());
       }
@@ -683,6 +697,49 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
       return;
     }
 
+    // Dedicated E_VERSION (0x02) update dialog (Phase 7 #43b N7).
+    if (!cancelled && err != null && (err.wireCode == 0x02 || err.code == 'Version')) {
+      showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.system_update_alt_rounded, color: Colors.orange),
+              SizedBox(width: 8),
+              Expanded(child: Text('Update Required')),
+            ],
+          ),
+          content: const Text(
+            'This device (v${BrandConfig.appVersion}) and the other device are running incompatible protocol versions.\n\n'
+            'Update ${BrandConfig.appName} on the older device — or update both devices to the latest release — and try again.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Close'),
+            ),
+            if (!BrandConfig.updateCheckCompiledOut)
+              OutlinedButton(
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  unawaited(_checkForUpdatesFromDialog());
+                },
+                child: const Text('Check This Device'),
+              ),
+            FilledButton.icon(
+              icon: const Icon(Icons.open_in_new, size: 16),
+              label: const Text('Open Downloads'),
+              onPressed: () {
+                unawaited(SecureSharePlatformChannel.openUrl(BrandConfig.downloadsUrl));
+                Navigator.of(ctx).pop();
+              },
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
     // No local partial files allocated — surface the error cleanly via SnackBar.
     if (!cancelled) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -699,10 +756,104 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
     }
   }
 
+  Future<void> _checkForUpdatesFromDialog() async {
+    final result = await ref
+        .read(engineServiceProvider)
+        .checkForUpdates(manual: true);
+    if (!mounted) return;
+    if (result.hasUpdate) {
+      ref.read(availableUpdateProvider.notifier).state = result;
+      _showUpdateDetailsDialog(result);
+      return;
+    }
+    final msg = result.status == UpdateCheckStatus.upToDate
+        ? 'This device is already on the latest version (v${result.currentVersion}). Please update the other device.'
+        : (result.errorDetail ?? 'Update check unavailable offline — update the older device from ${BrandConfig.downloadsUrl}.');
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  void _showUpdateDetailsDialog(UpdateCheckResult result) {
+    final manifest = result.manifest;
+    if (manifest == null) return;
+    final url = result.resolveDownloadUrl();
+    final accent = switch (result.effectiveUrgency) {
+      UpdateUrgency.security => Colors.red,
+      UpdateUrgency.recommended => Colors.orange,
+      UpdateUrgency.info => Colors.indigo,
+    };
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            Icon(
+              result.effectiveUrgency == UpdateUrgency.security
+                  ? Icons.security_update_warning_rounded
+                  : Icons.system_update_alt_rounded,
+              color: accent,
+            ),
+            const SizedBox(width: 8),
+            Expanded(child: Text('${result.effectiveUrgency.label} · v${manifest.latestVersion}')),
+          ],
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Installed: v${result.currentVersion}  →  Latest: v${manifest.latestVersion}',
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+              ),
+              if (manifest.message.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Text(manifest.message, style: const TextStyle(fontSize: 13)),
+              ],
+              if (manifest.changelog.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                const Text(
+                  "What's New",
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                ),
+                const SizedBox(height: 4),
+                for (final item in manifest.changelog)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 3),
+                    child: Text('• $item', style: const TextStyle(fontSize: 12.5)),
+                  ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Later'),
+          ),
+          FilledButton.icon(
+            icon: const Icon(Icons.open_in_new, size: 16),
+            label: const Text('Download Update'),
+            onPressed: () {
+              unawaited(SecureSharePlatformChannel.openUrl(url));
+              Navigator.of(ctx).pop();
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final partials = ref.watch(partialTransfersProvider);
     final appSettings = ref.watch(appSettingsProvider);
+    final availableUpdate = ref.watch(availableUpdateProvider);
+    final updateBannerDismissed = ref.watch(updateBannerDismissedProvider);
+    final showUpdateBanner = !BrandConfig.updateCheckCompiledOut &&
+        !updateBannerDismissed &&
+        availableUpdate != null &&
+        availableUpdate.hasUpdate &&
+        availableUpdate.manifest != null;
     final activeDir = appSettings.downloadDir;
     final showStatsConsent = !BrandConfig.telemetryCompiledOut &&
         !ref.read(engineServiceProvider).isTelemetryCompiledOut &&
@@ -719,6 +870,54 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
           Column(
             children: [
               Expanded(child: _screens[_currentIndex]),
+              if (showUpdateBanner)
+                Material(
+                  color: availableUpdate.effectiveUrgency == UpdateUrgency.security
+                      ? Theme.of(context).colorScheme.errorContainer
+                      : Theme.of(context).colorScheme.primaryContainer,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    child: Row(
+                      children: [
+                        Icon(
+                          availableUpdate.effectiveUrgency == UpdateUrgency.security
+                              ? Icons.security_update_warning_rounded
+                              : Icons.system_update_alt_rounded,
+                          size: 18,
+                          color: availableUpdate.effectiveUrgency == UpdateUrgency.security
+                              ? Theme.of(context).colorScheme.onErrorContainer
+                              : Theme.of(context).colorScheme.onPrimaryContainer,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '${availableUpdate.effectiveUrgency.label}: v${availableUpdate.manifest!.latestVersion}'
+                            '${availableUpdate.manifest!.message.isNotEmpty ? " — ${availableUpdate.manifest!.message}" : ""}',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: availableUpdate.effectiveUrgency == UpdateUrgency.security
+                                  ? Theme.of(context).colorScheme.onErrorContainer
+                                  : Theme.of(context).colorScheme.onPrimaryContainer,
+                            ),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () => _showUpdateDetailsDialog(availableUpdate),
+                          child: const Text('Update'),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close, size: 16),
+                          tooltip: 'Dismiss',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () =>
+                              ref.read(updateBannerDismissedProvider.notifier).state = true,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               if (showStatsConsent)
                 Card(
                   margin: const EdgeInsets.fromLTRB(12, 6, 12, 4),

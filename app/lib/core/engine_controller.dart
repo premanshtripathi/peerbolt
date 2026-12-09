@@ -12,6 +12,7 @@ import '../bridge_generated/ss_ffi_bindings.dart';
 import '../native_channels/platform_channels.dart';
 import '../features/transfers/transfer_history_model.dart';
 import 'persisted_formats.dart';
+import 'update_checker.dart';
 import 'anonymous_stats.dart';
 import 'brand_config.dart';
 import 'diagnostics_export.dart';
@@ -418,6 +419,21 @@ class SecureShareEngineService {
   bool _anonymousStatsEnabled = false;
   bool _anonymousStatsPromptDismissed = false;
   late final AnonymousStatsClient _statsClient = AnonymousStatsClient();
+  bool _autoUpdateCheckEnabled = !BrandConfig.updateCheckCompiledOut;
+  late final UpdateCheckerClient _updateChecker = UpdateCheckerClient();
+  UpdateCheckResult? _lastUpdateCheck;
+
+  bool get isUpdateCheckCompiledOut => BrandConfig.updateCheckCompiledOut;
+  UpdateCheckResult? get lastUpdateCheck => _lastUpdateCheck;
+
+  Future<UpdateCheckResult> checkForUpdates({bool manual = false}) async {
+    final result = await _updateChecker.check(
+      enabled: _autoUpdateCheckEnabled,
+      isManual: manual,
+    );
+    _lastUpdateCheck = result;
+    return result;
+  }
   FfiVisibilityMode _activeVisibility = FfiVisibilityMode.everyone;
   FfiVisibilityMode get activeVisibility => _activeVisibility;
   final StreamController<FfiVisibilityMode> _visibilityController =
@@ -899,6 +915,8 @@ class SecureShareEngineService {
         anonymousStatsEnabled: !isTelemetryCompiledOut && _anonymousStatsEnabled,
         anonymousStatsPromptDismissed:
             isTelemetryCompiledOut || _anonymousStatsPromptDismissed,
+        autoUpdateCheckEnabled:
+            !isUpdateCheckCompiledOut && _autoUpdateCheckEnabled,
       );
 
   File get _settingsFile => File('$_dataDir/settings.json');
@@ -940,6 +958,7 @@ class SecureShareEngineService {
         'minimizeToTray': _minimizeToTray,
         'anonymousStatsEnabled': _anonymousStatsEnabled,
         'anonymousStatsPromptDismissed': _anonymousStatsPromptDismissed,
+        'autoUpdateCheckEnabled': _autoUpdateCheckEnabled,
         'visibility': _activeVisibility.toJson(),
       });
       await _settingsFile.writeAsString(payload, flush: true);
@@ -1330,6 +1349,8 @@ class SecureShareEngineService {
         ((saved['anonymousStatsEnabled'] as bool?) ?? false);
     _anonymousStatsPromptDismissed = BrandConfig.telemetryCompiledOut ||
         ((saved['anonymousStatsPromptDismissed'] as bool?) ?? false);
+    _autoUpdateCheckEnabled = !BrandConfig.updateCheckCompiledOut &&
+        ((saved['autoUpdateCheckEnabled'] as bool?) ?? true);
     if (saved['visibility'] != null) {
       _activeVisibility = FfiVisibilityMode.fromJson(saved['visibility']);
       _visibilityController.add(_activeVisibility);
@@ -1361,6 +1382,7 @@ class SecureShareEngineService {
     bool? minimizeToTray,
     bool? anonymousStatsEnabled,
     bool? anonymousStatsPromptDismissed,
+    bool? autoUpdateCheckEnabled,
   }) async {
     bool needsEngineRestart = false;
 
@@ -1424,6 +1446,9 @@ class SecureShareEngineService {
     }
     if (anonymousStatsPromptDismissed != null) {
       _anonymousStatsPromptDismissed = anonymousStatsPromptDismissed;
+    }
+    if (autoUpdateCheckEnabled != null) {
+      _autoUpdateCheckEnabled = !isUpdateCheckCompiledOut && autoUpdateCheckEnabled;
     }
 
     await _writePersistedSettings();
@@ -3226,6 +3251,7 @@ class AppSettings {
   final bool minimizeToTray;
   final bool anonymousStatsEnabled;
   final bool anonymousStatsPromptDismissed;
+  final bool autoUpdateCheckEnabled;
 
   const AppSettings({
     required this.deviceName,
@@ -3238,6 +3264,7 @@ class AppSettings {
     this.minimizeToTray = false,
     this.anonymousStatsEnabled = false,
     this.anonymousStatsPromptDismissed = true,
+    this.autoUpdateCheckEnabled = true,
   });
 }
 
@@ -3268,6 +3295,7 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
     bool? minimizeToTray,
     bool? anonymousStatsEnabled,
     bool? anonymousStatsPromptDismissed,
+    bool? autoUpdateCheckEnabled,
   }) async {
     final appliedImmediately = await _engine.updateSettings(
       deviceName: deviceName,
@@ -3281,6 +3309,7 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
       minimizeToTray: minimizeToTray,
       anonymousStatsEnabled: anonymousStatsEnabled,
       anonymousStatsPromptDismissed: anonymousStatsPromptDismissed,
+      autoUpdateCheckEnabled: autoUpdateCheckEnabled,
     );
     state = _engine.currentSettings;
     return appliedImmediately;

@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../bridge_generated/models.dart';
 import '../../core/brand_config.dart';
+import '../../core/update_checker.dart';
 import '../../core/diagnostics_export.dart';
 import '../../core/engine_controller.dart';
 import '../../core/linux_firewall_helper.dart';
@@ -27,6 +28,7 @@ class _SettingsDiagnosticsScreenState
     extends ConsumerState<SettingsDiagnosticsScreen>
     with WidgetsBindingObserver {
   bool? _hasStoragePerm;
+  bool _checkingUpdates = false;
 
   @override
   void initState() {
@@ -258,6 +260,153 @@ class _SettingsDiagnosticsScreenState
           ),
         ],
       ),
+    );
+  }
+
+  Future<void> _runManualUpdateCheck() async {
+    if (_checkingUpdates) return;
+    setState(() => _checkingUpdates = true);
+    final result = await ref
+        .read(engineServiceProvider)
+        .checkForUpdates(manual: true);
+    if (!mounted) return;
+    setState(() => _checkingUpdates = false);
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        if (result.status == UpdateCheckStatus.compiledOut) {
+          return AlertDialog(
+            title: const Text('Update Check Disabled'),
+            content: const Text(
+              'Update checks are disabled at compile time (DISABLE_UPDATE_CHECK=true). '
+              'Please update through your system package manager or app store.',
+            ),
+            actions: [
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('Close'),
+              ),
+            ],
+          );
+        }
+
+        if (result.hasUpdate && result.manifest != null) {
+          final m = result.manifest!;
+          final url = result.resolveDownloadUrl();
+          final badgeColor = switch (result.effectiveUrgency) {
+            UpdateUrgency.security => Colors.red,
+            UpdateUrgency.recommended => Colors.orange,
+            UpdateUrgency.info => Colors.indigo,
+          };
+          return AlertDialog(
+            title: Row(
+              children: [
+                Icon(
+                  result.effectiveUrgency == UpdateUrgency.security
+                      ? Icons.security_update_warning_rounded
+                      : Icons.system_update_alt_rounded,
+                  color: badgeColor,
+                ),
+                const SizedBox(width: 8),
+                Expanded(child: Text(result.effectiveUrgency.label)),
+              ],
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Latest: v${m.latestVersion}  (Installed: v${result.currentVersion})',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  if (result.belowMinRecommended && m.minRecommendedVersion != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      'Minimum recommended version is v${m.minRecommendedVersion}. Updating is strongly advised.',
+                      style: TextStyle(color: badgeColor, fontSize: 12.5, fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                  if (m.message.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Text(m.message, style: const TextStyle(fontSize: 13)),
+                  ],
+                  if (m.changelog.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    const Text(
+                      "What's New",
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                    ),
+                    const SizedBox(height: 4),
+                    for (final item in m.changelog)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 3),
+                        child: Text('• $item', style: const TextStyle(fontSize: 12.5)),
+                      ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('Later'),
+              ),
+              FilledButton.icon(
+                icon: const Icon(Icons.open_in_new, size: 16),
+                label: const Text('Download Update'),
+                onPressed: () {
+                  unawaited(SecureSharePlatformChannel.openUrl(url));
+                  Navigator.of(ctx).pop();
+                },
+              ),
+            ],
+          );
+        }
+
+        if (result.status == UpdateCheckStatus.upToDate) {
+          return AlertDialog(
+            title: const Row(
+              children: [
+                Icon(Icons.check_circle_outline, color: Colors.green),
+                SizedBox(width: 8),
+                Text("You're Up to Date"),
+              ],
+            ),
+            content: Text(
+              '${BrandConfig.appName} v${result.currentVersion} is the latest available release.',
+            ),
+            actions: [
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('OK'),
+              ),
+            ],
+          );
+        }
+
+        return AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.cloud_off_outlined, color: Colors.blueGrey),
+              SizedBox(width: 8),
+              Text('Update Check Unavailable'),
+            ],
+          ),
+          content: Text(
+            result.errorDetail ??
+                'Could not reach ${BrandConfig.updatesManifestUrl}. '
+                    'SecureShare works fully offline — try again when connected to the internet.',
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Close'),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -641,6 +790,46 @@ class _SettingsDiagnosticsScreenState
               ),
               trailing: const Icon(Icons.chevron_right),
               onTap: _showPrivacyPolicyDialog,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Builder(
+            builder: (context) {
+              const updateCompiledOut = BrandConfig.updateCheckCompiledOut;
+              return SwitchListTile(
+                title: const Text('Automatic Update Checks'),
+                subtitle: const Text(
+                  updateCompiledOut
+                      ? 'Disabled at compile time (DISABLE_UPDATE_CHECK).'
+                      : 'Checks static updates.json over HTTPS with zero device IDs; silent no-op offline.',
+                ),
+                value: !updateCompiledOut && settings.autoUpdateCheckEnabled,
+                onChanged: updateCompiledOut
+                    ? null
+                    : (val) => ref.read(appSettingsProvider.notifier).update(
+                          autoUpdateCheckEnabled: val,
+                        ),
+              );
+            },
+          ),
+          Card(
+            child: ListTile(
+              leading: _checkingUpdates
+                  ? const SizedBox(
+                      width: 24,
+                      height: 24,
+                      child: CircularProgressIndicator(strokeWidth: 2.2),
+                    )
+                  : const Icon(Icons.system_update_alt_rounded, color: Colors.teal),
+              title: const Text('Check for Updates'),
+              subtitle: const Text(
+                BrandConfig.updateCheckCompiledOut
+                    ? 'v${BrandConfig.appVersion} · Managed by package distribution'
+                    : 'Installed: v${BrandConfig.appVersion} · ${BrandConfig.siteDomain}/updates.json',
+                style: TextStyle(fontSize: 12),
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: _checkingUpdates ? null : _runManualUpdateCheck,
             ),
           ),
           const SizedBox(height: 12),

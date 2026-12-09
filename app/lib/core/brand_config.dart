@@ -16,7 +16,21 @@ class BrandConfig {
   static String get websiteUrl => 'https://$siteDomain';
   static String get privacyPolicyUrl => 'https://$siteDomain/privacy';
   static String get downloadsUrl => 'https://$siteDomain/downloads';
-  static String get updatesManifestUrl => 'https://$siteDomain/updates.json';
+  static const String _updatesManifestUrlOverride = String.fromEnvironment(
+    'UPDATES_MANIFEST_URL',
+    defaultValue: '',
+  );
+
+  static String get updatesManifestUrl => _updatesManifestUrlOverride.isNotEmpty
+      ? _updatesManifestUrlOverride
+      : 'https://$siteDomain/updates.json';
+
+  /// Compile-time kill switch for distro packagers (Flathub, AUR, Debian) (#43b).
+  /// Pass `--dart-define=DISABLE_UPDATE_CHECK=true` to compile out all update manifest requests.
+  static const bool updateCheckCompiledOut = bool.fromEnvironment(
+    'DISABLE_UPDATE_CHECK',
+    defaultValue: false,
+  );
 
   /// Compile-time kill switch for distro packagers (Flathub, AUR, Debian) (#39).
   /// Pass `--dart-define=DISABLE_TELEMETRY=true` to compile out all optional stats networking.

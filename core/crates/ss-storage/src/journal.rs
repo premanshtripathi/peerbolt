@@ -12,8 +12,25 @@ use ss_proto::limits::SEGMENT_LEN;
 
 use crate::error::StorageError;
 
+/// Magic bytes identifying a versioned SecureShare sidecar journal header (N4).
+pub const JOURNAL_MAGIC: [u8; 4] = *b"SSJ1";
+
+/// Current sidecar journal binary header version.
+pub const JOURNAL_FORMAT_VERSION: u16 = 1;
+
+/// Length of the versioned journal header in bytes (`magic[4] || version[2] || reserved[2]`).
+pub const JOURNAL_HEADER_LEN: usize = 8;
+
 /// Binary length of a single journal record in bytes.
 pub const JOURNAL_RECORD_LEN: usize = 57;
+
+#[inline]
+fn encode_journal_header() -> [u8; JOURNAL_HEADER_LEN] {
+    let mut hdr = [0u8; JOURNAL_HEADER_LEN];
+    hdr[..4].copy_from_slice(&JOURNAL_MAGIC);
+    hdr[4..6].copy_from_slice(&JOURNAL_FORMAT_VERSION.to_be_bytes());
+    hdr
+}
 
 /// Record type marker in the binary journal (§6.11).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,11 +187,37 @@ pub struct Journal {
 }
 
 impl Journal {
+    /// Detects the on-disk journal format version (`0` = legacy headerless v0, `>= 1` = `SSJ1` header).
+    ///
+    /// # Errors
+    /// Returns `StorageError::Io` if the file cannot be read.
+    pub fn detect_format_version(path: &Path) -> Result<u16, StorageError> {
+        let mut f = File::open(path)?;
+        let mut buf = [0u8; JOURNAL_HEADER_LEN];
+        let mut read = 0usize;
+        while read < JOURNAL_HEADER_LEN {
+            let n = f.read(&mut buf[read..])?;
+            if n == 0 {
+                break;
+            }
+            read += n;
+        }
+        if read >= JOURNAL_HEADER_LEN && buf[..4] == JOURNAL_MAGIC {
+            Ok(u16::from_be_bytes([buf[4], buf[5]]))
+        } else {
+            Ok(0)
+        }
+    }
+
     /// Opens or creates the sidecar journal at `path`. Replays existing records
     /// to reconstruct state and truncates torn writes if found.
     ///
+    /// Newly created (or empty) journals carry the 8-byte `SSJ1` v1 header; existing
+    /// legacy headerless v0 journals remain readable and appendable seamlessly.
+    ///
     /// # Errors
-    /// Returns `StorageError::Io` on filesystem failure.
+    /// Returns `StorageError::Io` on filesystem failure or `StorageError::UnsupportedJournalVersion`
+    /// if the file carries a newer unrecognized header version.
     pub fn open_or_create(path: &Path) -> Result<Self, StorageError> {
         let state = if path.exists() {
             Self::replay(path)?
@@ -185,12 +228,18 @@ impl Journal {
             JournalState::default()
         };
 
-        let file = OpenOptions::new()
+        let mut file = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
             .open(path)?;
+
+        if file.metadata()?.len() == 0 {
+            let hdr = encode_journal_header();
+            file.write_all(&hdr)?;
+            file.flush()?;
+        }
 
         Ok(Self {
             file,
@@ -266,13 +315,55 @@ impl Journal {
 
     /// Replays a journal file from start to finish, cleanly recovering from power loss / torn tails (§6.11).
     ///
+    /// Reads both versioned v1 (`SSJ1` 8-byte header) and legacy headerless v0 journals.
+    ///
     /// # Errors
-    /// Returns `StorageError::Io` on file access failure.
+    /// Returns `StorageError::Io` on file access failure, or `StorageError::UnsupportedJournalVersion`
+    /// if the header specifies an unrecognized future format version.
     pub fn replay(path: &Path) -> Result<JournalState, StorageError> {
         let mut file = OpenOptions::new().read(true).write(true).open(path)?;
 
+        let file_len = file.metadata()?.len();
+        if file_len == 0 {
+            return Ok(JournalState::default());
+        }
+
         let mut state = JournalState::default();
         let mut valid_bytes = 0u64;
+
+        // Inspect optional 8-byte v1 header (`SSJ1 || u16 BE version || [0, 0]`).
+        // Legacy v0 records always begin with record_type in 1..=4, never ASCII 'S' (0x53).
+        let mut prefix = [0u8; JOURNAL_HEADER_LEN];
+        let mut prefix_read = 0usize;
+        while prefix_read < JOURNAL_HEADER_LEN {
+            let n = file.read(&mut prefix[prefix_read..])?;
+            if n == 0 {
+                break;
+            }
+            prefix_read += n;
+        }
+
+        if prefix_read >= 4 && prefix[..4] == JOURNAL_MAGIC {
+            if prefix_read < JOURNAL_HEADER_LEN {
+                // Torn header write during crash before first record: truncate to empty.
+                let _ = file.set_len(0);
+                return Ok(state);
+            }
+            let version = u16::from_be_bytes([prefix[4], prefix[5]]);
+            if version != JOURNAL_FORMAT_VERSION {
+                return Err(StorageError::UnsupportedJournalVersion(version));
+            }
+            if prefix[6] != 0 || prefix[7] != 0 {
+                return Err(StorageError::InvalidJournalRecord(
+                    "non-zero reserved bytes in journal header".into(),
+                ));
+            }
+            valid_bytes = JOURNAL_HEADER_LEN as u64;
+        } else {
+            // Legacy v0 headerless journal: rewind to offset 0.
+            file.seek(SeekFrom::Start(0))?;
+        }
+
         let mut record_buf = [0u8; JOURNAL_RECORD_LEN];
 
         loop {

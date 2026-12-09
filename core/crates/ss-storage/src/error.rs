@@ -34,6 +34,10 @@ pub enum StorageError {
     #[error("Invalid journal record: {0}")]
     InvalidJournalRecord(String),
 
+    /// Sidecar journal file uses an unsupported future format version.
+    #[error("Unsupported journal format version: {0}")]
+    UnsupportedJournalVersion(u16),
+
     /// Source file was mutated or modified concurrently during transfer.
     #[error("Source file modified concurrently (entry ID: {0})")]
     SourceChanged(u32),

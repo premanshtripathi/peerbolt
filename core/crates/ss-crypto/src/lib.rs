@@ -42,5 +42,6 @@ pub use qr::{QrNonceRegistry, QrPairingPayload, WifiSecurity};
 pub use sas::{derive_sas, sas_commit, verify_sas_commit, SasCode};
 pub use trust::{
     AutoAcceptPolicy, PeerRecord, PeerVerificationResult, TrustLevel, TrustStore,
-    DEFAULT_AUTO_ACCEPT_CAP, NORMATIVE_DENIED_EXTENSIONS,
+    DEFAULT_AUTO_ACCEPT_CAP, NORMATIVE_DENIED_EXTENSIONS, TRUST_STORE_HEADER_LEN,
+    TRUST_STORE_MAGIC, TRUST_STORE_VERSION,
 };

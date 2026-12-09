@@ -12,6 +12,15 @@ use crate::error::CryptoError;
 use crate::identity::PeerId;
 use crate::kdf::{matches_discovery_token, matches_trusted_discovery_token};
 
+/// Magic bytes identifying a versioned `trust.bin` store header (N4).
+pub const TRUST_STORE_MAGIC: [u8; 4] = *b"SST1";
+
+/// Current `trust.bin` binary format version.
+pub const TRUST_STORE_VERSION: u16 = 1;
+
+/// Length of the versioned `trust.bin` header in bytes (`magic[4] || version[2] || reserved[2]`).
+pub const TRUST_STORE_HEADER_LEN: usize = 8;
+
 /// Default auto-accept transfer limit: 2 GiB (2,147,483,648 bytes).
 pub const DEFAULT_AUTO_ACCEPT_CAP: u64 = 2 * 1024 * 1024 * 1024;
 
@@ -310,26 +319,44 @@ impl TrustStore {
         false
     }
 
-    /// Serializes all peer records into CBOR and appends a 32-byte keyed BLAKE3 MAC tag.
+    /// Detects the serialized format version of `trust.bin` bytes (`0` = legacy headerless v0).
+    #[must_use]
+    pub fn detect_format_version(bytes: &[u8]) -> u16 {
+        if bytes.len() >= TRUST_STORE_HEADER_LEN && bytes[..4] == TRUST_STORE_MAGIC {
+            u16::from_be_bytes([bytes[4], bytes[5]])
+        } else {
+            0
+        }
+    }
+
+    /// Serializes all peer records into v1 versioned format (`SST1 || u16 BE 1 || [0,0] || MAC[32] || CBOR`),
+    /// authenticating both the 8-byte header and the CBOR payload with keyed BLAKE3.
     pub fn save_to_bytes(&self, mac_key: &[u8; 32]) -> Result<Vec<u8>, CryptoError> {
         let records: Vec<&PeerRecord> = self.peers.values().collect();
         let mut cbor_bytes = Vec::new();
         ciborium::into_writer(&records, &mut cbor_bytes)
             .map_err(|e| CryptoError::Cbor(e.to_string()))?;
 
-        let tag = blake3::keyed_hash(mac_key, &cbor_bytes);
-        let mut out = Vec::with_capacity(32 + cbor_bytes.len());
+        let mut header = [0u8; TRUST_STORE_HEADER_LEN];
+        header[..4].copy_from_slice(&TRUST_STORE_MAGIC);
+        header[4..6].copy_from_slice(&TRUST_STORE_VERSION.to_be_bytes());
+
+        let mut hasher = blake3::Hasher::new_keyed(mac_key);
+        hasher.update(&header);
+        hasher.update(&cbor_bytes);
+        let tag = hasher.finalize();
+
+        let mut out = Vec::with_capacity(TRUST_STORE_HEADER_LEN + 32 + cbor_bytes.len());
+        out.extend_from_slice(&header);
         out.extend_from_slice(tag.as_bytes());
         out.extend_from_slice(&cbor_bytes);
         Ok(out)
     }
 
-    /// Verifies the 32-byte MAC tag and deserializes peer records from CBOR.
-    pub fn load_from_bytes(bytes: &[u8], mac_key: &[u8; 32]) -> Result<Self, CryptoError> {
+    fn load_legacy_v0(bytes: &[u8], mac_key: &[u8; 32]) -> Result<Self, CryptoError> {
         if bytes.len() < 32 {
             return Err(CryptoError::MacVerificationFailed);
         }
-
         let tag = &bytes[..32];
         let cbor_bytes = &bytes[32..];
 
@@ -346,6 +373,60 @@ impl TrustStore {
             store.insert(record);
         }
         Ok(store)
+    }
+
+    /// Verifies the 32-byte MAC tag and deserializes peer records from CBOR.
+    ///
+    /// Supports both versioned v1 (`SST1` header) and legacy headerless v0 `trust.bin` files (N4).
+    pub fn load_from_bytes(bytes: &[u8], mac_key: &[u8; 32]) -> Result<Self, CryptoError> {
+        if bytes.len() >= TRUST_STORE_HEADER_LEN && bytes[..4] == TRUST_STORE_MAGIC {
+            let version = u16::from_be_bytes([bytes[4], bytes[5]]);
+            let reserved = [bytes[6], bytes[7]];
+
+            if version != TRUST_STORE_VERSION {
+                // Guard against a 1-in-2^32 random v0 MAC prefix collision before rejecting.
+                if let Ok(legacy) = Self::load_legacy_v0(bytes, mac_key) {
+                    return Ok(legacy);
+                }
+                return Err(CryptoError::UnsupportedFormatVersion {
+                    format: "trust.bin",
+                    version,
+                });
+            }
+            if reserved != [0, 0] {
+                if let Ok(legacy) = Self::load_legacy_v0(bytes, mac_key) {
+                    return Ok(legacy);
+                }
+                return Err(CryptoError::MacVerificationFailed);
+            }
+            if bytes.len() < TRUST_STORE_HEADER_LEN + 32 {
+                return Err(CryptoError::MacVerificationFailed);
+            }
+
+            let header = &bytes[..TRUST_STORE_HEADER_LEN];
+            let tag = &bytes[TRUST_STORE_HEADER_LEN..TRUST_STORE_HEADER_LEN + 32];
+            let cbor_bytes = &bytes[TRUST_STORE_HEADER_LEN + 32..];
+
+            let mut hasher = blake3::Hasher::new_keyed(mac_key);
+            hasher.update(header);
+            hasher.update(cbor_bytes);
+            let expected_tag = hasher.finalize();
+
+            if tag.ct_eq(expected_tag.as_bytes()).unwrap_u8() != 1 {
+                return Err(CryptoError::MacVerificationFailed);
+            }
+
+            let records: Vec<PeerRecord> =
+                ciborium::from_reader(cbor_bytes).map_err(|e| CryptoError::Cbor(e.to_string()))?;
+
+            let mut store = Self::new();
+            for record in records {
+                store.insert(record);
+            }
+            return Ok(store);
+        }
+
+        Self::load_legacy_v0(bytes, mac_key)
     }
 }
 
@@ -431,12 +512,79 @@ mod tests {
         let loaded = TrustStore::load_from_bytes(&bytes, &mac_key).unwrap();
         assert_eq!(loaded.get(&id1).unwrap().level, TrustLevel::Trusted);
 
-        // Tamper test
+        // Verify v1 header is emitted
+        assert_eq!(
+            TrustStore::detect_format_version(&bytes),
+            TRUST_STORE_VERSION
+        );
+        assert_eq!(&bytes[..4], &TRUST_STORE_MAGIC);
+
+        // Tamper test (inside MAC and inside v1 header)
         let mut tampered = bytes.clone();
         tampered[35] ^= 0x01;
         assert!(matches!(
             TrustStore::load_from_bytes(&tampered, &mac_key),
             Err(CryptoError::MacVerificationFailed)
+        ));
+        let mut tampered_hdr = bytes.clone();
+        tampered_hdr[6] ^= 0x01;
+        assert!(matches!(
+            TrustStore::load_from_bytes(&tampered_hdr, &mac_key),
+            Err(CryptoError::MacVerificationFailed)
+        ));
+    }
+
+    #[test]
+    fn test_trust_store_legacy_v0_migration_and_future_version_guard() {
+        let pub1 = [0x44u8; 32];
+        let id1 = PeerId::from_public_key(&pub1);
+        let record = PeerRecord {
+            peer_id: id1,
+            static_pub: pub1,
+            first_seen: 100,
+            last_seen: 200,
+            last_display_name: "Legacy Phone".into(),
+            level: TrustLevel::Trusted,
+            auto_accept_policy: Some(AutoAcceptPolicy::default()),
+            pair_secret: None,
+        };
+        let mac_key = [0x77u8; 32];
+
+        // Construct authentic legacy v0 headerless bytes: MAC(cbor) || cbor
+        let mut cbor_bytes = Vec::new();
+        ciborium::into_writer(&vec![&record], &mut cbor_bytes).unwrap();
+        let tag = blake3::keyed_hash(&mac_key, &cbor_bytes);
+        let mut v0_bytes = Vec::with_capacity(32 + cbor_bytes.len());
+        v0_bytes.extend_from_slice(tag.as_bytes());
+        v0_bytes.extend_from_slice(&cbor_bytes);
+
+        assert_eq!(TrustStore::detect_format_version(&v0_bytes), 0);
+        let loaded = TrustStore::load_from_bytes(&v0_bytes, &mac_key).unwrap();
+        assert_eq!(loaded.get(&id1).unwrap().last_display_name, "Legacy Phone");
+        assert_eq!(loaded.get(&id1).unwrap().level, TrustLevel::Trusted);
+
+        // Re-saving upgrades to v1 header format
+        let upgraded = loaded.save_to_bytes(&mac_key).unwrap();
+        assert_eq!(
+            TrustStore::detect_format_version(&upgraded),
+            TRUST_STORE_VERSION
+        );
+        let reloaded = TrustStore::load_from_bytes(&upgraded, &mac_key).unwrap();
+        assert_eq!(
+            reloaded.get(&id1).unwrap().last_display_name,
+            "Legacy Phone"
+        );
+
+        // Future v2 header fails explicitly with UnsupportedFormatVersion
+        let mut v2_bytes = vec![0u8; TRUST_STORE_HEADER_LEN + 32];
+        v2_bytes[..4].copy_from_slice(&TRUST_STORE_MAGIC);
+        v2_bytes[4..6].copy_from_slice(&2u16.to_be_bytes());
+        assert!(matches!(
+            TrustStore::load_from_bytes(&v2_bytes, &mac_key),
+            Err(CryptoError::UnsupportedFormatVersion {
+                format: "trust.bin",
+                version: 2
+            })
         ));
     }
 

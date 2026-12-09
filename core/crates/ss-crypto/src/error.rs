@@ -95,6 +95,15 @@ pub enum CryptoError {
     #[error("Trust store MAC verification failed; data may be tampered")]
     MacVerificationFailed,
 
+    /// Persisted cryptographic format uses an unsupported future version.
+    #[error("Unsupported {format} format version: {version}")]
+    UnsupportedFormatVersion {
+        /// Human-readable file or format label (e.g. `"trust.bin"`).
+        format: &'static str,
+        /// Unrecognized version number found in header.
+        version: u16,
+    },
+
     /// Missing byte slice for single segment file hash computation.
     #[error("Missing data slice for single segment file")]
     MissingDataForSingleSegment,

@@ -11,6 +11,7 @@ import '../bridge_generated/models.dart';
 import '../bridge_generated/ss_ffi_bindings.dart';
 import '../native_channels/platform_channels.dart';
 import '../features/transfers/transfer_history_model.dart';
+import 'persisted_formats.dart';
 import 'anonymous_stats.dart';
 import 'brand_config.dart';
 import 'diagnostics_export.dart';
@@ -537,13 +538,11 @@ class SecureShareEngineService {
     try {
       if (_dataDir.isNotEmpty && await _historyFile.exists()) {
         final raw = await _historyFile.readAsString();
-        final decoded = jsonDecode(raw);
-        if (decoded is List) {
-          _history = decoded
-              .whereType<Map<String, dynamic>>()
-              .map(TransferRecord.fromJson)
-              .toList();
-          _historyController.add(_history);
+        final decoded = PersistedFormats.decodeHistoryJson(raw);
+        _history = decoded.records;
+        _historyController.add(_history);
+        if (decoded.migratedFromLegacy) {
+          unawaited(_saveTransferHistory());
         }
       }
     } catch (e) {
@@ -555,7 +554,7 @@ class SecureShareEngineService {
     if (_dataDir.isEmpty) return;
     try {
       await Directory(_dataDir).create(recursive: true);
-      final encoded = jsonEncode(_history.map((r) => r.toJson()).toList());
+      final encoded = PersistedFormats.encodeHistoryJson(_history);
       await _historyFile.writeAsString(encoded, flush: true);
     } catch (e) {
       debugPrint('Failed saving history.json: $e');
@@ -908,8 +907,16 @@ class SecureShareEngineService {
     try {
       if (_dataDir.isNotEmpty && await _settingsFile.exists()) {
         final raw = await _settingsFile.readAsString();
-        final decoded = jsonDecode(raw);
-        if (decoded is Map<String, dynamic>) return decoded;
+        final result = PersistedFormats.decodeSettingsJson(raw);
+        if (result.migratedFromLegacy) {
+          try {
+            await _settingsFile.writeAsString(
+              PersistedFormats.encodeSettingsJson(result.data),
+              flush: true,
+            );
+          } catch (_) {}
+        }
+        return result.data;
       }
     } catch (e) {
       debugPrint('Failed reading settings.json: $e');
@@ -921,7 +928,7 @@ class SecureShareEngineService {
     if (_dataDir.isEmpty) return;
     try {
       await Directory(_dataDir).create(recursive: true);
-      final payload = jsonEncode({
+      final payload = PersistedFormats.encodeSettingsJson({
         'deviceName': _activeDeviceName,
         'downloadDir': _activeDownloadDir,
         if (_downloadDirBookmark != null && _downloadDirBookmark!.isNotEmpty)
@@ -1006,10 +1013,26 @@ class SecureShareEngineService {
       await Directory(_dataDir).create(recursive: true);
 
       if (await wrappedFile.exists()) {
-        final wrappedHex = (await wrappedFile.readAsString()).trim();
-        if (wrappedHex.isNotEmpty) {
-          final unwrapped = await SecureSharePlatformChannel.unwrapIdentityKey(wrappedHex);
+        final rawWrapped = await wrappedFile.readAsString();
+        final parsed = PersistedFormats.decodeWrappedIdentityFile(rawWrapped);
+        if (parsed.unsupportedVersion) {
+          debugPrint(
+            'Unsupported identity.key.wrapped schemaVersion ${parsed.detectedVersion}; refusing to overwrite.',
+          );
+          return null;
+        }
+        final wrappedPayload = parsed.payload;
+        if (wrappedPayload != null && wrappedPayload.isNotEmpty) {
+          final unwrapped = await SecureSharePlatformChannel.unwrapIdentityKey(wrappedPayload);
           if (unwrapped != null && unwrapped.trim().length == 64) {
+            if (parsed.migratedFromLegacy) {
+              try {
+                await wrappedFile.writeAsString(
+                  PersistedFormats.encodeWrappedIdentityFile(wrappedPayload),
+                  flush: true,
+                );
+              } catch (_) {}
+            }
             if (await legacyFile.exists()) {
               try {
                 await legacyFile.delete();
@@ -1023,8 +1046,9 @@ class SecureShareEngineService {
       String rawHex;
       if (await legacyFile.exists()) {
         final legacyBytes = await legacyFile.readAsBytes();
-        if (legacyBytes.length == 32) {
-          rawHex = _bytesToHex(legacyBytes);
+        final extracted = PersistedFormats.extractIdentityKeyHexFromFileBytes(legacyBytes);
+        if (extracted != null) {
+          rawHex = extracted;
         } else {
           final rng = Random.secure();
           rawHex = _bytesToHex(List<int>.generate(32, (_) => rng.nextInt(256)));
@@ -1045,7 +1069,10 @@ class SecureShareEngineService {
         return null;
       }
 
-      await wrappedFile.writeAsString(wrapped.trim(), flush: true);
+      await wrappedFile.writeAsString(
+        PersistedFormats.encodeWrappedIdentityFile(wrapped.trim()),
+        flush: true,
+      );
       if (await legacyFile.exists()) {
         try {
           await legacyFile.delete();

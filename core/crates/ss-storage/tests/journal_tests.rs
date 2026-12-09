@@ -2,8 +2,10 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 
 use ss_proto::limits::SEGMENT_LEN;
+use ss_storage::error::StorageError;
 use ss_storage::journal::{
     compute_file_key, is_segment_complete, Journal, JournalRecord, JournalRecordType,
+    JOURNAL_FORMAT_VERSION, JOURNAL_HEADER_LEN, JOURNAL_MAGIC, JOURNAL_RECORD_LEN,
 };
 
 #[test]
@@ -118,5 +120,72 @@ fn test_journal_crash_torn_write_and_resume_verification() {
     assert!(
         !is_segment_complete(&pruned_bitmap, 3),
         "segment 3 must be dropped due to corruption"
+    );
+}
+
+#[test]
+fn test_journal_v1_header_legacy_v0_migration_and_future_version_guard() {
+    let temp_dir = tempfile::tempdir().unwrap();
+
+    // 1. Newly created journal writes the 8-byte SSJ1 v1 header
+    let v1_path = temp_dir.path().join(".secureshare.journal");
+    let key = [0xAAu8; 16];
+    let rec0 = JournalRecord {
+        record_type: JournalRecordType::SegDone,
+        key,
+        seg_index: 0,
+        hash: [0x11u8; 32],
+    };
+    {
+        let mut j = Journal::open_or_create(&v1_path).unwrap();
+        j.append_batch(&[rec0], true).unwrap();
+    }
+    assert_eq!(
+        Journal::detect_format_version(&v1_path).unwrap(),
+        JOURNAL_FORMAT_VERSION
+    );
+    let raw_v1 = std::fs::read(&v1_path).unwrap();
+    assert_eq!(raw_v1.len(), JOURNAL_HEADER_LEN + JOURNAL_RECORD_LEN);
+    assert_eq!(&raw_v1[..4], &JOURNAL_MAGIC);
+    assert_eq!(u16::from_be_bytes([raw_v1[4], raw_v1[5]]), 1);
+    assert_eq!(&raw_v1[6..8], &[0, 0]);
+
+    // 2. Legacy v0 headerless journal (raw 57B-multiple records) replays and stays appendable
+    let v0_path = temp_dir.path().join("legacy_v0.journal");
+    let rec1 = JournalRecord {
+        record_type: JournalRecordType::SegDone,
+        key,
+        seg_index: 1,
+        hash: [0x22u8; 32],
+    };
+    std::fs::write(&v0_path, rec0.encode()).unwrap();
+    assert_eq!(Journal::detect_format_version(&v0_path).unwrap(), 0);
+    {
+        let mut j_v0 = Journal::open_or_create(&v0_path).unwrap();
+        assert_eq!(j_v0.state().completed_segments[&key][&0], [0x11u8; 32]);
+        j_v0.append_batch(&[rec1], true).unwrap();
+    }
+    let replayed_v0 = Journal::replay(&v0_path).unwrap();
+    assert_eq!(replayed_v0.completed_segments[&key].len(), 2);
+    assert_eq!(replayed_v0.completed_segments[&key][&1], [0x22u8; 32]);
+
+    // 3. Torn 4-byte header recovers cleanly to empty state
+    let torn_path = temp_dir.path().join("torn_header.journal");
+    std::fs::write(&torn_path, JOURNAL_MAGIC).unwrap();
+    let torn_state = Journal::replay(&torn_path).unwrap();
+    assert!(torn_state.completed_segments.is_empty());
+    assert_eq!(std::fs::metadata(&torn_path).unwrap().len(), 0);
+
+    // 4. Future v2 journal header fails explicitly with UnsupportedJournalVersion(2)
+    let v2_path = temp_dir.path().join("future_v2.journal");
+    let mut v2_hdr = [0u8; JOURNAL_HEADER_LEN];
+    v2_hdr[..4].copy_from_slice(&JOURNAL_MAGIC);
+    v2_hdr[4..6].copy_from_slice(&2u16.to_be_bytes());
+    std::fs::write(&v2_path, v2_hdr).unwrap();
+    assert_eq!(Journal::detect_format_version(&v2_path).unwrap(), 2);
+    let err = Journal::replay(&v2_path).unwrap_err();
+    assert!(
+        matches!(err, StorageError::UnsupportedJournalVersion(2)),
+        "expected UnsupportedJournalVersion(2), got {err:?}"
     );
 }

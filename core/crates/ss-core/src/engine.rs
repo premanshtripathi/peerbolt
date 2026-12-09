@@ -68,6 +68,15 @@ pub enum IncomingVisibility {
     Hidden,
 }
 
+/// Magic bytes identifying a versioned `identity.key` file header (N4).
+pub const IDENTITY_FILE_MAGIC: [u8; 4] = *b"SSI1";
+
+/// Current `identity.key` binary format version.
+pub const IDENTITY_FILE_VERSION: u16 = 1;
+
+/// Length of the versioned `identity.key` header in bytes (`magic[4] || version[2] || reserved[2]`).
+pub const IDENTITY_FILE_HEADER_LEN: usize = 8;
+
 /// Engine configuration parameters.
 #[derive(Clone, Debug)]
 pub struct EngineConfig {
@@ -167,24 +176,44 @@ impl SecureShareEngine {
                 .map_err(|e| CoreError::Handshake(e.to_string()))?
         } else if key_path.exists() {
             let bytes = std::fs::read(&key_path).map_err(|e| CoreError::Storage(e.to_string()))?;
-            if bytes.len() == 32 {
+            if bytes.len() >= IDENTITY_FILE_HEADER_LEN && bytes[..4] == IDENTITY_FILE_MAGIC {
+                let version = u16::from_be_bytes([bytes[4], bytes[5]]);
+                if version != IDENTITY_FILE_VERSION {
+                    return Err(CoreError::Storage(format!(
+                        "Unsupported identity.key format version: {version}"
+                    )));
+                }
+                if bytes[6] != 0 || bytes[7] != 0 || bytes.len() != IDENTITY_FILE_HEADER_LEN + 32 {
+                    return Err(CoreError::Storage(
+                        "Corrupt versioned identity.key file".into(),
+                    ));
+                }
                 let mut arr = [0u8; 32];
-                arr.copy_from_slice(&bytes);
+                arr.copy_from_slice(&bytes[IDENTITY_FILE_HEADER_LEN..]);
                 IdentityKeyPair::from_secret_bytes(arr)
                     .map_err(|e| CoreError::Handshake(e.to_string()))?
+            } else if bytes.len() == 32 {
+                // Legacy v0 raw 32-byte identity key: load and atomically upgrade to v1 header format (N4).
+                let mut arr = [0u8; 32];
+                arr.copy_from_slice(&bytes);
+                let id = IdentityKeyPair::from_secret_bytes(arr)
+                    .map_err(|e| CoreError::Handshake(e.to_string()))?;
+                Self::write_versioned_identity_key(&key_path, &arr)?;
+                id
             } else {
-                IdentityKeyPair::generate().map_err(|e| CoreError::Handshake(e.to_string()))?
+                let id =
+                    IdentityKeyPair::generate().map_err(|e| CoreError::Handshake(e.to_string()))?;
+                let mut arr = [0u8; 32];
+                arr.copy_from_slice(id.secret_key().as_slice());
+                Self::write_versioned_identity_key(&key_path, &arr)?;
+                id
             }
         } else {
             let id =
                 IdentityKeyPair::generate().map_err(|e| CoreError::Handshake(e.to_string()))?;
-            std::fs::write(&key_path, id.secret_key().as_slice())
-                .map_err(|e| CoreError::Storage(e.to_string()))?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600));
-            }
+            let mut arr = [0u8; 32];
+            arr.copy_from_slice(id.secret_key().as_slice());
+            Self::write_versioned_identity_key(&key_path, &arr)?;
             id
         };
 
@@ -194,17 +223,50 @@ impl SecureShareEngine {
         );
         let trust_path = data_dir.join("trust.bin");
         let trust_store = if trust_path.exists() {
-            match std::fs::read(&trust_path)
-                .ok()
-                .and_then(|b| TrustStore::load_from_bytes(&b, &mac_key).ok())
-            {
-                Some(ts) => ts,
+            let raw = std::fs::read(&trust_path).ok();
+            match raw {
+                Some(b) => match TrustStore::load_from_bytes(&b, &mac_key) {
+                    Ok(ts) => {
+                        if TrustStore::detect_format_version(&b) == 0 {
+                            // Auto-upgrade legacy v0 headerless trust.bin to v1 atomically (N4).
+                            Self::save_trust_store(data_dir, &mac_key, &ts);
+                        }
+                        ts
+                    }
+                    Err(ss_crypto::CryptoError::UnsupportedFormatVersion { format, version }) => {
+                        return Err(CoreError::Storage(format!(
+                            "Unsupported {format} format version: {version}"
+                        )));
+                    }
+                    Err(_) => TrustStore::new(),
+                },
                 None => TrustStore::new(),
             }
         } else {
             TrustStore::new()
         };
         Ok((identity, trust_store, mac_key))
+    }
+
+    /// Atomically persists a 32-byte identity secret key with the 8-byte `SSI1` v1 header (N4).
+    fn write_versioned_identity_key(
+        key_path: &std::path::Path,
+        secret: &[u8; 32],
+    ) -> Result<(), CoreError> {
+        let mut out = [0u8; IDENTITY_FILE_HEADER_LEN + 32];
+        out[..4].copy_from_slice(&IDENTITY_FILE_MAGIC);
+        out[4..6].copy_from_slice(&IDENTITY_FILE_VERSION.to_be_bytes());
+        out[IDENTITY_FILE_HEADER_LEN..].copy_from_slice(secret);
+
+        let tmp_path = key_path.with_extension("key.tmp");
+        std::fs::write(&tmp_path, out).map_err(|e| CoreError::Storage(e.to_string()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o600));
+        }
+        std::fs::rename(&tmp_path, key_path).map_err(|e| CoreError::Storage(e.to_string()))?;
+        Ok(())
     }
 
     /// Persists the MAC-protected trust store atomically to `data_dir/trust.bin`.
@@ -2120,5 +2182,91 @@ mod listener_lifecycle_tests {
             "Restarted engine must deterministically rebind the same port without shifting"
         );
         engine2.shutdown_and_wait().await;
+    }
+
+    #[test]
+    fn test_identity_key_and_trust_bin_v0_to_v1_upgrade_migration() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path();
+
+        // 1. Seed legacy v0 raw 32-byte identity.key and headerless v0 trust.bin
+        let legacy_id = IdentityKeyPair::generate().unwrap();
+        let mut legacy_secret = [0u8; 32];
+        legacy_secret.copy_from_slice(legacy_id.secret_key().as_slice());
+        std::fs::write(data_dir.join("identity.key"), legacy_secret).unwrap();
+
+        let mac_key = blake3::derive_key(
+            "SecureShare 2026-10-20 trust-store-mac",
+            legacy_id.secret_key().as_slice(),
+        );
+        let peer_pub = [0x33u8; 32];
+        let peer_id = ss_crypto::PeerId::from_public_key(&peer_pub);
+        let record = ss_crypto::PeerRecord {
+            peer_id,
+            static_pub: peer_pub,
+            first_seen: 1000,
+            last_seen: 2000,
+            last_display_name: "Migrated Laptop".into(),
+            level: ss_crypto::TrustLevel::Trusted,
+            auto_accept_policy: Some(ss_crypto::AutoAcceptPolicy::default()),
+            pair_secret: None,
+        };
+        let cbor = ss_proto::encode_cbor(&vec![&record]).unwrap();
+        let tag = blake3::keyed_hash(&mac_key, &cbor);
+        let mut v0_trust = Vec::with_capacity(32 + cbor.len());
+        v0_trust.extend_from_slice(tag.as_bytes());
+        v0_trust.extend_from_slice(&cbor);
+        std::fs::write(data_dir.join("trust.bin"), &v0_trust).unwrap();
+
+        // 2. Boot persistent state -> loads cleanly AND upgrades both files to v1 on disk
+        let (loaded_id, loaded_trust, loaded_mac) =
+            SecureShareEngine::load_or_create_persistent_state(data_dir).unwrap();
+        assert_eq!(loaded_id.peer_id(), legacy_id.peer_id());
+        assert_eq!(loaded_mac, mac_key);
+        assert_eq!(
+            loaded_trust.get(&peer_id).unwrap().last_display_name,
+            "Migrated Laptop"
+        );
+
+        let key_disk = std::fs::read(data_dir.join("identity.key")).unwrap();
+        assert_eq!(key_disk.len(), IDENTITY_FILE_HEADER_LEN + 32);
+        assert_eq!(&key_disk[..4], &IDENTITY_FILE_MAGIC);
+        assert_eq!(u16::from_be_bytes([key_disk[4], key_disk[5]]), 1);
+        assert_eq!(&key_disk[IDENTITY_FILE_HEADER_LEN..], &legacy_secret);
+
+        let trust_disk = std::fs::read(data_dir.join("trust.bin")).unwrap();
+        assert_eq!(
+            TrustStore::detect_format_version(&trust_disk),
+            ss_crypto::TRUST_STORE_VERSION
+        );
+
+        // 3. Reload v1 state cleanly
+        let (reloaded_id, reloaded_trust, _) =
+            SecureShareEngine::load_or_create_persistent_state(data_dir).unwrap();
+        assert_eq!(reloaded_id.peer_id(), legacy_id.peer_id());
+        assert_eq!(
+            reloaded_trust.get(&peer_id).unwrap().level,
+            ss_crypto::TrustLevel::Trusted
+        );
+
+        // 4. Future v2 trust.bin fails explicitly instead of silently wiping peers
+        let mut v2_trust = vec![0u8; ss_crypto::TRUST_STORE_HEADER_LEN + 32];
+        v2_trust[..4].copy_from_slice(&ss_crypto::TRUST_STORE_MAGIC);
+        v2_trust[4..6].copy_from_slice(&2u16.to_be_bytes());
+        std::fs::write(data_dir.join("trust.bin"), &v2_trust).unwrap();
+        let trust_err = SecureShareEngine::load_or_create_persistent_state(data_dir)
+            .map(|_| ())
+            .unwrap_err();
+        assert!(matches!(trust_err, CoreError::Storage(_)));
+
+        // 5. Future v2 identity.key fails explicitly instead of clobbering user identity
+        let mut v2_key = [0u8; IDENTITY_FILE_HEADER_LEN + 32];
+        v2_key[..4].copy_from_slice(&IDENTITY_FILE_MAGIC);
+        v2_key[4..6].copy_from_slice(&2u16.to_be_bytes());
+        std::fs::write(data_dir.join("identity.key"), v2_key).unwrap();
+        let key_err = SecureShareEngine::load_or_create_persistent_state(data_dir)
+            .map(|_| ())
+            .unwrap_err();
+        assert!(matches!(key_err, CoreError::Storage(_)));
     }
 }

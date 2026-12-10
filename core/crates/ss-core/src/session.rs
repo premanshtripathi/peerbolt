@@ -1610,7 +1610,7 @@ pub async fn execute_session(
                 LocalDirStorageProvider::open(&dest_dir)
                     .map_err(|e| CoreError::Storage(e.to_string()))?,
             );
-            let journal_path = dest_dir.join(".secureshare.journal");
+            let journal_path = dest_dir.join(".straightsend.journal");
             let journal = Arc::new(tokio::sync::Mutex::new(
                 Journal::open_or_create(&journal_path)
                     .map_err(|e| CoreError::Storage(e.to_string()))?,
@@ -1686,7 +1686,7 @@ pub async fn execute_session(
             // Release active session slot explicitly after pipeline finishes
             drop(active_guard_slot.lock().unwrap().take());
 
-            // Remove orphan .secureshare.journal when clean completion leaves no .part files
+            // Remove orphan .straightsend.journal when clean completion leaves no .part files
             if outcome.failures == 0 {
                 let final_dest = effective_dest_slot.lock().unwrap().clone();
                 crate::engine::cleanup_orphan_journal_if_no_parts(&final_dest);

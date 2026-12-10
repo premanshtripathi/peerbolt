@@ -72,7 +72,7 @@ fn test_fuzz_smoke_suite_2500_iterations() {
         vec![0xFF; 57],
         vec![0x00; 64],
         vec![0xFF; 64],
-        b"SSB1".to_vec(),
+        b"STB1".to_vec(),
         vec![0x00; 128],
         vec![0xFF; 128],
         // Valid CBOR prefixes
@@ -115,7 +115,7 @@ fn test_fuzz_smoke_suite_2500_iterations() {
             }
             2 => {
                 // Mutated magic header (first 4 bytes valid, remainder random)
-                let magics = [b"SS01", b"SSB1", b"\xA1\x62id"];
+                let magics = [b"ST01", b"STB1", b"\xA1\x62id"];
                 let magic = magics[(rng.next_u32() as usize) % magics.len()];
                 let len = 4 + (rng.next_u32() % 256) as usize;
                 let mut b = vec![0u8; len];

@@ -52,7 +52,7 @@ pub fn has_hw_aes() -> bool {
     }
 }
 
-/// Constructs the normative prologue for control connections (`b"SSHP1" || dialer_hello || listener_hello`).
+/// Constructs the normative prologue for control connections (`b"STSP1" || dialer_hello || listener_hello`).
 pub fn control_prologue(hello_dialer: &[u8; 64], hello_listener: &[u8; 64]) -> Vec<u8> {
     let mut p = Vec::with_capacity(PROLOGUE_LABEL.len() + 128);
     p.extend_from_slice(PROLOGUE_LABEL);
@@ -61,7 +61,7 @@ pub fn control_prologue(hello_dialer: &[u8; 64], hello_listener: &[u8; 64]) -> V
     p
 }
 
-/// Constructs the normative prologue for parallel data connections (`b"SSHP1-data" || dialer_hello || listener_hello`).
+/// Constructs the normative prologue for parallel data connections (`b"STSP1-data" || dialer_hello || listener_hello`).
 pub fn data_prologue(hello_dialer: &[u8; 64], hello_listener: &[u8; 64]) -> Vec<u8> {
     let mut p = Vec::with_capacity(PROLOGUE_LABEL_DATA.len() + 128);
     p.extend_from_slice(PROLOGUE_LABEL_DATA);
@@ -128,7 +128,7 @@ pub struct HandshakeMsg2Payload {
     pub nonce_r: [u8; 16],
     /// 16-byte random session ID chosen by the responder.
     pub session_id: [u8; 16],
-    /// SecureShare application version string.
+    /// Straight Send application version string.
     pub app_ver: String,
     /// Device classification string (e.g. "desktop", "mobile").
     pub device_class: String,
@@ -150,7 +150,7 @@ pub struct HandshakeMsg3Payload {
     pub nonce_i: [u8; 16],
     /// Optional single-use QR pairing nonce if pairing via QR code.
     pub pair_nonce: Option<[u8; 16]>,
-    /// SecureShare application version string.
+    /// Straight Send application version string.
     pub app_ver: String,
     /// Device classification string.
     pub device_class: String,

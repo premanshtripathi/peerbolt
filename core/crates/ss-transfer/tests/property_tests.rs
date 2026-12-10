@@ -185,7 +185,7 @@ proptest! {
             let storage_provider = std::sync::Arc::new(
                 ss_storage::sink::LocalDirStorageProvider::open(dst_tmp.path()).unwrap(),
             );
-            let journal_path = dst_tmp.path().join(".secureshare.journal");
+            let journal_path = dst_tmp.path().join(".straightsend.journal");
             let journal = std::sync::Arc::new(tokio::sync::Mutex::new(
                 ss_storage::journal::Journal::open_or_create(&journal_path).unwrap(),
             ));

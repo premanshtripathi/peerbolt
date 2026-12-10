@@ -13,7 +13,7 @@ use crate::identity::PeerId;
 use crate::kdf::{matches_discovery_token, matches_trusted_discovery_token};
 
 /// Magic bytes identifying a versioned `trust.bin` store header (N4).
-pub const TRUST_STORE_MAGIC: [u8; 4] = *b"SST1";
+pub const TRUST_STORE_MAGIC: [u8; 4] = *b"STT1";
 
 /// Current `trust.bin` binary format version.
 pub const TRUST_STORE_VERSION: u16 = 1;
@@ -329,7 +329,7 @@ impl TrustStore {
         }
     }
 
-    /// Serializes all peer records into v1 versioned format (`SST1 || u16 BE 1 || [0,0] || MAC[32] || CBOR`),
+    /// Serializes all peer records into v1 versioned format (`STT1 || u16 BE 1 || [0,0] || MAC[32] || CBOR`),
     /// authenticating both the 8-byte header and the CBOR payload with keyed BLAKE3.
     pub fn save_to_bytes(&self, mac_key: &[u8; 32]) -> Result<Vec<u8>, CryptoError> {
         let records: Vec<&PeerRecord> = self.peers.values().collect();
@@ -377,7 +377,7 @@ impl TrustStore {
 
     /// Verifies the 32-byte MAC tag and deserializes peer records from CBOR.
     ///
-    /// Supports both versioned v1 (`SST1` header) and legacy headerless v0 `trust.bin` files (N4).
+    /// Supports both versioned v1 (`STT1` header) and legacy headerless v0 `trust.bin` files (N4).
     pub fn load_from_bytes(bytes: &[u8], mac_key: &[u8; 32]) -> Result<Self, CryptoError> {
         if bytes.len() >= TRUST_STORE_HEADER_LEN && bytes[..4] == TRUST_STORE_MAGIC {
             let version = u16::from_be_bytes([bytes[4], bytes[5]]);

@@ -2,7 +2,7 @@ use std::path::Path;
 use std::time::Duration;
 use tempfile::tempdir;
 
-use ss_ffi::*;
+use stsend_ffi::*;
 
 fn create_test_files(dir: &Path) {
     std::fs::write(dir.join("small1.txt"), b"Hello from SecureShare ss-ffi!").unwrap();
@@ -66,7 +66,7 @@ fn test_full_end_to_end_transfer_driven_exclusively_via_ss_ffi() {
         download_dir: rx_temp.path().to_string_lossy().to_string(),
         temp_dir: rx_temp.path().join("tmp").to_string_lossy().to_string(),
         visibility: FfiVisibilityMode::Everyone,
-        default_collision_policy: ss_ffi::types::FfiCollisionPolicy::AutoRename,
+        default_collision_policy: stsend_ffi::types::FfiCollisionPolicy::AutoRename,
         identity_key_hex: None,
         local_os_version: None,
     };
@@ -96,7 +96,7 @@ fn test_full_end_to_end_transfer_driven_exclusively_via_ss_ffi() {
         download_dir: tx_temp.path().to_string_lossy().to_string(),
         temp_dir: tx_temp.path().join("tmp").to_string_lossy().to_string(),
         visibility: FfiVisibilityMode::Everyone,
-        default_collision_policy: ss_ffi::types::FfiCollisionPolicy::AutoRename,
+        default_collision_policy: stsend_ffi::types::FfiCollisionPolicy::AutoRename,
         identity_key_hex: None,
         local_os_version: None,
     };

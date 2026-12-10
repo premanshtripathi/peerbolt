@@ -287,7 +287,7 @@ mod tests {
 
         let encoded = hello.encode();
         assert_eq!(encoded.len(), 64);
-        assert_eq!(&encoded[0..4], b"SSH1");
+        assert_eq!(&encoded[0..4], b"STH1");
         assert_eq!(&encoded[13..16], &[0, 0, 0]);
 
         let decoded = Hello::decode(&encoded).unwrap();

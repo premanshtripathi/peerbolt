@@ -72,7 +72,7 @@ pub enum DiscoverySource {
     T0Native,
     /// T1: Rust mDNS service discovery (`mdns-sd`).
     T1Mdns,
-    /// T2: Directed UDP broadcast on port 53318.
+    /// T2: Directed UDP broadcast on port 41318.
     T2UdpBeacon,
     /// T3: Bounded subnet TCP connect sweep.
     T3NeighbourSweep,
@@ -151,9 +151,9 @@ pub struct DiscoveryConfig {
 impl Default for DiscoveryConfig {
     fn default() -> Self {
         Self {
-            display_name: "SecureShare Node".to_string(),
+            display_name: "Straight Send Node".to_string(),
             device_class: "desktop".to_string(),
-            tcp_port: 53330,
+            tcp_port: 41330,
             token: [0xaa; 16],
             epoch: 1,
             cipher_caps: ss_crypto::local_cipher_caps(),
@@ -189,7 +189,7 @@ pub struct PeerTable {
 
 impl PeerTable {
     /// Upserts a discovered peer, deduplicating both by token and by same non-loopback host IP
-    /// across restarts or listener port shifts (`53330` -> `53331`).
+    /// across restarts or listener port shifts (`41330` -> `41331`).
     ///
     /// Returns `(updated_peer, is_new, evicted_tokens)`.
     pub fn upsert_with_evictions(
@@ -1051,7 +1051,7 @@ mod tests {
             display_name: Some("Alice".to_string()),
             device_class: None,
             addresses: vec![addr1],
-            tcp_port: 53330,
+            tcp_port: 41330,
             source: DiscoverySource::T2UdpBeacon,
             cipher_caps: 0x03,
             feature_bits: 0,
@@ -1072,7 +1072,7 @@ mod tests {
             display_name: Some("Alice".to_string()),
             device_class: None,
             addresses: vec![addr2],
-            tcp_port: 53330,
+            tcp_port: 41330,
             source: DiscoverySource::T1Mdns,
             cipher_caps: 0x03,
             feature_bits: 0,
@@ -1105,7 +1105,7 @@ mod tests {
             device_class: Some("desktop".to_string()),
             device_os: Some("linux".to_string()),
             addresses: vec![addr_53330],
-            tcp_port: 53330,
+            tcp_port: 41330,
             source: DiscoverySource::T1Mdns,
             cipher_caps: 0x03,
             feature_bits: 0x03,
@@ -1156,7 +1156,7 @@ mod tests {
             device_class: Some("phone".to_string()),
             device_os: Some("android".to_string()),
             addresses: vec!["192.168.1.77:53330".parse().unwrap()],
-            tcp_port: 53330,
+            tcp_port: 41330,
             source: DiscoverySource::T1Mdns,
             cipher_caps: 0x03,
             feature_bits: 0x03,

@@ -242,7 +242,7 @@ pub enum FfiVisibilityMode {
 /// Engine configuration DTO (§9.1).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FfiEngineConfig {
-    /// Desired TCP listener port (0 for automatic fallback across 53330..=53349).
+    /// Desired TCP listener port (0 for automatic fallback across 41330..=41349).
     pub listen_port: u16,
     /// Friendly device name (e.g. "Alice's MacBook").
     pub device_name: String,
@@ -269,7 +269,7 @@ impl Default for FfiEngineConfig {
     fn default() -> Self {
         Self {
             listen_port: 0,
-            device_name: "SecureShare Device".into(),
+            device_name: "Straight Send Device".into(),
             device_class: "desktop".into(),
             download_dir: "./Downloads".into(),
             temp_dir: "./tmp".into(),

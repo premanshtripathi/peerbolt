@@ -12,8 +12,8 @@ use ss_proto::limits::SEGMENT_LEN;
 
 use crate::error::StorageError;
 
-/// Magic bytes identifying a versioned SecureShare sidecar journal header (N4).
-pub const JOURNAL_MAGIC: [u8; 4] = *b"SSJ1";
+/// Magic bytes identifying a versioned Straight Send sidecar journal header (N4).
+pub const JOURNAL_MAGIC: [u8; 4] = *b"STJ1";
 
 /// Current sidecar journal binary header version.
 pub const JOURNAL_FORMAT_VERSION: u16 = 1;
@@ -187,7 +187,7 @@ pub struct Journal {
 }
 
 impl Journal {
-    /// Detects the on-disk journal format version (`0` = legacy headerless v0, `>= 1` = `SSJ1` header).
+    /// Detects the on-disk journal format version (`0` = legacy headerless v0, `>= 1` = `STJ1` header).
     ///
     /// # Errors
     /// Returns `StorageError::Io` if the file cannot be read.
@@ -212,7 +212,7 @@ impl Journal {
     /// Opens or creates the sidecar journal at `path`. Replays existing records
     /// to reconstruct state and truncates torn writes if found.
     ///
-    /// Newly created (or empty) journals carry the 8-byte `SSJ1` v1 header; existing
+    /// Newly created (or empty) journals carry the 8-byte `STJ1` v1 header; existing
     /// legacy headerless v0 journals remain readable and appendable seamlessly.
     ///
     /// # Errors
@@ -315,7 +315,7 @@ impl Journal {
 
     /// Replays a journal file from start to finish, cleanly recovering from power loss / torn tails (§6.11).
     ///
-    /// Reads both versioned v1 (`SSJ1` 8-byte header) and legacy headerless v0 journals.
+    /// Reads both versioned v1 (`STJ1` 8-byte header) and legacy headerless v0 journals.
     ///
     /// # Errors
     /// Returns `StorageError::Io` on file access failure, or `StorageError::UnsupportedJournalVersion`
@@ -331,7 +331,7 @@ impl Journal {
         let mut state = JournalState::default();
         let mut valid_bytes = 0u64;
 
-        // Inspect optional 8-byte v1 header (`SSJ1 || u16 BE version || [0, 0]`).
+        // Inspect optional 8-byte v1 header (`STJ1 || u16 BE version || [0, 0]`).
         // Legacy v0 records always begin with record_type in 1..=4, never ASCII 'S' (0x53).
         let mut prefix = [0u8; JOURNAL_HEADER_LEN];
         let mut prefix_read = 0usize;

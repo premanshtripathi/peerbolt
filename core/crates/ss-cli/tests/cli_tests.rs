@@ -1,4 +1,4 @@
-//! Integration tests for `secureshare` CLI binary.
+//! Integration tests for `stsend` CLI binary.
 //!
 //! - Test 1: `inspect` decoding on Appendix D.3 golden hex vector.
 //! - Test 2: End-to-end `bench --large-mb 16 --small-count 50 --connections 2` regression test.
@@ -7,11 +7,11 @@ use std::process::Command;
 
 #[test]
 fn test_inspect_golden_hex_vector() {
-    let bin = env!("CARGO_BIN_EXE_secureshare");
+    let bin = env!("CARGO_BIN_EXE_stsend");
     let output = Command::new(bin)
         .args(["inspect", "100000000000002A000000000080000000400000"])
         .output()
-        .expect("Failed to execute secureshare inspect");
+        .expect("Failed to execute stsend inspect");
 
     assert!(output.status.success(), "inspect command must succeed");
     let stdout = String::from_utf8(output.stdout).expect("Valid UTF-8 output");
@@ -41,7 +41,7 @@ fn test_inspect_golden_hex_vector() {
 
 #[test]
 fn test_bench_cli_invocation() {
-    let bin = env!("CARGO_BIN_EXE_secureshare");
+    let bin = env!("CARGO_BIN_EXE_stsend");
     let output = Command::new(bin)
         .args([
             "bench",
@@ -53,14 +53,14 @@ fn test_bench_cli_invocation() {
             "2",
         ])
         .output()
-        .expect("Failed to execute secureshare bench");
+        .expect("Failed to execute stsend bench");
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
 
     if !output.status.success() {
         panic!(
-            "secureshare bench failed with status {:?}\nSTDOUT:\n{}\nSTDERR:\n{}",
+            "stsend bench failed with status {:?}\nSTDOUT:\n{}\nSTDERR:\n{}",
             output.status, stdout, stderr
         );
     }
@@ -89,7 +89,7 @@ fn test_bench_cli_invocation() {
 
 #[test]
 fn test_cli_send_recv_with_simulated_interactive_prompts() {
-    let bin = env!("CARGO_BIN_EXE_secureshare");
+    let bin = env!("CARGO_BIN_EXE_stsend");
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     drop(listener);
@@ -112,7 +112,7 @@ fn test_cli_send_recv_with_simulated_interactive_prompts() {
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
-        .expect("Failed to start secureshare recv");
+        .expect("Failed to start stsend recv");
 
     let recv_stdout = recv_proc.stdout.take().unwrap();
     let mut recv_reader = std::io::BufReader::new(recv_stdout);
@@ -147,7 +147,7 @@ fn test_cli_send_recv_with_simulated_interactive_prompts() {
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
-        .expect("Failed to start secureshare send");
+        .expect("Failed to start stsend send");
 
     let mut send_stdin = send_proc.stdin.take().unwrap();
     let send_stdout = send_proc.stdout.take().unwrap();
@@ -257,7 +257,7 @@ fn test_cli_send_recv_with_simulated_interactive_prompts() {
 
 #[test]
 fn test_cli_send_recv_with_qr_uri_even_on_same_host() {
-    let bin = env!("CARGO_BIN_EXE_secureshare");
+    let bin = env!("CARGO_BIN_EXE_stsend");
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     drop(listener);
@@ -282,7 +282,7 @@ fn test_cli_send_recv_with_qr_uri_even_on_same_host() {
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
-        .expect("Failed to start secureshare recv with --qr");
+        .expect("Failed to start stsend recv with --qr");
 
     let recv_stdout = recv_proc.stdout.take().unwrap();
     let mut recv_reader = std::io::BufReader::new(recv_stdout);
@@ -292,7 +292,7 @@ fn test_cli_send_recv_with_qr_uri_even_on_same_host() {
     let mut initial_lines = Vec::new();
     for line in (&mut recv_reader).lines() {
         let line = line.expect("Failed to read line from receiver");
-        if line.starts_with("ss1://") {
+        if line.starts_with("stsend://") {
             qr_uri = line.trim().to_string();
             initial_lines.push(line);
             break;
@@ -330,7 +330,7 @@ fn test_cli_send_recv_with_qr_uri_even_on_same_host() {
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
-        .expect("Failed to start secureshare send with QR target");
+        .expect("Failed to start stsend send with QR target");
 
     let send_output = send_proc
         .wait_with_output()

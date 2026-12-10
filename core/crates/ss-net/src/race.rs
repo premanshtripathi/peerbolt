@@ -431,7 +431,7 @@ mod tests {
             local_if_index: Some(1),
             local_if_name: None,
             local_addr: None,
-            remote_addr: "192.168.1.10:53330".parse().unwrap(),
+            remote_addr: "192.168.1.10:41330".parse().unwrap(),
             link_class: LinkClass::Wifi2_4GHzOrFastEthernet,
             est_bps: 10_000_000,
         };
@@ -440,7 +440,7 @@ mod tests {
             local_if_index: Some(2),
             local_if_name: None,
             local_addr: None,
-            remote_addr: "192.168.1.11:53330".parse().unwrap(),
+            remote_addr: "192.168.1.11:41330".parse().unwrap(),
             link_class: LinkClass::WiredEthernet1G,
             est_bps: 940_000_000,
         };
@@ -449,7 +449,7 @@ mod tests {
             local_if_index: Some(3),
             local_if_name: None,
             local_addr: None,
-            remote_addr: "[fe80::1]:53330".parse().unwrap(),
+            remote_addr: "[fe80::1]:41330".parse().unwrap(),
             link_class: LinkClass::WiredEthernet1G,
             est_bps: 940_000_000,
         };

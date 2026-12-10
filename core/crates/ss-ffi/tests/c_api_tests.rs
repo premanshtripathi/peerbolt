@@ -4,7 +4,7 @@ use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 use tempfile::tempdir;
 
-use ss_ffi::c_api::*;
+use stsend_ffi::c_api::*;
 
 unsafe fn c_to_string(ptr: *mut c_char) -> String {
     assert!(!ptr.is_null(), "Expected non-null C string pointer");
@@ -74,8 +74,8 @@ fn test_c_api_lifecycle_and_features() {
         .as_str()
         .expect("generate_qr_uri should return ok uri");
     assert!(
-        uri.starts_with("ss1://j?"),
-        "URI must begin with ss1://j?, got {uri}"
+        uri.starts_with("stsend://j?"),
+        "URI must begin with stsend://j?, got {uri}"
     );
 
     // Parse the generated QR URI

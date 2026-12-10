@@ -4,9 +4,10 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
-description = "Thin FFI bridge, hot-restart-safe engine singleton, and platform bridge adapters for SecureShare"
+description = "Thin FFI bridge, hot-restart-safe engine singleton, and platform bridge adapters for Straight Send"
 
 [lib]
+name = "stsend_ffi"
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [features]

@@ -2,7 +2,7 @@
 //!
 //! Defined in `docs/PLAN_V2.md` (§9.5) and Phase 6 (`#37`–`#39`).
 //! Ensures sensitive privacy fields (usernames, file paths, IP addresses, display names) are
-//! sanitized by default, while capping `secureshare.log` (+ rotated `.1`) strictly to 5 MB.
+//! sanitized by default, while capping `straightsend.log` (+ rotated `.1`) strictly to 5 MB.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -32,11 +32,11 @@ pub fn is_unredacted_logging() -> bool {
     UNREDACTED_MODE.load(Ordering::Relaxed)
 }
 
-/// Maximum size in bytes for the active `secureshare.log` file before rotating to `.1`.
-/// Combined with one rotated backup (`secureshare.log.1`), total disk footprint stays <= 5 MB.
+/// Maximum size in bytes for the active `straightsend.log` file before rotating to `.1`.
+/// Combined with one rotated backup (`straightsend.log.1`), total disk footprint stays <= 5 MB.
 pub const ROLLING_LOG_MAX_FILE_BYTES: u64 = 2_500_000;
 
-/// Total disk budget across `secureshare.log` and `secureshare.log.1` (~5 MB).
+/// Total disk budget across `straightsend.log` and `straightsend.log.1` (~5 MB).
 pub const ROLLING_LOG_TOTAL_CAP_BYTES: u64 = ROLLING_LOG_MAX_FILE_BYTES * 2;
 
 /// Sanitizes free-form diagnostic text by stripping local usernames/paths and IPv4 addresses
@@ -323,7 +323,7 @@ fn format_entry_line(entry: &DiagnosticEntry) -> String {
 }
 
 /// Thread-safe in-memory ring buffer holding the last 5,000 structured diagnostic entries (§9.5),
-/// optionally mirrored to a size-capped rolling log file (`secureshare.log`, #37).
+/// optionally mirrored to a size-capped rolling log file (`straightsend.log`, #37).
 pub struct DiagnosticsBuffer {
     entries: Mutex<VecDeque<DiagnosticEntry>>,
     file_sink: Mutex<Option<RollingLogSink>>,
@@ -474,14 +474,14 @@ mod tests {
     #[test]
     fn test_sanitize_diagnostic_text_strips_usernames_and_ipv4() {
         set_unredacted_logging(false);
-        let raw = "Failed reading /home/alice/docs/a.pdf and C:\\Users\\bob\\Desktop\\x.txt from 192.168.1.42:53330 on v0.0.1-dev";
+        let raw = "Failed reading /home/alice/docs/a.pdf and C:\\Users\\bob\\Desktop\\x.txt from 192.168.1.42:41330 on v0.0.1-dev";
         let clean = sanitize_diagnostic_text(raw);
         assert!(!clean.contains("alice"));
         assert!(!clean.contains("bob"));
         assert!(!clean.contains("192.168.1.42"));
         assert!(clean.contains("/home/<redacted>/docs/a.pdf"));
         assert!(clean.contains("C:\\Users\\<redacted>\\Desktop\\x.txt"));
-        assert!(clean.contains("<ip>:53330"));
+        assert!(clean.contains("<ip>:41330"));
         assert!(clean.contains("v0.0.1-dev"));
 
         set_unredacted_logging(true);
@@ -493,7 +493,7 @@ mod tests {
     fn test_rolling_log_file_rotates_and_respects_cap() {
         set_unredacted_logging(false);
         let tmp = tempfile::tempdir().unwrap();
-        let log_path = tmp.path().join("secureshare.log");
+        let log_path = tmp.path().join("straightsend.log");
         let buf = DiagnosticsBuffer::new();
         buf.record(DiagnosticLevel::Info, None, "startup event", None);
         buf.attach_log_file(log_path.clone(), 1500);
@@ -502,12 +502,12 @@ mod tests {
             buf.record(
                 DiagnosticLevel::Warn,
                 Some(i),
-                format!("Transfer failed for /Users/tester/file_{i}.bin at 10.0.0.5:53330"),
+                format!("Transfer failed for /Users/tester/file_{i}.bin at 10.0.0.5:41330"),
                 Some("wire=0x09".to_string()),
             );
         }
 
-        let backup_path = tmp.path().join("secureshare.log.1");
+        let backup_path = tmp.path().join("straightsend.log.1");
         assert!(log_path.exists());
         assert!(backup_path.exists());
         assert!(buf.log_total_bytes() <= 3500);

@@ -4,10 +4,10 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
-description = "Command-line interface and benchmark harness for SecureShare"
+description = "Command-line interface and benchmark harness for Straight Send"
 
 [[bin]]
-name = "secureshare"
+name = "stsend"
 path = "src/main.rs"
 
 [dependencies]

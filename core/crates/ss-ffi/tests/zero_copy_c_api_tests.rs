@@ -1,7 +1,7 @@
 use std::ffi::{CStr, CString};
 
 #[cfg_attr(not(unix), allow(unused_imports))]
-use ss_ffi::c_api::{ss_ffi_free_string, ss_ffi_send_memory_blob, ss_ffi_send_to_peer};
+use stsend_ffi::c_api::{ss_ffi_free_string, ss_ffi_send_memory_blob, ss_ffi_send_to_peer};
 
 unsafe fn take_json(ptr: *mut std::os::raw::c_char) -> serde_json::Value {
     assert!(!ptr.is_null());
@@ -13,7 +13,7 @@ unsafe fn take_json(ptr: *mut std::os::raw::c_char) -> serde_json::Value {
 #[test]
 fn test_send_memory_blob_rejects_null_data_ptr_with_nonzero_len() {
     let meta =
-        CString::new(r#"{"target_addrs":["127.0.0.1:53330"],"name":"note.ssnote.txt"}"#).unwrap();
+        CString::new(r#"{"target_addrs":["127.0.0.1:41330"],"name":"note.stnote.txt"}"#).unwrap();
     let val = unsafe { take_json(ss_ffi_send_memory_blob(meta.as_ptr(), std::ptr::null(), 16)) };
     assert_eq!(val["err"]["code"], "NULL_DATA_PTR");
 }
@@ -29,7 +29,7 @@ fn test_send_to_peer_closes_detached_fd_on_error_without_leak() {
 
     // Pair the valid detached FD with an invalid negative FD so ss_ffi_send_to_peer errors out.
     let req = CString::new(format!(
-        r#"{{"target_addrs":["127.0.0.1:53330"],"fd_items":[{{"fd":{raw_fd},"name":"a.bin","size":13}},{{"fd":-1,"name":"bad.bin","size":1}}]}}"#
+        r#"{{"target_addrs":["127.0.0.1:41330"],"fd_items":[{{"fd":{raw_fd},"name":"a.bin","size":13}},{{"fd":-1,"name":"bad.bin","size":1}}]}}"#
     ))
     .unwrap();
     let val = unsafe { take_json(ss_ffi_send_to_peer(req.as_ptr())) };

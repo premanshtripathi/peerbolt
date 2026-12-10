@@ -1147,7 +1147,7 @@ async fn test_nested_small_file_pack_cancel_and_delete_zero_leak() {
     }
 
     // Wait briefly for finalize_session()'s async cleanup_session_partials() to complete.
-    let journal_path = dst_dir.path().join(".secureshare.journal");
+    let journal_path = dst_dir.path().join(".straightsend.journal");
     let cleanup_deadline = std::time::Instant::now() + Duration::from_secs(3);
     loop {
         let mut leftover_parts = Vec::new();

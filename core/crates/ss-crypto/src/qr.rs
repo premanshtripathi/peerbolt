@@ -48,7 +48,7 @@ impl FromStr for WifiSecurity {
     }
 }
 
-/// Structured QR pairing payload representing `ss1://j?...`.
+/// Structured QR pairing payload representing `stsend://j?...`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QrPairingPayload {
     /// Payload schema version (always 1).
@@ -72,13 +72,13 @@ pub struct QrPairingPayload {
 }
 
 impl QrPairingPayload {
-    /// Serializes this payload into an `ss1://j?...` URI string.
+    /// Serializes this payload into an `stsend://j?...` URI string.
     pub fn to_uri(&self) -> String {
         let k_str = BASE64URL_NOPAD.encode(&self.host_pub_hash);
         let n_str = BASE64URL_NOPAD.encode(&self.pair_nonce);
 
         format!(
-            "ss1://j?v={}&ssid={}&psk={}&sec={}&ip={}&p={}&k={}&n={}&exp={}",
+            "stsend://j?v={}&ssid={}&psk={}&sec={}&ip={}&p={}&k={}&n={}&exp={}",
             self.version,
             percent_encode(&self.ssid),
             percent_encode(&self.psk),
@@ -91,12 +91,14 @@ impl QrPairingPayload {
         )
     }
 
-    /// Parses an `ss1://j?...` URI string into a `QrPairingPayload`.
+    /// Parses an `stsend://j?...` URI string into a `QrPairingPayload`.
     pub fn parse_uri(uri: &str) -> Result<Self, CryptoError> {
         let uri = uri.trim();
-        let prefix = "ss1://j?";
+        let prefix = "stsend://j?";
         if !uri.starts_with(prefix) {
-            return Err(CryptoError::Qr("URI does not start with ss1://j?".into()));
+            return Err(CryptoError::Qr(
+                "URI does not start with stsend://j?".into(),
+            ));
         }
 
         let query = &uri[prefix.len()..];
@@ -319,11 +321,11 @@ mod tests {
     fn test_qr_uri_roundtrip() {
         let payload = QrPairingPayload {
             version: 1,
-            ssid: "SecureShare-Direct-42".into(),
+            ssid: "StraightSend-Direct-42".into(),
             psk: "super secret passphrase & symbols!".into(),
             sec: WifiSecurity::Wpa2,
             ip: "192.168.49.1".into(),
-            port: 53330,
+            port: 41330,
             host_pub_hash: [0xaa; 32],
             pair_nonce: [0xbb; 16],
             exp: 1761000000,
@@ -347,7 +349,7 @@ mod tests {
             psk: "pass".into(),
             sec: WifiSecurity::Sae,
             ip: "10.0.0.1".into(),
-            port: 53330,
+            port: 41330,
             host_pub_hash,
             pair_nonce: [0u8; 16],
             exp: 2000000000,

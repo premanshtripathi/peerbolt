@@ -11,7 +11,7 @@ use ss_storage::journal::{
 #[test]
 fn test_journal_crash_torn_write_and_resume_verification() {
     let temp_dir = tempfile::tempdir().unwrap();
-    let journal_path = temp_dir.path().join(".secureshare.journal");
+    let journal_path = temp_dir.path().join(".straightsend.journal");
 
     let peer_id = [42u8; 16];
     let file_key = compute_file_key(&peer_id, "data/large.bin", 4 * SEGMENT_LEN, 1_700_000_000);
@@ -127,8 +127,8 @@ fn test_journal_crash_torn_write_and_resume_verification() {
 fn test_journal_v1_header_legacy_v0_migration_and_future_version_guard() {
     let temp_dir = tempfile::tempdir().unwrap();
 
-    // 1. Newly created journal writes the 8-byte SSJ1 v1 header
-    let v1_path = temp_dir.path().join(".secureshare.journal");
+    // 1. Newly created journal writes the 8-byte STJ1 v1 header
+    let v1_path = temp_dir.path().join(".straightsend.journal");
     let key = [0xAAu8; 16];
     let rec0 = JournalRecord {
         record_type: JournalRecordType::SegDone,

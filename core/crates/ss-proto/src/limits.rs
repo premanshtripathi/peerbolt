@@ -1,27 +1,27 @@
-//! Protocol constants and limits for SecureShare.
+//! Protocol constants and limits for Straight Send.
 //!
 //! Defined in `docs/PLAN_V2.md` (§6.15 & Appendix A).
 
-/// SecureShare wire protocol version.
+/// Straight Send wire protocol version.
 pub const PROTO_VERSION: u16 = 1;
 
 /// Fixed 4-byte magic header for the pre-handshake `Hello` message.
-pub const HELLO_MAGIC: [u8; 4] = *b"SSH1";
+pub const HELLO_MAGIC: [u8; 4] = *b"STH1";
 
 /// Exact byte length of the pre-handshake `Hello` message.
 pub const HELLO_LEN: usize = 64;
 
 /// Fixed 4-byte magic header for discovery UDP beacons.
-pub const BEACON_MAGIC: [u8; 4] = *b"SSB1";
+pub const BEACON_MAGIC: [u8; 4] = *b"STB1";
 
 /// Maximum byte length of discovery UDP beacons (fixed at 128 bytes).
 pub const MAX_BEACON_LEN: usize = 128;
 
-/// Default TCP port for SecureShare listener.
-pub const DEFAULT_TCP_PORT: u16 = 53330;
+/// Default TCP port for Straight Send listener.
+pub const DEFAULT_TCP_PORT: u16 = 41330;
 
 /// Default UDP port for discovery beacons.
-pub const BEACON_UDP_PORT: u16 = 53318;
+pub const BEACON_UDP_PORT: u16 = 41318;
 
 /// Standard mDNS UDP port.
 pub const MDNS_UDP_PORT: u16 = 5353;
@@ -75,13 +75,13 @@ pub const MAX_PATH_DEPTH: usize = 128;
 pub const MAX_BEACON_NAME_LEN: usize = 48;
 
 /// DNS-SD service type.
-pub const SERVICE_TYPE: &str = "_secureshare._tcp";
+pub const SERVICE_TYPE: &str = "_straightsend._tcp";
 
 /// Prologue label for control connection Noise handshake.
-pub const PROLOGUE_LABEL: &[u8] = b"SSHP1";
+pub const PROLOGUE_LABEL: &[u8] = b"STSP1";
 
 /// Prologue label for data connection Noise handshake.
-pub const PROLOGUE_LABEL_DATA: &[u8] = b"SSHP1-data";
+pub const PROLOGUE_LABEL_DATA: &[u8] = b"STSP1-data";
 
 /// Maximum concurrent data connections per session.
 pub const MAX_DATA_CONNECTIONS: usize = 16;

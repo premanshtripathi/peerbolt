@@ -166,7 +166,7 @@ mod tests {
         let beacon = Beacon {
             version: 1,
             flags: BeaconFlags::from_bits(BeaconFlags::LISTENING | BeaconFlags::BUSY).unwrap(),
-            tcp_port: 53330,
+            tcp_port: 41330,
             token: [0x55; 16],
             epoch: 123456789,
             display_name: "Alice's Phone".to_string(),
@@ -174,7 +174,7 @@ mod tests {
 
         let encoded = beacon.encode().unwrap();
         assert_eq!(encoded.len(), 128);
-        assert_eq!(&encoded[0..4], b"SSB1");
+        assert_eq!(&encoded[0..4], b"STB1");
 
         let decoded = Beacon::decode(&encoded).unwrap();
         assert_eq!(decoded, beacon);
@@ -186,7 +186,7 @@ mod tests {
             version: 1,
             flags: BeaconFlags::from_bits(BeaconFlags::LISTENING | BeaconFlags::CONTACTS_ONLY)
                 .unwrap(),
-            tcp_port: 53330,
+            tcp_port: 41330,
             token: [0x55; 16],
             epoch: 123456789,
             display_name: String::new(),
@@ -212,7 +212,7 @@ mod tests {
         let mut encoded = Beacon {
             version: 1,
             flags: BeaconFlags::empty(),
-            tcp_port: 53330,
+            tcp_port: 41330,
             token: [0; 16],
             epoch: 0,
             display_name: String::new(),
@@ -233,7 +233,7 @@ mod tests {
         let mut encoded = Beacon {
             version: 1,
             flags: BeaconFlags::empty(),
-            tcp_port: 53330,
+            tcp_port: 41330,
             token: [0; 16],
             epoch: 0,
             display_name: "Test".to_string(),

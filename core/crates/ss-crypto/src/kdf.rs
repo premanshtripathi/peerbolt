@@ -6,19 +6,19 @@ use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 /// Context constant for data connection PSK derivation.
-pub const CTX_DATA_CONN_PSK: &str = "SecureShare 2026-10-20 data-conn-psk";
+pub const CTX_DATA_CONN_PSK: &str = "StraightSend 2026-10-20 data-conn-psk";
 
 /// Context constant for short authentication string (SAS) derivation.
-pub const CTX_SAS: &str = "SecureShare 2026-10-20 sas";
+pub const CTX_SAS: &str = "StraightSend 2026-10-20 sas";
 
 /// Context constant for dialer SAS commitment.
-pub const CTX_SAS_COMMIT: &str = "SecureShare 2026-10-20 sas-commit";
+pub const CTX_SAS_COMMIT: &str = "StraightSend 2026-10-20 sas-commit";
 
 /// Context constant for pairing secret derivation.
-pub const CTX_PAIR: &str = "SecureShare 2026-10-20 pair";
+pub const CTX_PAIR: &str = "StraightSend 2026-10-20 pair";
 
 /// Context constant for safety code derivation.
-pub const CTX_SAFETY: &str = "SecureShare 2026-10-20 safety";
+pub const CTX_SAFETY: &str = "StraightSend 2026-10-20 safety";
 
 /// Derives a 32-byte pre-shared key (PSK) for a data connection or control rejoin.
 ///
@@ -52,7 +52,7 @@ pub fn discovery_token(pair_secret: &[u8; 32], epoch: u64) -> [u8; 16] {
 }
 
 /// Domain separation prefix for rotating `Trusted Only` discovery tokens.
-pub const TRUSTED_DISCOVERY_DOMAIN: &[u8] = b"ss-trust-v1";
+pub const TRUSTED_DISCOVERY_DOMAIN: &[u8] = b"stsend-trust-v1";
 
 /// Returns the current 10-minute discovery epoch counter (`unix_secs / 600`).
 pub fn current_discovery_epoch() -> u64 {
@@ -64,7 +64,7 @@ pub fn current_discovery_epoch() -> u64 {
 
 /// Computes a 16-byte rotating `Trusted Only` discovery token from a peer's 32-byte static public key.
 ///
-/// `trunc16(BLAKE3("ss-trust-v1" || static_pub || epoch.to_be_bytes()))`.
+/// `trunc16(BLAKE3("stsend-trust-v1" || static_pub || epoch.to_be_bytes()))`.
 pub fn trusted_discovery_token(static_pub: &[u8; 32], epoch: u64) -> [u8; 16] {
     let mut hasher = blake3::Hasher::new();
     hasher.update(TRUSTED_DISCOVERY_DOMAIN);

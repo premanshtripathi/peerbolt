@@ -2,8 +2,8 @@ use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 
-use ss_ffi::loopback_bridge::LoopbackBridgeEndpoint;
-use ss_ffi::types::from_hex;
+use stsend_ffi::loopback_bridge::LoopbackBridgeEndpoint;
+use stsend_ffi::types::from_hex;
 
 #[tokio::test]
 async fn test_loopback_bridge_hijack_defense() {
@@ -80,7 +80,7 @@ async fn test_swift_awdl_loopback_bridge_hello_stream() {
 
     // Create a 64-byte Hello packet payload
     let mut hello_bytes = [0u8; 64];
-    hello_bytes[0..4].copy_from_slice(b"SSH1"); // Magic
+    hello_bytes[0..4].copy_from_slice(b"STH1"); // Magic
     hello_bytes[4..6].copy_from_slice(&1u16.to_be_bytes()); // proto_min
     hello_bytes[6..8].copy_from_slice(&1u16.to_be_bytes()); // proto_max
     hello_bytes[8] = 0; // Transport role: dialer

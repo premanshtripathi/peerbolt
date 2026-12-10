@@ -330,7 +330,7 @@ fn test_beacon_negative_reserved_flags() {
     let mut b = Beacon {
         version: 1,
         flags: BeaconFlags::empty(),
-        tcp_port: 53330,
+        tcp_port: 41330,
         token: [0; 16],
         epoch: 0,
         display_name: String::new(),
@@ -350,7 +350,7 @@ fn test_beacon_negative_contacts_with_name() {
     let beacon = Beacon {
         version: 1,
         flags: BeaconFlags::from_bits(BeaconFlags::CONTACTS_ONLY).unwrap(),
-        tcp_port: 53330,
+        tcp_port: 41330,
         token: [0; 16],
         epoch: 0,
         display_name: "NameNotAllowedInContactsMode".to_string(),
@@ -361,7 +361,7 @@ fn test_beacon_negative_contacts_with_name() {
     let mut b = Beacon {
         version: 1,
         flags: BeaconFlags::from_bits(BeaconFlags::CONTACTS_ONLY).unwrap(),
-        tcp_port: 53330,
+        tcp_port: 41330,
         token: [0; 16],
         epoch: 0,
         display_name: String::new(),
@@ -380,7 +380,7 @@ fn test_beacon_negative_name_too_long() {
     let beacon = Beacon {
         version: 1,
         flags: BeaconFlags::empty(),
-        tcp_port: 53330,
+        tcp_port: 41330,
         token: [0; 16],
         epoch: 0,
         display_name: long_name,
@@ -393,7 +393,7 @@ fn test_beacon_negative_nonzero_padding() {
     let mut b = Beacon {
         version: 1,
         flags: BeaconFlags::empty(),
-        tcp_port: 53330,
+        tcp_port: 41330,
         token: [0; 16],
         epoch: 0,
         display_name: "Alice".to_string(),

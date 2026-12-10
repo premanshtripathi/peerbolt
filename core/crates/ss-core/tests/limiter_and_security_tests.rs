@@ -472,8 +472,8 @@ async fn test_offer_spam_admission_caps_and_clean_journal_removal() {
     assert_eq!(limiter.active_session_count(), 0);
     assert!(rx_dir.path().join("item.txt").exists());
     assert!(
-        !rx_dir.path().join(".secureshare.journal").exists(),
-        "Orphan .secureshare.journal must be cleaned after clean transfer completion"
+        !rx_dir.path().join(".straightsend.journal").exists(),
+        "Orphan .straightsend.journal must be cleaned after clean transfer completion"
     );
 
     sender.shutdown();

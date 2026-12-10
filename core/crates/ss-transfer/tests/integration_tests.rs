@@ -635,7 +635,7 @@ async fn test_collision_policies_auto_rename_skip_overwrite_and_folder_merge() {
         let source_reader = Arc::new(SourceReader::new(&scan_result));
 
         let storage_provider = Arc::new(LocalDirStorageProvider::open(dst_dir).unwrap());
-        let journal_path = dst_dir.join(".secureshare.journal");
+        let journal_path = dst_dir.join(".straightsend.journal");
         let journal = Arc::new(Mutex::new(Journal::open_or_create(&journal_path).unwrap()));
 
         let sender_peer_id = [0x42u8; 16];
@@ -934,7 +934,7 @@ async fn test_same_transfer_case_insensitive_collision_auto_rename() {
             .with_fs_caps(simulated_caps),
     );
 
-    let journal_path = dst_tmp.path().join(".secureshare.journal");
+    let journal_path = dst_tmp.path().join(".straightsend.journal");
     let journal = Arc::new(Mutex::new(Journal::open_or_create(&journal_path).unwrap()));
     let sender_peer_id = [0x55u8; 16];
 

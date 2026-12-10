@@ -192,15 +192,15 @@ async fn test_crash_consistency_kill_loop_25_iterations() {
             );
         }
 
-        // If an iteration converged cleanly and pruned .secureshare.journal, verify 100% match
+        // If an iteration converged cleanly and pruned .straightsend.journal, verify 100% match
         // and reset the destination so remaining iterations test a fresh crash-resume cycle.
-        let journal_path = dst_dir.join(".secureshare.journal");
+        let journal_path = dst_dir.join(".straightsend.journal");
         if rx_completed || (final_large_file.exists() && !journal_path.exists()) {
             verify_directories_match(src_dir, &recv_root)
                 .expect("Completed mid-loop iteration must match source 100%");
             assert!(
                 !journal_path.exists(),
-                "Orphan .secureshare.journal must be cleaned after clean completion"
+                "Orphan .straightsend.journal must be cleaned after clean completion"
             );
             let _ = std::fs::remove_dir_all(&recv_root);
         }

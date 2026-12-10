@@ -179,7 +179,7 @@ impl FfiEngine {
         });
         core_engine.set_clipboard_pending_dir(data_dir.join("clipboard_pending"));
         core_engine.diagnostics().attach_log_file(
-            data_dir.join("secureshare.log"),
+            data_dir.join("straightsend.log"),
             ss_core::ROLLING_LOG_MAX_FILE_BYTES,
         );
 
@@ -1118,7 +1118,7 @@ impl FfiEngine {
             return Ok(Vec::new());
         }
 
-        let journal_path = dest_path.join(".secureshare.journal");
+        let journal_path = dest_path.join(".straightsend.journal");
         let journal_state = if journal_path.exists() {
             Journal::replay(&journal_path).ok()
         } else {
@@ -1150,7 +1150,7 @@ impl FfiEngine {
                     collect_partials_recursive(root, &path, journal_state, out, depth + 1);
                 } else if ft.is_file() {
                     if let Some(file_name) = path.file_name().and_then(|n| n.to_str()) {
-                        if file_name.ends_with(".part") && file_name != ".secureshare.journal" {
+                        if file_name.ends_with(".part") && file_name != ".straightsend.journal" {
                             let rel_display = path
                                 .strip_prefix(root)
                                 .unwrap_or(&path)
@@ -1258,7 +1258,7 @@ impl FfiEngine {
         let Some(leaf_os) = normalized.file_name().and_then(|n| n.to_str()) else {
             return Err(invalid_err());
         };
-        if leaf_os == ".secureshare.journal" {
+        if leaf_os == ".straightsend.journal" {
             return Err(invalid_err());
         }
         if !leaf_os.ends_with(".part") {
@@ -1281,7 +1281,7 @@ impl FfiEngine {
                 return Err(invalid_err());
             }
 
-            let journal_path = canon_dest.join(".secureshare.journal");
+            let journal_path = canon_dest.join(".straightsend.journal");
             if journal_path.exists() {
                 if let Ok(part_file) = std::fs::File::open(&target_path) {
                     if let Ok(mut journal) = Journal::open_or_create(&journal_path) {
@@ -1359,7 +1359,7 @@ impl FfiEngine {
                     && entry
                         .file_name()
                         .to_str()
-                        .is_some_and(|n| n.ends_with(".part") && n != ".secureshare.journal")
+                        .is_some_and(|n| n.ends_with(".part") && n != ".straightsend.journal")
                 {
                     return true;
                 }
@@ -1368,7 +1368,7 @@ impl FfiEngine {
         }
 
         if !has_any_parts_recursive(&canon_dest, 0) {
-            let journal_path = canon_dest.join(".secureshare.journal");
+            let journal_path = canon_dest.join(".straightsend.journal");
             if journal_path.exists() {
                 let _ = std::fs::remove_file(&journal_path);
             }
@@ -1604,7 +1604,7 @@ pub fn generate_qr_uri(
     engine.generate_qr_uri(ssid, psk, sec, ip, ttl_secs)
 }
 
-/// Parses an `ss1://j?...` QR pairing URI into structured parameters.
+/// Parses an `stsend://j?...` QR pairing URI into structured parameters.
 pub fn parse_qr_uri(uri: String) -> Result<FfiQrInfo, FfiCoreError> {
     let payload = QrPairingPayload::parse_uri(&uri).map_err(|e| FfiCoreError {
         code: "INVALID_QR_URI".into(),

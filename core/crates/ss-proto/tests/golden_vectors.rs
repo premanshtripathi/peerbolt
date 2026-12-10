@@ -71,7 +71,7 @@ fn test_golden_frame_header_with_flags_and_extension() {
 fn test_golden_hello_dialer() {
     let mut golden_bytes = [0u8; 64];
     // 0..4 Magic
-    golden_bytes[0..4].copy_from_slice(b"SSH1");
+    golden_bytes[0..4].copy_from_slice(b"STH1");
     // 4..6 proto_min: 1
     golden_bytes[4..6].copy_from_slice(&1u16.to_be_bytes());
     // 6..8 proto_max: 2
@@ -112,7 +112,7 @@ fn test_golden_hello_dialer() {
 #[test]
 fn test_golden_hello_listener() {
     let mut golden_bytes = [0u8; 64];
-    golden_bytes[0..4].copy_from_slice(b"SSH1");
+    golden_bytes[0..4].copy_from_slice(b"STH1");
     golden_bytes[4..6].copy_from_slice(&1u16.to_be_bytes());
     golden_bytes[6..8].copy_from_slice(&1u16.to_be_bytes());
     golden_bytes[8] = 1; // Listener
@@ -146,13 +146,13 @@ fn test_golden_hello_listener() {
 fn test_golden_beacon() {
     let mut golden_bytes = [0u8; 128];
     // 0..4 Magic
-    golden_bytes[0..4].copy_from_slice(b"SSB1");
+    golden_bytes[0..4].copy_from_slice(b"STB1");
     // 4 Version: 1
     golden_bytes[4] = 1;
     // 5 Flags: LISTENING (1) | BUSY (2) = 3
     golden_bytes[5] = 3;
-    // 6..8 Port: 53330 (0xD052)
-    golden_bytes[6..8].copy_from_slice(&53330u16.to_be_bytes());
+    // 6..8 Port: 41330 (0xA172)
+    golden_bytes[6..8].copy_from_slice(&41330u16.to_be_bytes());
     // 8..24 Token: 16 bytes
     let token = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
     golden_bytes[8..24].copy_from_slice(&token);
@@ -168,7 +168,7 @@ fn test_golden_beacon() {
     let beacon = Beacon {
         version: 1,
         flags: BeaconFlags::from_bits(BeaconFlags::LISTENING | BeaconFlags::BUSY).unwrap(),
-        tcp_port: 53330,
+        tcp_port: 41330,
         token,
         epoch: 1000,
         display_name: name.to_string(),

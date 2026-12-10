@@ -1,4 +1,4 @@
-use ss_ffi::*;
+use stsend_ffi::*;
 use tempfile::tempdir;
 
 #[test]
@@ -13,7 +13,7 @@ fn test_idempotent_lifecycle_and_hot_restart_safety() {
         download_dir: temp_dir1.path().to_string_lossy().to_string(),
         temp_dir: temp_dir1.path().join("tmp").to_string_lossy().to_string(),
         visibility: FfiVisibilityMode::Everyone,
-        default_collision_policy: ss_ffi::types::FfiCollisionPolicy::AutoRename,
+        default_collision_policy: stsend_ffi::types::FfiCollisionPolicy::AutoRename,
         identity_key_hex: None,
         local_os_version: None,
     };
@@ -32,7 +32,7 @@ fn test_idempotent_lifecycle_and_hot_restart_safety() {
         download_dir: temp_dir2.path().to_string_lossy().to_string(),
         temp_dir: temp_dir2.path().join("tmp").to_string_lossy().to_string(),
         visibility: FfiVisibilityMode::Contacts,
-        default_collision_policy: ss_ffi::types::FfiCollisionPolicy::AutoRename,
+        default_collision_policy: stsend_ffi::types::FfiCollisionPolicy::AutoRename,
         identity_key_hex: None,
         local_os_version: None,
     };
@@ -60,8 +60,8 @@ fn test_idempotent_lifecycle_and_hot_restart_safety() {
 
 #[test]
 fn test_nested_partial_list_delete_and_journal_cleanup() {
-    use ss_ffi::api::FfiEngine;
-    use ss_ffi::types::{FfiCollisionPolicy, FfiEngineConfig, FfiVisibilityMode};
+    use stsend_ffi::api::FfiEngine;
+    use stsend_ffi::types::{FfiCollisionPolicy, FfiEngineConfig, FfiVisibilityMode};
 
     let rt: &'static tokio::runtime::Runtime = Box::leak(Box::new(
         tokio::runtime::Builder::new_multi_thread()
@@ -96,7 +96,7 @@ fn test_nested_partial_list_delete_and_journal_cleanup() {
     std::fs::create_dir_all(&nested_dir).unwrap();
     let nested_part = nested_dir.join("movie.mp4.part");
     std::fs::write(&nested_part, vec![0u8; 4096]).unwrap();
-    let journal = dest.join(".secureshare.journal");
+    let journal = dest.join(".straightsend.journal");
     std::fs::write(&journal, b"dummy").unwrap();
 
     // 1. Recursive listing discovers nested .part file

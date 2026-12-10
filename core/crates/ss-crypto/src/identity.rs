@@ -281,7 +281,7 @@ impl KeyWrap for InMemoryKeyWrap {
         rand::rng().fill(&mut iv);
 
         let mut kstream_hasher = blake3::Hasher::new_keyed(&self.wrapping_key);
-        kstream_hasher.update(b"SecureShare InMemoryKeyWrap Stream");
+        kstream_hasher.update(b"StraightSend InMemoryKeyWrap Stream");
         kstream_hasher.update(&iv);
         let mut kstream = [0u8; 32];
         kstream_hasher.finalize_xof().fill(&mut kstream);
@@ -292,7 +292,7 @@ impl KeyWrap for InMemoryKeyWrap {
         }
 
         let mut mac_hasher = blake3::Hasher::new_keyed(&self.wrapping_key);
-        mac_hasher.update(b"SecureShare InMemoryKeyWrap MAC");
+        mac_hasher.update(b"StraightSend InMemoryKeyWrap MAC");
         mac_hasher.update(&iv);
         mac_hasher.update(&ct);
         let tag = mac_hasher.finalize();
@@ -317,7 +317,7 @@ impl KeyWrap for InMemoryKeyWrap {
         let tag = &blob[48..80];
 
         let mut mac_hasher = blake3::Hasher::new_keyed(&self.wrapping_key);
-        mac_hasher.update(b"SecureShare InMemoryKeyWrap MAC");
+        mac_hasher.update(b"StraightSend InMemoryKeyWrap MAC");
         mac_hasher.update(iv);
         mac_hasher.update(ct);
         let expected_tag = mac_hasher.finalize();
@@ -327,7 +327,7 @@ impl KeyWrap for InMemoryKeyWrap {
         }
 
         let mut kstream_hasher = blake3::Hasher::new_keyed(&self.wrapping_key);
-        kstream_hasher.update(b"SecureShare InMemoryKeyWrap Stream");
+        kstream_hasher.update(b"StraightSend InMemoryKeyWrap Stream");
         kstream_hasher.update(iv);
         let mut kstream = [0u8; 32];
         kstream_hasher.finalize_xof().fill(&mut kstream);

@@ -2,7 +2,7 @@
 //!
 //! Defined in `docs/PLAN_V2.md` (§3.5, §9.1, §9.3).
 //! Integrates:
-//! - Local TCP listener with fallback across ports 53330..=53349.
+//! - Local TCP listener with fallback across ports 41330..=41349.
 //! - Pre-Authentication DoS limiter and admission control.
 //! - Background accept loop and 10 Hz telemetry progress ticker.
 //! - Panic containment wrapping all spawned tasks (§3.5).
@@ -69,7 +69,7 @@ pub enum IncomingVisibility {
 }
 
 /// Magic bytes identifying a versioned `identity.key` file header (N4).
-pub const IDENTITY_FILE_MAGIC: [u8; 4] = *b"SSI1";
+pub const IDENTITY_FILE_MAGIC: [u8; 4] = *b"STI1";
 
 /// Current `identity.key` binary format version.
 pub const IDENTITY_FILE_VERSION: u16 = 1;
@@ -82,7 +82,7 @@ pub const IDENTITY_FILE_HEADER_LEN: usize = 8;
 pub struct EngineConfig {
     /// Human-readable local device display name.
     pub display_name: String,
-    /// Preferred TCP listen port (0 to request standard fallback range 53330..=53349).
+    /// Preferred TCP listen port (0 to request standard fallback range 41330..=41349).
     pub listen_port: u16,
     /// Local address to bind TCP listener.
     pub bind_addr: IpAddr,
@@ -153,7 +153,7 @@ pub struct SecureShareEngine {
 impl SecureShareEngine {
     /// Initializes and starts a new SecureShare engine with the given configuration.
     ///
-    /// Starts the local TCP listener on `config.listen_port` (falling back across `53330..=53349`),
+    /// Starts the local TCP listener on `config.listen_port` (falling back across `41330..=41349`),
     /// begins the background connection accept loop, and spawns the 10 Hz progress ticker.
     /// Loads persisted identity keypair and MAC-protected trust store from `data_dir`,
     /// creating them on first launch so device Peer ID and verified peers survive restarts.
@@ -248,7 +248,7 @@ impl SecureShareEngine {
         Ok((identity, trust_store, mac_key))
     }
 
-    /// Atomically persists a 32-byte identity secret key with the 8-byte `SSI1` v1 header (N4).
+    /// Atomically persists a 32-byte identity secret key with the 8-byte `STI1` v1 header (N4).
     fn write_versioned_identity_key(
         key_path: &std::path::Path,
         secret: &[u8; 32],
@@ -370,7 +370,7 @@ impl SecureShareEngine {
         // 2. Spawn 10 Hz Telemetry Ticker (§9.2)
         Self::spawn_progress_ticker(Arc::clone(&inner));
 
-        // 3. Zero-data-loss launch hygiene: remove orphan .secureshare.journal ONLY when
+        // 3. Zero-data-loss launch hygiene: remove orphan .straightsend.journal ONLY when
         //    zero .part files exist anywhere in dest_dir (never auto-deletes user .part files).
         let hygiene_dest = inner.config.default_dest_dir.clone();
         tokio::task::spawn_blocking(move || {
@@ -408,7 +408,7 @@ impl SecureShareEngine {
     }
 
     /// Binds a non-blocking TCP listener with `SO_REUSEADDR` on Unix so rapid restarts rebind
-    /// `53330` immediately without colliding with `TIME_WAIT` sockets.
+    /// `41330` immediately without colliding with `TIME_WAIT` sockets.
     fn bind_tcp_reuse(addr: SocketAddr) -> std::io::Result<TcpListener> {
         use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 
@@ -426,7 +426,7 @@ impl SecureShareEngine {
         TcpListener::from_std(std_listener)
     }
 
-    /// Attempts to bind TCP listener on the configured port, falling back across range 53330..=53349.
+    /// Attempts to bind TCP listener on the configured port, falling back across range 41330..=41349.
     async fn bind_listener(config: &EngineConfig) -> Result<(TcpListener, u16), CoreError> {
         // If an explicit non-zero port was configured, attempt binding it first
         if config.listen_port != 0 {
@@ -453,8 +453,8 @@ impl SecureShareEngine {
             return Ok((l, port));
         }
 
-        // Fallback across normative range 53330..=53349 (Appendix A)
-        for port in 53330..=53349 {
+        // Fallback across normative range 41330..=41349 (Appendix A)
+        for port in 41330..=41349 {
             let addr = SocketAddr::new(config.bind_addr, port);
             if let Ok(l) = Self::bind_tcp_reuse(addr) {
                 return Ok((l, port));
@@ -1270,7 +1270,7 @@ impl EngineInner {
                 Self::remove_recent_parts_recursive(&path, cutoff, depth + 1);
             } else if ft.is_file() {
                 if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                    if name.ends_with(".part") && name != ".secureshare.journal" {
+                    if name.ends_with(".part") && name != ".straightsend.journal" {
                         let is_recent = entry
                             .metadata()
                             .ok()
@@ -2395,7 +2395,7 @@ fn has_any_part_files_recursive(dir: &std::path::Path, depth: usize) -> bool {
             && entry
                 .file_name()
                 .to_str()
-                .is_some_and(|n| n.ends_with(".part") && n != ".secureshare.journal")
+                .is_some_and(|n| n.ends_with(".part") && n != ".straightsend.journal")
         {
             return true;
         }
@@ -2403,10 +2403,10 @@ fn has_any_part_files_recursive(dir: &std::path::Path, depth: usize) -> bool {
     false
 }
 
-/// Removes `.secureshare.journal` from `dest_dir` when zero `.part` files remain recursively.
+/// Removes `.straightsend.journal` from `dest_dir` when zero `.part` files remain recursively.
 pub(crate) fn cleanup_orphan_journal_if_no_parts(dest_dir: &std::path::Path) {
     if !has_any_part_files_recursive(dest_dir, 0) {
-        let journal_path = dest_dir.join(".secureshare.journal");
+        let journal_path = dest_dir.join(".straightsend.journal");
         if journal_path.exists() {
             let _ = std::fs::remove_file(&journal_path);
         }
@@ -2432,7 +2432,7 @@ mod tests {
 
         let part_file = nested.join("video.mkv.part");
         let keep_file = base.join("finished.txt");
-        let journal = base.join(".secureshare.journal");
+        let journal = base.join(".straightsend.journal");
         std::fs::write(&part_file, b"partial-data").unwrap();
         std::fs::write(&keep_file, b"done").unwrap();
         std::fs::write(&journal, b"journal-bytes").unwrap();
@@ -2470,7 +2470,7 @@ mod tests {
         let part_a = empty_tree.join("clip.mp4.part");
         let part_b = keep_tree.join("clip2.mp4.part");
         let finalized = keep_tree.join("done.txt");
-        let journal = base.join(".secureshare.journal");
+        let journal = base.join(".straightsend.journal");
         std::fs::write(&part_a, b"partial-a").unwrap();
         std::fs::write(&part_b, b"partial-b").unwrap();
         std::fs::write(&finalized, b"keep-me").unwrap();

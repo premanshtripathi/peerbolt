@@ -76,7 +76,7 @@ impl Default for DeviceClassHelper {
 }
 
 fn default_device_name() -> String {
-    "SecureShare Device".into()
+    "Straight Send Device".into()
 }
 
 fn default_device_class() -> DeviceClassHelper {
@@ -731,7 +731,7 @@ pub unsafe extern "C" fn ss_ffi_generate_qr_uri(request_json: *const c_char) -> 
     result.unwrap_or_else(|_| panic_error_json())
 }
 
-/// Parses an `ss1://j?...` QR pairing URI into structured parameters.
+/// Parses an `stsend://j?...` QR pairing URI into structured parameters.
 ///
 /// Returns a JSON string: `{"ok": FfiQrInfo}` or `{"err": FfiCoreError}`.
 ///
@@ -1321,7 +1321,7 @@ pub unsafe extern "C" fn ss_ffi_set_unredacted_logging(enabled: bool) -> *mut c_
     result.unwrap_or_else(|_| panic_error_json())
 }
 
-/// Appends a sanitized Flutter-side diagnostic line into the engine ring buffer & rolling `secureshare.log` (#37).
+/// Appends a sanitized Flutter-side diagnostic line into the engine ring buffer & rolling `straightsend.log` (#37).
 ///
 /// # Safety
 ///

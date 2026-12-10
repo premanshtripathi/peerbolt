@@ -31,7 +31,7 @@ use ss_testkit::corpus::{generate_large_file, generate_small_file_tree, verify_d
 
 #[derive(Parser, Debug)]
 #[command(
-    name = "secureshare",
+    name = "stsend",
     about = "SecureShare CLI — Secure, high-speed device-to-device file transfer",
     version
 )]
@@ -42,9 +42,9 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Commands {
-    /// Send files to a target device (IP:PORT or ss1:// QR URI)
+    /// Send files to a target device (IP:PORT or stsend:// QR URI)
     Send {
-        /// Target address (e.g. 192.168.1.50:53330 or ss1://...)
+        /// Target address (e.g. 192.168.1.50:41330 or stsend://...)
         #[arg(short, long)]
         target: String,
 
@@ -59,8 +59,8 @@ enum Commands {
 
     /// Receive files from a sender
     Recv {
-        /// TCP port to listen on (default 53330)
-        #[arg(short, long, default_value_t = 53330)]
+        /// TCP port to listen on (default 41330)
+        #[arg(short, long, default_value_t = 41330)]
         port: u16,
 
         /// Destination directory for received files (defaults to current dir)
@@ -71,7 +71,7 @@ enum Commands {
         #[arg(short, long)]
         yes: bool,
 
-        /// Print a pairing ss1:// QR URI
+        /// Print a pairing stsend:// QR URI
         #[arg(short, long)]
         qr: bool,
     },
@@ -151,7 +151,7 @@ async fn cmd_send(
     }
 
     let mut qr_payload = None;
-    let candidates = if target.starts_with("ss1://") {
+    let candidates = if target.starts_with("stsend://") {
         let qr =
             QrPairingPayload::parse_uri(&target).map_err(|e| format!("Invalid QR URI: {}", e))?;
         let ip: std::net::IpAddr = qr
@@ -595,7 +595,7 @@ async fn cmd_discover(wait_secs: u64) -> Result<(), Box<dyn std::error::Error>> 
     println!("\n=== Running Discovery Engine for {}s ===", wait_secs);
     let disc_config = ss_net::discovery::DiscoveryConfig {
         display_name: "SecureShare CLI".to_string(),
-        tcp_port: 53330,
+        tcp_port: 41330,
         ..Default::default()
     };
 

@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "SecureShare Protocol Specification v2",
+  "title": "Straight Send Protocol Specification v1 (Frozen)",
   "proto_version": 1,
-  "hello_magic": "SSH1",
+  "hello_magic": "STH1",
   "hello_len": 64,
-  "beacon_magic": "SSB1",
+  "beacon_magic": "STB1",
   "max_beacon_len": 128,
-  "default_tcp_port": 53330,
-  "beacon_udp_port": 53318,
+  "default_tcp_port": 41330,
+  "beacon_udp_port": 41318,
   "mdns_udp_port": 5353,
   "limits": {
     "max_record_ciphertext": 65535,

@@ -230,8 +230,8 @@ async fn test_chaos_mid_transfer_cancellation_and_journal_resume() {
         engine_b1.shutdown();
         drop(proxy);
 
-        // Verify that the destination root has `.secureshare.journal` and the `.part` file
-        let journal_path = dst_dir.join(".secureshare.journal");
+        // Verify that the destination root has `.straightsend.journal` and the `.part` file
+        let journal_path = dst_dir.join(".straightsend.journal");
         assert!(
             journal_path.exists(),
             "Journal must exist after partial session"

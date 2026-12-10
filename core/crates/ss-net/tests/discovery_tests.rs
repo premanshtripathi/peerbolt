@@ -52,7 +52,7 @@ async fn test_beacon_roundtrip_udp() {
     let beacon = Beacon {
         version: 1,
         flags: BeaconFlags::from_bits(BeaconFlags::LISTENING).unwrap(),
-        tcp_port: 53330,
+        tcp_port: 41330,
         token: [0x77; 16],
         epoch: 42,
         display_name: "Test Station".to_string(),
@@ -69,7 +69,7 @@ async fn test_beacon_roundtrip_udp() {
     assert_eq!(decoded.version, 1);
     assert_eq!(decoded.token, [0x77; 16]);
     assert_eq!(decoded.display_name, "Test Station");
-    assert_eq!(decoded.tcp_port, 53330);
+    assert_eq!(decoded.tcp_port, 41330);
     assert_eq!(src.ip(), IpAddr::V4(Ipv4Addr::LOCALHOST));
 }
 
@@ -100,8 +100,8 @@ async fn test_peer_table_multi_source_deduplication() {
     let table = Arc::new(RwLock::new(PeerTable::default()));
     let token = [0x55; 16];
 
-    let t2_addr: SocketAddr = "192.168.1.100:53330".parse().unwrap();
-    let t1_addr: SocketAddr = "192.168.1.101:53330".parse().unwrap();
+    let t2_addr: SocketAddr = "192.168.1.100:41330".parse().unwrap();
+    let t1_addr: SocketAddr = "192.168.1.101:41330".parse().unwrap();
 
     // 1. Discovery via UDP beacon
     let p_beacon = DiscoveredPeer {
@@ -109,7 +109,7 @@ async fn test_peer_table_multi_source_deduplication() {
         display_name: Some("Bob".to_string()),
         device_class: None,
         addresses: vec![t2_addr],
-        tcp_port: 53330,
+        tcp_port: 41330,
         source: DiscoverySource::T2UdpBeacon,
         cipher_caps: 0x03,
         feature_bits: 0,
@@ -129,7 +129,7 @@ async fn test_peer_table_multi_source_deduplication() {
         display_name: Some("Bob".to_string()),
         device_class: None,
         addresses: vec![t1_addr],
-        tcp_port: 53330,
+        tcp_port: 41330,
         source: DiscoverySource::T1Mdns,
         cipher_caps: 0x03,
         feature_bits: 0x03,

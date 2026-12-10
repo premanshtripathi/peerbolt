@@ -53,7 +53,7 @@ proptest! {
                     local_if_index: Some(i as u32),
                     local_if_name: None,
                     local_addr: None,
-                    remote_addr: SocketAddr::new(IpAddr::V4(ip), 53330),
+                    remote_addr: SocketAddr::new(IpAddr::V4(ip), 41330),
                     link_class: LinkClass::WiredEthernet1G,
                     est_bps,
                 }

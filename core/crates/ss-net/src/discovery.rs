@@ -425,7 +425,7 @@ impl DiscoveryEngine {
         if config.enable_mdns {
             match ServiceDaemon::new() {
                 Ok(daemon) => {
-                    let service_type = "_secureshare._tcp.local.";
+                    let service_type = "_straightsend._tcp.local.";
                     if config.advertise {
                         let instance_name = format!(
                             "{:02x}{:02x}{:02x}{:02x}",
@@ -668,7 +668,7 @@ impl DiscoveryEngine {
                     None
                 };
 
-                // Receiver socket on 53318 with reuse options
+                // Receiver socket on 41318 with reuse options
                 let recv_socket = match create_udp_listener(BEACON_UDP_PORT) {
                     Ok(s) => Some(s),
                     Err(e) => {
@@ -1043,8 +1043,8 @@ mod tests {
     fn test_peer_table_dedup_and_merge() {
         let mut table = PeerTable::default();
         let token = [0x42; 16];
-        let addr1: SocketAddr = "192.168.1.10:53330".parse().unwrap();
-        let addr2: SocketAddr = "192.168.2.10:53330".parse().unwrap();
+        let addr1: SocketAddr = "192.168.1.10:41330".parse().unwrap();
+        let addr2: SocketAddr = "192.168.2.10:41330".parse().unwrap();
 
         let p1 = DiscoveredPeer {
             token,
@@ -1096,7 +1096,7 @@ mod tests {
         let mut table = PeerTable::default();
         let token1 = [0x11; 16];
         let token2 = [0x22; 16];
-        let addr_53330: SocketAddr = "192.168.1.50:53330".parse().unwrap();
+        let addr_41330: SocketAddr = "192.168.1.50:41330".parse().unwrap();
         let addr_53331: SocketAddr = "192.168.1.50:53331".parse().unwrap();
 
         let p1 = DiscoveredPeer {
@@ -1104,7 +1104,7 @@ mod tests {
             display_name: Some("Linux Laptop".to_string()),
             device_class: Some("desktop".to_string()),
             device_os: Some("linux".to_string()),
-            addresses: vec![addr_53330],
+            addresses: vec![addr_41330],
             tcp_port: 41330,
             source: DiscoverySource::T1Mdns,
             cipher_caps: 0x03,
@@ -1155,7 +1155,7 @@ mod tests {
             display_name: Some("Phone".to_string()),
             device_class: Some("phone".to_string()),
             device_os: Some("android".to_string()),
-            addresses: vec!["192.168.1.77:53330".parse().unwrap()],
+            addresses: vec!["192.168.1.77:41330".parse().unwrap()],
             tcp_port: 41330,
             source: DiscoverySource::T1Mdns,
             cipher_caps: 0x03,
@@ -1166,7 +1166,7 @@ mod tests {
             last_seen: SystemTime::now(),
         };
         table.upsert(peer);
-        let prefix = parse_mdns_instance_prefix("deadbeef._secureshare._tcp.local.").unwrap();
+        let prefix = parse_mdns_instance_prefix("deadbeef._straightsend._tcp.local.").unwrap();
         assert_eq!(table.find_token_by_prefix(prefix), Some(token));
         assert!(table.remove(&token).is_some());
         assert!(table.all_peers().is_empty());

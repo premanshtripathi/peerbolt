@@ -141,7 +141,7 @@ fn test_candidate_sorting_determinism() {
         local_if_index: Some(1),
         local_if_name: None,
         local_addr: None,
-        remote_addr: "192.168.1.1:53330".parse().unwrap(),
+        remote_addr: "192.168.1.1:41330".parse().unwrap(),
         link_class: LinkClass::Wifi5or6GHz,
         est_bps: 165_000_000,
     };
@@ -149,7 +149,7 @@ fn test_candidate_sorting_determinism() {
         local_if_index: Some(2),
         local_if_name: None,
         local_addr: None,
-        remote_addr: "192.168.1.2:53330".parse().unwrap(),
+        remote_addr: "192.168.1.2:41330".parse().unwrap(),
         link_class: LinkClass::WiredEthernet1G,
         est_bps: 940_000_000,
     };
@@ -157,7 +157,7 @@ fn test_candidate_sorting_determinism() {
         local_if_index: Some(3),
         local_if_name: None,
         local_addr: None,
-        remote_addr: "[fe80::100]:53330".parse().unwrap(),
+        remote_addr: "[fe80::100]:41330".parse().unwrap(),
         link_class: LinkClass::WiredEthernet1G,
         est_bps: 940_000_000,
     };
@@ -165,7 +165,7 @@ fn test_candidate_sorting_determinism() {
         local_if_index: Some(4),
         local_if_name: None,
         local_addr: None,
-        remote_addr: "10.0.0.1:53330".parse().unwrap(),
+        remote_addr: "10.0.0.1:41330".parse().unwrap(),
         link_class: LinkClass::ThunderboltOrUsb4,
         est_bps: 6_000_000_000,
     };
@@ -176,7 +176,7 @@ fn test_candidate_sorting_determinism() {
     // 2nd: IPv6 link-local (940 Mbps)
     assert_eq!(sorted[1].remote_addr, c3.remote_addr);
     // 3rd: Ethernet IPv4 (940 Mbps)
-    assert_eq!(sorted[2].remote_addr, "192.168.1.2:53330".parse().unwrap());
+    assert_eq!(sorted[2].remote_addr, "192.168.1.2:41330".parse().unwrap());
     // 4th: Wi-Fi 5 GHz (165 Mbps)
-    assert_eq!(sorted[3].remote_addr, "192.168.1.1:53330".parse().unwrap());
+    assert_eq!(sorted[3].remote_addr, "192.168.1.1:41330".parse().unwrap());
 }

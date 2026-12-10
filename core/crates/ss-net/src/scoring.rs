@@ -642,7 +642,7 @@ mod tests {
 
     #[test]
     fn test_probe_link_info_loopback_bypasses_zstd_threshold() {
-        let lo: std::net::SocketAddr = "127.0.0.1:53330".parse().unwrap();
+        let lo: std::net::SocketAddr = "127.0.0.1:41330".parse().unwrap();
         let info = probe_link_info_for_addrs(Some(lo), &[lo]);
         assert!(info.is_loopback);
         assert_eq!(info.class, LinkClass::WiredEthernet1G);

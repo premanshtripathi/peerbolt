@@ -218,7 +218,7 @@ impl SecureShareEngine {
         };
 
         let mac_key = blake3::derive_key(
-            "SecureShare 2026-10-20 trust-store-mac",
+            "StraightSend 2026-10-20 trust-store-mac",
             identity.secret_key().as_slice(),
         );
         let trust_path = data_dir.join("trust.bin");
@@ -2535,7 +2535,7 @@ mod listener_lifecycle_tests {
         std::fs::write(data_dir.join("identity.key"), legacy_secret).unwrap();
 
         let mac_key = blake3::derive_key(
-            "SecureShare 2026-10-20 trust-store-mac",
+            "StraightSend 2026-10-20 trust-store-mac",
             legacy_id.secret_key().as_slice(),
         );
         let peer_pub = [0x33u8; 32];

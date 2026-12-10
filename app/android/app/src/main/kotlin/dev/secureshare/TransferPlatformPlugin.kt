@@ -19,7 +19,10 @@ import android.net.NetworkRequest
 import android.net.Uri
 import android.net.wifi.ScanResult
 import android.net.wifi.WifiInfo
+import android.net.wifi.SoftApConfiguration
 import android.net.wifi.WifiManager
+import java.net.Inet4Address
+import java.net.NetworkInterface
 import android.net.wifi.p2p.WifiP2pConfig
 import android.net.wifi.p2p.WifiP2pManager
 import android.os.Build
@@ -118,6 +121,7 @@ class TransferPlatformPlugin :
     private var flutterReadyForShareEvents: Boolean = false
     private val stagedFds = ConcurrentHashMap<String, StagedFdEntry>()
     private var activity: Activity? = null
+    private var localOnlyHotspotReservation: WifiManager.LocalOnlyHotspotReservation? = null
     private lateinit var channel: MethodChannel
     private var context: Context? = null
     private var multicastLock: WifiManager.MulticastLock? = null
@@ -216,6 +220,7 @@ class TransferPlatformPlugin :
         releaseAllStagedFdsInternal()
         channel.setMethodCallHandler(null)
         releaseMulticastLockInternal()
+        stopLocalOnlyHotspotInternal()
         teardownNetworkCallback()
         context = null
     }
@@ -312,6 +317,8 @@ class TransferPlatformPlugin :
             "startStandbyDiscoveryService" -> startStandbyDiscoveryServiceInternal(result)
             "getThermalStatus" -> result.success(getThermalStatusInternal())
             "getAndroidWifiInfo" -> result.success(getAndroidWifiInfoInternal())
+            "startLocalOnlyHotspot" -> startLocalOnlyHotspotInternal(result)
+            "stopLocalOnlyHotspot" -> { stopLocalOnlyHotspotInternal(); result.success(true) }
             "setScreenDimmed" -> {
                 val dim = call.argument<Boolean>("dim") ?: false
                 setScreenDimmedInternal(dim, result)
@@ -2168,6 +2175,190 @@ class TransferPlatformPlugin :
             )
         } catch (_: Exception) {
             null
+        }
+    }
+
+
+    private fun findHotspotIpv4Address(): String? {
+        return try {
+            val ifaces = NetworkInterface.getNetworkInterfaces()?.toList() ?: return null
+            val preferred = listOf("ap", "swlan", "softap", "wlan")
+            for (prefix in preferred) {
+                for (iface in ifaces) {
+                    if (!iface.isUp || iface.isLoopback) continue
+                    val name = iface.name.lowercase()
+                    if (!name.startsWith(prefix)) continue
+                    for (addr in iface.inetAddresses.toList()) {
+                        if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
+                            val host = addr.hostAddress
+                            if (!host.isNullOrBlank()) return host
+                        }
+                    }
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun stopLocalOnlyHotspotInternal() {
+        try {
+            localOnlyHotspotReservation?.close()
+        } catch (_: Exception) {
+        } finally {
+            localOnlyHotspotReservation = null
+        }
+    }
+
+    /**
+     * Starts an Android `LocalOnlyHotspot` (API 26+) and reads back its real SSID, passphrase,
+     * security type, band, and IPv4 address for dual `ss1://` + `WIFI:` QR pairing (#41d / C7-Android).
+     */
+    private fun startLocalOnlyHotspotInternal(result: Result) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            result.error("UNSUPPORTED", "LocalOnlyHotspot requires Android 8.0 (API 26)+", null)
+            return
+        }
+        val ctx = context
+        if (ctx == null) {
+            result.error("NO_CONTEXT", "Plugin context unavailable", null)
+            return
+        }
+
+        val requiredPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.NEARBY_WIFI_DEVICES
+        } else {
+            Manifest.permission.ACCESS_FINE_LOCATION
+        }
+        if (ContextCompat.checkSelfPermission(ctx, requiredPerm) != PackageManager.PERMISSION_GRANTED) {
+            activity?.let { act ->
+                ActivityCompat.requestPermissions(act, arrayOf(requiredPerm), 4107)
+            }
+            result.error(
+                "PERMISSION_REQUIRED",
+                "Grant Nearby Wi-Fi / Location permission and tap Create Direct Hotspot again.",
+                null
+            )
+            return
+        }
+
+        val wm = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        if (wm == null) {
+            result.error("UNAVAILABLE", "WifiManager unavailable", null)
+            return
+        }
+
+        // Reuse existing reservation if already active
+        localOnlyHotspotReservation?.let { existing ->
+            result.success(buildHotspotPayload(existing))
+            return
+        }
+
+        try {
+            wm.startLocalOnlyHotspot(
+                object : WifiManager.LocalOnlyHotspotCallback() {
+                    override fun onStarted(reservation: WifiManager.LocalOnlyHotspotReservation) {
+                        localOnlyHotspotReservation = reservation
+                        Handler(Looper.getMainLooper()).post {
+                            try {
+                                result.success(buildHotspotPayload(reservation))
+                            } catch (e: Exception) {
+                                result.error("HOTSPOT_PAYLOAD_ERROR", e.message, null)
+                            }
+                        }
+                    }
+
+                    override fun onStopped() {
+                        localOnlyHotspotReservation = null
+                    }
+
+                    override fun onFailed(reason: Int) {
+                        localOnlyHotspotReservation = null
+                        val reasonText = when (reason) {
+                            ERROR_NO_CHANNEL -> "No Wi-Fi channel available (try turning off existing tethering)"
+                            ERROR_GENERIC -> "Generic hotspot error"
+                            ERROR_INCOMPATIBLE_MODE -> "Incompatible Wi-Fi mode (disable existing hotspot first)"
+                            ERROR_TETHERING_DISALLOWED -> "Hotspot disallowed by device policy"
+                            else -> "Hotspot failed (code $reason)"
+                        }
+                        Handler(Looper.getMainLooper()).post {
+                            try {
+                                result.error("HOTSPOT_FAILED", reasonText, null)
+                            } catch (_: Exception) {
+                            }
+                        }
+                    }
+                },
+                Handler(Looper.getMainLooper())
+            )
+        } catch (se: SecurityException) {
+            result.error("PERMISSION_DENIED", se.message ?: "Permission denied", null)
+        } catch (e: Exception) {
+            result.error("HOTSPOT_ERROR", e.message ?: "Failed to start LocalOnlyHotspot", null)
+        }
+    }
+
+    private fun buildHotspotPayload(reservation: WifiManager.LocalOnlyHotspotReservation): Map<String, Any?> {
+        var ssid = ""
+        var passphrase = ""
+        var security = "wpa2"
+        var band = "2.4 / 5 GHz"
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val cfg = reservation.softApConfiguration
+            @Suppress("DEPRECATION")
+            ssid = cfg.ssid ?: ""
+            passphrase = cfg.passphrase ?: ""
+            security = when (cfg.securityType) {
+                SoftApConfiguration.SECURITY_TYPE_OPEN -> "open"
+                SoftApConfiguration.SECURITY_TYPE_WPA3_SAE -> "wpa3"
+                SoftApConfiguration.SECURITY_TYPE_WPA3_SAE_TRANSITION -> "wpa2"
+                else -> "wpa2"
+            }
+            // SoftApConfiguration.getBand()/getBands() are @SystemApi in AOSP; probe safely with fallback.
+            band = readSoftApBandLabel(cfg)
+        } else {
+            @Suppress("DEPRECATION")
+            val cfg = reservation.wifiConfiguration
+            @Suppress("DEPRECATION")
+            ssid = cfg?.SSID ?: ""
+            @Suppress("DEPRECATION")
+            passphrase = cfg?.preSharedKey ?: ""
+            security = if (passphrase.isEmpty()) "open" else "wpa2"
+        }
+
+        val ip = findHotspotIpv4Address()
+        return mapOf(
+            "ssid" to ssid,
+            "passphrase" to passphrase,
+            "security" to security,
+            "band" to band,
+            "ip" to ip
+        )
+    }
+
+
+    private fun readSoftApBandLabel(cfg: SoftApConfiguration): String {
+        return try {
+            val mask: Int = try {
+                val arr = cfg.javaClass.getMethod("getBands").invoke(cfg) as? IntArray
+                arr?.fold(0) { acc, v -> acc or v } ?: 0
+            } catch (_: Exception) {
+                (cfg.javaClass.getMethod("getBand").invoke(cfg) as? Int) ?: 0
+            }
+            val has6 = (mask and 4) != 0
+            val has5 = (mask and 2) != 0
+            val has2 = (mask and 1) != 0
+            when {
+                has6 -> "6 GHz"
+                has5 && has2 -> "2.4 / 5 GHz"
+                has5 -> "5 GHz"
+                has2 -> "2.4 GHz"
+                else -> "2.4 / 5 GHz"
+            }
+        } catch (_: Exception) {
+            "2.4 / 5 GHz"
         }
     }
 

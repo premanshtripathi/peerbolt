@@ -34,6 +34,33 @@ class NotificationActionEvent {
   });
 }
 
+/// Metadata returned by Android `WifiManager.startLocalOnlyHotspot()` (#41d / C7-Android).
+class LocalOnlyHotspotInfo {
+  final String ssid;
+  final String passphrase;
+  final String security;
+  final String band;
+  final String? ip;
+
+  const LocalOnlyHotspotInfo({
+    required this.ssid,
+    required this.passphrase,
+    required this.security,
+    required this.band,
+    this.ip,
+  });
+
+  factory LocalOnlyHotspotInfo.fromJson(Map<String, dynamic> json) {
+    return LocalOnlyHotspotInfo(
+      ssid: json['ssid'] as String? ?? '',
+      passphrase: json['passphrase'] as String? ?? '',
+      security: json['security'] as String? ?? 'wpa2',
+      band: json['band'] as String? ?? '2.4 / 5 GHz',
+      ip: json['ip'] as String?,
+    );
+  }
+}
+
 class SecureSharePlatformChannel {
   static const MethodChannel _channel = MethodChannel('dev.secureshare/native');
   static bool _callbacksRegistered = false;
@@ -429,6 +456,25 @@ class SecureSharePlatformChannel {
 
   /// Reads Android `PowerManager.getCurrentThermalStatus()` (API 29+, `#17`).
   /// Queries live Android `WifiInfo` telemetry (RSSI dBm, band, Wi-Fi standard, PHY rate) (#41d / C1).
+  /// Starts an Android `LocalOnlyHotspot` and returns real SSID/passphrase/band/IP (#41d / C7-Android).
+  static Future<LocalOnlyHotspotInfo> startLocalOnlyHotspot() async {
+    final raw = await _channel.invokeMethod<dynamic>('startLocalOnlyHotspot');
+    if (raw is Map) {
+      return LocalOnlyHotspotInfo.fromJson(Map<String, dynamic>.from(raw));
+    }
+    throw Exception('LocalOnlyHotspot returned empty configuration');
+  }
+
+  /// Stops an active Android `LocalOnlyHotspot` reservation (#41d / C7-Android).
+  static Future<bool> stopLocalOnlyHotspot() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>('stopLocalOnlyHotspot') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<WifiLinkTelemetry?> getAndroidWifiInfo() async {
     if (!Platform.isAndroid) return null;
     try {

@@ -17,6 +17,7 @@ import '../../core/quick_text_helper.dart';
 import '../../core/share_intent_model.dart';
 import '../../native_channels/platform_channels.dart';
 import '../../core/speed_units.dart';
+import '../../core/connection_diagnostics.dart';
 
 /// Nearby screen displaying discovered LAN peers, visibility selector,
 /// QR pairing modal, and manual IP connect (§10.2).
@@ -290,6 +291,10 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
 
     String? cachedIp;
     String cachedQr = '';
+    LocalOnlyHotspotInfo? hotspot;
+    bool hotspotBusy = false;
+    bool showWifiQr = false;
+    String? hotspotError;
 
     showModalBottomSheet(
       context: context,
@@ -309,16 +314,45 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                 : null;
             final isWideSubnet = prefixLen != null && prefixLen < 24;
 
-            if (primaryIp != null && primaryIp != cachedIp) {
-              cachedIp = primaryIp;
-              cachedQr = buildQrForIp(primaryIp);
+            final activeIp =
+                (hotspot?.ip != null && hotspot!.ip!.isNotEmpty) ? hotspot!.ip : primaryIp;
+            final cacheKey =
+                '${activeIp ?? ''}|${hotspot?.ssid ?? ''}|${hotspot?.passphrase ?? ''}';
+            if (activeIp != null && cacheKey != cachedIp) {
+              cachedIp = cacheKey;
+              if (hotspot != null) {
+                try {
+                  cachedQr = engine.generateQrUri(
+                    ssid: hotspot!.ssid,
+                    psk: hotspot!.passphrase,
+                    sec: hotspot!.security,
+                    ip: activeIp,
+                    ttlSecs: 300,
+                  );
+                } catch (_) {
+                  cachedQr = 'ss1://j?v=1&ip=$activeIp&p=$listenPort';
+                }
+              } else {
+                cachedQr = buildQrForIp(activeIp);
+              }
             }
+            final wifiFallbackQr = hotspot != null
+                ? formatStandardWifiQr(
+                    ssid: hotspot!.ssid,
+                    passphrase: hotspot!.passphrase,
+                    security: hotspot!.security,
+                  )
+                : '';
+            final displayedQr =
+                (hotspot != null && (showWifiQr || cachedQr.isEmpty))
+                    ? wifiFallbackQr
+                    : cachedQr;
 
-            final sixDigitPin = primaryIp != null
-                ? PairingCode.encodeSixDigitPin(primaryIp, listenPort)
+            final sixDigitPin = activeIp != null
+                ? PairingCode.encodeSixDigitPin(activeIp, listenPort)
                 : null;
-            final compactCode = primaryIp != null
-                ? PairingCode.encodeCompactCode(primaryIp, listenPort)
+            final compactCode = activeIp != null
+                ? PairingCode.encodeCompactCode(activeIp, listenPort)
                 : null;
 
             return SafeArea(
@@ -339,8 +373,104 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                     textAlign: TextAlign.center,
                     style: const TextStyle(color: Colors.grey),
                   ),
+                  if (Platform.isAndroid) ...[
+                    const SizedBox(height: 12),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        FilledButton.tonalIcon(
+                          icon: hotspotBusy
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : Icon(
+                                  hotspot == null
+                                      ? Icons.wifi_tethering
+                                      : Icons.portable_wifi_off,
+                                ),
+                          label: Text(
+                            hotspot == null
+                                ? 'Create Direct Hotspot'
+                                : 'Stop Direct Hotspot',
+                          ),
+                          onPressed: hotspotBusy
+                              ? null
+                              : () async {
+                                  setModalState(() {
+                                    hotspotBusy = true;
+                                    hotspotError = null;
+                                  });
+                                  try {
+                                    if (hotspot == null) {
+                                      final info = await SecureSharePlatformChannel
+                                          .startLocalOnlyHotspot();
+                                      final updated = await _resolveLocalIpv4Cidrs(engine);
+                                      if (!ctx.mounted) return;
+                                      setModalState(() {
+                                        hotspot = info;
+                                        if (updated.isNotEmpty) localCidrs = updated;
+                                        cachedIp = null;
+                                        hotspotBusy = false;
+                                      });
+                                    } else {
+                                      await SecureSharePlatformChannel.stopLocalOnlyHotspot();
+                                      if (!ctx.mounted) return;
+                                      setModalState(() {
+                                        hotspot = null;
+                                        showWifiQr = false;
+                                        cachedIp = null;
+                                        hotspotBusy = false;
+                                      });
+                                    }
+                                  } catch (e) {
+                                    if (!ctx.mounted) return;
+                                    setModalState(() {
+                                      hotspotBusy = false;
+                                      hotspotError =
+                                          e.toString().replaceFirst('Exception: ', '');
+                                    });
+                                  }
+                                },
+                        ),
+                      ],
+                    ),
+                    if (hotspotError != null) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        hotspotError!,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(fontSize: 11.5, color: Colors.red),
+                      ),
+                    ],
+                    if (hotspot != null) ...[
+                      const SizedBox(height: 8),
+                      SegmentedButton<bool>(
+                        segments: const [
+                          ButtonSegment<bool>(
+                            value: false,
+                            label: Text('SecureShare QR', style: TextStyle(fontSize: 11)),
+                          ),
+                          ButtonSegment<bool>(
+                            value: true,
+                            label: Text('Wi-Fi Join QR', style: TextStyle(fontSize: 11)),
+                          ),
+                        ],
+                        selected: {showWifiQr},
+                        onSelectionChanged: (sel) =>
+                            setModalState(() => showWifiQr = sel.first),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Hotspot: ${hotspot!.ssid} · ${hotspot!.band} · Pass: ${hotspot!.passphrase}',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),
+                      ),
+                    ],
+                  ],
                   const SizedBox(height: 18),
-                  if (!hasLan) ...[
+                  if (!hasLan && hotspot == null) ...[
                     Container(
                       width: double.infinity,
                       padding: const EdgeInsets.all(16),
@@ -419,7 +549,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                         ],
                       ),
                       child: QrImageView(
-                        data: cachedQr,
+                        data: displayedQr,
                         version: QrVersions.auto,
                         size: 210.0,
                       ),
@@ -459,7 +589,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                                         ),
                                       ),
                                       Text(
-                                        '$primaryIp:$listenPort${prefixLen != null ? ' (/$prefixLen)' : ''}',
+                                        '${activeIp ?? ''}:$listenPort${prefixLen != null ? ' (/$prefixLen)' : ''}',
                                         style: const TextStyle(fontSize: 11, color: Colors.grey),
                                       ),
                                     ],
@@ -977,6 +1107,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     String? errorText;
     bool probing = false;
     FfiPeerProbeResult? probeResult;
+    ConnectionDiagnosis? diagnosis;
 
     showDialog(
       context: context,
@@ -1021,10 +1152,16 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
               });
               return;
             }
+            final knownPeers = ref.read(peersProvider);
+            final targetHost = extractHostFromEndpoint(probeAddrs.first);
+            final discoveredViaLan = knownPeers.any(
+              (p) => p.addresses.any((a) => extractHostFromEndpoint(a) == targetHost),
+            );
             setDialogState(() {
               probing = true;
               errorText = null;
               probeResult = null;
+              diagnosis = null;
             });
             try {
               final res = await engine.probePeer(targetAddrs: probeAddrs);
@@ -1032,12 +1169,25 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
               setDialogState(() {
                 probing = false;
                 probeResult = res;
+                diagnosis = diagnosePeerConnection(
+                  localCidrs: localIps,
+                  targetEndpoint: probeAddrs.first,
+                  discoveredViaLan: discoveredViaLan,
+                  probeResult: res,
+                );
               });
             } catch (e) {
               if (!ctx.mounted) return;
+              final errMsg = e.toString().replaceFirst('Exception: ', '');
               setDialogState(() {
                 probing = false;
-                errorText = 'Unreachable: ${e.toString().replaceFirst('Exception: ', '')}';
+                errorText = 'Unreachable: $errMsg';
+                diagnosis = diagnosePeerConnection(
+                  localCidrs: localIps,
+                  targetEndpoint: probeAddrs.first,
+                  discoveredViaLan: discoveredViaLan,
+                  probeError: errMsg,
+                );
               });
             }
           }
@@ -1103,10 +1253,11 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                   ),
                   keyboardType: TextInputType.url,
                   onChanged: (_) {
-                    if (errorText != null || probeResult != null) {
+                    if (errorText != null || probeResult != null || diagnosis != null) {
                       setDialogState(() {
                         errorText = null;
                         probeResult = null;
+                        diagnosis = null;
                       });
                     }
                   },
@@ -1127,6 +1278,65 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                     ),
                   ],
                 ),
+                if (diagnosis != null &&
+                    (probeResult == null ||
+                        diagnosis!.code == ConnectionDiagnosisCode.multicastBlocked)) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: diagnosis!.isHealthy
+                          ? Colors.blue.shade50
+                          : Colors.amber.shade50,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: diagnosis!.isHealthy
+                            ? Colors.blue.shade200
+                            : Colors.amber.shade300,
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          diagnosis!.title,
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12,
+                            color: diagnosis!.isHealthy
+                                ? Colors.blue.shade900
+                                : Colors.amber.shade900,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(diagnosis!.summary, style: const TextStyle(fontSize: 11.5)),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Fix: ${diagnosis!.actionHint}',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: diagnosis!.isHealthy
+                                ? Colors.blue.shade900
+                                : Colors.amber.shade900,
+                          ),
+                        ),
+                        if (diagnosis!.localSubnets.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            'Local: ${diagnosis!.localSubnets.join(', ')}  •  Target: ${diagnosis!.targetEndpoint}',
+                            style: const TextStyle(
+                              fontSize: 10.5,
+                              fontFamily: 'monospace',
+                              color: Colors.black54,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
                 if (probeResult != null) ...[
                   const SizedBox(height: 8),
                   Container(

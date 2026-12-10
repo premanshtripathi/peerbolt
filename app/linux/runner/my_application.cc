@@ -596,8 +596,8 @@ static bool show_linux_notification_ex(
                         g_variant_new_string(urgent ? "transfer.arrive" : "transfer.complete"));
 
   GVariant* params = g_variant_new(
-      "(susssasa{sv}i)", "SecureShare", replaces_id,
-      "network-transmit-receive", title != nullptr ? title : "SecureShare",
+      "(susssasa{sv}i)", "Straight Send", replaces_id,
+      "network-transmit-receive", title != nullptr ? title : "Straight Send",
       body != nullptr ? body : "", &actions_builder, &hints_builder,
       urgent ? 12000 : 6000);
 
@@ -674,18 +674,18 @@ bool ensure_linux_tray_initialized() {
   }
 
   g_fn_set_status = fn_set_status;
-  g_indicator = fn_new("dev.secureshare.tray", "network-transmit-receive",
+  g_indicator = fn_new("in.premansh.straightsend.tray", "network-transmit-receive",
                        kAppIndicatorCategoryCommunications);
   if (g_indicator == nullptr) {
     g_tray_available = false;
     return false;
   }
   if (fn_set_title) {
-    fn_set_title(g_indicator, "SecureShare");
+    fn_set_title(g_indicator, "Straight Send");
   }
 
   g_tray_menu = GTK_MENU(gtk_menu_new());
-  g_tray_status_item = gtk_menu_item_new_with_label("SecureShare — Ready");
+  g_tray_status_item = gtk_menu_item_new_with_label("Straight Send — Ready");
   gtk_widget_set_sensitive(g_tray_status_item, FALSE);
   gtk_menu_shell_append(GTK_MENU_SHELL(g_tray_menu), g_tray_status_item);
 
@@ -699,12 +699,12 @@ bool ensure_linux_tray_initialized() {
   gtk_menu_shell_append(GTK_MENU_SHELL(g_tray_menu),
                         gtk_separator_menu_item_new());
 
-  GtkWidget* open_item = gtk_menu_item_new_with_label("Open SecureShare");
+  GtkWidget* open_item = gtk_menu_item_new_with_label("Open Straight Send");
   g_signal_connect(open_item, "activate", G_CALLBACK(on_tray_open_clicked),
                    nullptr);
   gtk_menu_shell_append(GTK_MENU_SHELL(g_tray_menu), open_item);
 
-  GtkWidget* quit_item = gtk_menu_item_new_with_label("Quit SecureShare");
+  GtkWidget* quit_item = gtk_menu_item_new_with_label("Quit Straight Send");
   g_signal_connect(quit_item, "activate", G_CALLBACK(on_tray_quit_clicked),
                    nullptr);
   gtk_menu_shell_append(GTK_MENU_SHELL(g_tray_menu), quit_item);
@@ -829,7 +829,7 @@ static void secureshare_method_call_cb(FlMethodChannel* channel,
   } else if (strcmp(method, "configureSystemTray") == 0) {
     FlValue* args = fl_method_call_get_args(method_call);
     bool enabled = false;
-    const char* status_label = "SecureShare — Ready";
+    const char* status_label = "Straight Send — Ready";
     if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
       FlValue* en_val = fl_value_lookup_string(args, "enabled");
       if (en_val != nullptr && fl_value_get_type(en_val) == FL_VALUE_TYPE_BOOL) {
@@ -852,7 +852,7 @@ static void secureshare_method_call_cb(FlMethodChannel* channel,
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
   } else if (strcmp(method, "showNotification") == 0) {
     FlValue* args = fl_method_call_get_args(method_call);
-    const char* title = "SecureShare";
+    const char* title = "Straight Send";
     const char* body = "";
     bool urgent = false;
     int dart_id = 0;
@@ -997,7 +997,7 @@ static void my_application_activate(GApplication* application) {
   g_clear_object(&g_native_channel);
   g_native_channel = fl_method_channel_new(
       fl_engine_get_binary_messenger(fl_view_get_engine(view)),
-      "dev.secureshare/native",
+      "in.premansh.straightsend/native",
       FL_METHOD_CODEC(ss_codec));
   fl_method_channel_set_method_call_handler(
       g_native_channel, secureshare_method_call_cb, nullptr, nullptr);

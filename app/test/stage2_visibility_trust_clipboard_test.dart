@@ -94,7 +94,7 @@ void main() {
         'display_name': 'Pixel 8',
         'device_class': 'phone',
         'device_os': 'android',
-        'addresses': ['192.168.1.20:53330'],
+        'addresses': ['192.168.1.20:41330'],
         'best_link_class': 'Wifi5or6GHz',
         'last_seen_epoch_ms': 1700000000000,
         'is_trusted': true,
@@ -141,7 +141,7 @@ void main() {
           'session': 7,
           'peer_id': 'peer123',
           'peer_name': 'Laptop',
-          'root_names': ['SecureShare_Note.ssnote.txt'],
+          'root_names': ['SecureShare_Note.stnote.txt'],
           'bytes_est': 42,
           'files_est': 1,
           'dirs_est': 0,
@@ -162,7 +162,7 @@ void main() {
         senderName: 'Laptop',
         text: 'https://example.com',
         urls: ['https://example.com'],
-        filePath: '/tmp/clipboard_pending/note.ssnote.txt',
+        filePath: '/tmp/clipboard_pending/note.stnote.txt',
         autoCopied: true,
       );
       expect(qt.autoCopied, isTrue);
@@ -173,7 +173,7 @@ void main() {
       expect(QuickTextHelper.isClipboardImageFilename('Clipboard_20261204.png'), isTrue);
       expect(QuickTextHelper.isClipboardImageFilename('photo.JPEG'), isTrue);
       expect(QuickTextHelper.isClipboardImageFilename('shot.webp'), isTrue);
-      expect(QuickTextHelper.isClipboardImageFilename('note.ssnote.txt'), isFalse);
+      expect(QuickTextHelper.isClipboardImageFilename('note.stnote.txt'), isFalse);
       expect(QuickTextHelper.isClipboardImageFilename('script.sh'), isFalse);
 
       final tmp = await Directory.systemTemp.createTemp('ss_clip_save_test_');
@@ -207,7 +207,7 @@ void main() {
           peerIdHex: 'tok1111',
           displayName: 'My Phone',
           deviceClass: 'phone',
-          addresses: ['192.168.1.40:53330'],
+          addresses: ['192.168.1.40:41330'],
           linkClass: FfiLinkClass.wifi5or6GHz,
           lastSeenEpochMs: 1000,
           isTrusted: true,
@@ -221,7 +221,7 @@ void main() {
           peerIdHex: 'tok1111',
           displayName: 'My Phone',
           deviceClass: 'phone',
-          addresses: ['192.168.1.40:53330'],
+          addresses: ['192.168.1.40:41330'],
           linkClass: FfiLinkClass.wifi5or6GHz,
           lastSeenEpochMs: 2000,
           isTrusted: true,
@@ -236,7 +236,7 @@ void main() {
           peerIdHex: 'tok1111',
           displayName: 'My Phone',
           deviceClass: 'phone',
-          addresses: ['192.168.1.40:53330'],
+          addresses: ['192.168.1.40:41330'],
           linkClass: FfiLinkClass.wifi5or6GHz,
           lastSeenEpochMs: 3000,
           isTrusted: false,

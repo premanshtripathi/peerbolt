@@ -1,4 +1,4 @@
-package dev.secureshare
+package `in`.premansh.straightsend
 
 import android.app.Activity
 import android.app.AlertDialog
@@ -155,7 +155,7 @@ class ClipboardTileActivity : Activity() {
      if (peers.isEmpty()) {
          builder
              .setTitle("Send $preview")
-             .setMessage("No online trusted devices nearby.\nOpen SecureShare to send to another device.")
+             .setMessage("No online trusted devices nearby.\nOpen Straight Send to send to another device.")
              .setPositiveButton("Open App") { _, _ ->
                  forwardToMainActivity(text, uris)
                  finish()

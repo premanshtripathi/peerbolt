@@ -1,4 +1,4 @@
-package dev.secureshare
+package `in`.premansh.straightsend
 
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine

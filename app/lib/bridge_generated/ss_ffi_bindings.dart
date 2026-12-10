@@ -124,7 +124,7 @@ typedef _DartAppendLog = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _NativeIsTelemetryCompiledOut = Bool Function();
 typedef _DartIsTelemetryCompiledOut = bool Function();
 
-/// Low-level C-ABI FFI bindings for SecureShare (`libss_ffi`).
+/// Low-level C-ABI FFI bindings for SecureShare (`libstsend_ffi`).
 ///
 /// Binds all 24 `ss_ffi_*` exported C functions, marshals UTF-8 C-strings safely,
 /// and guarantees that returned pointers are freed via `ss_ffi_free_string`.
@@ -221,27 +221,27 @@ class SsFfiBindings {
     final exeDir = File(Platform.resolvedExecutable).parent.path;
     if (Platform.isLinux) {
       final candidates = [
-        '$exeDir/lib/libss_ffi.so',
-        '$exeDir/libss_ffi.so',
-        '../core/target/release/libss_ffi.so',
-        '../../core/target/release/libss_ffi.so',
-        'libss_ffi.so',
+        '$exeDir/lib/libstsend_ffi.so',
+        '$exeDir/libstsend_ffi.so',
+        '../core/target/release/libstsend_ffi.so',
+        '../../core/target/release/libstsend_ffi.so',
+        'libstsend_ffi.so',
       ];
       for (final path in candidates) {
         if (File(path).existsSync()) {
           return DynamicLibrary.open(path);
         }
       }
-      return DynamicLibrary.open('libss_ffi.so');
+      return DynamicLibrary.open('libstsend_ffi.so');
     } else if (Platform.isAndroid) {
-      return DynamicLibrary.open('libss_ffi.so');
+      return DynamicLibrary.open('libstsend_ffi.so');
     } else if (Platform.isMacOS) {
       final candidates = [
-        '$exeDir/../Frameworks/libss_ffi.dylib',
-        '$exeDir/libss_ffi.dylib',
-        '../core/target/release/libss_ffi.dylib',
-        '../../core/target/release/libss_ffi.dylib',
-        'libss_ffi.dylib',
+        '$exeDir/../Frameworks/libstsend_ffi.dylib',
+        '$exeDir/libstsend_ffi.dylib',
+        '../core/target/release/libstsend_ffi.dylib',
+        '../../core/target/release/libstsend_ffi.dylib',
+        'libstsend_ffi.dylib',
       ];
       for (final path in candidates) {
         if (File(path).existsSync()) {
@@ -253,17 +253,17 @@ class SsFfiBindings {
       return DynamicLibrary.process();
     } else if (Platform.isWindows) {
       final candidates = [
-        '$exeDir\\ss_ffi.dll',
-        '../core/target/release/ss_ffi.dll',
-        '../../core/target/release/ss_ffi.dll',
-        'ss_ffi.dll',
+        '$exeDir\\stsend_ffi.dll',
+        '../core/target/release/stsend_ffi.dll',
+        '../../core/target/release/stsend_ffi.dll',
+        'stsend_ffi.dll',
       ];
       for (final path in candidates) {
         if (File(path).existsSync()) {
           return DynamicLibrary.open(path);
         }
       }
-      return DynamicLibrary.open('ss_ffi.dll');
+      return DynamicLibrary.open('stsend_ffi.dll');
     }
     throw UnsupportedError('Unsupported operating system: ${Platform.operatingSystem}');
   }
@@ -710,7 +710,7 @@ class SsFfiBindings {
     }
   }
 
-  /// Returns `true` when `libss_ffi` was built with `--features disable-telemetry` (#39).
+  /// Returns `true` when `libstsend_ffi` was built with `--features disable-telemetry` (#39).
   bool isTelemetryCompiledOut() => _isTelemetryCompiledOut();
 }
 

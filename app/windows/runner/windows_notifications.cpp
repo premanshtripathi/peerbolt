@@ -23,7 +23,7 @@ namespace secureshare::windows {
 
 namespace {
 
-constexpr wchar_t kAppUserModelId[] = L"dev.secureshare.app";
+constexpr wchar_t kAppUserModelId[] = L"in.premansh.straightsend";
 constexpr wchar_t kToastGroup[] = L"secureshare";
 
 std::wstring Utf8ToWideLocal(const std::string& utf8) {
@@ -92,7 +92,7 @@ void RegisterAumidInRegistry() {
                       KEY_WRITE, nullptr, &hkey, nullptr) != ERROR_SUCCESS) {
     return;
   }
-  const wchar_t display_name[] = L"SecureShare";
+  const wchar_t display_name[] = L"Straight Send";
   RegSetValueExW(hkey, L"DisplayName", 0, REG_SZ,
                  reinterpret_cast<const BYTE*>(display_name),
                  static_cast<DWORD>(sizeof(display_name)));
@@ -107,7 +107,7 @@ void EnsureStartMenuShortcut() {
       !programs_dir) {
     return;
   }
-  std::wstring lnk_path = std::wstring(programs_dir) + L"\\SecureShare.lnk";
+  std::wstring lnk_path = std::wstring(programs_dir) + L"\\Straight Send.lnk";
   CoTaskMemFree(programs_dir);
 
   wchar_t exe_path[MAX_PATH] = {0};
@@ -120,7 +120,7 @@ void EnsureStartMenuShortcut() {
     return;
   }
   shell_link->SetPath(exe_path);
-  shell_link->SetDescription(L"SecureShare");
+  shell_link->SetDescription(L"Straight Send");
 
   Microsoft::WRL::ComPtr<IPropertyStore> prop_store;
   if (SUCCEEDED(shell_link.As(&prop_store))) {

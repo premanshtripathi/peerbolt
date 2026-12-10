@@ -2,13 +2,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:secureshare/core/linux_firewall_helper.dart';
 
 void main() {
-  test('firewalld and ufw commands cover normative ports 53330-53349/tcp, 53318/udp, and mDNS', () {
-    expect(LinuxFirewallHint.firewalld.command, contains('53330-53349/tcp'));
-    expect(LinuxFirewallHint.firewalld.command, contains('53318/udp'));
+  test('firewalld and ufw commands cover normative ports 41330-41349/tcp, 41318/udp, and mDNS', () {
+    expect(LinuxFirewallHint.firewalld.command, contains('41330-41349/tcp'));
+    expect(LinuxFirewallHint.firewalld.command, contains('41318/udp'));
     expect(LinuxFirewallHint.firewalld.command, contains('--add-service=mdns'));
 
-    expect(LinuxFirewallHint.ufw.command, contains('53330:53349/tcp'));
-    expect(LinuxFirewallHint.ufw.command, contains('53318/udp'));
+    expect(LinuxFirewallHint.ufw.command, contains('41330:41349/tcp'));
+    expect(LinuxFirewallHint.ufw.command, contains('41318/udp'));
     expect(LinuxFirewallHint.ufw.command, contains('5353/udp'));
   });
 

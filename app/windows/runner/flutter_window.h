@@ -46,7 +46,7 @@ class FlutterWindow : public Win32Window {
   bool minimize_to_tray_ = false;
   bool tray_active_ = false;
   bool force_quit_ = false;
-  std::wstring tray_status_label_ = L"SecureShare - Ready";
+  std::wstring tray_status_label_ = L"Straight Send - Ready";
   std::vector<std::pair<std::string, std::string>> tray_clipboard_peers_;
   std::unordered_map<int, std::string> notif_copy_text_;
   int next_notif_id_ = 9000;

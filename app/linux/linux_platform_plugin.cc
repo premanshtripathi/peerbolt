@@ -1,6 +1,6 @@
 //
 //  linux_platform_plugin.cc
-//  SecureShare Linux Native Platform Helper (§5.1, §8.5 & Appendix C.5).
+//  Straight Send Linux Native Platform Helper (§5.1, §8.5 & Appendix C.5).
 //
 
 #include "linux_platform_plugin.h"
@@ -266,7 +266,7 @@ bool LoadIdentityKey0600(std::vector<uint8_t>& out_key) {
     // Verify file permissions: warn/reject if permissions allow group or other access
     mode_t permissions = st.st_mode & 0777;
     if ((permissions & 0077) != 0) {
-        std::cerr << "[SecureShare] Warning: identity.key permissions ("
+        std::cerr << "[Straight Send] Warning: identity.key permissions ("
                   << std::oct << permissions << std::dec
                   << ") are too loose, fixing to 0600" << std::endl;
         fchmod(fd, 0600);
@@ -304,7 +304,7 @@ std::string LoadIdentityKeyHex() {
 extern "C" {
 
 int linux_inhibit_sleep() {
-    return secureshare::linux_platform::InhibitSleep("SecureShare", "File transfer in progress");
+    return secureshare::linux_platform::InhibitSleep("Straight Send", "File transfer in progress");
 }
 
 void linux_release_sleep_inhibit(int fd) {

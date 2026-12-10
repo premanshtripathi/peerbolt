@@ -52,13 +52,13 @@ void main() {
   });
 
   group('Batch B3 Tiered QuickTextHelper (64 KiB popup vs 1 MiB text file)', () {
-    test('uses .ssnote.txt up to 64 KiB and .txt above 64 KiB', () {
+    test('uses .stnote.txt up to 64 KiB and .txt above 64 KiB', () {
       final now = DateTime(2026, 12, 4, 4, 50, 12);
       final smallName = QuickTextHelper.buildTieredTextFilename(
         now,
         QuickTextHelper.inlineAutoPopupMaxBytes,
       );
-      expect(smallName, 'SecureShare_Note_20261204_045012.ssnote.txt');
+      expect(smallName, 'StraightSend_Note_20261204_045012.stnote.txt');
       expect(QuickTextHelper.isQuickTextFilename(smallName), isTrue);
 
       final largeName = QuickTextHelper.buildTieredTextFilename(

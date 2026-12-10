@@ -83,8 +83,8 @@ void main() {
 
     test('manualNetshCommand includes all normative ports and avoids &&', () {
       const cmd = WindowsFirewallHelper.manualNetshCommand;
-      expect(cmd, contains('53330-53349'));
-      expect(cmd, contains('53318'));
+      expect(cmd, contains('41330-41349'));
+      expect(cmd, contains('41318'));
       expect(cmd, contains('5353'));
       expect(cmd, isNot(contains('&&')));
     });

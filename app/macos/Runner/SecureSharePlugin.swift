@@ -37,13 +37,13 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
         releaseSecurityScopedUrl()
     }
 
-    private static let keyWrapService = "dev.secureshare.keywrap"
+    private static let keyWrapService = "in.premansh.straightsend.keywrap"
     private static let keyWrapAccount = "identity_master_key"
 
     private static weak var activeInstance: SecureSharePlugin?
 
     public static func register(with registrar: FlutterPluginRegistrar) {
-        let channel = FlutterMethodChannel(name: "dev.secureshare/native", binaryMessenger: registrar.messenger)
+        let channel = FlutterMethodChannel(name: "in.premansh.straightsend/native", binaryMessenger: registrar.messenger)
         let instance = SecureSharePlugin()
         instance.channel = channel
         activeInstance = instance
@@ -123,7 +123,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
         case "configureSystemTray":
             let args = call.arguments as? [String: Any]
             let enabled = args?["enabled"] as? Bool ?? false
-            let statusLabel = args?["statusLabel"] as? String ?? "SecureShare - Ready"
+            let statusLabel = args?["statusLabel"] as? String ?? "Straight Send - Ready"
             var parsedPeers: [(id: String, name: String)]? = nil
             if let rawPeers = args?["clipboardPeers"] as? [[String: Any]] {
                 parsedPeers = rawPeers.compactMap { item in
@@ -174,7 +174,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
         case "getPublicDownloadsDir":
             if let pw = getpwuid(getuid()), let homePtr = pw.pointee.pw_dir {
                 let realHome = String(cString: homePtr)
-                let downloads = (realHome as NSString).appendingPathComponent("Downloads/SecureShare")
+                let downloads = (realHome as NSString).appendingPathComponent("Downloads/StraightSend")
                 result(downloads)
             } else {
                 result(nil)
@@ -224,7 +224,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
         }
         return library
             .appendingPathComponent("LaunchAgents", isDirectory: true)
-            .appendingPathComponent("dev.secureshare.autostart.plist")
+            .appendingPathComponent("in.premansh.straightsend.autostart.plist")
     }
 
     private func setLaunchAtLoginInternal(enabled: Bool) -> Bool {
@@ -251,7 +251,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
                     withIntermediateDirectories: true
                 )
                 let plist: [String: Any] = [
-                    "Label": "dev.secureshare.autostart",
+                    "Label": "in.premansh.straightsend.autostart",
                     "ProgramArguments": [execPath],
                     "RunAtLoad": true,
                 ]
@@ -307,13 +307,13 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
             if let button = item.button {
                 if #available(macOS 11.0, *),
-                   let img = NSImage(systemSymbolName: "paperplane.fill", accessibilityDescription: "SecureShare") {
+                   let img = NSImage(systemSymbolName: "paperplane.fill", accessibilityDescription: "Straight Send") {
                     img.isTemplate = true
                     button.image = img
                 } else {
                     button.title = "SS"
                 }
-                button.toolTip = "SecureShare"
+                button.toolTip = "Straight Send"
             }
             let menu = NSMenu()
             let stItem = NSMenuItem(title: statusLabel, action: nil, keyEquivalent: "")
@@ -327,11 +327,11 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
             menu.addItem(sendClipRoot)
             menu.addItem(NSMenuItem.separator())
 
-            let openItem = NSMenuItem(title: "Open SecureShare", action: #selector(handleTrayOpen), keyEquivalent: "")
+            let openItem = NSMenuItem(title: "Open Straight Send", action: #selector(handleTrayOpen), keyEquivalent: "")
             openItem.target = self
             menu.addItem(openItem)
 
-            let quitItem = NSMenuItem(title: "Quit SecureShare", action: #selector(handleTrayQuit), keyEquivalent: "q")
+            let quitItem = NSMenuItem(title: "Quit Straight Send", action: #selector(handleTrayQuit), keyEquivalent: "q")
             quitItem.target = self
             menu.addItem(quitItem)
 
@@ -433,7 +433,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
         let center = UNUserNotificationCenter.current()
         center.delegate = self
 
-        let title = (args["title"] as? String) ?? "SecureShare"
+        let title = (args["title"] as? String) ?? "Straight Send"
         let body = (args["body"] as? String) ?? ""
         let notifId = (args["id"] as? NSNumber)?.intValue ?? Int.random(in: 10000...999999)
         let session = (args["session"] as? NSNumber)?.intValue ?? 0
@@ -650,7 +650,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
 
             listener.service = NWListener.Service(
                 name: serviceName.isEmpty ? nil : serviceName,
-                type: "_secureshare._tcp",
+                type: "_straightsend._tcp",
                 domain: "local.",
                 txtRecord: txtRecord
             )
@@ -662,7 +662,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
         }
 
         // 2. Browse via NWBrowser
-        let descriptor = NWBrowser.Descriptor.bonjour(type: "_secureshare._tcp", domain: "local.")
+        let descriptor = NWBrowser.Descriptor.bonjour(type: "_straightsend._tcp", domain: "local.")
         let browser = NWBrowser(for: descriptor, using: parameters)
         browser.browseResultsChangedHandler = { [weak self] results, changes in
             guard let self = self else { return }
@@ -747,7 +747,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
 
         transferActivity = ProcessInfo.processInfo.beginActivity(
             options: [.userInitiated, .idleSystemSleepDisabled],
-            reason: "SecureShare Transfer"
+            reason: "Straight Send Transfer"
         )
         result(true)
     }
@@ -874,7 +874,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
         }
         if status == errSecMissingEntitlement {
             throw NSError(
-                domain: "SecureShareKeychainMac",
+                domain: "StraightSendKeychainMac",
                 code: Int(status),
                 userInfo: [NSLocalizedDescriptionKey: "Data Protection Keychain requires a signed Apple certificate"]
             )
@@ -904,7 +904,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
         }
         guard addStatus == errSecSuccess else {
             throw NSError(
-                domain: "SecureShareKeychainMac",
+                domain: "StraightSendKeychainMac",
                 code: Int(addStatus),
                 userInfo: [NSLocalizedDescriptionKey: "SecItemAdd failed: \(addStatus)"]
             )

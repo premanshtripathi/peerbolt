@@ -16,7 +16,7 @@ FfiPeerInfo _peer({
     peerIdHex: id,
     displayName: name,
     deviceClass: 'desktop',
-    addresses: const ['192.168.1.10:53330'],
+    addresses: const ['192.168.1.10:41330'],
     linkClass: FfiLinkClass.wifi5or6GHz,
     lastSeenEpochMs: 1000,
     isTrusted: trusted,
@@ -62,12 +62,12 @@ void main() {
     final xdgPath = SecureSharePlatformChannel.resolveLinuxAutostartPath(
       env: const {'XDG_CONFIG_HOME': '/tmp/xdg', 'HOME': '/home/alice'},
     );
-    expect(xdgPath, '/tmp/xdg/autostart/secureshare.desktop');
+    expect(xdgPath, '/tmp/xdg/autostart/straightsend.desktop');
 
     final homePath = SecureSharePlatformChannel.resolveLinuxAutostartPath(
       env: const {'HOME': '/home/alice'},
     );
-    expect(homePath, '/home/alice/.config/autostart/secureshare.desktop');
+    expect(homePath, '/home/alice/.config/autostart/straightsend.desktop');
 
     final desktop = SecureSharePlatformChannel.buildLinuxAutostartDesktopEntry(
       execPath: '/opt/Secure Share/secureshare',

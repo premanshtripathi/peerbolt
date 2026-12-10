@@ -2,10 +2,10 @@
 /// LANs without a webcam (#18).
 ///
 /// - **6-digit PIN (`XXX-XXX`):** encodes last IPv4 octet (`0..255`) + normative port
-///   offset (`53330..53349`, `0..19`) + 2-digit checksum (`00..99`). Resolves against
+///   offset (`41330..41349`, `0..19`) + 2-digit checksum (`00..99`). Resolves against
 ///   the sender's active local IPv4 subnet(s) (supporting `/20`..`/24` campus/enterprise
 ///   Wi-Fi pools by racing up to 16 `/24` blocks, own `/24` first).
-/// - **Compact code (`SS-XXXXXXXXXX`):** base32-encoded full 4-byte IPv4 + 2-byte port
+/// - **Compact code (`ST-XXXXXXXXXX`):** base32-encoded full 4-byte IPv4 + 2-byte port
 ///   for cross-subnet or non-standard port fallback.
 class PairingCodeResult {
   final List<String> targetAddrs;
@@ -18,8 +18,8 @@ class PairingCodeResult {
 }
 
 class PairingCode {
-  static const int basePort = 53330;
-  static const int maxPortOffset = 19; // 53330..=53349
+  static const int basePort = 41330;
+  static const int maxPortOffset = 19; // 41330..=41349
   static const String _b32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
   static List<int>? _parseIpv4(String ip) {
@@ -64,8 +64,8 @@ class PairingCode {
 
   static int _checksum(int payload) => ((payload * 37) + 17) % 100;
 
-  /// Generates a 6-digit PIN (`XXX-XXX`) for a usable LAN IPv4 host listening on `53330..=53349`.
-  /// Returns `null` for loopback/invalid IPs or ports outside `53330..=53349`.
+  /// Generates a 6-digit PIN (`XXX-XXX`) for a usable LAN IPv4 host listening on `41330..=41349`.
+  /// Returns `null` for loopback/invalid IPs or ports outside `41330..=41349`.
   static String? encodeSixDigitPin(String ip, int port) {
     if (!isUsableLanIpv4(ip)) return null;
     final octets = _parseIpv4(ip)!;
@@ -79,7 +79,7 @@ class PairingCode {
     return '${digits.substring(0, 3)}-${digits.substring(3, 6)}';
   }
 
-  /// Generates a compact cross-subnet code (`SS-...`) encoding full usable LAN IPv4 + port.
+  /// Generates a compact cross-subnet code (`ST-...`) encoding full usable LAN IPv4 + port.
   static String? encodeCompactCode(String ip, int port) {
     if (!isUsableLanIpv4(ip)) return null;
     final octets = _parseIpv4(ip)!;
@@ -92,7 +92,7 @@ class PairingCode {
       (port >> 8) & 0xff,
       port & 0xff,
     ];
-    final buf = StringBuffer('SS-');
+    final buf = StringBuffer('ST-');
     int acc = 0;
     int bits = 0;
     for (final b in bytes) {
@@ -126,10 +126,10 @@ class PairingCode {
     return (hostOctet: hostOctet, port: port);
   }
 
-  /// Decodes a compact `SS-...` code back into `ip:port` (rejecting loopback/invalid IPs).
+  /// Decodes a compact `ST-...` code back into `ip:port` (rejecting loopback/invalid IPs).
   static String? decodeCompactCode(String raw) {
     final cleaned = raw.trim().toUpperCase();
-    if (!cleaned.startsWith('SS-')) return null;
+    if (!cleaned.startsWith('ST-')) return null;
     final body = cleaned.substring(3).replaceAll(RegExp(r'[\s\-]'), '');
     if (body.length < 10) return null;
 
@@ -153,7 +153,7 @@ class PairingCode {
     return '$ip:$port';
   }
 
-  /// Resolves user input (6-digit PIN, `SS-...` compact code, `ip:port`, or `ss1://...` URI)
+  /// Resolves user input (6-digit PIN, `ST-...` compact code, `ip:port`, or `stsend://...` URI)
   /// into target socket addresses or a QR URI.
   ///
   /// [localIpv4Addrs] accepts either bare IPv4 strings (`192.168.1.10`) or CIDR strings
@@ -166,7 +166,7 @@ class PairingCode {
     final trimmed = rawInput.trim();
     if (trimmed.isEmpty) return null;
 
-    if (trimmed.startsWith('ss1://')) {
+    if (trimmed.startsWith('stsend://')) {
       final parsedUri = Uri.tryParse(trimmed);
       final qrIp = parsedUri?.queryParameters['ip'];
       if (qrIp != null && !isUsableLanIpv4(qrIp)) {
@@ -175,8 +175,8 @@ class PairingCode {
       return PairingCodeResult(qrUri: trimmed);
     }
 
-    // 1. Compact cross-subnet code (`SS-...`)
-    if (trimmed.toUpperCase().startsWith('SS-')) {
+    // 1. Compact cross-subnet code (`ST-...`)
+    if (trimmed.toUpperCase().startsWith('ST-')) {
       final addr = decodeCompactCode(trimmed);
       if (addr == null) return null;
       return PairingCodeResult(targetAddrs: [addr]);

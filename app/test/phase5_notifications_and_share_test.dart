@@ -63,7 +63,7 @@ void main() {
   });
 
   group('#30 PendingSharePayload', () {
-    test('parses single file, multi-file, text, and ss1:// deep links', () {
+    test('parses single file, multi-file, text, and stsend:// deep links', () {
       final single = PendingSharePayload.fromChannelMap({
         'paths': ['/sdcard/DCIM/Camera/IMG_001.jpg'],
         'text': null,
@@ -88,7 +88,7 @@ void main() {
 
       final qr = PendingSharePayload.fromChannelMap({
         'paths': <String>[],
-        'qrUri': 'ss1://j?v=1&ip=192.168.1.42&p=53330',
+        'qrUri': 'stsend://j?v=1&ip=192.168.1.42&p=41330',
       });
       expect(qr!.hasQrUri, isTrue);
       expect(qr.summaryLabel, 'SecureShare pairing link');

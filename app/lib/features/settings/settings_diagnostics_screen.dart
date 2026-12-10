@@ -398,7 +398,7 @@ class _SettingsDiagnosticsScreenState
           content: Text(
             result.errorDetail ??
                 'Could not reach ${BrandConfig.updatesManifestUrl}. '
-                    'SecureShare works fully offline — try again when connected to the internet.',
+                    'Straight Send works fully offline — try again when connected to the internet.',
           ),
           actions: [
             FilledButton(
@@ -628,7 +628,7 @@ class _SettingsDiagnosticsScreenState
                               .read(partialTransfersProvider.notifier)
                               .loadActiveDir();
                         },
-                        child: const Text('Reset to Default Downloads/SecureShare'),
+                        child: const Text('Reset to Default Downloads/Straight Send'),
                       ),
                     ),
                   ),
@@ -816,7 +816,7 @@ class _SettingsDiagnosticsScreenState
                         settings.minimizeToTray &&
                         !ref.read(engineServiceProvider).systemTrayAvailable
                     ? 'AppIndicator tray is unavailable on this desktop (e.g., stock GNOME) — closing the window will exit normally.'
-                    : 'Closing the window hides SecureShare to the system tray so nearby devices can keep sending files.',
+                    : 'Closing the window hides Straight Send to the system tray so nearby devices can keep sending files.',
               ),
               value: settings.minimizeToTray,
               onChanged: (val) => ref
@@ -826,7 +826,7 @@ class _SettingsDiagnosticsScreenState
             SwitchListTile(
               title: const Text('Launch at Login'),
               subtitle: const Text(
-                'Automatically start SecureShare when you sign in to your desktop.',
+                'Automatically start Straight Send when you sign in to your desktop.',
               ),
               value: settings.launchAtLogin,
               onChanged: (val) => ref
@@ -876,7 +876,7 @@ class _SettingsDiagnosticsScreenState
           SwitchListTile(
             title: const Text('Unredacted Debug Logging'),
             subtitle: const Text(
-              'Includes exact file paths and IP addresses in secureshare.log (5 MB rolling cap). Keep disabled for privacy.',
+              'Includes exact file paths and IP addresses in straightsend.log (5 MB rolling cap). Keep disabled for privacy.',
             ),
             value: settings.unredactedLogging,
             onChanged: (val) => ref
@@ -1025,7 +1025,7 @@ class _SettingsDiagnosticsScreenState
                         Icon(Icons.shield_outlined, size: 18),
                         SizedBox(width: 8),
                         Text(
-                          'Linux Firewall Rules (53330–53349/tcp, 53318 & 5353/udp)',
+                          'Linux Firewall Rules (41330–41349/tcp, 41318 & 5353/udp)',
                           style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                         ),
                       ],

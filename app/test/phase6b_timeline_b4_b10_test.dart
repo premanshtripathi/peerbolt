@@ -72,7 +72,7 @@ void main() {
 
     test('FfiLinkSpeedTestResult parses throughput, RTT, and TCP_INFO metrics accurately', () {
       final res = FfiLinkSpeedTestResult.fromJson({
-        'resolved_addr': '192.168.1.42:53330',
+        'resolved_addr': '192.168.1.42:41330',
         'peer_name': 'Ubuntu Laptop',
         'cipher_suite': 'AES-256-GCM',
         'rtt_ms': 2,

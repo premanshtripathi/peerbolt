@@ -1,10 +1,10 @@
 # Project-level configuration.
 cmake_minimum_required(VERSION 3.14)
-project(secureshare_app LANGUAGES CXX)
+project(straightsend LANGUAGES CXX)
 
 # The name of the executable created for the application. Change this to change
 # the on-disk name of your application.
-set(BINARY_NAME "secureshare_app")
+set(BINARY_NAME "straightsend")
 
 # Explicitly opt in to modern CMake behaviors to avoid warnings with recent
 # versions of CMake.
@@ -107,8 +107,8 @@ install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   CONFIGURATIONS Profile;Release
   COMPONENT Runtime)
 
-# Bundle SecureShare Rust FFI DLL next to the executable
-set(SS_FFI_LIB "${CMAKE_CURRENT_SOURCE_DIR}/../../core/target/release/ss_ffi.dll")
+# Bundle Straight Send Rust FFI DLL next to the executable
+set(SS_FFI_LIB "${CMAKE_CURRENT_SOURCE_DIR}/../../core/target/release/stsend_ffi.dll")
 if(EXISTS "${SS_FFI_LIB}")
   install(FILES "${SS_FFI_LIB}" DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)
 endif()

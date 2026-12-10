@@ -13,14 +13,14 @@ void main() {
   group('#37 & #38 DiagnosticsExporter sanitization and export', () {
     test('strips Unix/Windows usernames and IPv4 addresses by default', () {
       const raw =
-          'Read failed /home/alice/secret.pdf and C:\\Users\\bob\\Downloads\\tax.pdf from 192.168.1.55:53330 (v0.0.1-dev)';
+          'Read failed /home/alice/secret.pdf and C:\\Users\\bob\\Downloads\\tax.pdf from 192.168.1.55:41330 (v0.0.1-dev)';
       final clean = DiagnosticsExporter.sanitizeText(raw);
       expect(clean.contains('alice'), isFalse);
       expect(clean.contains('bob'), isFalse);
       expect(clean.contains('192.168.1.55'), isFalse);
       expect(clean.contains('/home/<redacted>/secret.pdf'), isTrue);
       expect(clean.contains(r'C:\Users\<redacted>\Downloads\tax.pdf'), isTrue);
-      expect(clean.contains('<ip>:53330'), isTrue);
+      expect(clean.contains('<ip>:41330'), isTrue);
       expect(clean.contains('v0.0.1-dev'), isTrue);
 
       expect(DiagnosticsExporter.sanitizeText(raw, unredacted: true), raw);
@@ -75,7 +75,7 @@ void main() {
           'hardware_aes_gcm': 'true',
           'preferred_cipher': 'AES-256-GCM',
         },
-        localPort: 53330,
+        localPort: 41330,
         visibility: 'Contacts',
         linkPreference: 'all',
         interfaces: ifaces,

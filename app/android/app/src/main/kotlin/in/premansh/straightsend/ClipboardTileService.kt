@@ -1,4 +1,4 @@
-package dev.secureshare
+package `in`.premansh.straightsend
 
 import android.app.PendingIntent
 import android.content.Intent

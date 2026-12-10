@@ -13,7 +13,7 @@ void main() {
 
     test('diagnosePeerConnection classifies multicastBlocked, firewall, AP isolation, and subnet mismatch', () {
       const probeOk = FfiPeerProbeResult(
-        resolvedAddr: '192.168.1.50:53330',
+        resolvedAddr: '192.168.1.50:41330',
         rttMs: 3,
         peerIdHex: '00112233445566778899aabbccddeeff',
         displayName: 'Laptop',
@@ -25,7 +25,7 @@ void main() {
 
       final multicast = diagnosePeerConnection(
         localCidrs: const ['192.168.1.42/24'],
-        targetEndpoint: '192.168.1.50:53330',
+        targetEndpoint: '192.168.1.50:41330',
         discoveredViaLan: false,
         probeResult: probeOk,
       );
@@ -34,7 +34,7 @@ void main() {
 
       final firewall = diagnosePeerConnection(
         localCidrs: const ['192.168.1.42/24'],
-        targetEndpoint: '192.168.1.50:53330',
+        targetEndpoint: '192.168.1.50:41330',
         discoveredViaLan: true,
         probeError: 'Connection refused (os error 111)',
       );
@@ -42,7 +42,7 @@ void main() {
 
       final isolation = diagnosePeerConnection(
         localCidrs: const ['10.21.140.5/21'],
-        targetEndpoint: '10.21.141.80:53330',
+        targetEndpoint: '10.21.141.80:41330',
         discoveredViaLan: false,
         probeError: 'Connection timed out',
       );
@@ -50,7 +50,7 @@ void main() {
 
       final mismatch = diagnosePeerConnection(
         localCidrs: const ['192.168.1.42/24'],
-        targetEndpoint: '192.168.43.1:53330',
+        targetEndpoint: '192.168.43.1:41330',
         discoveredViaLan: false,
         probeError: 'Connection timed out',
       );

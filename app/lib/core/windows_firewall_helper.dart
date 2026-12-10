@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-/// Result of checking Windows Defender Firewall rules for SecureShare (#13).
+/// Result of checking Windows Defender Firewall rules for Straight Send (#13).
 enum WindowsFirewallStatus {
   notApplicable,
   allowed,
@@ -17,26 +17,26 @@ typedef FirewallProcessRunner = Future<ProcessResult> Function(
 );
 
 /// Windows Defender Firewall startup check and one-click/manual rule helper
-/// covering SecureShare's normative ports:
-/// - 53330-53349/tcp (transfer listener)
-/// - 53318/udp (LAN discovery beacon)
+/// covering Straight Send's normative ports:
+/// - 41330-41349/tcp (transfer listener)
+/// - 41318/udp (LAN discovery beacon)
 /// - 5353/udp (mDNS discovery)
 class WindowsFirewallHelper {
-  static const String tcpRuleName = 'SecureShare TCP (53330-53349)';
-  static const String udpDiscoveryRuleName = 'SecureShare UDP Discovery (53318)';
-  static const String mdnsRuleName = 'SecureShare mDNS (5353)';
+  static const String tcpRuleName = 'Straight Send TCP (41330-41349)';
+  static const String udpDiscoveryRuleName = 'Straight Send UDP Discovery (41318)';
+  static const String mdnsRuleName = 'Straight Send mDNS (5353)';
 
   static const List<String> _netshRuleCommands = [
-    'netsh advfirewall firewall add rule name="$tcpRuleName" dir=in action=allow protocol=TCP localport=53330-53349 profile=private,domain',
-    'netsh advfirewall firewall add rule name="$udpDiscoveryRuleName" dir=in action=allow protocol=UDP localport=53318 profile=private,domain',
+    'netsh advfirewall firewall add rule name="$tcpRuleName" dir=in action=allow protocol=TCP localport=41330-41349 profile=private,domain',
+    'netsh advfirewall firewall add rule name="$udpDiscoveryRuleName" dir=in action=allow protocol=UDP localport=41318 profile=private,domain',
     'netsh advfirewall firewall add rule name="$mdnsRuleName" dir=in action=allow protocol=UDP localport=5353 profile=private,domain',
   ];
 
   /// Copyable elevated prompt commands (newline-separated for PowerShell 5.1,
   /// PowerShell 7, and Command Prompt compatibility).
   static const String manualNetshCommand =
-      'netsh advfirewall firewall add rule name="$tcpRuleName" dir=in action=allow protocol=TCP localport=53330-53349 profile=private,domain\n'
-      'netsh advfirewall firewall add rule name="$udpDiscoveryRuleName" dir=in action=allow protocol=UDP localport=53318 profile=private,domain\n'
+      'netsh advfirewall firewall add rule name="$tcpRuleName" dir=in action=allow protocol=TCP localport=41330-41349 profile=private,domain\n'
+      'netsh advfirewall firewall add rule name="$udpDiscoveryRuleName" dir=in action=allow protocol=UDP localport=41318 profile=private,domain\n'
       'netsh advfirewall firewall add rule name="$mdnsRuleName" dir=in action=allow protocol=UDP localport=5353 profile=private,domain';
 
   static Future<ProcessResult> _defaultRunner(
@@ -58,7 +58,7 @@ class WindowsFirewallHelper {
   }
 
   /// Checks whether Windows Defender Firewall has enabled inbound Allow rules
-  /// for SecureShare's ports or for the currently running executable.
+  /// for Straight Send's ports or for the currently running executable.
   static Future<WindowsFirewallStatus> checkStatus({
     FirewallProcessRunner? runProcess,
     bool? isWindowsOverride,

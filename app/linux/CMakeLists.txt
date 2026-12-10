@@ -4,10 +4,10 @@ project(runner LANGUAGES CXX)
 
 # The name of the executable created for the application. Change this to change
 # the on-disk name of your application.
-set(BINARY_NAME "secureshare")
+set(BINARY_NAME "straightsend")
 # The unique GTK application identifier for this application. See:
 # https://wiki.gnome.org/HowDoI/ChooseApplicationID
-set(APPLICATION_ID "com.example.secureshare")
+set(APPLICATION_ID "in.premansh.straightsend")
 
 # Explicitly opt in to modern CMake behaviors to avoid warnings with recent
 # versions of CMake.
@@ -127,8 +127,8 @@ if(NOT CMAKE_BUILD_TYPE MATCHES "Debug")
     COMPONENT Runtime)
 endif()
 
-# Bundle SecureShare Rust FFI library
-set(SS_FFI_LIB "${CMAKE_CURRENT_SOURCE_DIR}/../../core/target/release/libss_ffi.so")
+# Bundle Straight Send Rust FFI library
+set(SS_FFI_LIB "${CMAKE_CURRENT_SOURCE_DIR}/../../core/target/release/libstsend_ffi.so")
 if(EXISTS "${SS_FFI_LIB}")
   install(FILES "${SS_FFI_LIB}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)
 endif()

@@ -229,7 +229,7 @@ bool FlutterWindow::OnCreate() {
 
   native_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
       flutter_controller_->engine()->messenger(),
-      "dev.secureshare/native",
+      "in.premansh.straightsend/native",
       &flutter::StandardMethodCodec::GetInstance());
   native_channel_->SetMethodCallHandler(
       [this](const flutter::MethodCall<flutter::EncodableValue>& call,
@@ -287,7 +287,7 @@ bool FlutterWindow::OnCreate() {
           result->Success(flutter::EncodableValue(true));
         } else if (method == "configureSystemTray") {
           bool enabled = false;
-          std::string status = "SecureShare - Ready";
+          std::string status = "Straight Send - Ready";
           bool has_peers = false;
           std::vector<std::pair<std::string, std::string>> peers;
           if (const auto* args = std::get_if<flutter::EncodableMap>(call.arguments())) {
@@ -358,13 +358,13 @@ bool FlutterWindow::OnCreate() {
               if (len > 0 && len < MAX_PATH) {
                 std::wstring quoted = std::wstring(L"\"") + exe_path + L"\"";
                 ok = RegSetValueExW(
-                         hkey, L"SecureShare", 0, REG_SZ,
+                         hkey, L"Straight Send", 0, REG_SZ,
                          reinterpret_cast<const BYTE*>(quoted.c_str()),
                          static_cast<DWORD>((quoted.size() + 1) * sizeof(wchar_t))) ==
                      ERROR_SUCCESS;
               }
             } else {
-              LSTATUS st = RegDeleteValueW(hkey, L"SecureShare");
+              LSTATUS st = RegDeleteValueW(hkey, L"Straight Send");
               ok = (st == ERROR_SUCCESS || st == ERROR_FILE_NOT_FOUND);
             }
             RegCloseKey(hkey);
@@ -379,14 +379,14 @@ bool FlutterWindow::OnCreate() {
                   0, KEY_QUERY_VALUE, &hkey) == ERROR_SUCCESS) {
             DWORD type = 0;
             DWORD size = 0;
-            enabled = (RegQueryValueExW(hkey, L"SecureShare", nullptr, &type, nullptr, &size) ==
+            enabled = (RegQueryValueExW(hkey, L"Straight Send", nullptr, &type, nullptr, &size) ==
                            ERROR_SUCCESS &&
                        type == REG_SZ && size > sizeof(wchar_t));
             RegCloseKey(hkey);
           }
           result->Success(flutter::EncodableValue(enabled));
         } else if (method == "showNotification") {
-          std::string title = "SecureShare";
+          std::string title = "Straight Send";
           std::string body;
           bool urgent = false;
           int notif_id = ++next_notif_id_;
@@ -610,8 +610,8 @@ void FlutterWindow::ShowTrayContextMenu(HWND hwnd) {
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   }
 
-  AppendMenuW(menu, MF_STRING, kTrayMenuOpenId, L"Open SecureShare");
-  AppendMenuW(menu, MF_STRING, kTrayMenuQuitId, L"Quit SecureShare");
+  AppendMenuW(menu, MF_STRING, kTrayMenuOpenId, L"Open Straight Send");
+  AppendMenuW(menu, MF_STRING, kTrayMenuQuitId, L"Quit Straight Send");
 
   POINT pt;
   GetCursorPos(&pt);

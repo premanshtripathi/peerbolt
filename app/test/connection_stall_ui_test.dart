@@ -26,7 +26,7 @@ void main() {
     );
     expect(hint, isNotNull);
     expect(hint, contains('AP client isolation'));
-    expect(hint, contains('53330–53349'));
+    expect(hint, contains('41330–41349'));
 
     notifier.dispose();
     await events.close();

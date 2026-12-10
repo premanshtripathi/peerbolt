@@ -1,4 +1,4 @@
-package dev.secureshare
+package `in`.premansh.straightsend
 
 import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
@@ -18,7 +18,7 @@ import androidx.core.app.NotificationCompat
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Android Foreground Service for SecureShare (§8.2, §9.4, Phase 5 #29 & Appendix C.2).
+ * Android Foreground Service for Straight Send (§8.2, §9.4, Phase 5 #29 & Appendix C.2).
  *
  * - Declares `dataSync|connectedDevice` foregroundServiceType.
  * - Acquires `PARTIAL_WAKE_LOCK` and `WIFI_MODE_FULL_LOW_LATENCY` (API 29+) strictly
@@ -30,16 +30,16 @@ import java.util.concurrent.atomic.AtomicLong
 class TransferService : Service() {
 
     companion object {
-        private const val TAG = "SecureShareFGS"
+        private const val TAG = "StraightSendFGS"
         const val CHANNEL_ID = "secureshare_transfer_channel"
-        const val NOTIFICATION_ID = 53330
+        const val NOTIFICATION_ID = 41330
         const val TIMEOUT_NOTIFICATION_ID = 53331
-        const val ACTION_START = "dev.secureshare.action.START"
-        const val ACTION_STOP = "dev.secureshare.action.STOP"
-        const val ACTION_START_STANDBY = "dev.secureshare.action.START_STANDBY"
-        const val ACTION_CANCEL_TRANSFER = "dev.secureshare.action.CANCEL_TRANSFER"
-        const val ACTION_TIMEOUT_PAUSE = "dev.secureshare.action.TIMEOUT_PAUSE"
-        const val ACTION_RESUME = "dev.secureshare.action.RESUME"
+        const val ACTION_START = "in.premansh.straightsend.action.START"
+        const val ACTION_STOP = "in.premansh.straightsend.action.STOP"
+        const val ACTION_START_STANDBY = "in.premansh.straightsend.action.START_STANDBY"
+        const val ACTION_CANCEL_TRANSFER = "in.premansh.straightsend.action.CANCEL_TRANSFER"
+        const val ACTION_TIMEOUT_PAUSE = "in.premansh.straightsend.action.TIMEOUT_PAUSE"
+        const val ACTION_RESUME = "in.premansh.straightsend.action.RESUME"
         const val EXTRA_TITLE = "extra_title"
         const val EXTRA_CONTENT = "extra_content"
         const val EXTRA_PROGRESS = "extra_progress"
@@ -176,7 +176,7 @@ class TransferService : Service() {
                 val pm = applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
                 wakeLock = pm?.newWakeLock(
                     PowerManager.PARTIAL_WAKE_LOCK,
-                    "SecureShare:TransferWakeLock"
+                    "StraightSend:TransferWakeLock"
                 )?.apply {
                     setReferenceCounted(false)
                 }
@@ -197,7 +197,7 @@ class TransferService : Service() {
                     @Suppress("DEPRECATION")
                     WifiManager.WIFI_MODE_FULL_HIGH_PERF
                 }
-                wifiLock = wm?.createWifiLock(lockMode, "SecureShare:TransferWifiLock")?.apply {
+                wifiLock = wm?.createWifiLock(lockMode, "StraightSend:TransferWifiLock")?.apply {
                     setReferenceCounted(false)
                 }
             }
@@ -313,7 +313,7 @@ class TransferService : Service() {
         createNotificationChannel()
         // Immediately promote in onCreate so a rapid stopService() before onStartCommand()
         // can never trigger ForegroundServiceDidNotStartInTimeException.
-        if (ensureForeground("SecureShare Active", "Preparing transfer...")) {
+        if (ensureForeground("Straight Send Active", "Preparing transfer...")) {
             acquireTransferLocks()
         }
     }
@@ -326,7 +326,7 @@ class TransferService : Service() {
                 isStandbyMode = false
                 releaseTransferLocks()
                 if (!isForegroundStarted) {
-                    ensureForeground("SecureShare", "Finishing transfer...", indeterminate = false, includeCancelAction = false)
+                    ensureForeground("Straight Send", "Finishing transfer...", indeterminate = false, includeCancelAction = false)
                 }
                 exitForeground()
                 stopSelf(startId)
@@ -362,7 +362,7 @@ class TransferService : Service() {
             ACTION_START_STANDBY -> {
                 isStandbyMode = true
                 releaseTransferLocks()
-                if (!ensureForeground("SecureShare Ready", "Discoverable on local network", indeterminate = false, includeCancelAction = false)) {
+                if (!ensureForeground("Straight Send Ready", "Discoverable on local network", indeterminate = false, includeCancelAction = false)) {
                     isStandbyMode = false
                     stopSelf(startId)
                 }
@@ -378,7 +378,7 @@ class TransferService : Service() {
                     stopSelf(startId)
                     return START_NOT_STICKY
                 }
-                val title = intent?.getStringExtra(EXTRA_TITLE) ?: "SecureShare Active"
+                val title = intent?.getStringExtra(EXTRA_TITLE) ?: "Straight Send Active"
                 val content = intent?.getStringExtra(EXTRA_CONTENT) ?: "File transfer in progress..."
                 val progress = intent?.getIntExtra(EXTRA_PROGRESS, 0) ?: 0
                 val max = intent?.getIntExtra(EXTRA_MAX, 0) ?: 0
@@ -442,7 +442,7 @@ class TransferService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "SecureShare Transfer Service",
+                "Straight Send Transfer Service",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
                 description = "Shows live transfer progress notifications and keeps connection alive"

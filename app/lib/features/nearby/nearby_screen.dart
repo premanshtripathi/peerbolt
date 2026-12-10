@@ -286,7 +286,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
           ttlSecs: 300,
         );
       } catch (_) {
-        return 'ss1://j?v=1&ip=$ip&p=$listenPort';
+        return 'stsend://j?v=1&ip=$ip&p=$listenPort';
       }
     }
 
@@ -331,7 +331,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                     ttlSecs: 300,
                   );
                 } catch (_) {
-                  cachedQr = 'ss1://j?v=1&ip=$activeIp&p=$listenPort';
+                  cachedQr = 'stsend://j?v=1&ip=$activeIp&p=$listenPort';
                 }
               } else {
                 cachedQr = buildQrForIp(activeIp);
@@ -1124,11 +1124,11 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
               setDialogState(() {
                 probeResult = null;
                 if (trimmed.startsWith('127.')) {
-                  errorText = 'Loopback 127.0.0.1 is this device itself — use the peer\'s LAN IP or SS- code.';
+                  errorText = 'Loopback 127.0.0.1 is this device itself — use the peer\'s LAN IP or ST- code.';
                 } else if (localIps.isEmpty && PairingCode.decodeSixDigitPin(trimmed) != null) {
-                  errorText = 'No local Wi-Fi/LAN detected for 6-digit PIN — connect to Wi-Fi or enter SS- code / ip:port.';
+                  errorText = 'No local Wi-Fi/LAN detected for 6-digit PIN — connect to Wi-Fi or enter ST- code / ip:port.';
                 } else {
-                  errorText = 'Enter a valid 6-digit PIN (e.g. 084-073), SS- code, or LAN ip:port.';
+                  errorText = 'Enter a valid 6-digit PIN (e.g. 084-073), ST- code, or LAN ip:port.';
                 }
               });
             }
@@ -1248,8 +1248,8 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                   controller: controller,
                   autofocus: true,
                   decoration: InputDecoration(
-                    labelText: '6-digit PIN, SS- code, or ip:port',
-                    hintText: '084-073 or 192.168.1.100:53330',
+                    labelText: '6-digit PIN, ST- code, or ip:port',
+                    hintText: '084-073 or 192.168.1.100:41330',
                     errorText: errorText,
                   ),
                   keyboardType: TextInputType.url,
@@ -1741,7 +1741,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Allow TCP 53330-53349 and UDP 53318/5353 on Private networks so nearby devices can discover and connect to this PC.',
+                      'Allow TCP 41330-41349 and UDP 41318/5353 on Private networks so nearby devices can discover and connect to this PC.',
                       style: TextStyle(
                         fontSize: 12,
                         color: Theme.of(context).colorScheme.onErrorContainer,

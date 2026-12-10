@@ -23,18 +23,18 @@
 	<key>LSMinimumSystemVersion</key>
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>NSHumanReadableCopyright</key>
-	<string>Copyright © 2026 SecureShare. All rights reserved.</string>
+	<string>Copyright © 2026 Straight Send. All rights reserved.</string>
 	<key>NSMainNibFile</key>
 	<string>MainMenu</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 
-	<!-- SecureShare macOS Privacy & Local Network Declarations (§8.4 & Appendix C.3) -->
+	<!-- Straight Send macOS Privacy & Local Network Declarations (§8.4 & Appendix C.3) -->
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Used to find nearby devices and send files directly to them over your local network.</string>
 	<key>NSBonjourServices</key>
 	<array>
-		<string>_secureshare._tcp</string>
+		<string>_straightsend._tcp</string>
 	</array>
 	<key>NSHighResolutionCapable</key>
 	<true/>

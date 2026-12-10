@@ -1,7 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- SecureShare Appendix C.2 & §8.2 Permission Matrix -->
+    <!-- Straight Send Appendix C.2 & §8.2 Permission Matrix -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
@@ -29,7 +29,7 @@
                      tools:ignore="ProtectedPermissions"/>
 
     <application
-        android:label="SecureShare"
+        android:label="Straight Send"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:requestLegacyExternalStorage="true">
@@ -49,17 +49,17 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-            <!-- Native Deep-Link Pairing Scheme ss1://j?... (§5.5, §8.2) -->
+            <!-- Native Deep-Link Pairing Scheme stsend://j?... (§5.5, §8.2) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
-                <data android:scheme="ss1"/>
+                <data android:scheme="stsend"/>
             </intent-filter>
 
         </activity>
 
-        <!-- SecureShare Foreground Transfer Service (§8.2 & Appendix C.2) -->
+        <!-- Straight Send Foreground Transfer Service (§8.2 & Appendix C.2) -->
         <service
             android:name=".TransferService"
             android:exported="false"
@@ -74,7 +74,7 @@
             android:exported="true"
             android:excludeFromRecents="true"
             android:noHistory="true"
-            android:taskAffinity="dev.secureshare.tile"
+            android:taskAffinity="in.premansh.straightsend.tile"
             android:theme="@style/QuickClipboardTheme">
             <intent-filter>
                 <action android:name="android.intent.action.SEND"/>

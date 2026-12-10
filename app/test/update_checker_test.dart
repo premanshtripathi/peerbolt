@@ -48,16 +48,16 @@ void main() {
           'Bluetooth low-power discovery option',
         ],
         'downloads': {
-          'linux': 'https://secureshare.premansh.in/downloads/linux',
+          'linux': 'https://straightsend.premansh.in/downloads/linux',
           'android': 'http://insecure.example.com/apk', // must be rejected
           'windows': 'javascript:alert(1)', // must be rejected
-          'default': 'https://secureshare.premansh.in/downloads',
+          'default': 'https://straightsend.premansh.in/downloads',
         },
       });
 
       final client = UpdateCheckerClient(
         compiledOut: false,
-        manifestUrl: 'https://secureshare.premansh.in/updates.json',
+        manifestUrl: 'https://straightsend.premansh.in/updates.json',
         currentVersion: '0.9.5',
         fetcher: (uri) async {
           calls++;
@@ -77,23 +77,23 @@ void main() {
       expect(result.manifest!.changelog.length, 2);
       expect(
         result.resolveDownloadUrl(osKey: 'linux'),
-        'https://secureshare.premansh.in/downloads/linux',
+        'https://straightsend.premansh.in/downloads/linux',
       );
       // Rejected non-HTTPS links must fall back to safe default HTTPS URL
       expect(
         result.resolveDownloadUrl(osKey: 'android'),
-        'https://secureshare.premansh.in/downloads',
+        'https://straightsend.premansh.in/downloads',
       );
       expect(
         result.resolveDownloadUrl(osKey: 'windows'),
-        'https://secureshare.premansh.in/downloads',
+        'https://straightsend.premansh.in/downloads',
       );
     });
 
     test('returns upToDate when installed version matches or exceeds latest_version', () async {
       final client = UpdateCheckerClient(
         compiledOut: false,
-        manifestUrl: 'https://secureshare.premansh.in/updates.json',
+        manifestUrl: 'https://straightsend.premansh.in/updates.json',
         currentVersion: '1.2.0',
         fetcher: (_) async => jsonEncode({
           'latest_version': '1.2.0',
@@ -111,7 +111,7 @@ void main() {
       var calls = 0;
       final client = UpdateCheckerClient(
         compiledOut: true,
-        manifestUrl: 'https://secureshare.premansh.in/updates.json',
+        manifestUrl: 'https://straightsend.premansh.in/updates.json',
         currentVersion: '0.0.1-dev',
         fetcher: (_) async {
           calls++;
@@ -130,7 +130,7 @@ void main() {
       var calls = 0;
       final client = UpdateCheckerClient(
         compiledOut: false,
-        manifestUrl: 'https://secureshare.premansh.in/updates.json',
+        manifestUrl: 'https://straightsend.premansh.in/updates.json',
         currentVersion: '0.0.1-dev',
         fetcher: (_) async {
           calls++;
@@ -155,7 +155,7 @@ void main() {
     test('fails silently offline or on malformed manifest without throwing', () async {
       final offlineClient = UpdateCheckerClient(
         compiledOut: false,
-        manifestUrl: 'https://secureshare.premansh.in/updates.json',
+        manifestUrl: 'https://straightsend.premansh.in/updates.json',
         currentVersion: '1.0.0',
         fetcher: (_) async => throw const SocketException('Network unreachable'),
       );
@@ -165,7 +165,7 @@ void main() {
 
       final badJsonClient = UpdateCheckerClient(
         compiledOut: false,
-        manifestUrl: 'https://secureshare.premansh.in/updates.json',
+        manifestUrl: 'https://straightsend.premansh.in/updates.json',
         currentVersion: '1.0.0',
         fetcher: (_) async => 'not-json',
       );

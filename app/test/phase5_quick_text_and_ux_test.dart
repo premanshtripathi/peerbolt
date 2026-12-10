@@ -4,16 +4,16 @@ import 'package:secureshare/core/quick_text_helper.dart';
 
 void main() {
   group('#34 QuickTextHelper', () {
-    test('detects .ssnote.txt filenames case-insensitively', () {
-      expect(QuickTextHelper.isQuickTextFilename('SecureShare_Note_20261203_153000.ssnote.txt'), isTrue);
-      expect(QuickTextHelper.isQuickTextFilename('/tmp/NOTE.SSNOTE.TXT'), isTrue);
+    test('detects .stnote.txt filenames case-insensitively', () {
+      expect(QuickTextHelper.isQuickTextFilename('StraightSend_Note_20261203_153000.stnote.txt'), isTrue);
+      expect(QuickTextHelper.isQuickTextFilename('/tmp/NOTE.STNOTE.TXT'), isTrue);
       expect(QuickTextHelper.isQuickTextFilename('readme.txt'), isFalse);
       expect(QuickTextHelper.isQuickTextFilename('archive.zip'), isFalse);
     });
 
-    test('builds deterministic .ssnote.txt filenames', () {
+    test('builds deterministic .stnote.txt filenames', () {
       final name = QuickTextHelper.buildNoteFilename(DateTime(2026, 12, 3, 9, 5, 7));
-      expect(name, 'SecureShare_Note_20261203_090507.ssnote.txt');
+      expect(name, 'StraightSend_Note_20261203_090507.stnote.txt');
       expect(QuickTextHelper.isQuickTextFilename(name), isTrue);
     });
 

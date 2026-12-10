@@ -1257,7 +1257,7 @@ class SecureShareEngineService {
   }
 
   String get rollingLogPath =>
-      _dataDir.isEmpty ? '' : '$_dataDir${Platform.pathSeparator}secureshare.log';
+      _dataDir.isEmpty ? '' : '$_dataDir${Platform.pathSeparator}straightsend.log';
 
   int get rollingLogTotalBytes {
     if (_dataDir.isEmpty) return 0;
@@ -3209,7 +3209,7 @@ String? buildStallDiagnosticHint(
 
   if (status.state == FfiSessionState.connecting) {
     return 'Taking longer than usual to connect (${elapsed.inSeconds}s). '
-        'Check if Wi-Fi AP client isolation is enabled, a firewall is blocking ports 53330–53349, '
+        'Check if Wi-Fi AP client isolation is enabled, a firewall is blocking ports 41330–41349, '
         'or the other device left the network.';
   }
   return 'Still waiting for the receiver to accept (${elapsed.inSeconds}s). '

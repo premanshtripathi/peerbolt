@@ -821,7 +821,7 @@ class FfiQrInfo {
       psk: json['psk'] as String?,
       sec: json['sec'] as String?,
       ip: json['ip'] as String? ?? '0.0.0.0',
-      port: (json['port'] as num?)?.toInt() ?? 53330,
+      port: (json['port'] as num?)?.toInt() ?? 41330,
       peerIdHex: json['peer_id_hex'] as String? ?? '',
       nonceHex: json['nonce_hex'] as String? ?? '',
     );

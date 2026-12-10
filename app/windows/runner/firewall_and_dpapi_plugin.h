@@ -1,6 +1,6 @@
 //
 //  firewall_and_dpapi_plugin.h
-//  SecureShare Windows Native Platform Helper (§5.1, §8.3 & Appendix C.4).
+//  Straight Send Windows Native Platform Helper (§5.1, §8.3 & Appendix C.4).
 //
 
 #pragma once

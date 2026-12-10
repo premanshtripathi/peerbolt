@@ -1,6 +1,6 @@
 //
 //  firewall_and_dpapi_plugin.cpp
-//  SecureShare Windows Native Platform Helper (§5.1, §8.3 & Appendix C.4).
+//  Straight Send Windows Native Platform Helper (§5.1, §8.3 & Appendix C.4).
 //
 
 #include "firewall_and_dpapi_plugin.h"
@@ -63,7 +63,7 @@ bool DpapiWrap(const uint8_t* raw_key, size_t len, std::vector<uint8_t>& out_blo
     // CRYPTPROTECT_UI_FORBIDDEN ensures zero modal UI prompts
     BOOL res = CryptProtectData(
         &data_in,
-        L"SecureShare Identity Master Key",
+        L"Straight Send Identity Master Key",
         nullptr, // Optional entropy
         nullptr, // Reserved
         nullptr, // Prompt struct
@@ -176,9 +176,9 @@ bool CheckFirewallRulesExist() {
         return false;
     }
 
-    // Probe if rule "SecureShare TCP" exists
+    // Probe if rule "Straight Send TCP" exists
     INetFwRule* rule = nullptr;
-    BSTR rule_name = SysAllocString(L"SecureShare TCP");
+    BSTR rule_name = SysAllocString(L"Straight Send TCP");
     hr = rules->Item(rule_name, &rule);
     SysFreeString(rule_name);
 
@@ -221,8 +221,8 @@ bool AddScopedFirewallRulesCom(const std::wstring& exe_path) {
     INetFwRule* tcp_rule = nullptr;
     hr = CoCreateInstance(__uuidof(NetFwRule), nullptr, CLSCTX_INPROC_SERVER, __uuidof(INetFwRule), reinterpret_cast<void**>(&tcp_rule));
     if (SUCCEEDED(hr) && tcp_rule) {
-        BSTR name = SysAllocString(L"SecureShare TCP");
-        BSTR desc = SysAllocString(L"SecureShare direct device-to-device transfer");
+        BSTR name = SysAllocString(L"Straight Send TCP");
+        BSTR desc = SysAllocString(L"Straight Send direct device-to-device transfer");
         BSTR prog = SysAllocString(exe_path.c_str());
         BSTR ports = SysAllocString(L"53330");
         BSTR remote_ips = SysAllocString(L"LocalSubnet,169.254.0.0/16,fe80::/10");
@@ -252,8 +252,8 @@ bool AddScopedFirewallRulesCom(const std::wstring& exe_path) {
     INetFwRule* udp_rule = nullptr;
     hr = CoCreateInstance(__uuidof(NetFwRule), nullptr, CLSCTX_INPROC_SERVER, __uuidof(INetFwRule), reinterpret_cast<void**>(&udp_rule));
     if (SUCCEEDED(hr) && udp_rule) {
-        BSTR name = SysAllocString(L"SecureShare UDP");
-        BSTR desc = SysAllocString(L"SecureShare discovery beacons and mDNS");
+        BSTR name = SysAllocString(L"Straight Send UDP");
+        BSTR desc = SysAllocString(L"Straight Send discovery beacons and mDNS");
         BSTR prog = SysAllocString(exe_path.c_str());
         BSTR ports = SysAllocString(L"5353,53318");
         BSTR remote_ips = SysAllocString(L"LocalSubnet,169.254.0.0/16,fe80::/10");

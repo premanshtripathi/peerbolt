@@ -1,4 +1,4 @@
-package dev.secureshare
+package `in`.premansh.straightsend
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -76,7 +76,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Android Native Platform Plugin for SecureShare (§5.1, §8.2, §9.4 & Appendix C.2).
+ * Android Native Platform Plugin for Straight Send (§5.1, §8.2, §9.4 & Appendix C.2).
  *
  * Implements:
  * 1. Android Keystore AES-256-GCM hardware-backed KeyWrap (StrongBox with TEE fallback).
@@ -136,9 +136,9 @@ class TransferPlatformPlugin :
     private val tierBPrecreateDispatcher = Dispatchers.IO.limitedParallelism(8)
 
     companion object {
-        const val CHANNEL_NAME = "dev.secureshare/native"
+        const val CHANNEL_NAME = "in.premansh.straightsend/native"
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
-        private const val KEYWRAP_ALIAS = "SecureShareIdentityKeyWrap"
+        private const val KEYWRAP_ALIAS = "StraightSendIdentityKeyWrap"
         private const val REQ_CODE_POST_NOTIFICATIONS = 9004
 
         @Volatile
@@ -253,13 +253,13 @@ class TransferPlatformPlugin :
             "getOsVersion" -> result.success(getOsVersionInternal())
             "releaseMulticastLock" -> releaseMulticastLockInternal(result)
             "startForegroundTransferService" -> {
-                val title = call.argument<String>("title") ?: "SecureShare Active"
+                val title = call.argument<String>("title") ?: "Straight Send Active"
                 val content = call.argument<String>("content") ?: "Transferring files..."
                 val sessionId = (call.argument<Number>("session"))?.toInt() ?: 0
                 startForegroundService(title, content, sessionId, result)
             }
             "updateForegroundTransferNotification" -> {
-                val title = call.argument<String>("title") ?: "SecureShare Active"
+                val title = call.argument<String>("title") ?: "Straight Send Active"
                 val content = call.argument<String>("content") ?: "Transferring files..."
                 val progress = (call.argument<Number>("progress"))?.toInt() ?: 0
                 val max = (call.argument<Number>("max"))?.toInt() ?: 0
@@ -279,7 +279,7 @@ class TransferPlatformPlugin :
                 result.success(updated)
             }
             "showNotification" -> {
-                val title = call.argument<String>("title") ?: "SecureShare"
+                val title = call.argument<String>("title") ?: "Straight Send"
                 val body = call.argument<String>("body") ?: ""
                 val urgent = call.argument<Boolean>("urgent") ?: false
                 val id = (call.argument<Number>("id"))?.toInt()
@@ -546,7 +546,7 @@ class TransferPlatformPlugin :
                 result.success(true)
             }
         } catch (e: Exception) {
-            android.util.Log.e("SecureShareOpen", "Failed opening $path", e)
+            android.util.Log.e("StraightSendOpen", "Failed opening $path", e)
             result.success(false)
         }
     }
@@ -583,7 +583,7 @@ class TransferPlatformPlugin :
             ctx.startActivity(dlIntent)
             result.success(true)
         } catch (e: Exception) {
-            android.util.Log.e("SecureShareOpen", "Failed opening folder $path", e)
+            android.util.Log.e("StraightSendOpen", "Failed opening folder $path", e)
             result.success(false)
         }
     }
@@ -636,9 +636,9 @@ class TransferPlatformPlugin :
         }
         try {
             val relativePath = if (subdir.isEmpty()) {
-                "Download/SecureShare"
+                "Download/StraightSend"
             } else {
-                "Download/SecureShare/$subdir"
+                "Download/StraightSend/$subdir"
             }
 
             val values = ContentValues().apply {
@@ -681,7 +681,7 @@ class TransferPlatformPlugin :
                     async(tierBPrecreateDispatcher) {
                         val displayName = item["displayName"] ?: "file.part"
                         val subdir = item["subdir"] ?: ""
-                        val relativePath = if (subdir.isEmpty()) "Download/SecureShare" else "Download/SecureShare/$subdir"
+                        val relativePath = if (subdir.isEmpty()) "Download/StraightSend" else "Download/StraightSend/$subdir"
 
                         val values = ContentValues().apply {
                             put(MediaStore.Downloads.DISPLAY_NAME, displayName)
@@ -833,7 +833,7 @@ class TransferPlatformPlugin :
         try {
             if (multicastLock == null) {
                 val wifi = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-                multicastLock = wifi.createMulticastLock("SecureShareMulticastLock").apply {
+                multicastLock = wifi.createMulticastLock("StraightSendMulticastLock").apply {
                     setReferenceCounted(true)
                 }
             }
@@ -1330,7 +1330,7 @@ class TransferPlatformPlugin :
                 if (cm == null) {
                     result.success(false)
                 } else {
-                    cm.setPrimaryClip(android.content.ClipData.newPlainText("SecureShare", text))
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("Straight Send", text))
                     result.success(true)
                 }
             } catch (_: Exception) {
@@ -1460,13 +1460,13 @@ class TransferPlatformPlugin :
     }
 
     private fun resolveTreeUriToPath(uri: Uri): String? {
-        android.util.Log.d("SecureSharePicker", "Tree URI selected: $uri (authority=${uri.authority})")
+        android.util.Log.d("StraightSendPicker", "Tree URI selected: $uri (authority=${uri.authority})")
         val docId = try {
             DocumentsContract.getTreeDocumentId(uri)
         } catch (_: Exception) {
             null
         }
-        android.util.Log.d("SecureSharePicker", "Tree docId: $docId")
+        android.util.Log.d("StraightSendPicker", "Tree docId: $docId")
 
         if ("com.android.providers.downloads.documents" == uri.authority) {
             if (docId != null && docId.startsWith("raw:")) {
@@ -1499,7 +1499,7 @@ class TransferPlatformPlugin :
             dir.mkdirs()
         }
         val resolved = if (dir.exists() && dir.isDirectory) dir.absolutePath else null
-        android.util.Log.d("SecureSharePicker", "Resolved tree path: $resolved")
+        android.util.Log.d("StraightSendPicker", "Resolved tree path: $resolved")
         return resolved
     }
 
@@ -1913,7 +1913,7 @@ class TransferPlatformPlugin :
             if (mgr != null && mgr.getNotificationChannel(channelId) == null) {
                 val ch = NotificationChannel(
                     channelId,
-                    if (urgent) "SecureShare Incoming Alerts" else "SecureShare Updates",
+                    if (urgent) "Straight Send Incoming Alerts" else "Straight Send Updates",
                     if (urgent) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_DEFAULT
                 ).apply {
                     description = "Incoming offers, pairing codes, clipboard drops, and transfer status"
@@ -2092,7 +2092,7 @@ class TransferPlatformPlugin :
 
     private fun getPublicDownloadsDirInternal(): String {
         val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        return File(downloads, "SecureShare").absolutePath
+        return File(downloads, "StraightSend").absolutePath
     }
 
 
@@ -2213,7 +2213,7 @@ class TransferPlatformPlugin :
 
     /**
      * Starts an Android `LocalOnlyHotspot` (API 26+) and reads back its real SSID, passphrase,
-     * security type, band, and IPv4 address for dual `ss1://` + `WIFI:` QR pairing (#41d / C7-Android).
+     * security type, band, and IPv4 address for dual `stsend://` + `WIFI:` QR pairing (#41d / C7-Android).
      */
     private fun startLocalOnlyHotspotInternal(result: Result) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {

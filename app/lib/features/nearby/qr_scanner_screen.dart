@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:permission_handler/permission_handler.dart';
 
-/// Camera QR scanner for Android pairing (`ss1://`, `SS-`, 6-digit PIN, or `WIFI:`).
+/// Camera QR scanner for Android pairing (`stsend://`, `ST-`, 6-digit PIN, or `WIFI:`).
 class QrScannerScreen extends StatefulWidget {
   const QrScannerScreen({super.key});
 

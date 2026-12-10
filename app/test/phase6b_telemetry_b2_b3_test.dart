@@ -85,7 +85,7 @@ void main() {
         hasPlaintextIdentityKeyFile: false,
         defaultCollisionPolicy: 'autoRename',
         cryptoBackend: const {'resolver': 'ring'},
-        localPort: 53330,
+        localPort: 41330,
         visibility: 'everyone',
         linkPreference: 'all',
         interfaces: const [],

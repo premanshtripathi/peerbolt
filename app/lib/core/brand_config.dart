@@ -4,13 +4,13 @@
 /// the Phase 7 rebrand (#42) and Phase 8 website/API cutover (#49) require zero
 /// scattered string hunts across the codebase.
 class BrandConfig {
-  static const String appName = 'SecureShare';
+  static const String appName = 'Straight Send';
   static const String appVersion = '0.0.1-dev';
 
   /// Public project site host (override via `--dart-define=SITE_DOMAIN=...`).
   static const String siteDomain = String.fromEnvironment(
     'SITE_DOMAIN',
-    defaultValue: 'secureshare.premansh.in',
+    defaultValue: 'straightsend.premansh.in',
   );
 
   static String get websiteUrl => 'https://$siteDomain';

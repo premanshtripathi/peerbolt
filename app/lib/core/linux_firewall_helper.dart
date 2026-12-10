@@ -1,7 +1,7 @@
 import 'dart:io';
 
 /// One-line Linux firewall helper commands covering SecureShare's normative
-/// listener range (53330-53349/tcp), UDP discovery beacon (53318/udp), and mDNS (5353/udp) (#14).
+/// listener range (41330-41349/tcp), UDP discovery beacon (41318/udp), and mDNS (5353/udp) (#14).
 class LinuxFirewallHint {
   final String toolName;
   final String command;
@@ -14,13 +14,13 @@ class LinuxFirewallHint {
   static const LinuxFirewallHint firewalld = LinuxFirewallHint(
     toolName: 'firewalld (Fedora / openSUSE / RHEL)',
     command:
-        'sudo firewall-cmd --permanent --add-port=53330-53349/tcp --add-port=53318/udp --add-service=mdns && sudo firewall-cmd --reload',
+        'sudo firewall-cmd --permanent --add-port=41330-41349/tcp --add-port=41318/udp --add-service=mdns && sudo firewall-cmd --reload',
   );
 
   static const LinuxFirewallHint ufw = LinuxFirewallHint(
     toolName: 'UFW (Ubuntu / Debian / Mint)',
     command:
-        'sudo ufw allow 53330:53349/tcp && sudo ufw allow 53318/udp && sudo ufw allow 5353/udp',
+        'sudo ufw allow 41330:41349/tcp && sudo ufw allow 41318/udp && sudo ufw allow 5353/udp',
   );
 
   /// Returns the preferred firewall command for this Linux host based on installed binaries,

@@ -108,7 +108,7 @@ void main() {
       peerOsVersion: 'Ubuntu 26.04',
       localOsVersion: 'Windows 11 Build 26100',
       cipherSuite: 'AES-256-GCM',
-      errorDetail: 'Failed connecting to 192.168.1.42:53330 at /home/alice/tmp',
+      errorDetail: 'Failed connecting to 192.168.1.42:41330 at /home/alice/tmp',
     );
 
     final anon = rec.toAnonymizedJson();

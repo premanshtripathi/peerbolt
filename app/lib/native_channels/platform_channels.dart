@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 import '../core/share_intent_model.dart';
 import '../core/link_intelligence.dart';
 
-/// Dart wrapper over native platform method channel (`dev.secureshare/native`)
+/// Dart wrapper over native platform method channel (`in.premansh.straightsend/native`)
 /// per §3.6, §8.1, §8.2, §8.3, and Phase 5 (#29, #30).
 typedef NotificationActionMap = Map<String, String>;
 
@@ -62,7 +62,7 @@ class LocalOnlyHotspotInfo {
 }
 
 class SecureSharePlatformChannel {
-  static const MethodChannel _channel = MethodChannel('dev.secureshare/native');
+  static const MethodChannel _channel = MethodChannel('in.premansh.straightsend/native');
   static bool _callbacksRegistered = false;
 
   static final StreamController<int> _notificationCancelController =
@@ -88,7 +88,7 @@ class SecureSharePlatformChannel {
   static Stream<int> get notificationCancelStream =>
       _notificationCancelController.stream;
 
-  /// Fires when Android delivers a Share Sheet / `ss1://` intent (#30) or desktop receives dropped files (#31).
+  /// Fires when Android delivers a Share Sheet / `stsend://` intent (#30) or desktop receives dropped files (#31).
   static Stream<PendingSharePayload> get sharedContentStream =>
       _sharedContentController.stream;
 
@@ -151,7 +151,7 @@ class SecureSharePlatformChannel {
     });
   }
 
-  /// Consumes any cold-start Android Share Sheet or `ss1://` deep-link payload (#30).
+  /// Consumes any cold-start Android Share Sheet or `stsend://` deep-link payload (#30).
   static Future<PendingSharePayload?> consumeInitialShare() async {
     if (!Platform.isAndroid) return null;
     ensureNativeCallbacksRegistered();
@@ -285,7 +285,7 @@ class SecureSharePlatformChannel {
   /// Builds the XDG autostart `.desktop` file path for Linux (#41f / F3).
   static String? resolveLinuxAutostartPath({
     Map<String, String>? env,
-    String fileName = 'secureshare.desktop',
+    String fileName = 'straightsend.desktop',
   }) {
     final e = env ?? Platform.environment;
     final xdg = e['XDG_CONFIG_HOME']?.trim();

@@ -218,4 +218,47 @@ class DiagnosticsExporter {
     await file.writeAsString(encoded, flush: true);
     return file.path;
   }
+
+  /// Builds a pre-filled GitHub issue URL referencing the sanitized diagnostics bundle (#41f / F8).
+  static String buildGitHubIssueUrl({
+    required String baseIssueUrl,
+    required String appName,
+    required String appVersion,
+    required String platform,
+    String? osVersion,
+    String? cryptoBackend,
+    String? savedFileName,
+  }) {
+    final baseUri = Uri.parse(baseIssueUrl);
+    final osLine = (osVersion != null && osVersion.trim().isNotEmpty)
+        ? '$platform ($osVersion)'
+        : platform;
+    final bodyLines = <String>[
+      '### Describe the issue',
+      '<!-- Briefly describe what happened and what you expected. -->',
+      '',
+      '### Steps to reproduce',
+      '1. ',
+      '2. ',
+      '',
+      '### Environment (auto-filled)',
+      '- **App:** $appName $appVersion',
+      '- **OS:** $osLine',
+      if (cryptoBackend != null && cryptoBackend.trim().isNotEmpty)
+        '- **Crypto backend:** $cryptoBackend',
+      '',
+      '### Sanitized Diagnostics',
+      if (savedFileName != null && savedFileName.trim().isNotEmpty)
+        'Attached/copied sanitized diagnostics (`$savedFileName` — usernames, file paths, and IP addresses stripped).'
+      else
+        'The sanitized diagnostics JSON has been copied to your clipboard — paste it inside a code block below:',
+      '```json',
+      '<!-- Paste sanitized diagnostics JSON here -->',
+      '```',
+    ];
+    final query = Map<String, String>.from(baseUri.queryParameters);
+    query['title'] = '[$platform] ';
+    query['body'] = bodyLines.join('\n');
+    return baseUri.replace(queryParameters: query).toString();
+  }
 }

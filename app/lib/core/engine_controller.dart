@@ -341,6 +341,8 @@ class SecureShareEngineService {
     _androidNotifCancelSub = null;
     _traySendClipboardSub?.cancel();
     _traySendClipboardSub = null;
+    _clipboardAutoClearTimer?.cancel();
+    _clipboardAutoClearTimer = null;
     _notifActionSub?.cancel();
     _notifActionSub = null;
     _quickClipSendSub?.cancel();
@@ -445,6 +447,10 @@ class SecureShareEngineService {
   bool _unredactedLogging = false;
   bool _dimScreenWhileTransferring = false;
   bool _minimizeToTray = Platform.isLinux || Platform.isWindows || Platform.isMacOS;
+  bool _systemTrayAvailable = true;
+  bool _launchAtLogin = false;
+  int _clipboardAutoClearSeconds = 0;
+  Timer? _clipboardAutoClearTimer;
   bool _anonymousStatsEnabled = false;
   bool _anonymousStatsPromptDismissed = false;
   late final AnonymousStatsClient _statsClient = AnonymousStatsClient();
@@ -781,6 +787,9 @@ class SecureShareEngineService {
       var didAutoCopy = false;
       if (shouldAutoCopy) {
         didAutoCopy = await SecureSharePlatformChannel.writeClipboardText(content);
+        if (didAutoCopy && _clipboardAutoClearSeconds > 0) {
+          _scheduleClipboardAutoClear(content, _clipboardAutoClearSeconds);
+        }
       }
       _quickTextController.add(
         ReceivedQuickTextEvent(
@@ -919,6 +928,17 @@ class SecureShareEngineService {
   bool get unredactedLogging => _unredactedLogging;
   bool get dimScreenWhileTransferring => _dimScreenWhileTransferring;
   bool get minimizeToTray => _minimizeToTray;
+  bool get systemTrayAvailable => _systemTrayAvailable;
+  bool get launchAtLogin => _launchAtLogin;
+  int get clipboardAutoClearSeconds => _clipboardAutoClearSeconds;
+
+  void _scheduleClipboardAutoClear(String copiedText, int seconds) {
+    _clipboardAutoClearTimer?.cancel();
+    if (seconds <= 0) return;
+    _clipboardAutoClearTimer = Timer(Duration(seconds: seconds), () {
+      unawaited(SecureSharePlatformChannel.clearClipboardIfMatches(copiedText));
+    });
+  }
   String get androidThermalStatus => _androidThermalStatus;
   bool get isThermalThrottling =>
       _androidThermalStatus == 'severe' ||
@@ -950,6 +970,8 @@ class SecureShareEngineService {
         unredactedLogging: _unredactedLogging,
         dimScreenWhileTransferring: _dimScreenWhileTransferring,
         minimizeToTray: _minimizeToTray,
+        launchAtLogin: _launchAtLogin,
+        clipboardAutoClearSeconds: _clipboardAutoClearSeconds,
         anonymousStatsEnabled: !isTelemetryCompiledOut && _anonymousStatsEnabled,
         anonymousStatsPromptDismissed:
             isTelemetryCompiledOut || _anonymousStatsPromptDismissed,
@@ -995,6 +1017,8 @@ class SecureShareEngineService {
         'unredactedLogging': _unredactedLogging,
         'dimScreenWhileTransferring': _dimScreenWhileTransferring,
         'minimizeToTray': _minimizeToTray,
+        'launchAtLogin': _launchAtLogin,
+        'clipboardAutoClearSeconds': _clipboardAutoClearSeconds,
         'anonymousStatsEnabled': _anonymousStatsEnabled,
         'anonymousStatsPromptDismissed': _anonymousStatsPromptDismissed,
         'autoUpdateCheckEnabled': _autoUpdateCheckEnabled,
@@ -1385,6 +1409,17 @@ class SecureShareEngineService {
     _dimScreenWhileTransferring = (saved['dimScreenWhileTransferring'] as bool?) ?? false;
     final defaultTray = Platform.isLinux || Platform.isWindows || Platform.isMacOS;
     _minimizeToTray = (saved['minimizeToTray'] as bool?) ?? defaultTray;
+    _launchAtLogin = (saved['launchAtLogin'] as bool?) ?? false;
+    final savedAutoClear = (saved['clipboardAutoClearSeconds'] as num?)?.toInt() ?? 0;
+    _clipboardAutoClearSeconds = savedAutoClear < 0 ? 0 : savedAutoClear;
+    if (defaultTray) {
+      final nativeAutostart = await SecureSharePlatformChannel.isLaunchAtLoginEnabled();
+      if (saved['launchAtLogin'] == null) {
+        _launchAtLogin = nativeAutostart;
+      } else if (_launchAtLogin != nativeAutostart) {
+        unawaited(SecureSharePlatformChannel.setLaunchAtLogin(_launchAtLogin));
+      }
+    }
     _anonymousStatsEnabled = !BrandConfig.telemetryCompiledOut &&
         ((saved['anonymousStatsEnabled'] as bool?) ?? false);
     _anonymousStatsPromptDismissed = BrandConfig.telemetryCompiledOut ||
@@ -1421,6 +1456,8 @@ class SecureShareEngineService {
     bool? unredactedLogging,
     bool? dimScreenWhileTransferring,
     bool? minimizeToTray,
+    bool? launchAtLogin,
+    int? clipboardAutoClearSeconds,
     bool? anonymousStatsEnabled,
     bool? anonymousStatsPromptDismissed,
     bool? autoUpdateCheckEnabled,
@@ -1483,6 +1520,20 @@ class SecureShareEngineService {
     if (minimizeToTray != null) {
       _minimizeToTray = minimizeToTray;
       _syncDesktopTray();
+    }
+    if (launchAtLogin != null) {
+      _launchAtLogin = launchAtLogin;
+      if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
+        unawaited(SecureSharePlatformChannel.setLaunchAtLogin(_launchAtLogin));
+      }
+    }
+    if (clipboardAutoClearSeconds != null) {
+      _clipboardAutoClearSeconds =
+          clipboardAutoClearSeconds < 0 ? 0 : clipboardAutoClearSeconds;
+      if (_clipboardAutoClearSeconds == 0) {
+        _clipboardAutoClearTimer?.cancel();
+        _clipboardAutoClearTimer = null;
+      }
     }
     if (anonymousStatsEnabled != null) {
       _anonymousStatsEnabled = !isTelemetryCompiledOut && anonymousStatsEnabled;
@@ -2048,13 +2099,14 @@ class SecureShareEngineService {
     final traySig = '$_minimizeToTray|$statusLabel|${clipboardPeers.map((e) => '${e['peerId']}:${e['displayName']}').join(',')}';
     if (traySig == _lastTraySig) return;
     _lastTraySig = traySig;
-    unawaited(
-      SecureSharePlatformChannel.configureSystemTray(
+    unawaited(() async {
+      final available = await SecureSharePlatformChannel.configureSystemTray(
         enabled: _minimizeToTray,
         statusLabel: statusLabel,
         clipboardPeers: clipboardPeers,
-      ),
-    );
+      );
+      _systemTrayAvailable = available;
+    }());
   }
 
   FfiPeerInfo? findOnlinePeerById(String peerId, {String? fallbackName}) {
@@ -3372,6 +3424,8 @@ class AppSettings {
   final bool unredactedLogging;
   final bool dimScreenWhileTransferring;
   final bool minimizeToTray;
+  final bool launchAtLogin;
+  final int clipboardAutoClearSeconds;
   final bool anonymousStatsEnabled;
   final bool anonymousStatsPromptDismissed;
   final bool autoUpdateCheckEnabled;
@@ -3386,6 +3440,8 @@ class AppSettings {
     this.unredactedLogging = false,
     this.dimScreenWhileTransferring = false,
     this.minimizeToTray = false,
+    this.launchAtLogin = false,
+    this.clipboardAutoClearSeconds = 0,
     this.anonymousStatsEnabled = false,
     this.anonymousStatsPromptDismissed = true,
     this.autoUpdateCheckEnabled = true,
@@ -3418,6 +3474,8 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
     bool? unredactedLogging,
     bool? dimScreenWhileTransferring,
     bool? minimizeToTray,
+    bool? launchAtLogin,
+    int? clipboardAutoClearSeconds,
     bool? anonymousStatsEnabled,
     bool? anonymousStatsPromptDismissed,
     bool? autoUpdateCheckEnabled,
@@ -3433,6 +3491,8 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
       unredactedLogging: unredactedLogging,
       dimScreenWhileTransferring: dimScreenWhileTransferring,
       minimizeToTray: minimizeToTray,
+      launchAtLogin: launchAtLogin,
+      clipboardAutoClearSeconds: clipboardAutoClearSeconds,
       anonymousStatsEnabled: anonymousStatsEnabled,
       anonymousStatsPromptDismissed: anonymousStatsPromptDismissed,
       autoUpdateCheckEnabled: autoUpdateCheckEnabled,

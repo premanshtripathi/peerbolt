@@ -338,6 +338,53 @@ bool FlutterWindow::OnCreate() {
           result->Success(flutter::EncodableValue(true));
         } else if (method == "isWindowFocused") {
           result->Success(flutter::EncodableValue(IsWindowFocusedNow()));
+        } else if (method == "setLaunchAtLogin") {
+          bool enabled = false;
+          if (const auto* args = std::get_if<flutter::EncodableMap>(call.arguments())) {
+            auto it = args->find(flutter::EncodableValue("enabled"));
+            if (it != args->end()) {
+              if (const auto* b = std::get_if<bool>(&it->second)) enabled = *b;
+            }
+          }
+          bool ok = false;
+          HKEY hkey = nullptr;
+          if (RegCreateKeyExW(
+                  HKEY_CURRENT_USER,
+                  L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+                  0, nullptr, 0, KEY_SET_VALUE, nullptr, &hkey, nullptr) == ERROR_SUCCESS) {
+            if (enabled) {
+              wchar_t exe_path[MAX_PATH] = {0};
+              DWORD len = GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
+              if (len > 0 && len < MAX_PATH) {
+                std::wstring quoted = std::wstring(L"\"") + exe_path + L"\"";
+                ok = RegSetValueExW(
+                         hkey, L"SecureShare", 0, REG_SZ,
+                         reinterpret_cast<const BYTE*>(quoted.c_str()),
+                         static_cast<DWORD>((quoted.size() + 1) * sizeof(wchar_t))) ==
+                     ERROR_SUCCESS;
+              }
+            } else {
+              LSTATUS st = RegDeleteValueW(hkey, L"SecureShare");
+              ok = (st == ERROR_SUCCESS || st == ERROR_FILE_NOT_FOUND);
+            }
+            RegCloseKey(hkey);
+          }
+          result->Success(flutter::EncodableValue(ok));
+        } else if (method == "isLaunchAtLoginEnabled") {
+          bool enabled = false;
+          HKEY hkey = nullptr;
+          if (RegOpenKeyExW(
+                  HKEY_CURRENT_USER,
+                  L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+                  0, KEY_QUERY_VALUE, &hkey) == ERROR_SUCCESS) {
+            DWORD type = 0;
+            DWORD size = 0;
+            enabled = (RegQueryValueExW(hkey, L"SecureShare", nullptr, &type, nullptr, &size) ==
+                           ERROR_SUCCESS &&
+                       type == REG_SZ && size > sizeof(wchar_t));
+            RegCloseKey(hkey);
+          }
+          result->Success(flutter::EncodableValue(enabled));
         } else if (method == "showNotification") {
           std::string title = "SecureShare";
           std::string body;

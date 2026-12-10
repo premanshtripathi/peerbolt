@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../../core/linux_firewall_helper.dart';
 import '../../core/windows_firewall_helper.dart';
 import '../../core/pairing_code.dart';
+import '../../core/peer_sorting.dart';
 import 'qr_scanner_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:file_picker/file_picker.dart';
@@ -1652,7 +1653,12 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final peers = ref.watch(peersProvider);
+    final rawPeers = ref.watch(peersProvider);
+    final history = ref.watch(transferHistoryProvider);
+    final peers = sortPeersByPriority(
+      rawPeers,
+      recencyIndex: buildPeerRecencyIndex(history),
+    );
     final pendingShare = ref.watch(pendingShareProvider);
     final mutedPeers = ref.watch(mutedOfferPeersProvider);
     final isDesktop = Platform.isLinux || Platform.isWindows || Platform.isMacOS;

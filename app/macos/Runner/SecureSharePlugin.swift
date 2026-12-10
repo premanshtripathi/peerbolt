@@ -9,6 +9,7 @@ import Darwin
 import Network
 import CryptoKit
 import Security
+import ServiceManagement
 import UserNotifications
 
 public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCenterDelegate {
@@ -202,9 +203,83 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
             }
             unwrapIdentityKeyInternal(wrappedHex: wrappedHex, result: result)
 
+        case "setLaunchAtLogin":
+            let args = call.arguments as? [String: Any]
+            let enabled = (args?["enabled"] as? Bool) ?? false
+            result(setLaunchAtLoginInternal(enabled: enabled))
+
+        case "isLaunchAtLoginEnabled":
+            result(isLaunchAtLoginEnabledInternal())
+
         default:
             result(FlutterMethodNotImplemented)
         }
+    }
+
+    // MARK: - Launch at Login (#41f / F3)
+
+    private func launchAgentPlistURL() -> URL? {
+        guard let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        return library
+            .appendingPathComponent("LaunchAgents", isDirectory: true)
+            .appendingPathComponent("dev.secureshare.autostart.plist")
+    }
+
+    private func setLaunchAtLoginInternal(enabled: Bool) -> Bool {
+        if #available(macOS 13.0, *) {
+            do {
+                if enabled {
+                    try SMAppService.mainApp.register()
+                } else {
+                    try SMAppService.mainApp.unregister()
+                }
+                return true
+            } catch {
+                // Fall back to user LaunchAgent plist when running ad-hoc / unsigned
+            }
+        }
+        guard let plistUrl = launchAgentPlistURL(),
+              let execPath = Bundle.main.executablePath else {
+            return false
+        }
+        do {
+            if enabled {
+                try FileManager.default.createDirectory(
+                    at: plistUrl.deletingLastPathComponent(),
+                    withIntermediateDirectories: true
+                )
+                let plist: [String: Any] = [
+                    "Label": "dev.secureshare.autostart",
+                    "ProgramArguments": [execPath],
+                    "RunAtLoad": true,
+                ]
+                let data = try PropertyListSerialization.data(
+                    fromPropertyList: plist,
+                    format: .xml,
+                    options: 0
+                )
+                try data.write(to: plistUrl, options: .atomic)
+            } else if FileManager.default.fileExists(atPath: plistUrl.path) {
+                try FileManager.default.removeItem(at: plistUrl)
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private func isLaunchAtLoginEnabledInternal() -> Bool {
+        if #available(macOS 13.0, *) {
+            if SMAppService.mainApp.status == .enabled {
+                return true
+            }
+        }
+        if let plistUrl = launchAgentPlistURL() {
+            return FileManager.default.fileExists(atPath: plistUrl.path)
+        }
+        return false
     }
 
     // MARK: - Menu-Bar System Tray (#35)

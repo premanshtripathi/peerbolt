@@ -267,6 +267,112 @@ class SecureSharePlatformChannel {
   }
 
   /// Reads the OS clipboard with priority: copied files/folders -> image/screenshot bytes -> plain text.
+  /// Clears the OS clipboard only if its current plain-text content still matches [expectedText] (#41f / F2).
+  static Future<bool> clearClipboardIfMatches(String expectedText) async {
+    if (expectedText.isEmpty) return false;
+    try {
+      final clip = await Clipboard.getData(Clipboard.kTextPlain);
+      if (clip?.text != expectedText) {
+        return false;
+      }
+      await Clipboard.setData(const ClipboardData(text: ''));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Builds the XDG autostart `.desktop` file path for Linux (#41f / F3).
+  static String? resolveLinuxAutostartPath({
+    Map<String, String>? env,
+    String fileName = 'secureshare.desktop',
+  }) {
+    final e = env ?? Platform.environment;
+    final xdg = e['XDG_CONFIG_HOME']?.trim();
+    if (xdg != null && xdg.isNotEmpty) {
+      return '$xdg/autostart/$fileName';
+    }
+    final home = e['HOME']?.trim();
+    if (home != null && home.isNotEmpty) {
+      return '$home/.config/autostart/$fileName';
+    }
+    return null;
+  }
+
+  /// Generates XDG autostart `.desktop` file content for Linux (#41f / F3).
+  static String buildLinuxAutostartDesktopEntry({
+    required String execPath,
+    String appName = 'SecureShare',
+  }) {
+    final escapedExec = execPath.contains(' ') ? '"$execPath"' : execPath;
+    return '[Desktop Entry]\n'
+        'Type=Application\n'
+        'Version=1.0\n'
+        'Name=$appName\n'
+        'Comment=Fast, encrypted local file transfer\n'
+        'Exec=$escapedExec\n'
+        'Terminal=false\n'
+        'Categories=Network;FileTransfer;\n'
+        'X-GNOME-Autostart-enabled=true\n';
+  }
+
+  /// Enables or disables desktop Launch at Login across Linux, Windows, and macOS (#41f / F3).
+  static Future<bool> setLaunchAtLogin(bool enabled) async {
+    if (Platform.isLinux) {
+      final path = resolveLinuxAutostartPath();
+      if (path == null) return false;
+      try {
+        final file = File(path);
+        if (enabled) {
+          await file.parent.create(recursive: true);
+          await file.writeAsString(
+            buildLinuxAutostartDesktopEntry(execPath: Platform.resolvedExecutable),
+            flush: true,
+          );
+        } else if (await file.exists()) {
+          await file.delete();
+        }
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+    if (Platform.isWindows || Platform.isMacOS) {
+      try {
+        final res = await _channel.invokeMethod<bool>(
+          'setLaunchAtLogin',
+          {'enabled': enabled},
+        );
+        return res ?? false;
+      } catch (_) {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  /// Queries whether desktop Launch at Login is currently enabled (#41f / F3).
+  static Future<bool> isLaunchAtLoginEnabled() async {
+    if (Platform.isLinux) {
+      final path = resolveLinuxAutostartPath();
+      if (path == null) return false;
+      try {
+        return await File(path).exists();
+      } catch (_) {
+        return false;
+      }
+    }
+    if (Platform.isWindows || Platform.isMacOS) {
+      try {
+        final res = await _channel.invokeMethod<bool>('isLaunchAtLoginEnabled');
+        return res ?? false;
+      } catch (_) {
+        return false;
+      }
+    }
+    return false;
+  }
+
   /// Writes plain UTF-8 text natively to the OS clipboard (works unfocused on Wayland/Android).
   static Future<bool> writeClipboardText(String text) async {
     if (text.isEmpty) return false;

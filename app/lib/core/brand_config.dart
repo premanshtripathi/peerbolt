@@ -16,6 +16,12 @@ class BrandConfig {
   static String get websiteUrl => 'https://$siteDomain';
   static String get privacyPolicyUrl => 'https://$siteDomain/privacy';
   static String get downloadsUrl => 'https://$siteDomain/downloads';
+
+  /// Public issue tracker URL for one-tap "Report an Issue" (#41f / F8).
+  static const String issueTrackerUrl = String.fromEnvironment(
+    'ISSUE_TRACKER_URL',
+    defaultValue: 'https://github.com/premanshtripathi/secure-share/issues/new',
+  );
   static const String _updatesManifestUrlOverride = String.fromEnvironment(
     'UPDATES_MANIFEST_URL',
     defaultValue: '',

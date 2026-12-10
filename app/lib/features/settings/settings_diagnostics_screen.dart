@@ -411,6 +411,39 @@ class _SettingsDiagnosticsScreenState
     );
   }
 
+  Future<void> _reportIssueWithDiagnostics() async {
+    final engine = ref.read(engineServiceProvider);
+    final fwStatus = await _detectFirewallSummary();
+    final report = await engine.buildSanitizedDiagnosticsReport(
+      firewallStatus: fwStatus,
+    );
+    final formattedJson = const JsonEncoder.withIndent('  ').convert(report);
+    await Clipboard.setData(ClipboardData(text: formattedJson));
+
+    final appInfo = report['app'] is Map ? report['app'] as Map : const {};
+    final envInfo = report['environment'] is Map ? report['environment'] as Map : const {};
+    final issueUrl = DiagnosticsExporter.buildGitHubIssueUrl(
+      baseIssueUrl: BrandConfig.issueTrackerUrl,
+      appName: BrandConfig.appName,
+      appVersion: (appInfo['version'] as String?) ?? BrandConfig.appVersion,
+      platform: Platform.operatingSystem,
+      osVersion: envInfo['os_version'] as String?,
+      cryptoBackend: envInfo['crypto_backend'] as String?,
+    );
+
+    final opened = await SecureSharePlatformChannel.openUrl(issueUrl);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          opened
+              ? 'Sanitized diagnostics copied — paste into the opened GitHub issue.'
+              : 'Sanitized diagnostics copied. Open ${BrandConfig.issueTrackerUrl} to report.',
+        ),
+      ),
+    );
+  }
+
   void _showDiagnosticsModal() async {
     final engine = ref.read(engineServiceProvider);
     final fwStatus = await _detectFirewallSummary();
@@ -490,6 +523,11 @@ class _SettingsDiagnosticsScreenState
                         ),
                       );
                     },
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.bug_report_outlined),
+                    tooltip: 'Report an issue on GitHub',
+                    onPressed: _reportIssueWithDiagnostics,
                   ),
                 ],
               ),
@@ -770,16 +808,59 @@ class _SettingsDiagnosticsScreenState
                 .titleMedium
                 ?.copyWith(fontWeight: FontWeight.bold),
           ),
-          if (Platform.isLinux || Platform.isWindows || Platform.isMacOS)
+          if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) ...[
             SwitchListTile(
               title: const Text('Keep Running in System Tray'),
-              subtitle: const Text(
-                'Closing the window hides SecureShare to the system tray so nearby devices can keep sending files.',
+              subtitle: Text(
+                Platform.isLinux &&
+                        settings.minimizeToTray &&
+                        !ref.read(engineServiceProvider).systemTrayAvailable
+                    ? 'AppIndicator tray is unavailable on this desktop (e.g., stock GNOME) — closing the window will exit normally.'
+                    : 'Closing the window hides SecureShare to the system tray so nearby devices can keep sending files.',
               ),
               value: settings.minimizeToTray,
               onChanged: (val) => ref
                   .read(appSettingsProvider.notifier)
                   .update(minimizeToTray: val),
+            ),
+            SwitchListTile(
+              title: const Text('Launch at Login'),
+              subtitle: const Text(
+                'Automatically start SecureShare when you sign in to your desktop.',
+              ),
+              value: settings.launchAtLogin,
+              onChanged: (val) => ref
+                  .read(appSettingsProvider.notifier)
+                  .update(launchAtLogin: val),
+            ),
+          ],
+          SwitchListTile(
+            title: const Text('Auto-Clear Received Clipboard Text'),
+            subtitle: Text(
+              settings.clipboardAutoClearSeconds > 0
+                  ? 'Clears auto-copied clipboard text after ${settings.clipboardAutoClearSeconds} seconds if unchanged.'
+                  : 'Optional: automatically clear sensitive auto-copied clipboard text after a short delay.',
+            ),
+            value: settings.clipboardAutoClearSeconds > 0,
+            onChanged: (val) => ref.read(appSettingsProvider.notifier).update(
+                  clipboardAutoClearSeconds: val ? 60 : 0,
+                ),
+          ),
+          if (settings.clipboardAutoClearSeconds > 0)
+            Padding(
+              padding: const EdgeInsets.only(left: 16, right: 16, bottom: 8),
+              child: Wrap(
+                spacing: 8,
+                children: [30, 60, 120].map((secs) {
+                  return ChoiceChip(
+                    label: Text('${secs}s'),
+                    selected: settings.clipboardAutoClearSeconds == secs,
+                    onSelected: (_) => ref
+                        .read(appSettingsProvider.notifier)
+                        .update(clipboardAutoClearSeconds: secs),
+                  );
+                }).toList(),
+              ),
             ),
           if (Platform.isAndroid)
             SwitchListTile(
@@ -986,10 +1067,21 @@ class _SettingsDiagnosticsScreenState
             ),
           ],
           const SizedBox(height: 12),
-          FilledButton.tonalIcon(
-            icon: const Icon(Icons.analytics_outlined),
-            label: const Text('Export Sanitized Diagnostics'),
-            onPressed: _showDiagnosticsModal,
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            children: [
+              FilledButton.tonalIcon(
+                icon: const Icon(Icons.analytics_outlined),
+                label: const Text('Export Sanitized Diagnostics'),
+                onPressed: _showDiagnosticsModal,
+              ),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.bug_report_outlined),
+                label: const Text('Report an Issue'),
+                onPressed: _reportIssueWithDiagnostics,
+              ),
+            ],
           ),
         ],
       ),

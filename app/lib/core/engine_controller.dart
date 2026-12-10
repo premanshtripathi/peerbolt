@@ -1734,6 +1734,7 @@ class SecureShareEngineService {
       _androidThermalTimer?.cancel();
       _androidThermalTimer = null;
       _androidThermalStatus = 'none';
+      _bindings.setThermalState(0);
       unawaited(SecureSharePlatformChannel.setAndroidScreenDimmed(false));
       unawaited(SecureSharePlatformChannel.clearPickerCache());
     }
@@ -1749,6 +1750,13 @@ class SecureShareEngineService {
           final status = await SecureSharePlatformChannel.getAndroidThermalStatus();
           if (status != _androidThermalStatus) {
             _androidThermalStatus = status;
+            final level = switch (status.toLowerCase()) {
+              'severe' || 'critical' || 'emergency' || 'shutdown' => 3,
+              'moderate' => 2,
+              'light' => 1,
+              _ => 0,
+            };
+            _bindings.setThermalState(level);
             if (isThermalThrottling) {
               _engineEventsController.add(
                 WarningEvent(

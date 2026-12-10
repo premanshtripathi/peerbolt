@@ -37,3 +37,9 @@ pub use limiter::{
 pub use session::{ActiveSessionRegistry, DataRole, RegisteredSession};
 pub use ss_proto::messages::CollisionPolicy;
 pub use ss_storage::sink::DurabilityMode;
+
+/// Sets the process-wide thermal pressure level (`0=none, 1=light, 2=moderate, 3=severe/critical`)
+/// used by the adaptive transfer scheduler to step down streams and bypass Zstd (#41e / A8).
+pub fn set_thermal_pressure_level(level: u8) {
+    ss_transfer::set_thermal_pressure_level(level);
+}

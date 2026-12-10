@@ -115,6 +115,9 @@ typedef _DartPairPeer = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _NativeSetUnredactedLogging = Pointer<Utf8> Function(Bool);
 typedef _DartSetUnredactedLogging = Pointer<Utf8> Function(bool);
 
+typedef _NativeSetThermalState = Void Function(Uint8);
+typedef _DartSetThermalState = void Function(int);
+
 typedef _NativeAppendLog = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _DartAppendLog = Pointer<Utf8> Function(Pointer<Utf8>);
 
@@ -164,6 +167,7 @@ class SsFfiBindings {
   late final _DartTestLinkSpeed _testLinkSpeed;
   late final _DartPairPeer _pairPeer;
   late final _DartSetUnredactedLogging _setUnredactedLogging;
+  _DartSetThermalState? _setThermalState;
   late final _DartAppendLog _appendLog;
   late final _DartIsTelemetryCompiledOut _isTelemetryCompiledOut;
 
@@ -204,6 +208,11 @@ class SsFfiBindings {
     _testLinkSpeed = _lib.lookupFunction<_NativeTestLinkSpeed, _DartTestLinkSpeed>('ss_ffi_test_link_speed');
     _pairPeer = _lib.lookupFunction<_NativePairPeer, _DartPairPeer>('ss_ffi_pair_peer');
     _setUnredactedLogging = _lib.lookupFunction<_NativeSetUnredactedLogging, _DartSetUnredactedLogging>('ss_ffi_set_unredacted_logging');
+    try {
+      _setThermalState = _lib.lookupFunction<_NativeSetThermalState, _DartSetThermalState>('ss_ffi_set_thermal_state');
+    } catch (_) {
+      _setThermalState = null;
+    }
     _appendLog = _lib.lookupFunction<_NativeAppendLog, _DartAppendLog>('ss_ffi_append_log');
     _isTelemetryCompiledOut = _lib.lookupFunction<_NativeIsTelemetryCompiledOut, _DartIsTelemetryCompiledOut>('ss_ffi_is_telemetry_compiled_out');
   }
@@ -690,6 +699,14 @@ class SsFfiBindings {
       _invokeJson(() => _appendLog(cstr));
     } finally {
       calloc.free(cstr);
+    }
+  }
+
+  /// Reports OS thermal pressure (`0=none, 1=light, 2=moderate, 3=severe/critical`) to Rust (#41e / A8).
+  void setThermalState(int level) {
+    final fn = _setThermalState;
+    if (fn != null) {
+      fn(level.clamp(0, 3));
     }
   }
 

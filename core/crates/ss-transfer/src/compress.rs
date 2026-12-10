@@ -8,10 +8,17 @@ use ss_proto::WireErrorCode;
 
 use crate::error::TransferError;
 
-/// Known pre-compressed file extensions to skip during adaptive compression (§6.13).
+/// Known pre-compressed file extensions to skip during adaptive compression (§6.13, #41e / A5).
 pub const KNOWN_COMPRESSED_EXTENSIONS: &[&str] = &[
-    "jpg", "jpeg", "png", "gif", "webp", "mp4", "mkv", "mov", "webm", "mp3", "aac", "flac", "ogg",
-    "zip", "7z", "rar", "gz", "tgz", "bz2", "xz", "zst", "apk", "ipa", "dmg", "woff2",
+    // Images & camera RAW
+    "jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "avif", "jxl", "cr2", "nef", "arw", "dng",
+    // Video & audio
+    "mp4", "m4v", "mkv", "mov", "webm", "ogv", "vob", "mp3", "m4a", "aac", "flac", "ogg", "oga",
+    "opus", // Archives & compression containers
+    "zip", "7z", "rar", "gz", "tgz", "bz2", "xz", "zst", "zstd", "br", "lz4", "lzma", "cbz", "cbr",
+    // Packages, disk images, fonts & compressed office/ebook containers
+    "apk", "aab", "ipa", "dmg", "deb", "rpm", "appimage", "jar", "war", "aar", "whl", "woff2",
+    "docx", "xlsx", "pptx", "odt", "ods", "odp", "epub",
 ];
 
 /// Minimum payload length in bytes required to consider compression.
@@ -38,6 +45,66 @@ pub fn is_known_compressed_path(path: &str) -> bool {
         is_known_compressed_extension(&path[pos + 1..])
     } else {
         false
+    }
+}
+
+/// Reusable per-worker Zstandard bulk compressor that keeps its `CCtx` across chunks (#41e / A5).
+pub struct ReusableZstdCompressor {
+    compressor: zstd::bulk::Compressor<'static>,
+    level: i32,
+}
+
+impl ReusableZstdCompressor {
+    /// Creates a reusable bulk compressor initialized at `level` (clamped to `1..=3`).
+    pub fn new(level: i32) -> std::io::Result<Self> {
+        let clamped = level.clamp(1, 3);
+        let compressor = zstd::bulk::Compressor::new(clamped)?;
+        Ok(Self {
+            compressor,
+            level: clamped,
+        })
+    }
+
+    /// Compresses `data` if link speed, extension, size, and 64 KiB sample ratio (< 85%) warrant it.
+    pub fn maybe_compress_unit(
+        &mut self,
+        data: &[u8],
+        is_known_compressed_ext: bool,
+        link_speed_bps: u64,
+        level: i32,
+    ) -> (Vec<u8>, bool) {
+        if link_speed_bps >= SPEED_BYPASS_COMPRESSION_BPS
+            || is_known_compressed_ext
+            || data.len() < MIN_COMPRESS_BYTES
+        {
+            return (data.to_vec(), false);
+        }
+
+        let clamped = level.clamp(1, 3);
+        if clamped != self.level && self.compressor.set_compression_level(clamped).is_ok() {
+            self.level = clamped;
+        }
+
+        let sample_len = std::cmp::min(data.len(), 65_536);
+        let sample = &data[..sample_len];
+        let sample_compressed = match self.compressor.compress(sample) {
+            Ok(c) => c,
+            Err(_) => return (data.to_vec(), false),
+        };
+
+        if sample_compressed.len() * 100 >= sample_len * 85 {
+            return (data.to_vec(), false);
+        }
+
+        // Fast path: if the whole unit fit in the 64 KiB sample, reuse sample_compressed directly.
+        if sample_len == data.len() {
+            return (sample_compressed, true);
+        }
+
+        match self.compressor.compress(data) {
+            Ok(full_compressed) if full_compressed.len() < data.len() => (full_compressed, true),
+            _ => (data.to_vec(), false),
+        }
     }
 }
 
@@ -254,5 +321,56 @@ mod tests {
         if let Err(e) = res {
             assert_eq!(e.to_wire_code(), WireErrorCode::Limit);
         }
+    }
+
+    #[test]
+    fn test_expanded_precompressed_extensions_and_reusable_compressor() {
+        for path in [
+            "photo.HEIC",
+            "frame.avif",
+            "deck.pptx",
+            "sheet.xlsx",
+            "report.docx",
+            "book.epub",
+            "bundle.jar",
+            "archive.lz4",
+            "asset.br",
+            "audio.opus",
+            "pkg.deb",
+        ] {
+            assert!(
+                is_known_compressed_path(path),
+                "expected {path} to be in KNOWN_COMPRESSED_EXTENSIONS"
+            );
+        }
+        assert!(!is_known_compressed_path("logs/server.log"));
+        assert!(!is_known_compressed_path("src/main.rs"));
+
+        let mut reusable = ReusableZstdCompressor::new(2).unwrap();
+        let compressible = vec![b'A'; 128 * 1024];
+        let (c1, ok1) = reusable.maybe_compress_unit(&compressible, false, 10_000_000, 2);
+        assert!(ok1);
+        assert!(c1.len() < compressible.len() / 10);
+        let rt1 = decompress_bounded(&c1, compressible.len()).unwrap();
+        assert_eq!(rt1, compressible);
+
+        // Reuse across a small <= 64 KiB unit (single-pass sample reuse path)
+        let small = vec![b'Z'; 32 * 1024];
+        let (c2, ok2) = reusable.maybe_compress_unit(&small, false, 10_000_000, 3);
+        assert!(ok2);
+        let rt2 = decompress_bounded(&c2, small.len()).unwrap();
+        assert_eq!(rt2, small);
+
+        // Incompressible data skipped cleanly
+        let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+        let random: Vec<u8> = (0..128 * 1024)
+            .map(|_| {
+                x = x.wrapping_mul(6364136223846793005).wrapping_add(1);
+                (x >> 56) as u8
+            })
+            .collect();
+        let (c3, ok3) = reusable.maybe_compress_unit(&random, false, 10_000_000, 2);
+        assert!(!ok3);
+        assert_eq!(c3, random);
     }
 }

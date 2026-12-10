@@ -1776,3 +1776,8 @@ pub fn append_diagnostic_log(
 pub const fn is_telemetry_compiled_out() -> bool {
     ss_core::is_telemetry_compiled_out()
 }
+
+/// Updates the active thermal pressure level (`0..=3`) for adaptive stream step-down (#41e / A8).
+pub fn set_thermal_pressure_level(level: u8) {
+    ss_core::set_thermal_pressure_level(level);
+}

@@ -1365,3 +1365,15 @@ pub unsafe extern "C" fn ss_ffi_append_log(req_json: *const c_char) -> *mut c_ch
 pub unsafe extern "C" fn ss_ffi_is_telemetry_compiled_out() -> bool {
     crate::api::is_telemetry_compiled_out()
 }
+
+/// Sets the host thermal pressure level (`0=none, 1=light, 2=moderate, 3=severe/critical`) (#41e / A8).
+///
+/// # Safety
+///
+/// Always safe to invoke.
+#[no_mangle]
+pub unsafe extern "C" fn ss_ffi_set_thermal_state(level: u8) {
+    let _ = std::panic::catch_unwind(|| {
+        crate::api::set_thermal_pressure_level(level);
+    });
+}

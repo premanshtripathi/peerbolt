@@ -6,10 +6,82 @@ use ss_proto::limits::SEGMENT_LEN;
 use ss_proto::messages::{Entry, EntryDisposition, EntryKind, Lane, ManifestAckPayload, PackDesc};
 use ss_proto::WireErrorCode;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 use tokio::sync::{Mutex, Notify};
 
 use crate::error::TransferError;
+
+/// Global thermal pressure level reported by host OS (e.g., Android `PowerManager.getCurrentThermalStatus`) (#41e / A8).
+///
+/// - `0` = None / Nominal
+/// - `1` = Light
+/// - `2` = Moderate (blocks stream scale-up, bypasses optional Zstd, caps streams at 2)
+/// - `3` = Severe / Critical / Emergency (actively steps streams down toward 1)
+static GLOBAL_THERMAL_PRESSURE: AtomicU8 = AtomicU8::new(0);
+
+/// Updates the process-wide thermal pressure level (`0..=3`) for active transfers (#41e / A8).
+pub fn set_thermal_pressure_level(level: u8) {
+    GLOBAL_THERMAL_PRESSURE.store(level.min(3), Ordering::Relaxed);
+}
+
+/// Returns the current process-wide thermal pressure level (`0..=3`) (#41e / A8).
+#[must_use]
+pub fn thermal_pressure_level() -> u8 {
+    GLOBAL_THERMAL_PRESSURE.load(Ordering::Relaxed)
+}
+
+/// Device memory class governing hard in-flight RAM ceilings and stream caps (#41e / A8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceMemoryTier {
+    /// Mobile devices (Android/iOS): 64 MiB receiver in-flight cap, max 4 streams.
+    Mobile,
+    /// Desktop/laptop devices (Linux/Windows/macOS): 256 MiB receiver in-flight cap, max 8 streams.
+    Desktop,
+}
+
+impl DeviceMemoryTier {
+    /// Detects the native compile-time device memory tier.
+    #[must_use]
+    pub const fn native() -> Self {
+        if cfg!(any(target_os = "android", target_os = "ios")) {
+            Self::Mobile
+        } else {
+            Self::Desktop
+        }
+    }
+
+    /// Hard ceiling on total buffered in-flight segment/pack bytes in the receiver pipeline.
+    #[must_use]
+    pub const fn max_in_flight_bytes(self) -> usize {
+        match self {
+            Self::Mobile => 64 * 1024 * 1024,
+            Self::Desktop => 256 * 1024 * 1024,
+        }
+    }
+
+    /// Maximum parallel TCP data streams permitted on this device tier.
+    #[must_use]
+    pub const fn max_streams(self) -> u8 {
+        match self {
+            Self::Mobile => 4,
+            Self::Desktop => 8,
+        }
+    }
+
+    /// Maximum unacknowledged segments pipelined per sender stream on fast links.
+    #[must_use]
+    pub fn default_max_pending_acks(self, link_class: LinkClass) -> usize {
+        if link_class == LinkClass::Wifi2_4GHzOrFastEthernet {
+            1
+        } else {
+            match self {
+                Self::Mobile => 1,
+                Self::Desktop => 2,
+            }
+        }
+    }
+}
 
 /// Schedulable atomic work unit (§6.9).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -561,6 +633,27 @@ impl AdaptiveParallelismController {
         current_rtt_ms: u32,
         cpu_percent: f32,
     ) -> ParallelismAction {
+        self.evaluate_with_pressure(
+            now,
+            current_goodput_bps,
+            current_rtt_ms,
+            cpu_percent,
+            0.0,
+            0,
+        )
+    }
+
+    /// Evaluates transfer telemetry with explicit single-core saturation (`max_thread_cpu_pct`)
+    /// and OS thermal pressure (`thermal_level`: 0=none, 1=light, 2=moderate, 3=severe/critical) (#41e / A8).
+    pub fn evaluate_with_pressure(
+        &mut self,
+        now: tokio::time::Instant,
+        current_goodput_bps: u64,
+        current_rtt_ms: u32,
+        cpu_percent: f32,
+        max_thread_cpu_pct: f32,
+        thermal_level: u8,
+    ) -> ParallelismAction {
         if let Some(hold) = self.hold_until {
             if now < hold {
                 return ParallelismAction::Hold;
@@ -579,6 +672,22 @@ impl AdaptiveParallelismController {
 
         self.last_eval = now;
 
+        // Thermal step-down (#41e / A8):
+        // Severe/Critical (>=3) steps down toward 1 stream; Moderate (2) caps at 2 streams.
+        let thermal_cap = match thermal_level {
+            3.. => 1,
+            2 => 2,
+            _ => self.max_conns,
+        };
+        if self.current_conns > thermal_cap && self.current_conns > 1 {
+            self.added_at_last_step = false;
+            self.hold_until = Some(now + self.hold_duration);
+            self.last_goodput_bps = current_goodput_bps;
+            self.last_rtt_ms = current_rtt_ms;
+            self.current_conns = self.current_conns.saturating_sub(1);
+            return ParallelismAction::Decrease;
+        }
+
         // If goodput fell by > 10% after an addition: remove connection and hold for 10 s
         if self.added_at_last_step
             && self.last_goodput_bps > 0
@@ -595,9 +704,13 @@ impl AdaptiveParallelismController {
             return ParallelismAction::Hold;
         }
 
-        // Add if goodput increased >= 8%, RTT not inflated > 30%, CPU < 85%
-        let can_add = self.current_conns < self.max_conns
+        // Add if goodput increased >= 8%, RTT not inflated > 30%, total CPU < 85%,
+        // hottest thread not single-core saturated (< 92%), and not thermally throttled (#41e / A8).
+        let single_core_saturated = self.current_conns >= 2 && max_thread_cpu_pct >= 92.0;
+        let can_add = self.current_conns < self.max_conns.min(thermal_cap)
+            && thermal_level < 2
             && cpu_percent < 85.0
+            && !single_core_saturated
             && (self.last_goodput_bps == 0
                 || ((current_goodput_bps as f64 >= self.last_goodput_bps as f64 * 1.08)
                     && (self.last_rtt_ms == 0
@@ -870,5 +983,56 @@ mod tests {
             ParallelismAction::Hold
         );
         assert_eq!(ctrl.current_connections(), 1);
+    }
+
+    #[test]
+    fn test_adaptive_parallelism_single_core_and_thermal_stepdown() {
+        let mut ctrl =
+            AdaptiveParallelismController::new_with_bounds(LinkClass::WiredEthernet1G, 2, 4);
+        let t0 = tokio::time::Instant::now();
+
+        // Single-core saturation (>= 92% on one thread) blocks scale-up even when aggregate CPU is low
+        let t1 = t0 + tokio::time::Duration::from_secs(3);
+        assert_eq!(
+            ctrl.evaluate_with_pressure(t1, 100_000_000, 2, 18.0, 95.0, 0),
+            ParallelismAction::Hold
+        );
+        assert_eq!(ctrl.current_connections(), 2);
+
+        // Once single-core load drops, scale-up proceeds to 3 streams
+        let t2 = t1 + tokio::time::Duration::from_secs(3);
+        assert_eq!(
+            ctrl.evaluate_with_pressure(t2, 120_000_000, 2, 35.0, 60.0, 0),
+            ParallelismAction::Increase
+        );
+        assert_eq!(ctrl.current_connections(), 3);
+
+        // Moderate thermal pressure (level 2) steps 3 -> 2 streams and blocks further scale-up
+        let t3 = t2 + tokio::time::Duration::from_secs(3);
+        assert_eq!(
+            ctrl.evaluate_with_pressure(t3, 130_000_000, 2, 35.0, 50.0, 2),
+            ParallelismAction::Decrease
+        );
+        assert_eq!(ctrl.current_connections(), 2);
+
+        // After hold expires, Severe thermal pressure (level 3) steps 2 -> 1 stream
+        let t4 = t3 + tokio::time::Duration::from_secs(11);
+        assert_eq!(
+            ctrl.evaluate_with_pressure(t4, 100_000_000, 2, 25.0, 40.0, 3),
+            ParallelismAction::Decrease
+        );
+        assert_eq!(ctrl.current_connections(), 1);
+
+        // Memory tier invariants
+        assert_eq!(
+            DeviceMemoryTier::Mobile.max_in_flight_bytes(),
+            64 * 1024 * 1024
+        );
+        assert_eq!(
+            DeviceMemoryTier::Desktop.max_in_flight_bytes(),
+            256 * 1024 * 1024
+        );
+        assert_eq!(DeviceMemoryTier::Mobile.max_streams(), 4);
+        assert_eq!(DeviceMemoryTier::Desktop.max_streams(), 8);
     }
 }

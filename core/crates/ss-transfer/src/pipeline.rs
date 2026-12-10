@@ -27,10 +27,11 @@ use ss_storage::source::{SourceReader, SourceScanResult};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Mutex, RwLock};
 
-use crate::compress::{decompress_bounded, is_known_compressed_path, maybe_compress_unit};
+use crate::compress::{decompress_bounded, is_known_compressed_path, ReusableZstdCompressor};
 use crate::error::TransferError;
 use crate::scheduler::{
-    AdaptiveParallelismController, LinkClass, ParallelismAction, WorkQueue, WorkUnit, WorkUnitKey,
+    thermal_pressure_level, AdaptiveParallelismController, DeviceMemoryTier, LinkClass,
+    ParallelismAction, WorkQueue, WorkUnit, WorkUnitKey,
 };
 use crate::telemetry::{SessionState, StageAttributionSummary, TransferTelemetry};
 use crate::wire::FramedRecordStream;
@@ -73,14 +74,12 @@ impl<S> SenderAdaptiveHooks<S> {
         dial_stream: Option<DialDataStreamFn<S>>,
         on_active_conns_changed: Option<ActiveConnsChangedFn>,
     ) -> Self {
-        let max_pending_acks = if link_class == LinkClass::Wifi2_4GHzOrFastEthernet {
-            1
-        } else {
-            2
-        };
+        let tier = DeviceMemoryTier::native();
+        let max_pending_acks = tier.default_max_pending_acks(link_class);
+        let max_cap = max_connections.min(tier.max_streams()).clamp(1, 16);
         Self {
             link_class,
-            max_connections: max_connections.clamp(1, 16),
+            max_connections: max_cap,
             baseline_rtt_ms: baseline_rtt_ms.max(1),
             max_pending_acks,
             eval_interval: Duration::from_secs(2),
@@ -99,33 +98,37 @@ pub struct ReceiverAdaptiveHooks<S> {
     pub on_active_conns_changed: Option<ActiveConnsChangedFn>,
 }
 
+/// Sampled process CPU metrics: aggregate CPU % and hottest-thread % for single-core saturation (#41e / A8).
+#[derive(Clone, Copy, Debug, Default)]
+struct CpuSample {
+    total_percent: f32,
+    max_thread_percent: f32,
+}
+
 struct ProcessCpuSampler {
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    last_ticks: Option<u64>,
-    #[cfg(any(target_os = "linux", target_os = "android"))]
+    last_cpu_secs: Option<f64>,
     last_at: tokio::time::Instant,
-    #[cfg(any(target_os = "linux", target_os = "android"))]
     num_cpus: f64,
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    last_thread_ticks: HashMap<u64, u64>,
 }
 
 impl ProcessCpuSampler {
     fn new() -> Self {
         Self {
-            #[cfg(any(target_os = "linux", target_os = "android"))]
-            last_ticks: Self::read_self_ticks(),
-            #[cfg(any(target_os = "linux", target_os = "android"))]
+            last_cpu_secs: Self::read_self_cpu_secs(),
             last_at: tokio::time::Instant::now(),
-            #[cfg(any(target_os = "linux", target_os = "android"))]
             num_cpus: std::thread::available_parallelism()
                 .map(|n| n.get() as f64)
                 .unwrap_or(1.0)
                 .max(1.0),
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            last_thread_ticks: Self::read_thread_ticks(),
         }
     }
 
     #[cfg(any(target_os = "linux", target_os = "android"))]
-    fn read_self_ticks() -> Option<u64> {
-        let raw = std::fs::read_to_string("/proc/self/stat").ok()?;
+    fn parse_proc_stat_ticks(raw: &str) -> Option<u64> {
         let rparen = raw.rfind(')')?;
         let rest = raw.get(rparen + 1..)?.trim();
         let mut fields = rest.split_whitespace();
@@ -134,30 +137,222 @@ impl ProcessCpuSampler {
         Some(utime.saturating_add(stime))
     }
 
-    fn sample_percent(&mut self, now: tokio::time::Instant) -> f32 {
-        #[cfg(any(target_os = "linux", target_os = "android"))]
-        {
-            let Some(cur) = Self::read_self_ticks() else {
-                return 0.0;
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    fn read_self_cpu_secs() -> Option<f64> {
+        let raw = std::fs::read_to_string("/proc/self/stat").ok()?;
+        let ticks = Self::parse_proc_stat_ticks(&raw)?;
+        // Standard Linux USER_HZ = 100 ticks/sec across x86_64/arm64 kernels.
+        Some(ticks as f64 / 100.0)
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    fn read_thread_ticks() -> HashMap<u64, u64> {
+        let mut out = HashMap::new();
+        let Ok(entries) = std::fs::read_dir("/proc/self/task") else {
+            return out;
+        };
+        for entry in entries.flatten().take(128) {
+            let Ok(tid) = entry.file_name().to_string_lossy().parse::<u64>() else {
+                continue;
             };
-            let elapsed = now.duration_since(self.last_at).as_secs_f64();
-            let prev = self.last_ticks.replace(cur);
-            self.last_at = now;
-            let Some(prev_ticks) = prev else {
-                return 0.0;
-            };
-            if elapsed <= 0.05 {
-                return 0.0;
+            if let Ok(raw) = std::fs::read_to_string(entry.path().join("stat")) {
+                if let Some(ticks) = Self::parse_proc_stat_ticks(&raw) {
+                    out.insert(tid, ticks);
+                }
             }
-            let delta_ticks = cur.saturating_sub(prev_ticks) as f64;
-            // Standard Linux USER_HZ = 100 ticks/sec across x86_64/arm64 kernels.
-            let cpu_secs = delta_ticks / 100.0;
-            ((cpu_secs / (elapsed * self.num_cpus)) * 100.0).clamp(0.0, 100.0) as f32
         }
+        out
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    fn read_self_cpu_secs() -> Option<f64> {
+        #[repr(C)]
+        #[derive(Default)]
+        struct Timeval {
+            tv_sec: i64,
+            tv_usec: i32,
+            _pad: i32,
+        }
+        #[repr(C)]
+        struct Rusage {
+            ru_utime: Timeval,
+            ru_stime: Timeval,
+            _rest: [i64; 14],
+        }
+        extern "C" {
+            fn getrusage(who: i32, usage: *mut Rusage) -> i32;
+        }
+        const RUSAGE_SELF: i32 = 0;
+        let mut usage: Rusage = unsafe { std::mem::zeroed() };
+        let rc = unsafe { getrusage(RUSAGE_SELF, &mut usage) };
+        if rc != 0 {
+            return None;
+        }
+        let u = usage.ru_utime.tv_sec as f64 + (usage.ru_utime.tv_usec as f64 / 1_000_000.0);
+        let s = usage.ru_stime.tv_sec as f64 + (usage.ru_stime.tv_usec as f64 / 1_000_000.0);
+        Some((u + s).max(0.0))
+    }
+
+    #[cfg(target_os = "windows")]
+    fn read_self_cpu_secs() -> Option<f64> {
+        #[repr(C)]
+        #[derive(Default, Clone, Copy)]
+        struct FileTime {
+            dw_low_date_time: u32,
+            dw_high_date_time: u32,
+        }
+        extern "system" {
+            fn GetCurrentProcess() -> *mut std::ffi::c_void;
+            fn GetProcessTimes(
+                h_process: *mut std::ffi::c_void,
+                lp_creation_time: *mut FileTime,
+                lp_exit_time: *mut FileTime,
+                lp_kernel_time: *mut FileTime,
+                lp_user_time: *mut FileTime,
+            ) -> i32;
+        }
+        let mut creation = FileTime::default();
+        let mut exit = FileTime::default();
+        let mut kernel = FileTime::default();
+        let mut user = FileTime::default();
+        let ok = unsafe {
+            GetProcessTimes(
+                GetCurrentProcess(),
+                &mut creation,
+                &mut exit,
+                &mut kernel,
+                &mut user,
+            )
+        };
+        if ok == 0 {
+            return None;
+        }
+        let to_100ns = |ft: FileTime| -> u64 {
+            ((ft.dw_high_date_time as u64) << 32) | (ft.dw_low_date_time as u64)
+        };
+        let total_100ns = to_100ns(kernel).saturating_add(to_100ns(user));
+        Some(total_100ns as f64 / 10_000_000.0)
+    }
+
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "windows"
+    )))]
+    fn read_self_cpu_secs() -> Option<f64> {
+        None
+    }
+
+    fn sample(&mut self, now: tokio::time::Instant, active_streams: usize) -> CpuSample {
+        let Some(cur) = Self::read_self_cpu_secs() else {
+            return CpuSample::default();
+        };
+        let elapsed = now.duration_since(self.last_at).as_secs_f64();
+        let prev = self.last_cpu_secs.replace(cur);
+        self.last_at = now;
+        let Some(prev_secs) = prev else {
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            {
+                self.last_thread_ticks = Self::read_thread_ticks();
+            }
+            return CpuSample::default();
+        };
+        if elapsed <= 0.05 {
+            return CpuSample::default();
+        }
+
+        let delta_cpu_secs = (cur - prev_secs).max(0.0);
+        let total_percent =
+            ((delta_cpu_secs / (elapsed * self.num_cpus)) * 100.0).clamp(0.0, 100.0) as f32;
+
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        let max_thread_percent = {
+            let cur_threads = Self::read_thread_ticks();
+            let mut hottest = 0.0f64;
+            for (&tid, &ticks) in &cur_threads {
+                if let Some(&prev_t) = self.last_thread_ticks.get(&tid) {
+                    let dt = ticks.saturating_sub(prev_t) as f64 / 100.0;
+                    let pct = (dt / elapsed) * 100.0;
+                    if pct > hottest {
+                        hottest = pct;
+                    }
+                }
+            }
+            self.last_thread_ticks = cur_threads;
+            hottest.clamp(0.0, 100.0) as f32
+        };
+
         #[cfg(not(any(target_os = "linux", target_os = "android")))]
-        {
-            let _ = now;
-            0.0
+        let max_thread_percent = {
+            let denom = (elapsed * (active_streams.max(1) as f64)).max(0.05);
+            ((delta_cpu_secs / denom) * 100.0).clamp(0.0, 100.0) as f32
+        };
+
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        let _ = active_streams;
+
+        CpuSample {
+            total_percent,
+            max_thread_percent,
+        }
+    }
+}
+
+/// RAII tracker guarding the receiver's hard in-flight memory ceiling (#41e / A8).
+struct InFlightMemGuard {
+    counter: Arc<AtomicUsize>,
+    held: usize,
+    limit: usize,
+}
+
+impl InFlightMemGuard {
+    fn new(counter: Arc<AtomicUsize>, limit: usize) -> Self {
+        Self {
+            counter,
+            held: 0,
+            limit,
+        }
+    }
+
+    fn try_reserve(&mut self, bytes: usize) -> Result<(), TransferError> {
+        if bytes == 0 {
+            return Ok(());
+        }
+        let mut cur = self.counter.load(Ordering::Relaxed);
+        loop {
+            let next = cur.saturating_add(bytes);
+            if next > self.limit {
+                return Err(TransferError::Wire(WireErrorCode::Limit));
+            }
+            match self
+                .counter
+                .compare_exchange_weak(cur, next, Ordering::AcqRel, Ordering::Relaxed)
+            {
+                Ok(_) => {
+                    self.held = self.held.saturating_add(bytes);
+                    return Ok(());
+                }
+                Err(actual) => cur = actual,
+            }
+        }
+    }
+
+    fn release(&mut self, bytes: usize) {
+        let to_release = bytes.min(self.held);
+        if to_release > 0 {
+            self.held -= to_release;
+            self.counter.fetch_sub(to_release, Ordering::AcqRel);
+        }
+    }
+}
+
+impl Drop for InFlightMemGuard {
+    fn drop(&mut self) {
+        if self.held > 0 {
+            self.counter.fetch_sub(self.held, Ordering::AcqRel);
+            self.held = 0;
         }
     }
 }
@@ -597,6 +792,10 @@ where
             let mut retired_early = false;
             let worker_res: Result<(), TransferError> = async {
                 let mut incompressible_files: HashSet<u32> = HashSet::new();
+                let worker_zstd: Arc<std::sync::Mutex<Option<ReusableZstdCompressor>>> =
+                    Arc::new(std::sync::Mutex::new(
+                        ReusableZstdCompressor::new(cfg.compression_level).ok(),
+                    ));
                 let mut pending_acks: std::collections::VecDeque<PendingSegAck> =
                     std::collections::VecDeque::new();
                 let mut ready_files: Vec<(u32, [u8; 32], u32)> = Vec::new();
@@ -695,19 +894,31 @@ where
                                 let raw_chunk =
                                     &bytes_to_send[sent_in_seg..sent_in_seg + cur_chunk_len];
 
-                                let compressed_opt = if try_zstd {
+                                let compressed_opt = if try_zstd && thermal_pressure_level() < 2 {
                                     let effective_goodput_bytes_s =
                                         match telem.current_goodput_bytes_per_sec() {
                                             0 => cfg.link_speed_bps,
                                             live => live,
                                         };
+                                    let zstd_lock = Arc::clone(&worker_zstd);
+                                    let raw_owned = raw_chunk.to_vec();
+                                    let comp_level = cfg.compression_level;
                                     let t_comp = Instant::now();
-                                    let (payload, is_comp) = maybe_compress_unit(
-                                        raw_chunk,
-                                        false,
-                                        effective_goodput_bytes_s,
-                                        cfg.compression_level,
-                                    );
+                                    let (payload, is_comp) = tokio::task::spawn_blocking(move || {
+                                        let mut guard = zstd_lock.lock().unwrap_or_else(|e| e.into_inner());
+                                        if let Some(ref mut comp) = *guard {
+                                            comp.maybe_compress_unit(
+                                                &raw_owned,
+                                                false,
+                                                effective_goodput_bytes_s,
+                                                comp_level,
+                                            )
+                                        } else {
+                                            (raw_owned, false)
+                                        }
+                                    })
+                                    .await
+                                    .map_err(|e| TransferError::Protocol(e.to_string()))?;
                                     telem.stage_timers().add_compress_us(t_comp.elapsed().as_micros() as u64);
                                     if is_comp {
                                         missed_zstd = 0;
@@ -838,23 +1049,42 @@ where
                                     std::cmp::min(chunk_size, pack_bytes.len() - sent_in_pack);
                                 let raw_block = &pack_bytes[sent_in_pack..sent_in_pack + cur_len];
 
-                                let (payload_to_send, is_comp) = if zstd_agreed {
+                                let pack_all_precompressed = !members.is_empty()
+                                    && members.iter().all(|eid| {
+                                        entries
+                                            .get(eid)
+                                            .is_some_and(|e| is_known_compressed_path(&e.path))
+                                    });
+                                let (payload_to_send, is_comp) = if zstd_agreed
+                                    && !pack_all_precompressed
+                                    && thermal_pressure_level() < 2
+                                {
                                     let effective_goodput_bytes_s =
                                         match telem.current_goodput_bytes_per_sec() {
                                             0 => cfg.link_speed_bps,
                                             live => live,
                                         };
-                                    {
-                                        let t_comp = Instant::now();
-                                        let res = maybe_compress_unit(
-                                            raw_block,
-                                            false,
-                                            effective_goodput_bytes_s,
-                                            cfg.compression_level,
-                                        );
-                                        telem.stage_timers().add_compress_us(t_comp.elapsed().as_micros() as u64);
-                                        res
-                                    }
+                                    let zstd_lock = Arc::clone(&worker_zstd);
+                                    let raw_owned = raw_block.to_vec();
+                                    let comp_level = cfg.compression_level;
+                                    let t_comp = Instant::now();
+                                    let res = tokio::task::spawn_blocking(move || {
+                                        let mut guard = zstd_lock.lock().unwrap_or_else(|e| e.into_inner());
+                                        if let Some(ref mut comp) = *guard {
+                                            comp.maybe_compress_unit(
+                                                &raw_owned,
+                                                false,
+                                                effective_goodput_bytes_s,
+                                                comp_level,
+                                            )
+                                        } else {
+                                            (raw_owned, false)
+                                        }
+                                    })
+                                    .await
+                                    .map_err(|e| TransferError::Protocol(e.to_string()))?;
+                                    telem.stage_timers().add_compress_us(t_comp.elapsed().as_micros() as u64);
+                                    res
                                 } else {
                                     (raw_block.to_vec(), false)
                                 };
@@ -1213,9 +1443,19 @@ where
                 } else {
                     baseline_rtt_ms
                 };
-                let cpu_pct = cpu_sampler.sample_percent(now);
+                let cpu_sample =
+                    cpu_sampler.sample(now, active_workers.load(Ordering::Relaxed));
+                let cpu_pct = cpu_sample.total_percent;
+                let thermal_lvl = thermal_pressure_level();
 
-                match ctrl.evaluate(now, interval_goodput_bps, effective_rtt_ms, cpu_pct) {
+                match ctrl.evaluate_with_pressure(
+                    now,
+                    interval_goodput_bps,
+                    effective_rtt_ms,
+                    cpu_pct,
+                    cpu_sample.max_thread_percent,
+                    thermal_lvl,
+                ) {
                     ParallelismAction::Increase => {
                         if next_wire_conn_index <= 16 {
                             let conn_idx = next_wire_conn_index;
@@ -2125,6 +2365,8 @@ where
         wire_bytes_r: Arc<AtomicU64>,
         zstd_used_r: Arc<AtomicBool>,
         hash_retries_r: Arc<AtomicU32>,
+        in_flight_bytes: Arc<AtomicUsize>,
+        in_flight_mem_limit: usize,
         on_conns_changed: Option<ActiveConnsChangedFn>,
     ) -> tokio::task::JoinHandle<()>
     where
@@ -2134,6 +2376,7 @@ where
             let res: Result<(), TransferError> = async {
                 let mut segment_buffers: HashMap<(u32, u64), Vec<u8>> = HashMap::new();
                 let mut pack_buffers: HashMap<u32, Vec<u8>> = HashMap::new();
+                let mut mem_guard = InFlightMemGuard::new(in_flight_bytes, in_flight_mem_limit);
 
                 loop {
                     let t_recv = Instant::now();
@@ -2193,26 +2436,39 @@ where
                                     .ok_or(TransferError::Wire(WireErrorCode::Limit))?;
 
                             wire_bytes_r.fetch_add(payload.len() as u64, Ordering::Relaxed);
-                            let seg_buf = segment_buffers
-                                .entry((hdr.unit_id, seg_offset))
-                                .or_insert_with(|| Vec::with_capacity(expected_seg_len));
-                            let added_len = if hdr.flags.is_zstd() {
+                            let (uncomp_opt, added_len) = if hdr.flags.is_zstd() {
                                 zstd_used_r.store(true, Ordering::Relaxed);
                                 let t_dec = Instant::now();
-                                let uncomp_bytes = decompress_bounded(&payload, remaining_in_seg)?;
+                                let uncomp_bytes = if payload.len() >= 16_384 {
+                                    let p_owned = payload.clone();
+                                    tokio::task::spawn_blocking(move || {
+                                        decompress_bounded(&p_owned, remaining_in_seg)
+                                    })
+                                    .await
+                                    .map_err(|e| TransferError::Protocol(e.to_string()))??
+                                } else {
+                                    decompress_bounded(&payload, remaining_in_seg)?
+                                };
                                 telem
                                     .stage_timers()
                                     .add_decrypt_us(t_dec.elapsed().as_micros() as u64);
                                 let len = uncomp_bytes.len();
-                                seg_buf.extend_from_slice(&uncomp_bytes);
-                                len
+                                (Some(uncomp_bytes), len)
                             } else {
                                 if payload.len() > remaining_in_seg {
                                     return Err(TransferError::Wire(WireErrorCode::Limit));
                                 }
-                                seg_buf.extend_from_slice(&payload);
-                                payload.len()
+                                (None, payload.len())
                             };
+                            mem_guard.try_reserve(added_len)?;
+                            let seg_buf = segment_buffers
+                                .entry((hdr.unit_id, seg_offset))
+                                .or_insert_with(|| Vec::with_capacity(expected_seg_len));
+                            if let Some(ref uncomp_bytes) = uncomp_opt {
+                                seg_buf.extend_from_slice(uncomp_bytes);
+                            } else {
+                                seg_buf.extend_from_slice(&payload);
+                            }
                             telem.add_bytes(conn_id, added_len as u64);
                         }
                         FrameType::SegmentEnd => {
@@ -2225,6 +2481,7 @@ where
                             let seg_bytes = segment_buffers
                                 .remove(&(hdr.unit_id, seg_offset))
                                 .unwrap_or_default();
+                            mem_guard.release(seg_bytes.len());
 
                             let (entry_size, total_segments) = {
                                 let s = shared.lock().await;
@@ -2482,7 +2739,21 @@ where
                             wire_bytes_r.fetch_add(payload.len() as u64, Ordering::Relaxed);
                             let uncomp_bytes = if hdr.flags.is_zstd() {
                                 zstd_used_r.store(true, Ordering::Relaxed);
-                                decompress_bounded(&payload, remaining_in_pack)?
+                                let t_dec = Instant::now();
+                                let dec = if payload.len() >= 16_384 {
+                                    let p_owned = payload.clone();
+                                    tokio::task::spawn_blocking(move || {
+                                        decompress_bounded(&p_owned, remaining_in_pack)
+                                    })
+                                    .await
+                                    .map_err(|e| TransferError::Protocol(e.to_string()))??
+                                } else {
+                                    decompress_bounded(&payload, remaining_in_pack)?
+                                };
+                                telem
+                                    .stage_timers()
+                                    .add_decrypt_us(t_dec.elapsed().as_micros() as u64);
+                                dec
                             } else {
                                 if payload.len() > remaining_in_pack {
                                     return Err(TransferError::Wire(WireErrorCode::Limit));
@@ -2490,6 +2761,7 @@ where
                                 payload.to_vec()
                             };
 
+                            mem_guard.try_reserve(uncomp_bytes.len())?;
                             pack_buffers
                                 .entry(hdr.unit_id)
                                 .or_default()
@@ -2511,6 +2783,7 @@ where
                             };
 
                             let pack_bytes = pack_buffers.remove(&hdr.unit_id).unwrap_or_default();
+                            mem_guard.release(pack_bytes.len());
                             if hdr.offset != pack_desc.total_bytes
                                 || pack_bytes.len() as u64 != pack_desc.total_bytes
                             {
@@ -2656,6 +2929,8 @@ where
         })
     }
 
+    let recv_in_flight_bytes = Arc::new(AtomicUsize::new(0));
+    let recv_in_flight_limit = DeviceMemoryTier::native().max_in_flight_bytes();
     let mut next_recv_conn_id: usize = 0;
     for data_stream in data_streams {
         let conn_id = next_recv_conn_id;
@@ -2674,6 +2949,8 @@ where
             Arc::clone(&recv_wire_bytes),
             Arc::clone(&recv_zstd_used),
             Arc::clone(&recv_hash_retries),
+            Arc::clone(&recv_in_flight_bytes),
+            recv_in_flight_limit,
             on_recv_conns_changed.clone(),
         );
         worker_abort_guard.0.push(handle.abort_handle());
@@ -2724,6 +3001,8 @@ where
                             Arc::clone(&recv_wire_bytes),
                             Arc::clone(&recv_zstd_used),
                             Arc::clone(&recv_hash_retries),
+                            Arc::clone(&recv_in_flight_bytes),
+                            recv_in_flight_limit,
                             on_recv_conns_changed.clone(),
                         );
                         worker_abort_guard.0.push(handle.abort_handle());

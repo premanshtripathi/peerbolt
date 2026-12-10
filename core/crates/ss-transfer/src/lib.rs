@@ -20,7 +20,7 @@ pub mod wire;
 // Re-exports for convenient top-level usage
 pub use compress::{
     decompress_bounded, is_known_compressed_extension, is_known_compressed_path,
-    maybe_compress_unit, KNOWN_COMPRESSED_EXTENSIONS, MAX_ZSTD_WINDOW_LOG,
+    maybe_compress_unit, ReusableZstdCompressor, KNOWN_COMPRESSED_EXTENSIONS, MAX_ZSTD_WINDOW_LOG,
 };
 pub use error::TransferError;
 pub use pipeline::{
@@ -30,7 +30,8 @@ pub use pipeline::{
     SenderAdaptiveHooks, SenderConfig, SenderOutcome,
 };
 pub use scheduler::{
-    AdaptiveParallelismController, LinkClass, ParallelismAction, WorkQueue, WorkUnit, WorkUnitKey,
+    set_thermal_pressure_level, thermal_pressure_level, AdaptiveParallelismController,
+    DeviceMemoryTier, LinkClass, ParallelismAction, WorkQueue, WorkUnit, WorkUnitKey,
 };
 pub use telemetry::{ProgressTick, SessionState, TransferTelemetry};
 pub use telemetry::{StageAttributionSummary, StageTimers};

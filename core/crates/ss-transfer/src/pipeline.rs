@@ -1715,6 +1715,22 @@ impl Drop for AbortHandlesGuard {
     }
 }
 
+/// Computes the preflight free-space requirement for an incoming `Offer` (#41e / E2).
+///
+/// Enforces a safety margin of `max(reserve_bytes, 100 MiB, 1% of destination volume)` above
+/// `bytes_est` so incoming transfers never exhaust the host OS volume.
+#[must_use]
+pub fn compute_preflight_required_bytes(
+    bytes_est: u64,
+    reserve_bytes: u64,
+    total_volume_bytes: Option<u64>,
+) -> u64 {
+    const MIN_SAFETY_MARGIN_BYTES: u64 = 100 * 1024 * 1024;
+    let pct_margin = total_volume_bytes.map_or(0, |total| total / 100);
+    let safety_margin = reserve_bytes.max(MIN_SAFETY_MARGIN_BYTES).max(pct_margin);
+    bytes_est.saturating_add(safety_margin)
+}
+
 type SharedSink = Arc<RwLock<Option<Box<dyn FileSink>>>>;
 
 struct ReceiverSharedState {
@@ -1724,6 +1740,9 @@ struct ReceiverSharedState {
     sinks: HashMap<u32, SharedSink>,
     file_keys: HashMap<u32, [u8; 16]>,
     received_cvs: HashMap<u32, BTreeMap<u32, [u8; 32]>>,
+    file_bytes_received: HashMap<u32, u64>,
+    session_bytes_received: u64,
+    declared_session_bytes: u64,
     completed_segments_count: usize,
     committed_files: HashSet<u32>,
     committed_packs: HashSet<u32>,
@@ -1988,13 +2007,45 @@ where
         config.collision_policy = decision.collision_policy;
     }
 
-    // Space preflight: check available space
-    let prov = storage_provider.clone();
-    let free_space = tokio::task::spawn_blocking(move || prov.free_space())
-        .await
-        .map_err(|e| TransferError::Protocol(e.to_string()))??;
+    // Device-tier entry budget preflight (#41e / E2)
+    let max_entries_limit = DeviceMemoryTier::native().max_offer_entries();
+    let estimated_entries = offer
+        .summary
+        .files_est
+        .saturating_add(offer.summary.dirs_est);
+    if estimated_entries > max_entries_limit {
+        let reply = OfferReply {
+            accept: false,
+            reject_reason: Some(WireErrorCode::Limit),
+            dest: None,
+            limits: Some(OfferLimits {
+                max_entries: max_entries_limit,
+                max_depth: 128,
+            }),
+            features: OfferReplyFeatures { zstd: false },
+        };
+        control_stream
+            .send_cbor(FrameType::OfferReply, 0, 0, &reply)
+            .await?;
+        return Err(TransferError::Wire(WireErrorCode::Limit));
+    }
 
-    let required = offer.summary.bytes_est;
+    // Space preflight: check available space with max(100 MiB, 1% of volume) margin (#41e / E2)
+    let prov = storage_provider.clone();
+    let (free_space, total_space) = tokio::task::spawn_blocking(move || {
+        let free = prov.free_space()?;
+        let total = prov.total_space().ok();
+        Ok::<_, ss_storage::StorageError>((free, total))
+    })
+    .await
+    .map_err(|e| TransferError::Protocol(e.to_string()))??;
+
+    let required = compute_preflight_required_bytes(
+        offer.summary.bytes_est,
+        config.reserve_bytes,
+        total_space,
+    );
+    let safety_margin = required.saturating_sub(offer.summary.bytes_est);
     if free_space < required {
         let reply = OfferReply {
             accept: false,
@@ -2022,7 +2073,7 @@ where
             fs: storage_provider.fs_caps(),
         }),
         limits: Some(OfferLimits {
-            max_entries: 20_000_000,
+            max_entries: max_entries_limit,
             max_depth: 128,
         }),
         features: OfferReplyFeatures {
@@ -2054,6 +2105,9 @@ where
         sinks: HashMap::new(),
         file_keys: HashMap::new(),
         received_cvs: HashMap::new(),
+        file_bytes_received: HashMap::new(),
+        session_bytes_received: 0,
+        declared_session_bytes: 0,
         completed_segments_count: 0,
         committed_files: HashSet::new(),
         committed_packs: HashSet::new(),
@@ -2068,8 +2122,11 @@ where
     let mut resolver =
         CollisionResolver::new(fs_caps.case_sensitive, fs_caps.normalization_insensitive);
     let mut _total_session_entries = 0u64;
+    let mut manifest_entries_seen = 0u64;
     let mut manifest_files_total = 0u32;
     let mut manifest_bytes_total = 0u64;
+    let offer_bytes_est = offer.summary.bytes_est;
+    let offer_estimate_final = offer.summary.estimate_final;
 
     loop {
         let (hdr, payload) = control_stream
@@ -2092,231 +2149,333 @@ where
         }
 
         let page: ss_proto::messages::ManifestPagePayload = ss_proto::decode_cbor(&payload)?;
-        let mut dispositions = Vec::with_capacity(page.entries.len());
 
-        for entry in &page.entries {
-            // Validate wire path
-            let safe_path =
-                match SafeRelativePath::from_wire_path(&entry.path, TargetOsProfile::native()) {
-                    Ok(p) => p,
-                    Err(_) => {
+        // Batched per-manifest-page directory tree, collision, resume, and sink setup (#41e / D1 + E2).
+        // Collapses up to 3*N blocking-pool dispatches per page into a single spawn_blocking round trip.
+        type SegSinkPrep = (
+            u32,
+            SafeRelativePath,
+            [u8; 16],
+            Box<dyn FileSink>,
+            Vec<(u32, [u8; 32])>,
+            u64,
+        );
+        struct ManifestPageBatchOut {
+            resolver: CollisionResolver,
+            dispositions: Vec<PerEntryDisposition>,
+            entries_seen: u64,
+            files_added: u32,
+            manifest_bytes_total: u64,
+            accepted_bytes: u64,
+            resumed_bytes: u64,
+            recorded_entries: Vec<Entry>,
+            pack_meta: Vec<(u32, SafeRelativePath, [u8; 16])>,
+            seg_sinks: Vec<SegSinkPrep>,
+        }
+
+        let prov_batch = storage_provider.clone();
+        let journal_batch = journal.clone();
+        let page_entries = page.entries;
+        let fs_max_file_size = fs_caps.max_file_size;
+        let collision_policy = config.collision_policy;
+        let durability_cfg = config.durability;
+        let entries_seen_start = manifest_entries_seen;
+        let manifest_bytes_start = manifest_bytes_total;
+
+        let batch =
+            tokio::task::spawn_blocking(move || -> Result<ManifestPageBatchOut, TransferError> {
+                let mut dispositions = Vec::with_capacity(page_entries.len());
+                let mut recorded_entries = Vec::new();
+                let mut pack_meta = Vec::new();
+                let mut seg_sinks = Vec::new();
+                let mut verified_dirs: HashSet<PathBuf> = HashSet::new();
+                let mut entries_seen = entries_seen_start;
+                let mut files_added = 0u32;
+                let mut running_manifest_bytes = manifest_bytes_start;
+                let mut accepted_bytes = 0u64;
+                let mut resumed_bytes = 0u64;
+                let journal_guard = journal_batch.blocking_lock();
+
+                for entry in page_entries {
+                    entries_seen = entries_seen.saturating_add(1);
+                    if entries_seen > max_entries_limit {
+                        return Err(TransferError::Wire(WireErrorCode::Limit));
+                    }
+
+                    // Validate wire path
+                    let safe_path = match SafeRelativePath::from_wire_path(
+                        &entry.path,
+                        TargetOsProfile::native(),
+                    ) {
+                        Ok(p) => p,
+                        Err(_) => {
+                            dispositions.push(PerEntryDisposition {
+                                entry_id: entry.id,
+                                disposition: EntryDisposition::Reject(WireErrorCode::PathInvalid),
+                            });
+                            continue;
+                        }
+                    };
+
+                    // Check destination filesystem max file size capability (§6.7, §7.6, §11.2 Corpus C9)
+                    if entry.kind == EntryKind::File && entry.size > fs_max_file_size {
+                        dispositions.push(PerEntryDisposition {
+                            entry_id: entry.id,
+                            disposition: EntryDisposition::Reject(WireErrorCode::Unsupported),
+                        });
+                        continue;
+                    }
+
+                    // Directories merge in-place inside the capability sandbox (blocking symlink traversal)
+                    if entry.kind == EntryKind::Dir {
+                        let dir_path = safe_path.as_path().to_path_buf();
+                        let create_res = if verified_dirs.contains(&dir_path) {
+                            Ok(())
+                        } else {
+                            prov_batch
+                                .reject_symlink_components(&dir_path)
+                                .and_then(|()| {
+                                    prov_batch
+                                        .root_dir()
+                                        .create_dir_all(&dir_path)
+                                        .map_err(ss_storage::StorageError::Io)
+                                })
+                        };
+                        match create_res {
+                            Ok(()) => {
+                                verified_dirs.insert(dir_path);
+                                dispositions.push(PerEntryDisposition {
+                                    entry_id: entry.id,
+                                    disposition: EntryDisposition::New,
+                                });
+                            }
+                            Err(_) => dispositions.push(PerEntryDisposition {
+                                entry_id: entry.id,
+                                disposition: EntryDisposition::Reject(WireErrorCode::PathInvalid),
+                            }),
+                        }
+                        continue;
+                    }
+
+                    // Enforce strict manifest byte ceiling against Offer summary / free space (#41e / E2)
+                    files_added = files_added.saturating_add(1);
+                    running_manifest_bytes = running_manifest_bytes
+                        .checked_add(entry.size)
+                        .ok_or(TransferError::Wire(WireErrorCode::Limit))?;
+                    if offer_estimate_final && running_manifest_bytes > offer_bytes_est {
+                        return Err(TransferError::Wire(WireErrorCode::Limit));
+                    }
+                    if !offer_estimate_final
+                        && running_manifest_bytes.saturating_add(safety_margin) > free_space
+                    {
+                        return Err(TransferError::NoSpace {
+                            required: running_manifest_bytes.saturating_add(safety_margin),
+                            free: free_space,
+                        });
+                    }
+
+                    // Record manifest entry metadata even if skipped so mixed small-file packs stay offset-aligned
+                    recorded_entries.push(entry.clone());
+
+                    // Reject pre-existing symlink components before collision check or allocation
+                    if prov_batch
+                        .reject_symlink_components(safe_path.as_path())
+                        .is_err()
+                    {
                         dispositions.push(PerEntryDisposition {
                             entry_id: entry.id,
                             disposition: EntryDisposition::Reject(WireErrorCode::PathInvalid),
                         });
                         continue;
                     }
-                };
 
-            // Check destination filesystem max file size capability (§6.7, §7.6, §11.2 Corpus C9)
-            if entry.kind == EntryKind::File && entry.size > fs_caps.max_file_size {
-                dispositions.push(PerEntryDisposition {
-                    entry_id: entry.id,
-                    disposition: EntryDisposition::Reject(WireErrorCode::Unsupported),
-                });
-                continue;
-            }
+                    let file_key =
+                        compute_file_key(&sender_peer_id, &entry.path, entry.size, entry.mtime_ns);
 
-            // Directories merge in-place inside the capability sandbox (blocking symlink traversal)
-            if entry.kind == EntryKind::Dir {
-                let prov = storage_provider.clone();
-                let dir_path = safe_path.as_path().to_path_buf();
-                let create_res = tokio::task::spawn_blocking(move || {
-                    prov.reject_symlink_components(&dir_path)?;
-                    prov.root_dir().create_dir_all(&dir_path)?;
-                    Ok::<_, ss_storage::StorageError>(())
-                })
-                .await
-                .map_err(|e| TransferError::Protocol(e.to_string()))?;
-
-                match create_res {
-                    Ok(()) => dispositions.push(PerEntryDisposition {
-                        entry_id: entry.id,
-                        disposition: EntryDisposition::New,
-                    }),
-                    Err(_) => dispositions.push(PerEntryDisposition {
-                        entry_id: entry.id,
-                        disposition: EntryDisposition::Reject(WireErrorCode::PathInvalid),
-                    }),
-                }
-                continue;
-            }
-
-            // Record manifest entry metadata even if skipped so mixed small-file packs stay offset-aligned
-            manifest_files_total = manifest_files_total.saturating_add(1);
-            manifest_bytes_total = manifest_bytes_total.saturating_add(entry.size);
-            {
-                let mut s = shared.lock().await;
-                s.entries.insert(entry.id, entry.clone());
-            }
-
-            // Reject pre-existing symlink components before collision check or allocation
-            let prov_symlink = storage_provider.clone();
-            let check_rel = safe_path.as_path().to_path_buf();
-            let symlink_ok = tokio::task::spawn_blocking(move || {
-                prov_symlink.reject_symlink_components(&check_rel).is_ok()
-            })
-            .await
-            .map_err(|e| TransferError::Protocol(e.to_string()))?;
-            if !symlink_ok {
-                dispositions.push(PerEntryDisposition {
-                    entry_id: entry.id,
-                    disposition: EntryDisposition::Reject(WireErrorCode::PathInvalid),
-                });
-                continue;
-            }
-
-            let file_key =
-                compute_file_key(&sender_peer_id, &entry.path, entry.size, entry.mtime_ns);
-
-            // Crash-resume idempotency (§6.11): if this exact file from this sender was already
-            // finalized in the active journal and still matches on disk, skip as Identical
-            // instead of duplicating it under AutoRename.
-            if config.collision_policy != CollisionPolicy::Overwrite {
-                let already_done_in_journal = {
-                    let journal_lock = journal.lock().await;
-                    journal_lock.state().completed_files.contains(&file_key)
-                };
-                if already_done_in_journal {
-                    if let Ok(meta) = storage_provider.symlink_metadata(safe_path.as_path()) {
-                        if meta.is_file() && meta.len() == entry.size {
-                            dispositions.push(PerEntryDisposition {
-                                entry_id: entry.id,
-                                disposition: EntryDisposition::Skip(SkipReason::Identical),
-                            });
-                            continue;
+                    // Crash-resume idempotency (§6.11)
+                    if collision_policy != CollisionPolicy::Overwrite
+                        && journal_guard.state().completed_files.contains(&file_key)
+                    {
+                        if let Ok(meta) = prov_batch.symlink_metadata(safe_path.as_path()) {
+                            if meta.is_file() && meta.len() == entry.size {
+                                dispositions.push(PerEntryDisposition {
+                                    entry_id: entry.id,
+                                    disposition: EntryDisposition::Skip(SkipReason::Identical),
+                                });
+                                continue;
+                            }
                         }
                     }
-                }
-            }
 
-            // Resolve file naming collisions against both in-session allocations and existing disk files
-            let resolved_path = match resolver.resolve_path_with_disk(
-                &safe_path,
-                config.collision_policy,
-                |candidate| storage_provider.path_exists(candidate),
-            ) {
-                Ok(p) => p,
-                Err(ss_storage::StorageError::CollisionSkip(_)) => {
-                    // Distinguish identical existing file (matching size + mtime) from generic Exists
-                    let mut reason = SkipReason::Exists;
-                    if let Ok(meta) = storage_provider.symlink_metadata(safe_path.as_path()) {
-                        if meta.is_file() && meta.len() == entry.size {
-                            if let Ok(modified) = meta.modified() {
-                                let std_sys = modified.into_std();
-                                if let Ok(dur) = std_sys.duration_since(std::time::UNIX_EPOCH) {
-                                    let disk_secs = dur.as_secs() as i64;
-                                    let entry_secs = entry.mtime_ns / 1_000_000_000;
-                                    if disk_secs == entry_secs {
-                                        reason = SkipReason::Identical;
+                    // Resolve file naming collisions against both in-session allocations and existing disk files
+                    let resolved_path = match resolver.resolve_path_with_disk(
+                        &safe_path,
+                        collision_policy,
+                        |candidate| prov_batch.path_exists(candidate),
+                    ) {
+                        Ok(p) => p,
+                        Err(ss_storage::StorageError::CollisionSkip(_)) => {
+                            let mut reason = SkipReason::Exists;
+                            if let Ok(meta) = prov_batch.symlink_metadata(safe_path.as_path()) {
+                                if meta.is_file() && meta.len() == entry.size {
+                                    if let Ok(modified) = meta.modified() {
+                                        let std_sys = modified.into_std();
+                                        if let Ok(dur) =
+                                            std_sys.duration_since(std::time::UNIX_EPOCH)
+                                        {
+                                            let disk_secs = dur.as_secs() as i64;
+                                            let entry_secs = entry.mtime_ns / 1_000_000_000;
+                                            if disk_secs == entry_secs {
+                                                reason = SkipReason::Identical;
+                                            }
+                                        }
                                     }
                                 }
                             }
+                            dispositions.push(PerEntryDisposition {
+                                entry_id: entry.id,
+                                disposition: EntryDisposition::Skip(reason),
+                            });
+                            continue;
                         }
+                        Err(e) => return Err(TransferError::Storage(e)),
+                    };
+
+                    // Pack-lane small files are written and finalized atomically on PackEnd
+                    if entry.lane == Lane::Pack {
+                        accepted_bytes = accepted_bytes.saturating_add(entry.size);
+                        pack_meta.push((entry.id, resolved_path, file_key));
+                        dispositions.push(PerEntryDisposition {
+                            entry_id: entry.id,
+                            disposition: EntryDisposition::New,
+                        });
+                        continue;
                     }
-                    dispositions.push(PerEntryDisposition {
-                        entry_id: entry.id,
-                        disposition: EntryDisposition::Skip(reason),
-                    });
-                    continue;
-                }
-                Err(e) => return Err(TransferError::Storage(e)),
-            };
 
-            // Pack-lane small files are written and finalized atomically on PackEnd
-            if entry.lane == Lane::Pack {
-                {
-                    let mut s = shared.lock().await;
-                    s.safe_paths.insert(entry.id, resolved_path);
-                    s.file_keys.insert(entry.id, file_key);
-                }
-                dispositions.push(PerEntryDisposition {
-                    entry_id: entry.id,
-                    disposition: EntryDisposition::New,
-                });
-                continue;
-            }
+                    let mut is_resumed = false;
+                    let mut resume_bitmap = None;
+                    let mut resumed_cvs = Vec::new();
+                    let mut file_resumed_bytes = 0u64;
 
-            let mut is_resumed = false;
-            let mut resume_bitmap = None;
+                    // Check if .part file exists for resume strictly inside cap_std root (§6.11)
+                    let mut part_os = resolved_path.as_path().as_os_str().to_os_string();
+                    part_os.push(".part");
+                    let part_rel_path = PathBuf::from(part_os);
 
-            // Check if .part file exists for resume strictly inside cap_std root (§6.11)
-            let mut part_os = resolved_path.as_path().as_os_str().to_os_string();
-            part_os.push(".part");
-            let part_rel_path = PathBuf::from(part_os);
-
-            if let Ok(part_file) = storage_provider.open_existing_file(&part_rel_path) {
-                let journal_lock = journal.lock().await;
-                if let Ok(Some(bitmap)) =
-                    journal_lock.verify_resume_bitmap(&file_key, &part_file, entry.size)
-                {
-                    is_resumed = true;
-                    resume_bitmap = Some(bitmap.clone());
-
-                    // Populate existing completed segment CVs
-                    if let Some(map) = journal_lock.state().completed_segments.get(&file_key) {
-                        let mut s = shared.lock().await;
-                        for (&idx, &hash) in map {
-                            if is_segment_complete(&bitmap, idx) {
-                                s.received_cvs
-                                    .entry(entry.id)
-                                    .or_default()
-                                    .insert(idx, hash);
+                    if let Ok(part_file) = prov_batch.open_existing_file(&part_rel_path) {
+                        if let Ok(Some(bitmap)) =
+                            journal_guard.verify_resume_bitmap(&file_key, &part_file, entry.size)
+                        {
+                            is_resumed = true;
+                            if let Some(map) =
+                                journal_guard.state().completed_segments.get(&file_key)
+                            {
+                                for (&idx, &hash) in map {
+                                    if is_segment_complete(&bitmap, idx) {
+                                        resumed_cvs.push((idx, hash));
+                                    }
+                                }
                             }
+                            let total_segs = if entry.size == 0 {
+                                0
+                            } else {
+                                entry.size.div_ceil(SEGMENT_LEN) as u32
+                            };
+                            for seg_idx in 0..total_segs {
+                                if is_segment_complete(&bitmap, seg_idx) {
+                                    let seg_start = seg_idx as u64 * SEGMENT_LEN;
+                                    let seg_len = std::cmp::min(
+                                        SEGMENT_LEN,
+                                        entry.size.saturating_sub(seg_start),
+                                    );
+                                    file_resumed_bytes = file_resumed_bytes.saturating_add(seg_len);
+                                }
+                            }
+                            resume_bitmap = Some(bitmap);
                         }
                     }
+
+                    let sink = prov_batch
+                        .create_sink(&resolved_path, entry.size, is_resumed, durability_cfg)
+                        .map_err(TransferError::Storage)?;
+
+                    accepted_bytes = accepted_bytes.saturating_add(entry.size);
+                    resumed_bytes = resumed_bytes.saturating_add(file_resumed_bytes);
+                    seg_sinks.push((
+                        entry.id,
+                        resolved_path,
+                        file_key,
+                        sink,
+                        resumed_cvs,
+                        file_resumed_bytes,
+                    ));
+
+                    if let Some(bitmap) = resume_bitmap {
+                        dispositions.push(PerEntryDisposition {
+                            entry_id: entry.id,
+                            disposition: EntryDisposition::Resume { bitmap },
+                        });
+                    } else {
+                        dispositions.push(PerEntryDisposition {
+                            entry_id: entry.id,
+                            disposition: EntryDisposition::New,
+                        });
+                    }
                 }
-            }
 
-            // Create or open preallocated sink inside spawn_blocking
-            let prov = storage_provider.clone();
-            let safe_p = resolved_path.clone();
-            let entry_size = entry.size;
-            let durability = config.durability;
-
-            let sink = tokio::task::spawn_blocking(move || {
-                prov.create_sink(&safe_p, entry_size, is_resumed, durability)
-                    .map_err(TransferError::Storage)
+                Ok(ManifestPageBatchOut {
+                    resolver,
+                    dispositions,
+                    entries_seen,
+                    files_added,
+                    manifest_bytes_total: running_manifest_bytes,
+                    accepted_bytes,
+                    resumed_bytes,
+                    recorded_entries,
+                    pack_meta,
+                    seg_sinks,
+                })
             })
             .await
             .map_err(|e| TransferError::Protocol(e.to_string()))??;
 
-            {
-                let mut s = shared.lock().await;
-                s.safe_paths.insert(entry.id, resolved_path);
-                s.file_keys.insert(entry.id, file_key);
-                s.sinks.insert(entry.id, Arc::new(RwLock::new(Some(sink))));
-            }
+        resolver = batch.resolver;
+        let dispositions = batch.dispositions;
+        manifest_entries_seen = batch.entries_seen;
+        manifest_files_total = manifest_files_total.saturating_add(batch.files_added);
+        manifest_bytes_total = batch.manifest_bytes_total;
+        recv_resumed_bytes = recv_resumed_bytes.saturating_add(batch.resumed_bytes);
 
-            if let Some(bitmap) = resume_bitmap {
-                let total_segs = if entry.size == 0 {
-                    0
-                } else {
-                    entry.size.div_ceil(SEGMENT_LEN) as u32
-                };
-                for seg_idx in 0..total_segs {
-                    if is_segment_complete(&bitmap, seg_idx) {
-                        let seg_start = seg_idx as u64 * SEGMENT_LEN;
-                        let seg_len =
-                            std::cmp::min(SEGMENT_LEN, entry.size.saturating_sub(seg_start));
-                        recv_resumed_bytes = recv_resumed_bytes.saturating_add(seg_len);
-                    }
-                }
-                dispositions.push(PerEntryDisposition {
-                    entry_id: entry.id,
-                    disposition: EntryDisposition::Resume { bitmap },
-                });
-            } else {
-                dispositions.push(PerEntryDisposition {
-                    entry_id: entry.id,
-                    disposition: EntryDisposition::New,
-                });
-            }
-        }
-
-        // Store packs from this page
+        // Commit the entire manifest page into shared receiver state under one lock
         {
             let mut s = shared.lock().await;
+            s.declared_session_bytes = s
+                .declared_session_bytes
+                .saturating_add(batch.accepted_bytes);
+            s.session_bytes_received = s.session_bytes_received.saturating_add(batch.resumed_bytes);
+            for entry in batch.recorded_entries {
+                s.entries.insert(entry.id, entry);
+            }
+            for (eid, resolved_path, file_key) in batch.pack_meta {
+                s.safe_paths.insert(eid, resolved_path);
+                s.file_keys.insert(eid, file_key);
+            }
+            for (eid, resolved_path, file_key, sink, resumed_cvs, file_resumed_bytes) in
+                batch.seg_sinks
+            {
+                s.safe_paths.insert(eid, resolved_path);
+                s.file_keys.insert(eid, file_key);
+                s.sinks.insert(eid, Arc::new(RwLock::new(Some(sink))));
+                if !resumed_cvs.is_empty() {
+                    let cv_map = s.received_cvs.entry(eid).or_default();
+                    for (idx, hash) in resumed_cvs {
+                        cv_map.insert(idx, hash);
+                    }
+                }
+                if file_resumed_bytes > 0 {
+                    s.file_bytes_received.insert(eid, file_resumed_bytes);
+                }
+            }
             for pack in &page.packs {
                 s.packs.insert(pack.pack_id, pack.clone());
             }
@@ -2572,6 +2731,31 @@ where
 
                             let (count, force_flush) = {
                                 let mut s = shared.lock().await;
+                                if s.received_cvs
+                                    .get(&hdr.unit_id)
+                                    .is_some_and(|m| m.contains_key(&seg_index))
+                                {
+                                    return Err(TransferError::Wire(WireErrorCode::Limit));
+                                }
+                                let next_file_bytes = s
+                                    .file_bytes_received
+                                    .get(&hdr.unit_id)
+                                    .copied()
+                                    .unwrap_or(0)
+                                    .checked_add(seg_len as u64)
+                                    .ok_or(TransferError::Wire(WireErrorCode::Limit))?;
+                                if next_file_bytes > entry_size {
+                                    return Err(TransferError::Wire(WireErrorCode::Limit));
+                                }
+                                let next_session_bytes = s
+                                    .session_bytes_received
+                                    .checked_add(seg_len as u64)
+                                    .ok_or(TransferError::Wire(WireErrorCode::Limit))?;
+                                if next_session_bytes > s.declared_session_bytes {
+                                    return Err(TransferError::Wire(WireErrorCode::Limit));
+                                }
+                                s.file_bytes_received.insert(hdr.unit_id, next_file_bytes);
+                                s.session_bytes_received = next_session_bytes;
                                 s.received_cvs
                                     .entry(hdr.unit_id)
                                     .or_default()
@@ -2804,7 +2988,45 @@ where
                                 .await?;
 
                             let (entries_map, paths_map, keys_map) = {
-                                let s = shared.lock().await;
+                                let mut s = shared.lock().await;
+                                if s.committed_packs.contains(&hdr.unit_id) {
+                                    return Err(TransferError::Wire(WireErrorCode::Limit));
+                                }
+                                let mut pack_accepted_bytes = 0u64;
+                                for &mid in &pack_desc.members {
+                                    let m_entry = s
+                                        .entries
+                                        .get(&mid)
+                                        .ok_or(TransferError::Wire(WireErrorCode::Protocol))?;
+                                    if s.safe_paths.contains_key(&mid) {
+                                        let prev =
+                                            s.file_bytes_received.get(&mid).copied().unwrap_or(0);
+                                        let next = prev
+                                            .checked_add(m_entry.size)
+                                            .ok_or(TransferError::Wire(WireErrorCode::Limit))?;
+                                        if next > m_entry.size {
+                                            return Err(TransferError::Wire(WireErrorCode::Limit));
+                                        }
+                                        pack_accepted_bytes = pack_accepted_bytes
+                                            .checked_add(m_entry.size)
+                                            .ok_or(TransferError::Wire(WireErrorCode::Limit))?;
+                                    }
+                                }
+                                let next_session_bytes = s
+                                    .session_bytes_received
+                                    .checked_add(pack_accepted_bytes)
+                                    .ok_or(TransferError::Wire(WireErrorCode::Limit))?;
+                                if next_session_bytes > s.declared_session_bytes {
+                                    return Err(TransferError::Wire(WireErrorCode::Limit));
+                                }
+                                for &mid in &pack_desc.members {
+                                    if s.safe_paths.contains_key(&mid) {
+                                        if let Some(m_size) = s.entries.get(&mid).map(|e| e.size) {
+                                            s.file_bytes_received.insert(mid, m_size);
+                                        }
+                                    }
+                                }
+                                s.session_bytes_received = next_session_bytes;
                                 (s.entries.clone(), s.safe_paths.clone(), s.file_keys.clone())
                             };
 

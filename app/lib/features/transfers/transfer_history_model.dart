@@ -78,6 +78,7 @@ class TransferRecord {
   final int? resumedBytes;
   final int? filesCompleted;
   final int? filesTotal;
+  final int skippedSymlinks;
   final bool? hasExecutables;
   final Map<String, dynamic>? stageAttribution;
   final Map<String, dynamic>? tcpStats;
@@ -126,6 +127,7 @@ class TransferRecord {
     this.resumedBytes,
     this.filesCompleted,
     this.filesTotal,
+    this.skippedSymlinks = 0,
     this.hasExecutables,
     this.stageAttribution,
     this.tcpStats,
@@ -183,6 +185,7 @@ class TransferRecord {
         'fileCount': fileCount,
         'filesCompleted': filesCompleted ?? fileCount,
         'filesTotal': filesTotal ?? fileCount,
+        if (skippedSymlinks > 0) 'skippedSymlinks': skippedSymlinks,
         'bytesTransferred': bytesTransferred,
         'totalBytes': totalBytes,
         'durationMs': durationMs,
@@ -273,6 +276,7 @@ class TransferRecord {
       'filesCompleted': filesCompleted ?? fileCount,
       'filesTotal': filesTotal ?? fileCount,
       if (extCounts.isNotEmpty) 'rootItemTypes': extCounts,
+      if (skippedSymlinks > 0) 'skippedSymlinks': skippedSymlinks,
       if (hasExecutables != null) 'hasExecutables': hasExecutables,
       'bytesTransferred': bytesTransferred,
       'totalBytes': totalBytes,
@@ -345,6 +349,7 @@ class TransferRecord {
       resumedBytes: (json['resumedBytes'] as num?)?.toInt(),
       filesCompleted: (json['filesCompleted'] as num?)?.toInt(),
       filesTotal: (json['filesTotal'] as num?)?.toInt(),
+      skippedSymlinks: (json['skippedSymlinks'] as num?)?.toInt() ?? 0,
       hasExecutables: json['hasExecutables'] as bool?,
       stageAttribution: json['stageAttribution'] is Map
           ? Map<String, dynamic>.from(json['stageAttribution'] as Map)

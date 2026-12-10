@@ -373,6 +373,14 @@ impl LocalDirStorageProvider {
         fs2::available_space(&self.root_path).map_err(StorageError::Io)
     }
 
+    /// Returns total volume capacity in bytes at the destination root (#41e / E2).
+    ///
+    /// # Errors
+    /// Returns `StorageError::Io` on failure.
+    pub fn total_space(&self) -> Result<u64, StorageError> {
+        fs2::total_space(&self.root_path).map_err(StorageError::Io)
+    }
+
     /// Checks whether a relative path exists inside the capability root without following symlinks.
     #[must_use]
     pub fn path_exists(&self, rel: &Path) -> bool {

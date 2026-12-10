@@ -69,6 +69,17 @@ impl DeviceMemoryTier {
         }
     }
 
+    /// Maximum manifest entries accepted in a single session (`OfferLimits.max_entries`) (#41e / E2).
+    ///
+    /// Bounded to `<= 1,000,000` on mobile so even a trusted auto-accepting peer cannot OOM a phone.
+    #[must_use]
+    pub const fn max_offer_entries(self) -> u64 {
+        match self {
+            Self::Mobile => 1_000_000,
+            Self::Desktop => 10_000_000,
+        }
+    }
+
     /// Maximum unacknowledged segments pipelined per sender stream on fast links.
     #[must_use]
     pub fn default_max_pending_acks(self, link_class: LinkClass) -> usize {

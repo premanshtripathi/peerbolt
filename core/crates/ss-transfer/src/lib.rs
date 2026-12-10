@@ -24,10 +24,11 @@ pub use compress::{
 };
 pub use error::TransferError;
 pub use pipeline::{
-    evaluate_manifest_entry, run_receiver_session, run_receiver_session_adaptive,
-    run_sender_session, run_sender_session_adaptive, ActiveConnsChangedFn, DialDataStreamFn,
-    OfferDecision, OfferGateCallback, ReceiverAdaptiveHooks, ReceiverConfig, ReceiverOutcome,
-    SenderAdaptiveHooks, SenderConfig, SenderOutcome,
+    compute_preflight_required_bytes, evaluate_manifest_entry, run_receiver_session,
+    run_receiver_session_adaptive, run_sender_session, run_sender_session_adaptive,
+    ActiveConnsChangedFn, DialDataStreamFn, OfferDecision, OfferGateCallback,
+    ReceiverAdaptiveHooks, ReceiverConfig, ReceiverOutcome, SenderAdaptiveHooks, SenderConfig,
+    SenderOutcome,
 };
 pub use scheduler::{
     set_thermal_pressure_level, thermal_pressure_level, AdaptiveParallelismController,

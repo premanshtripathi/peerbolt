@@ -541,9 +541,12 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
             engine.isClipboardSession(event.session))) {
           unawaited(() async {
             if (await _isAppUnfocused()) {
+              final skippedSuffix = event.skippedSymlinks > 0
+                  ? ' · ${event.skippedSymlinks} ${event.skippedSymlinks == 1 ? 'symlink' : 'symlinks'} skipped'
+                  : '';
               unawaited(SecureSharePlatformChannel.showNotification(
                 title: 'Transfer complete',
-                body: '${event.filesTransferred} item(s) · ${_formatBytes(event.bytesTransferred)}',
+                body: '${event.filesTransferred} item(s) · ${_formatBytes(event.bytesTransferred)}$skippedSuffix',
                 id: 55000 + (event.session % 500),
               ));
             }

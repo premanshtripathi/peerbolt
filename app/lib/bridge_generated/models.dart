@@ -539,6 +539,7 @@ abstract class FfiEngineEvent {
         filesTransferred: ((c['files'] ?? c['files_transferred']) as num?)?.toInt() ?? 0,
         filesTotal: (c['files_total'] as num?)?.toInt(),
         bytesTotal: (c['bytes_total'] as num?)?.toInt(),
+        skippedSymlinks: (c['skipped_symlinks'] as num?)?.toInt() ?? 0,
         durationMs: (c['duration_ms'] as num?)?.toInt() ?? 0,
         peerDeviceClass: c['peer_device_class'] as String?,
         peerDeviceOs: c['peer_device_os'] as String?,
@@ -676,6 +677,7 @@ class SessionCompletedEvent extends FfiEngineEvent {
   final int? resumedBytes;
   final Map<String, dynamic>? stageAttribution;
   final Map<String, dynamic>? tcpStats;
+  final int skippedSymlinks;
 
   const SessionCompletedEvent({
     required this.session,
@@ -684,6 +686,7 @@ class SessionCompletedEvent extends FfiEngineEvent {
     required this.filesTransferred,
     this.filesTotal,
     this.bytesTotal,
+    this.skippedSymlinks = 0,
     required this.durationMs,
     this.peerDeviceClass,
     this.peerDeviceOs,

@@ -1010,3 +1010,186 @@ async fn test_same_transfer_case_insensitive_collision_auto_rename() {
         ]
     );
 }
+
+#[tokio::test]
+async fn test_preflight_margin_and_batched_nested_tree_e2_d1() {
+    use ss_transfer::{compute_preflight_required_bytes, DeviceMemoryTier};
+
+    // E2: Free-space safety margin = max(reserve_bytes, 100 MiB, 1% of volume)
+    let mib = 1024 * 1024;
+    let gib = 1024 * mib;
+    assert_eq!(
+        compute_preflight_required_bytes(50 * mib, 10 * mib, Some(4 * gib)),
+        150 * mib,
+        "100 MiB floor beats 1% of 4 GiB (40.96 MiB) and 10 MiB reserve"
+    );
+    assert_eq!(
+        compute_preflight_required_bytes(50 * mib, 100 * mib, Some(100 * gib)),
+        50 * mib + gib,
+        "1% of 100 GiB (1 GiB) beats 100 MiB floor"
+    );
+    assert_eq!(
+        compute_preflight_required_bytes(50 * mib, 256 * mib, Some(10 * gib)),
+        306 * mib,
+        "explicit 256 MiB reserve beats 100 MiB and 1% of 10 GiB"
+    );
+
+    // E2: Device-tier max_entries bounds
+    assert_eq!(DeviceMemoryTier::Mobile.max_offer_entries(), 1_000_000);
+    assert_eq!(DeviceMemoryTier::Desktop.max_offer_entries(), 10_000_000);
+
+    // D1: Batched multi-directory + mixed small/segmented tree completes cleanly
+    let src_temp = TempDir::new().unwrap();
+    let dst_temp = TempDir::new().unwrap();
+    let journal_temp = TempDir::new().unwrap();
+
+    for d in 0..12 {
+        let sub = src_temp.path().join(format!("dir_{d:02}/nested"));
+        std::fs::create_dir_all(&sub).unwrap();
+        for f in 0..8 {
+            let p = sub.join(format!("item_{f:02}.txt"));
+            std::fs::write(&p, format!("folder {d} file {f} payload\n").repeat(64)).unwrap();
+        }
+    }
+    let big_file = src_temp.path().join("dir_00/nested/large_2mb.bin");
+    std::fs::write(&big_file, vec![0x3Cu8; 2 * 1024 * 1024]).unwrap();
+
+    let scan_result = SourceScanner::scan(&[src_temp.path().to_path_buf()]).unwrap();
+    let expected_files = scan_result
+        .entries
+        .iter()
+        .filter(|e| e.kind == ss_proto::messages::EntryKind::File)
+        .count() as u64;
+    let expected_bytes = scan_result.summary.bytes_est;
+    let source_reader = Arc::new(SourceReader::new(&scan_result));
+    let storage_provider = Arc::new(LocalDirStorageProvider::open(dst_temp.path()).unwrap());
+    let journal = Arc::new(Mutex::new(
+        Journal::open_or_create(&journal_temp.path().join("batched.journal")).unwrap(),
+    ));
+
+    let (c_send, c_recv) = create_stream_pair(512 * 1024);
+    let (d_send, d_recv) = create_stream_pair(512 * 1024);
+    let sender_peer_id = [0x5Au8; 16];
+
+    let recv_task = tokio::spawn(run_receiver_session(
+        c_recv,
+        vec![d_recv],
+        storage_provider,
+        journal,
+        dst_temp.path().to_path_buf(),
+        sender_peer_id,
+        Arc::new(TransferTelemetry::new()),
+        ReceiverConfig {
+            collision_policy: ss_proto::messages::CollisionPolicy::AutoRename,
+            reserve_bytes: 100 * 1024 * 1024,
+            durability: DurabilityMode::Safe,
+            abort_after_committed_segments: None,
+            offer_gate: None,
+        },
+    ));
+
+    let send_task = tokio::spawn(run_sender_session(
+        c_send,
+        vec![d_send],
+        scan_result,
+        source_reader,
+        sender_peer_id,
+        Arc::new(TransferTelemetry::new()),
+        SenderConfig::default(),
+    ));
+
+    let (send_res, recv_res) = tokio::join!(send_task, recv_task);
+    let s_out = send_res.unwrap().unwrap();
+    let r_out = recv_res.unwrap().unwrap();
+    assert_eq!(s_out.files_transferred, expected_files);
+    assert_eq!(r_out.files_transferred, expected_files);
+    assert_eq!(r_out.bytes_transferred, expected_bytes);
+}
+
+#[tokio::test]
+async fn test_receiver_rejects_manifest_exceeding_final_offer_bytes_e2() {
+    use ss_proto::frame::{FrameFlags, FrameHeader, FrameType, WireErrorCode};
+    use ss_proto::messages::{
+        Entry, EntryKind, Lane, ManifestPagePayload, Offer, OfferFeatures, OfferReply, OfferSummary,
+    };
+
+    let dst_temp = TempDir::new().unwrap();
+    let journal_temp = TempDir::new().unwrap();
+    let storage_provider = Arc::new(LocalDirStorageProvider::open(dst_temp.path()).unwrap());
+    let journal = Arc::new(Mutex::new(
+        Journal::open_or_create(&journal_temp.path().join("cap.journal")).unwrap(),
+    ));
+
+    let (mut c_send, c_recv) = create_stream_pair(256 * 1024);
+    let (_d_send, d_recv) = create_stream_pair(256 * 1024);
+
+    let recv_task = tokio::spawn(run_receiver_session(
+        c_recv,
+        vec![d_recv],
+        storage_provider,
+        journal,
+        dst_temp.path().to_path_buf(),
+        [0x77u8; 16],
+        Arc::new(TransferTelemetry::new()),
+        ReceiverConfig {
+            collision_policy: ss_proto::messages::CollisionPolicy::AutoRename,
+            reserve_bytes: 100 * 1024 * 1024,
+            durability: DurabilityMode::Safe,
+            abort_after_committed_segments: None,
+            offer_gate: None,
+        },
+    ));
+
+    // Malicious sender declares 100 bytes in final Offer, then sends a 10 KiB entry in ManifestPage
+    let offer = Offer {
+        offer_id: [1u8; 16],
+        summary: OfferSummary {
+            root_names: vec!["tiny.bin".into()],
+            files_est: 1,
+            dirs_est: 0,
+            bytes_est: 100,
+            estimate_final: true,
+            has_executables_hint: false,
+        },
+        features: OfferFeatures {
+            zstd: false,
+            ..OfferFeatures::default()
+        },
+    };
+    c_send
+        .send_cbor(FrameType::Offer, 0, 0, &offer)
+        .await
+        .unwrap();
+    let (hdr, reply): (FrameHeader, OfferReply) = c_send.recv_cbor().await.unwrap().unwrap();
+    assert_eq!(hdr.ty, FrameType::OfferReply);
+    assert!(reply.accept);
+
+    let page = ManifestPagePayload {
+        page_no: 0,
+        entries: vec![Entry {
+            id: 1,
+            kind: EntryKind::File,
+            path: "tiny.bin".into(),
+            size: 10_240,
+            mtime_ns: 1_700_000_000_000_000_000,
+            mode_flags: 0,
+            lane: Lane::Pack,
+        }],
+        packs: vec![],
+    };
+    let encoded = ss_proto::encode_cbor(&page).unwrap();
+    let page_hdr = FrameHeader {
+        ty: FrameType::ManifestPage,
+        flags: FrameFlags::empty(),
+        unit_id: 0,
+        offset: 0,
+        len: encoded.len() as u32,
+    };
+    c_send.send_frame(&page_hdr, &encoded).await.unwrap();
+
+    let err = recv_task.await.unwrap().unwrap_err();
+    assert!(
+        matches!(err, ss_transfer::TransferError::Wire(WireErrorCode::Limit)),
+        "expected WireErrorCode::Limit on manifest byte inflation, got: {err:?}"
+    );
+}

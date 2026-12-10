@@ -258,6 +258,7 @@ impl FfiEngine {
                                         resumed_bytes,
                                         stage_attribution,
                                         tcp_stats,
+                                        skipped_symlinks,
                                         ..
                                     } => {
                                         *peer_device_class =
@@ -286,8 +287,9 @@ impl FfiEngine {
                                             *streams_peak = meta.streams_peak;
                                             *hash_retries = meta.hash_retries;
                                             *resumed_bytes = meta.resumed_bytes;
-                                            *stage_attribution = meta.stage_attribution;
-                                            *tcp_stats = meta.tcp_stats;
+                                            *stage_attribution = meta.stage_attribution.map(Box::new);
+                                            *tcp_stats = meta.tcp_stats.map(Box::new);
+                                            *skipped_symlinks = meta.skipped_symlinks;
                                         }
                                     }
                                     _ => {}

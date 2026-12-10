@@ -597,6 +597,8 @@ pub struct SessionTelemetryMeta {
     pub stage_attribution: Option<ss_transfer::StageAttributionSummary>,
     /// Kernel TCP socket telemetry summary on Linux/Android (#41c / B3).
     pub tcp_stats: Option<ss_net::tcp_info::TcpSocketStats>,
+    /// Number of symlinks skipped during source scanning (#41e / D5).
+    pub skipped_symlinks: Option<u64>,
 }
 
 /// Shared per-session rich telemetry metadata map.
@@ -1283,6 +1285,19 @@ pub async fn execute_session(
     match data_role {
         DataRole::Sender => {
             let scan_result = SourceScanner::scan_inputs(&source_inputs)?;
+            let skipped_symlinks = scan_result.skipped_symlinks;
+            if skipped_symlinks > 0 {
+                ctx.diagnostics.record(
+                    DiagnosticLevel::Info,
+                    Some(session_handle),
+                    format!(
+                        "Skipped {} symlink{} during folder scan",
+                        skipped_symlinks,
+                        if skipped_symlinks == 1 { "" } else { "s" }
+                    ),
+                    None,
+                );
+            }
             let source_reader = Arc::new(SourceReader::new(&scan_result));
 
             let sender_config = SenderConfig {
@@ -1405,6 +1420,7 @@ pub async fn execute_session(
                 entry.resumed_bytes = Some(outcome.resumed_bytes);
                 entry.stage_attribution = outcome.stage_attribution.clone();
                 entry.tcp_stats = tcp_stats_acc.lock().unwrap().clone();
+                entry.skipped_symlinks = (skipped_symlinks > 0).then_some(skipped_symlinks);
                 let _ = ctx.progress_tx.send(Some(ProgressTick {
                     session: session_handle,
                     state: SessionState::Completed,
@@ -1602,7 +1618,7 @@ pub async fn execute_session(
 
             let receiver_config = ReceiverConfig {
                 collision_policy: default_collision_policy,
-                reserve_bytes: 50 * 1024 * 1024,
+                reserve_bytes: 100 * 1024 * 1024,
                 durability: ctx.durability,
                 abort_after_committed_segments: None,
                 offer_gate: Some(offer_gate),

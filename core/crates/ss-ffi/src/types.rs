@@ -712,10 +712,13 @@ pub enum FfiEngineEvent {
         resumed_bytes: Option<u64>,
         /// Per-stage bottleneck attribution summary (#41c / B2).
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        stage_attribution: Option<ss_transfer::StageAttributionSummary>,
+        stage_attribution: Option<Box<ss_transfer::StageAttributionSummary>>,
         /// Kernel TCP socket telemetry summary on Linux/Android (#41c / B3).
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        tcp_stats: Option<ss_net::tcp_info::TcpSocketStats>,
+        tcp_stats: Option<Box<ss_net::tcp_info::TcpSocketStats>>,
+        /// Number of symlinks skipped during source scanning (#41e / D5).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        skipped_symlinks: Option<u64>,
     },
     /// Non-fatal operational warning.
     Warning {
@@ -815,6 +818,7 @@ impl From<EngineEvent> for FfiEngineEvent {
                 resumed_bytes: None,
                 stage_attribution: None,
                 tcp_stats: None,
+                skipped_symlinks: None,
             },
             EngineEvent::Warning { session, message } => {
                 FfiEngineEvent::Warning { session, message }

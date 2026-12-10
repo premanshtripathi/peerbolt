@@ -693,6 +693,7 @@ class SecureShareEngineService {
       localPlatform: Platform.operatingSystem,
       localOsVersion: _localOsVersion,
       localAppVersion: localAppVersion,
+      skippedSymlinks: completed?.skippedSymlinks ?? 0,
       cipherSuite: completed?.cipherSuite,
       cryptoResolver: completed?.cryptoResolver,
       zstdUsed: completed?.zstdUsed,
@@ -3000,6 +3001,7 @@ class SessionOutcome {
   final FfiSessionState state;
   final int bytesTransferred;
   final int filesTransferred;
+  final int skippedSymlinks;
   final int durationMs;
   final double avgSpeedMBps;
   final double peakSpeedMBps;
@@ -3009,6 +3011,7 @@ class SessionOutcome {
     required this.state,
     this.bytesTransferred = 0,
     this.filesTransferred = 0,
+    this.skippedSymlinks = 0,
     this.durationMs = 0,
     this.avgSpeedMBps = 0.0,
     this.peakSpeedMBps = 0.0,
@@ -3043,6 +3046,7 @@ class SessionOutcomesNotifier extends StateNotifier<Map<int, SessionOutcome>> {
         state: st,
         bytesTransferred: rec.bytesTransferred,
         filesTransferred: rec.fileCount,
+        skippedSymlinks: rec.skippedSymlinks,
         durationMs: rec.durationMs,
         avgSpeedMBps: rec.avgSpeedMBps,
         peakSpeedMBps: rec.peakSpeedMBps,
@@ -3067,6 +3071,9 @@ class SessionOutcomesNotifier extends StateNotifier<Map<int, SessionOutcome>> {
             state: event.success ? FfiSessionState.completed : FfiSessionState.failed,
             bytesTransferred: event.bytesTransferred,
             filesTransferred: event.filesTransferred,
+            skippedSymlinks: event.skippedSymlinks > 0
+                ? event.skippedSymlinks
+                : (rec?.skippedSymlinks ?? 0),
             durationMs: rec?.durationMs ?? event.durationMs,
             avgSpeedMBps: rec?.avgSpeedMBps ?? 0.0,
             peakSpeedMBps: rec?.peakSpeedMBps ?? 0.0,

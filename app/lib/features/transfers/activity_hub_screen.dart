@@ -294,6 +294,11 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                       ),
                     ),
                     _MetricPill(label: 'Files', value: filesLabel),
+                    if (rec.skippedSymlinks > 0)
+                      _MetricPill(
+                        label: 'Symlinks Skipped',
+                        value: '${rec.skippedSymlinks}',
+                      ),
                     if (rec.transferMethod != null)
                       _MetricPill(label: 'Method', value: rec.transferMethod!),
                     if (rec.discoveredMedium != null)
@@ -713,7 +718,8 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                             '${formatTransferBytes(rec.bytesTransferred)} · '
                             'Avg ${formatSpeedFromMBps(rec.avgSpeedMBps, speedUnit)} · '
                             'Peak ${formatSpeedFromMBps(rec.peakSpeedMBps, speedUnit)} · '
-                            '${formatDurationMs(rec.durationMs)}',
+                            '${formatDurationMs(rec.durationMs)}'
+                            '${rec.skippedSymlinks > 0 ? " · ${rec.skippedSymlinks} ${rec.skippedSymlinks == 1 ? "symlink" : "symlinks"} skipped" : ""}',
                             style: TextStyle(
                               fontSize: 11,
                               color: Theme.of(ctx).colorScheme.onSurfaceVariant,

@@ -345,16 +345,49 @@ class _StatsRow extends ConsumerWidget {
       _ => eta == null ? 'calculating…' : '${eta ~/ 60}m ${eta % 60}s remaining',
     };
 
-    return Row(
+    final skippedSymlinks =
+        state == FfiSessionState.completed ? (outcome?.skippedSymlinks ?? 0) : 0;
+    final footerRow = Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(
-          '$sizeText$filesText',
-          style: const TextStyle(fontSize: 12, color: Colors.grey),
+        Flexible(
+          child: Text(
+            '$sizeText$filesText',
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 12, color: Colors.grey),
+          ),
         ),
+        const SizedBox(width: 8),
         Text(
           etaText,
           style: const TextStyle(fontSize: 12, color: Colors.grey, fontStyle: FontStyle.italic),
+        ),
+      ],
+    );
+    if (skippedSymlinks <= 0) {
+      return footerRow;
+    }
+    final symlinkLabel = skippedSymlinks == 1
+        ? '1 symlink skipped'
+        : '$skippedSymlinks symlinks skipped';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        footerRow,
+        const SizedBox(height: 4),
+        Row(
+          children: [
+            Icon(Icons.link_off, size: 13, color: Colors.amber.shade800),
+            const SizedBox(width: 4),
+            Text(
+              symlinkLabel,
+              style: TextStyle(
+                fontSize: 11,
+                color: Colors.amber.shade900,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
         ),
       ],
     );

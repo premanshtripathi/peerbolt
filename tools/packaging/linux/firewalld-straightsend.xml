@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<service>
+  <short>Straight Send</short>
+  <description>Direct device-to-device LAN file transfer (TCP 41330-41349, UDP 41318 beacon, UDP 5353 mDNS).</description>
+  <port protocol="tcp" port="41330-41349"/>
+  <port protocol="udp" port="41318"/>
+  <port protocol="udp" port="5353"/>
+</service>

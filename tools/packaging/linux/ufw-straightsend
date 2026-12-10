@@ -1,0 +1,4 @@
+[StraightSend]
+title=Straight Send
+description=Direct device-to-device LAN file transfer
+ports=41330:41349/tcp|41318/udp|5353/udp

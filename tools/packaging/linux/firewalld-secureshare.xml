@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<service>
-  <short>SecureShare</short>
-  <description>Direct device-to-device LAN file transfer (TCP 53330-53349, UDP 53318 beacon, UDP 5353 mDNS).</description>
-  <port protocol="tcp" port="53330-53349"/>
-  <port protocol="udp" port="53318"/>
-  <port protocol="udp" port="5353"/>
-</service>

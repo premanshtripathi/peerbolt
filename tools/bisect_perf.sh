@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SecureShare Automated Loopback Performance Bisect & Regression Gate (B7 / #44)
+# Straight Send Automated Loopback Performance Bisect & Regression Gate (B7 / #44)
 #
 # Usage:
 #   bash tools/bisect_perf.sh
@@ -21,7 +21,7 @@ MIN_LARGE_FAST_MBS="${MIN_LARGE_FAST_MBS:-0}"
 MIN_LARGE_SAFE_MBS="${MIN_LARGE_SAFE_MBS:-0}"
 MIN_SMALL_FILES_PER_SEC="${MIN_SMALL_FILES_PER_SEC:-0}"
 
-echo "=== SecureShare Perf Gate (large=${BENCH_LARGE_MB} MiB, small=${BENCH_SMALL_COUNT} files, conns=${BENCH_CONNS}) ==="
+echo "=== Straight Send Perf Gate (large=${BENCH_LARGE_MB} MiB, small=${BENCH_SMALL_COUNT} files, conns=${BENCH_CONNS}) ==="
 
 # Build ss-cli in release mode; exit 125 so git bisect skips unbuildable commits.
 if ! cargo build --release --manifest-path "${REPO_ROOT}/core/Cargo.toml" -p ss-cli; then
@@ -31,13 +31,13 @@ fi
 
 # Prefer /dev/shm (tmpfs) on Linux to remove local disk/fsync variance from regression checks.
 if [[ -d /dev/shm && -w /dev/shm ]]; then
-    BENCH_TMP="$(mktemp -d /dev/shm/secureshare-bench.XXXXXX)"
+    BENCH_TMP="$(mktemp -d /dev/shm/straightsend-bench.XXXXXX)"
 else
     BENCH_TMP="$(mktemp -d)"
 fi
 trap 'rm -rf "${BENCH_TMP}"' EXIT
 
-OUTPUT="$(TMPDIR="${BENCH_TMP}" "${REPO_ROOT}/core/target/release/secureshare" bench \
+OUTPUT="$(TMPDIR="${BENCH_TMP}" "${REPO_ROOT}/core/target/release/stsend" bench \
     --large-mb "${BENCH_LARGE_MB}" \
     --small-count "${BENCH_SMALL_COUNT}" \
     --connections "${BENCH_CONNS}")"

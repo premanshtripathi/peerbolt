@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import '../../bridge_generated/models.dart';
 import '../../core/brand_config.dart';
 import '../../core/update_checker.dart';
@@ -917,6 +918,30 @@ class _SettingsDiagnosticsScreenState
               onTap: _showPrivacyPolicyDialog,
             ),
           ),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.qr_code_2, color: Colors.teal),
+              title: const Text('Share App Link'),
+              subtitle: const Text(
+                'Invite a nearby device · ${BrandConfig.siteDomain}/downloads',
+                style: TextStyle(fontSize: 12),
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => showShareAppLinkDialog(context),
+            ),
+          ),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.description_outlined, color: Colors.blueGrey),
+              title: const Text('Open-Source Licenses'),
+              subtitle: const Text(
+                '${BrandConfig.appName} ${BrandConfig.appVersion} · Third-party attributions',
+                style: TextStyle(fontSize: 12),
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => showAppLicensesPage(context),
+            ),
+          ),
           const SizedBox(height: 8),
           Builder(
             builder: (context) {
@@ -1085,6 +1110,103 @@ class _SettingsDiagnosticsScreenState
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Opens Flutter's built-in Open-Source Licenses page for Straight Send (#42 / I1).
+void showAppLicensesPage(BuildContext context) {
+  showLicensePage(
+    context: context,
+    applicationName: BrandConfig.appName,
+    applicationVersion: BrandConfig.appVersion,
+    applicationLegalese:
+        '© 2026 Premansh Tripathi · Offline-first encrypted P2P file transfer',
+  );
+}
+
+/// Shows a scannable QR dialog pointing to the public downloads page (#42 / F5).
+Future<void> showShareAppLinkDialog(BuildContext context) {
+  return showDialog<void>(
+    context: context,
+    builder: (_) => const ShareAppLinkDialog(),
+  );
+}
+
+/// Scannable QR modal for inviting another device to install Straight Send (#42 / F5).
+class ShareAppLinkDialog extends StatelessWidget {
+  const ShareAppLinkDialog({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final url = BrandConfig.downloadsUrl;
+    return AlertDialog(
+      title: const Text('Share ${BrandConfig.appName}'),
+      content: SizedBox(
+        width: 280,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Scan this QR code on another phone or computer to download ${BrandConfig.appName}.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 13),
+              ),
+              const SizedBox(height: 16),
+              Container(
+                width: 224,
+                height: 224,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: QrImageView(
+                  data: url,
+                  version: QrVersions.auto,
+                  size: 200,
+                  backgroundColor: Colors.white,
+                ),
+              ),
+              const SizedBox(height: 12),
+              SelectableText(
+                url,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton.icon(
+          icon: const Icon(Icons.copy, size: 16),
+          label: const Text('Copy Link'),
+          onPressed: () {
+            Clipboard.setData(ClipboardData(text: url));
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Copied download link')),
+            );
+          },
+        ),
+        TextButton.icon(
+          icon: const Icon(Icons.open_in_new, size: 16),
+          label: const Text('Open'),
+          onPressed: () {
+            unawaited(SecureSharePlatformChannel.openUrl(url));
+            Navigator.of(context).pop();
+          },
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Close'),
+        ),
+      ],
     );
   }
 }

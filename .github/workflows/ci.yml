@@ -1,4 +1,4 @@
-name: SecureShare Continuous Integration
+name: Straight Send Continuous Integration
 
 on:
   push:
@@ -94,14 +94,14 @@ jobs:
         run: cargo build --release -p ss-ffi -p ss-cli
 
       - name: Verify Linux Host 16 KB ELF Page-Alignment
-        run: bash tools/check_16kb_alignment.sh core/target/release/libss_ffi.so
+        run: bash tools/check_16kb_alignment.sh core/target/release/libstsend_ffi.so
 
       - name: Build Android arm64-v8a Release FFI (API 26)
         working-directory: core
         run: cargo ndk -t arm64-v8a -P 26 build --release -p ss-ffi
 
       - name: Verify Android arm64-v8a 16 KB ELF Page-Alignment
-        run: bash tools/check_16kb_alignment.sh core/target/aarch64-linux-android/release/libss_ffi.so
+        run: bash tools/check_16kb_alignment.sh core/target/aarch64-linux-android/release/libstsend_ffi.so
 
   cross-platform-matrix:
     name: Full Workspace Test Matrix (${{ matrix.os }})

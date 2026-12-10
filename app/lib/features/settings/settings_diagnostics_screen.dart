@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../../bridge_generated/models.dart';
 import '../../core/brand_config.dart';
+import '../onboarding/onboarding_wizard_screen.dart';
 import '../../core/update_checker.dart';
 import '../../core/diagnostics_export.dart';
 import '../../core/engine_controller.dart';
@@ -905,6 +906,55 @@ class _SettingsDiagnosticsScreenState
                         ),
               );
             },
+          ),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.checklist_rtl_rounded, color: Colors.blue),
+              title: const Text('Setup & Permissions Wizard'),
+              subtitle: const Text(
+                'Review notifications, receive folder, local network & battery tips',
+                style: TextStyle(fontSize: 12),
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () {
+                final cur = ref.read(appSettingsProvider);
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (routeCtx) => OnboardingWizardScreen(
+                      initialDeviceName: cur.deviceName,
+                      initialDownloadDir: cur.downloadDir,
+                      adapter: OnboardingPlatformAdapter.live(
+                        onDesktopFolderPicked: (path, {bookmark}) async {
+                          await ref.read(appSettingsProvider.notifier).update(
+                                downloadDir: path,
+                                downloadDirBookmark: bookmark,
+                                clearDownloadDirBookmark: bookmark == null,
+                              );
+                        },
+                      ),
+                      onRefreshAndroidDownloadDir: () async {
+                        final migrated = await ref
+                            .read(engineServiceProvider)
+                            .refreshAndroidStorageDirectoryIfNeeded();
+                        if (migrated) {
+                          ref.read(appSettingsProvider.notifier).syncFromEngine();
+                        }
+                        return ref.read(appSettingsProvider).downloadDir;
+                      },
+                      onComplete: ({required deviceName, required skipped}) async {
+                        await ref.read(appSettingsProvider.notifier).update(
+                              deviceName: deviceName,
+                              onboardingCompleted: true,
+                            );
+                        if (routeCtx.mounted) {
+                          Navigator.of(routeCtx).pop();
+                        }
+                      },
+                    ),
+                  ),
+                );
+              },
+            ),
           ),
           Card(
             child: ListTile(

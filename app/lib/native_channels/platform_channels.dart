@@ -164,6 +164,16 @@ class SecureSharePlatformChannel {
   }
 
   /// Requests Android 13+ `POST_NOTIFICATIONS` permission gracefully (#29).
+  static Future<bool> hasNotificationPermission() async {
+    if (!Platform.isAndroid) return true;
+    try {
+      final granted = await _channel.invokeMethod<bool>('hasNotificationPermission');
+      return granted ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<bool> requestNotificationPermission() async {
     if (!Platform.isAndroid) return true;
     try {
@@ -171,6 +181,56 @@ class SecureSharePlatformChannel {
       return granted ?? false;
     } catch (_) {
       return false;
+    }
+  }
+
+  static Future<bool> hasNearbyWifiPermission() async {
+    if (!Platform.isAndroid) return true;
+    try {
+      final granted = await _channel.invokeMethod<bool>('hasNearbyWifiPermission');
+      return granted ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> requestNearbyWifiPermission() async {
+    if (!Platform.isAndroid) return true;
+    try {
+      final granted = await _channel.invokeMethod<bool>('requestNearbyWifiPermission');
+      return granted ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> isIgnoringBatteryOptimizations() async {
+    if (!Platform.isAndroid) return true;
+    try {
+      final ignoring = await _channel.invokeMethod<bool>('isIgnoringBatteryOptimizations');
+      return ignoring ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> openBatteryOptimizationSettings() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      final opened = await _channel.invokeMethod<bool>('openBatteryOptimizationSettings');
+      return opened ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<String> getDeviceManufacturer() async {
+    if (!Platform.isAndroid) return '';
+    try {
+      final value = await _channel.invokeMethod<String>('getDeviceManufacturer');
+      return value ?? '';
+    } catch (_) {
+      return '';
     }
   }
 

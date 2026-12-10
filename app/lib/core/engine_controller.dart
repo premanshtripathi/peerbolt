@@ -453,6 +453,7 @@ class SecureShareEngineService {
   Timer? _clipboardAutoClearTimer;
   bool _anonymousStatsEnabled = false;
   bool _anonymousStatsPromptDismissed = false;
+  bool _onboardingCompleted = false;
   late final AnonymousStatsClient _statsClient = AnonymousStatsClient();
   bool _autoUpdateCheckEnabled = !BrandConfig.updateCheckCompiledOut;
   late final UpdateCheckerClient _updateChecker = UpdateCheckerClient();
@@ -977,6 +978,7 @@ class SecureShareEngineService {
             isTelemetryCompiledOut || _anonymousStatsPromptDismissed,
         autoUpdateCheckEnabled:
             !isUpdateCheckCompiledOut && _autoUpdateCheckEnabled,
+        onboardingCompleted: _onboardingCompleted,
       );
 
   File get _settingsFile => File('$_dataDir/settings.json');
@@ -1022,6 +1024,7 @@ class SecureShareEngineService {
         'anonymousStatsEnabled': _anonymousStatsEnabled,
         'anonymousStatsPromptDismissed': _anonymousStatsPromptDismissed,
         'autoUpdateCheckEnabled': _autoUpdateCheckEnabled,
+        'onboardingCompleted': _onboardingCompleted,
         'visibility': _activeVisibility.toJson(),
       });
       await _settingsFile.writeAsString(payload, flush: true);
@@ -1030,7 +1033,7 @@ class SecureShareEngineService {
     }
   }
 
-  Future<String> _resolveDefaultDownloadDir({bool promptIfMissing = true}) async {
+  Future<String> _resolveDefaultDownloadDir({bool promptIfMissing = false}) async {
     final sep = Platform.pathSeparator;
     try {
       String dir;
@@ -1045,7 +1048,7 @@ class SecureShareEngineService {
           }
           final ext = await getExternalStorageDirectory();
           final base = ext ?? await getApplicationDocumentsDirectory();
-          dir = normalizeDirPath('${base.path}${sep}SecureShare');
+          dir = normalizeDirPath('${base.path}${sep}StraightSend');
         }
       } else if (Platform.isMacOS) {
         final publicDir = await SecureSharePlatformChannel.getPublicDownloadsDir();
@@ -1054,18 +1057,18 @@ class SecureShareEngineService {
         } else {
           final dl = await getDownloadsDirectory();
           final base = dl ?? await getApplicationDocumentsDirectory();
-          dir = '${base.path}${sep}SecureShare';
+          dir = '${base.path}${sep}StraightSend';
         }
       } else {
         final dl = await getDownloadsDirectory();
         if (dl != null) {
-          dir = '${dl.path}${sep}SecureShare';
+          dir = '${dl.path}${sep}StraightSend';
         } else if (Platform.isLinux &&
             (Platform.environment['HOME']?.isNotEmpty ?? false)) {
-          dir = '${Platform.environment['HOME']}${sep}Downloads${sep}SecureShare';
+          dir = '${Platform.environment['HOME']}${sep}Downloads${sep}StraightSend';
         } else {
           final base = await getApplicationDocumentsDirectory();
-          dir = '${base.path}${sep}SecureShare';
+          dir = '${base.path}${sep}StraightSend';
         }
       }
       final cleanDir = normalizeDirPath(dir);
@@ -1426,6 +1429,7 @@ class SecureShareEngineService {
         ((saved['anonymousStatsPromptDismissed'] as bool?) ?? false);
     _autoUpdateCheckEnabled = !BrandConfig.updateCheckCompiledOut &&
         ((saved['autoUpdateCheckEnabled'] as bool?) ?? true);
+    _onboardingCompleted = (saved['onboardingCompleted'] as bool?) ?? false;
     if (saved['visibility'] != null) {
       _activeVisibility = FfiVisibilityMode.fromJson(saved['visibility']);
       _visibilityController.add(_activeVisibility);
@@ -1461,6 +1465,7 @@ class SecureShareEngineService {
     bool? anonymousStatsEnabled,
     bool? anonymousStatsPromptDismissed,
     bool? autoUpdateCheckEnabled,
+    bool? onboardingCompleted,
   }) async {
     bool needsEngineRestart = false;
 
@@ -1545,6 +1550,9 @@ class SecureShareEngineService {
     if (autoUpdateCheckEnabled != null) {
       _autoUpdateCheckEnabled = !isUpdateCheckCompiledOut && autoUpdateCheckEnabled;
     }
+    if (onboardingCompleted != null) {
+      _onboardingCompleted = onboardingCompleted;
+    }
 
     await _writePersistedSettings();
 
@@ -1564,7 +1572,6 @@ class SecureShareEngineService {
   bool _transferKeepAliveActive = false;
   Timer? _androidFgsStartTimer;
   bool _androidFgsStarted = false;
-  bool _androidNotifPermRequested = false;
   int _lastAndroidNotifUpdateMs = 0;
   StreamSubscription<int>? _androidNotifCancelSub;
 
@@ -1819,10 +1826,8 @@ class SecureShareEngineService {
             }
           }
         });
-        if (!_androidNotifPermRequested) {
-          _androidNotifPermRequested = true;
-          unawaited(SecureSharePlatformChannel.requestNotificationPermission());
-        }
+        // Notifications are requested up-front in the #42b onboarding wizard
+        // instead of interrupting active transfers with ad-hoc OS popups.
         _androidFgsStartTimer?.cancel();
         _androidFgsStartTimer = Timer(const Duration(milliseconds: 400), () {
           if (!_transferKeepAliveActive || _androidFgsStarted) return;
@@ -1832,7 +1837,7 @@ class SecureShareEngineService {
               _activeTransferSessions.isNotEmpty ? _activeTransferSessions.first : 0;
           unawaited(
             SecureSharePlatformChannel.startForegroundTransferService(
-              title: 'SecureShare Transfer Active',
+              title: '${BrandConfig.appName} Transfer Active',
               content: 'Transferring files...',
               session: primarySession,
             ),
@@ -2585,7 +2590,6 @@ class SecureShareEngineService {
     return session;
   }
 
-  final Set<int> _storagePromptedSessions = <int>{};
 
   /// Re-evaluates Android public Downloads access (e.g., after returning from
   /// the system "All files access" Settings screen) and migrates any stale
@@ -2685,10 +2689,9 @@ class SecureShareEngineService {
       }
       return (true, null);
     }
-    if (_storagePromptedSessions.add(session)) {
-      await SecureSharePlatformChannel.requestStoragePermission();
-      return (false, null);
-    }
+    // Storage access is offered up-front in the #42b onboarding wizard and Settings;
+    // when declined/skipped, proceed seamlessly into the app-private fallback folder
+    // instead of hijacking an active incoming accept with an OS settings screen.
     return (true, _activeDownloadDir.isNotEmpty ? _activeDownloadDir : null);
   }
 
@@ -3429,6 +3432,7 @@ class AppSettings {
   final bool anonymousStatsEnabled;
   final bool anonymousStatsPromptDismissed;
   final bool autoUpdateCheckEnabled;
+  final bool onboardingCompleted;
 
   const AppSettings({
     required this.deviceName,
@@ -3445,6 +3449,7 @@ class AppSettings {
     this.anonymousStatsEnabled = false,
     this.anonymousStatsPromptDismissed = true,
     this.autoUpdateCheckEnabled = true,
+    this.onboardingCompleted = true,
   });
 }
 
@@ -3479,6 +3484,7 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
     bool? anonymousStatsEnabled,
     bool? anonymousStatsPromptDismissed,
     bool? autoUpdateCheckEnabled,
+    bool? onboardingCompleted,
   }) async {
     final appliedImmediately = await _engine.updateSettings(
       deviceName: deviceName,
@@ -3496,6 +3502,7 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
       anonymousStatsEnabled: anonymousStatsEnabled,
       anonymousStatsPromptDismissed: anonymousStatsPromptDismissed,
       autoUpdateCheckEnabled: autoUpdateCheckEnabled,
+      onboardingCompleted: onboardingCompleted,
     );
     state = _engine.currentSettings;
     return appliedImmediately;

@@ -117,6 +117,7 @@ class TransferPlatformPlugin :
     private var pendingRichPickResult: Result? = null
     private var pendingDirPickResult: Result? = null
     private var pendingNotifPermResult: Result? = null
+    private var pendingNearbyPermResult: Result? = null
     private var pendingInitialShare: Map<String, Any?>? = null
     private var flutterReadyForShareEvents: Boolean = false
     private val stagedFds = ConcurrentHashMap<String, StagedFdEntry>()
@@ -140,6 +141,7 @@ class TransferPlatformPlugin :
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
         private const val KEYWRAP_ALIAS = "StraightSendIdentityKeyWrap"
         private const val REQ_CODE_POST_NOTIFICATIONS = 9004
+        private const val REQ_CODE_NEARBY_WIFI = 9005
 
         @Volatile
         private var activePluginRef: java.lang.ref.WeakReference<TransferPlatformPlugin>? = null
@@ -306,7 +308,13 @@ class TransferPlatformPlugin :
                 }
                 result.success(true)
             }
+            "hasNotificationPermission" -> result.success(hasNotificationPermissionInternal())
             "requestNotificationPermission" -> requestNotificationPermissionInternal(result)
+            "hasNearbyWifiPermission" -> result.success(hasNearbyWifiPermissionInternal())
+            "requestNearbyWifiPermission" -> requestNearbyWifiPermissionInternal(result)
+            "isIgnoringBatteryOptimizations" -> result.success(isIgnoringBatteryOptimizationsInternal())
+            "openBatteryOptimizationSettings" -> result.success(openBatteryOptimizationSettingsInternal())
+            "getDeviceManufacturer" -> result.success(Build.MANUFACTURER ?: "")
             "consumeInitialShare" -> {
                 flutterReadyForShareEvents = true
                 val payload = pendingInitialShare
@@ -857,16 +865,17 @@ class TransferPlatformPlugin :
         }
     }
 
+    private fun hasNotificationPermissionInternal(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        val ctx = context ?: return false
+        return ContextCompat.checkSelfPermission(
+            ctx,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
     private fun requestNotificationPermissionInternal(result: Result) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            result.success(true)
-            return
-        }
-        val ctx = context ?: run {
-            result.success(false)
-            return
-        }
-        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+        if (hasNotificationPermissionInternal()) {
             result.success(true)
             return
         }
@@ -883,17 +892,89 @@ class TransferPlatformPlugin :
         )
     }
 
+    private fun requiredNearbyWifiPermission(): String {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.NEARBY_WIFI_DEVICES
+        } else {
+            Manifest.permission.ACCESS_FINE_LOCATION
+        }
+    }
+
+    private fun hasNearbyWifiPermissionInternal(): Boolean {
+        val ctx = context ?: return false
+        return ContextCompat.checkSelfPermission(
+            ctx,
+            requiredNearbyWifiPermission()
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun requestNearbyWifiPermissionInternal(result: Result) {
+        if (hasNearbyWifiPermissionInternal()) {
+            result.success(true)
+            return
+        }
+        val act = activity ?: run {
+            result.success(false)
+            return
+        }
+        pendingNearbyPermResult?.success(false)
+        pendingNearbyPermResult = result
+        ActivityCompat.requestPermissions(
+            act,
+            arrayOf(requiredNearbyWifiPermission()),
+            REQ_CODE_NEARBY_WIFI
+        )
+    }
+
+    private fun isIgnoringBatteryOptimizationsInternal(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+        val ctx = context ?: return false
+        val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+        return pm.isIgnoringBatteryOptimizations(ctx.packageName)
+    }
+
+    private fun openBatteryOptimizationSettingsInternal(): Boolean {
+        val ctx = activity ?: context ?: return false
+        val intents = listOf(
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", ctx.packageName, null)
+            )
+        )
+        for (intent in intents) {
+            try {
+                if (activity == null) {
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                ctx.startActivity(intent)
+                return true
+            } catch (_: Exception) {
+            }
+        }
+        return false
+    }
+
     override fun onRequestPermissionsResult(
         requestCode: Int,
         permissions: Array<out String>,
         grantResults: IntArray
     ): Boolean {
-        if (requestCode != REQ_CODE_POST_NOTIFICATIONS) return false
-        val res = pendingNotifPermResult ?: return true
-        pendingNotifPermResult = null
-        val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
-        res.success(granted)
-        return true
+        if (requestCode == REQ_CODE_POST_NOTIFICATIONS) {
+            val res = pendingNotifPermResult ?: return true
+            pendingNotifPermResult = null
+            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            res.success(granted)
+            return true
+        }
+        if (requestCode == REQ_CODE_NEARBY_WIFI) {
+            val res = pendingNearbyPermResult ?: return true
+            pendingNearbyPermResult = null
+            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            res.success(granted)
+            return true
+        }
+        return false
     }
 
     private fun startForegroundService(title: String, content: String, sessionId: Int, result: Result) {

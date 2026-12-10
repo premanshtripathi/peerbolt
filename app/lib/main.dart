@@ -13,6 +13,7 @@ import 'core/update_checker.dart';
 import 'core/share_intent_model.dart';
 import 'native_channels/platform_channels.dart';
 import 'features/nearby/nearby_screen.dart';
+import 'features/onboarding/onboarding_wizard_screen.dart';
 import 'features/peers/trusted_devices_screen.dart';
 import 'features/settings/settings_diagnostics_screen.dart';
 import 'features/transfers/activity_hub_screen.dart';
@@ -40,6 +41,7 @@ void main() {
 
 final availableUpdateProvider = StateProvider<UpdateCheckResult?>((ref) => null);
 final updateBannerDismissedProvider = StateProvider<bool>((ref) => false);
+final engineInitializedProvider = StateProvider<bool>((ref) => false);
 
 class SecureShareApp extends ConsumerStatefulWidget {
   const SecureShareApp({super.key});
@@ -61,6 +63,7 @@ class _SecureShareAppState extends ConsumerState<SecureShareApp>
       ref.read(appSettingsProvider.notifier).syncFromEngine();
       ref.read(partialTransfersProvider.notifier).loadActiveDir();
       ref.read(transferHistoryProvider.notifier).syncFromEngine();
+      ref.read(engineInitializedProvider.notifier).state = true;
       if (!BrandConfig.updateCheckCompiledOut) {
         unawaited(() async {
           final result = await ref
@@ -70,9 +73,6 @@ class _SecureShareAppState extends ConsumerState<SecureShareApp>
             ref.read(availableUpdateProvider.notifier).state = result;
           }
         }());
-      }
-      if (Platform.isAndroid) {
-        unawaited(SecureSharePlatformChannel.requestNotificationPermission());
       }
     });
   }
@@ -114,7 +114,7 @@ class _SecureShareAppState extends ConsumerState<SecureShareApp>
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'SecureShare',
+      title: BrandConfig.appName,
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
@@ -848,8 +848,40 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
 
   @override
   Widget build(BuildContext context) {
+    final engineInitialized = ref.watch(engineInitializedProvider);
     final partials = ref.watch(partialTransfersProvider);
     final appSettings = ref.watch(appSettingsProvider);
+    if (engineInitialized && !appSettings.onboardingCompleted) {
+      return OnboardingWizardScreen(
+        initialDeviceName: appSettings.deviceName,
+        initialDownloadDir: appSettings.downloadDir,
+        adapter: OnboardingPlatformAdapter.live(
+          onDesktopFolderPicked: (path, {bookmark}) async {
+            await ref.read(appSettingsProvider.notifier).update(
+                  downloadDir: path,
+                  downloadDirBookmark: bookmark,
+                  clearDownloadDirBookmark: bookmark == null,
+                );
+          },
+        ),
+        onRefreshAndroidDownloadDir: () async {
+          final migrated = await ref
+              .read(engineServiceProvider)
+              .refreshAndroidStorageDirectoryIfNeeded();
+          if (migrated) {
+            ref.read(appSettingsProvider.notifier).syncFromEngine();
+            ref.read(partialTransfersProvider.notifier).loadActiveDir();
+          }
+          return ref.read(appSettingsProvider).downloadDir;
+        },
+        onComplete: ({required deviceName, required skipped}) async {
+          await ref.read(appSettingsProvider.notifier).update(
+                deviceName: deviceName,
+                onboardingCompleted: true,
+              );
+        },
+      );
+    }
     final availableUpdate = ref.watch(availableUpdateProvider);
     final updateBannerDismissed = ref.watch(updateBannerDismissedProvider);
     final showUpdateBanner = !BrandConfig.updateCheckCompiledOut &&

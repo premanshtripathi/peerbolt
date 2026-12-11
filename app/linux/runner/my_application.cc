@@ -591,7 +591,7 @@ static bool show_linux_notification_ex(
   g_variant_builder_add(&hints_builder, "{sv}", "urgency",
                         g_variant_new_byte(urgency_level));
   g_variant_builder_add(&hints_builder, "{sv}", "desktop-entry",
-                        g_variant_new_string("secureshare"));
+                        g_variant_new_string("in.premansh.straightsend"));
   g_variant_builder_add(&hints_builder, "{sv}", "category",
                         g_variant_new_string(urgent ? "transfer.arrive" : "transfer.complete"));
 
@@ -969,7 +969,7 @@ static void my_application_activate(GApplication* application) {
   // gtk_header_bar_set_show_close_button(header_bar, TRUE);
   // gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
 
-  gtk_window_set_title(window, "secureshare");
+  gtk_window_set_title(window, "Straight Send");
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(

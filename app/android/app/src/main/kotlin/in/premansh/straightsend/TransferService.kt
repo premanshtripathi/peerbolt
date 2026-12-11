@@ -128,7 +128,7 @@ class TransferService : Service() {
             val builder = NotificationCompat.Builder(ctx, CHANNEL_ID)
                 .setContentTitle(title)
                 .setContentText(content)
-                .setSmallIcon(android.R.drawable.stat_sys_download)
+                .setSmallIcon(R.drawable.ic_stat_straightsend)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setSilent(true)

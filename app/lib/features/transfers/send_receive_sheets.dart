@@ -65,8 +65,7 @@ Future<void> showSasPairingModal(
                         const SizedBox(width: 12),
                         Expanded(
                           child: Text(
-                            "WARNING: ${sasEvent.peerName}'s cryptographic identity changed! "
-                            "Only confirm if you know this device was reinstalled or reset.",
+                            context.l10n.sasIdentityChangedWarning(sasEvent.peerName),
                             style: TextStyle(
                               color: Colors.red.shade900,
                               fontWeight: FontWeight.bold,
@@ -90,21 +89,21 @@ Future<void> showSasPairingModal(
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'Peer: ${sasEvent.peerName}',
+                  context.l10n.sasPeerLabel(sasEvent.peerName),
                   textAlign: TextAlign.center,
                   style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
                 ),
                 const SizedBox(height: 6),
-                const Text(
-                  'Compare the security code on both screens to defeat network interception:',
+                Text(
+                  context.l10n.sasCompareCodeHint,
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: Colors.grey, fontSize: 13),
+                  style: const TextStyle(color: Colors.grey, fontSize: 13),
                 ),
                 const SizedBox(height: 16),
 
                 // 6-digit PIN with screen-reader accessibility
                 Semantics(
-                  label: 'Pairing security code: $semanticPin',
+                  label: context.l10n.sasSemanticsPin(semanticPin),
                   child: Container(
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     decoration: BoxDecoration(
@@ -131,7 +130,7 @@ Future<void> showSasPairingModal(
                 // 4-word high-assurance passphrase (§5.5)
                 if (sasEvent.words.isNotEmpty)
                   Semantics(
-                    label: 'High assurance security words: ${sasEvent.words.join(' ')}',
+                    label: context.l10n.sasSemanticsWords(sasEvent.words.join(' ')),
                     child: Text(
                       sasEvent.words.join('  •  '),
                       style: const TextStyle(
@@ -155,7 +154,7 @@ Future<void> showSasPairingModal(
                       });
                     },
                     title: Text(
-                      'I verified ${sasEvent.peerName} was reset/reinstalled and the codes match',
+                      context.l10n.sasKeyChangeAck(sasEvent.peerName),
                       style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                     ),
                   ),
@@ -292,7 +291,7 @@ Future<void> showIncomingOfferSheet(
                         const SizedBox(width: 12),
                         Expanded(
                           child: Text(
-                            'Warning: incoming transfer contains executable files or scripts. Exercise caution.',
+                            ctx.l10n.offerExecutableWarning,
                             style: TextStyle(
                               color: Colors.amber.shade900,
                               fontWeight: FontWeight.bold,
@@ -326,7 +325,7 @@ Future<void> showIncomingOfferSheet(
                             ),
                           ),
                           Text(
-                            'From: ${offer.senderName}',
+                            ctx.l10n.offerFromSender(offer.senderName),
                             style: const TextStyle(color: Colors.grey, fontSize: 13),
                           ),
                         ],
@@ -380,7 +379,7 @@ Future<void> showIncomingOfferSheet(
                           spacing: 8,
                           runSpacing: 4,
                           children: [
-                            const Text('Total Size:'),
+                            Text(ctx.l10n.offerTotalSizeLabel),
                             Wrap(
                               crossAxisAlignment: WrapCrossAlignment.center,
                               spacing: 6,
@@ -394,7 +393,7 @@ Future<void> showIncomingOfferSheet(
                                       color: Colors.orange.shade100,
                                       borderRadius: BorderRadius.circular(8),
                                     ),
-                                    child: const Text('estimating…', style: TextStyle(fontSize: 10, color: Colors.orange)),
+                                    child: Text(ctx.l10n.offerEstimating, style: const TextStyle(fontSize: 10, color: Colors.orange)),
                                   ),
                               ],
                             ),
@@ -425,7 +424,7 @@ Future<void> showIncomingOfferSheet(
                         Align(
                           alignment: Alignment.centerLeft,
                           child: Text(
-                            'Items: ${offer.roots.join(', ')}',
+                            ctx.l10n.offerItemsList(offer.roots.join(', ')),
                             style: const TextStyle(fontSize: 12, color: Colors.blueGrey),
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
@@ -451,25 +450,25 @@ Future<void> showIncomingOfferSheet(
                       onChanged: (p) {
                         if (p != null) setSheetState(() => selectedPolicy = p);
                       },
-                      items: const [
+                      items: [
                         DropdownMenuItem(
                           value: FfiCollisionPolicy.autoRename,
                           child: Text(
-                            'Auto Rename (name (1))',
+                            ctx.l10n.offerPolicyAutoRename,
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
                         DropdownMenuItem(
                           value: FfiCollisionPolicy.overwrite,
                           child: Text(
-                            'Overwrite',
+                            ctx.l10n.offerPolicyOverwrite,
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
                         DropdownMenuItem(
                           value: FfiCollisionPolicy.skip,
                           child: Text(
-                            'Skip Existing',
+                            ctx.l10n.offerPolicySkip,
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
@@ -510,10 +509,8 @@ Future<void> showIncomingOfferSheet(
                         if (!proceed) {
                           if (ctx.mounted) {
                             ScaffoldMessenger.of(ctx).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Allow file access to save in Downloads/StraightSend, then tap Accept again.',
-                                ),
+                              SnackBar(
+                                content: Text(ctx.l10n.offerAllowStorageHint),
                               ),
                             );
                           }
@@ -568,7 +565,7 @@ Future<void> showIncomingOfferSheet(
                   alignment: Alignment.center,
                   child: TextButton.icon(
                     icon: const Icon(Icons.notifications_off_outlined, size: 16),
-                    label: const Text('Decline & Mute for this session'),
+                    label: Text(ctx.l10n.offerDeclineAndMute),
                     onPressed: () {
                       final key = offer.muteKey;
                       ref.read(mutedOfferPeersProvider.notifier).update(
@@ -578,9 +575,9 @@ Future<void> showIncomingOfferSheet(
                       engine.declineOffer(offer.session, blockPeer: false);
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
-                          content: Text('Muted offers from ${offer.senderName} for this session'),
+                          content: Text(context.l10n.offerMutedSender(offer.senderName)),
                           action: SnackBarAction(
-                            label: 'Undo',
+                            label: context.l10n.actionUndo,
                             onPressed: () {
                               ref.read(mutedOfferPeersProvider.notifier).update(
                                     (prev) => prev.where((k) => k != key).toSet(),
@@ -690,13 +687,13 @@ Future<void> showReceivedQuickTextSheet(
                   Expanded(
                     child: FilledButton.icon(
                       icon: const Icon(Icons.copy_rounded, size: 18),
-                      label: const Text('Copy Text'),
+                      label: Text(ctx.l10n.quickTextCopyAction),
                       onPressed: () async {
                         await Clipboard.setData(ClipboardData(text: quickText.text));
                         if (ctx.mounted) {
                           Navigator.of(ctx).pop();
                           ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Copied received text to clipboard')),
+                            SnackBar(content: Text(context.l10n.quickTextCopied)),
                           );
                         }
                       },
@@ -707,15 +704,15 @@ Future<void> showReceivedQuickTextSheet(
                     Expanded(
                       child: OutlinedButton.icon(
                         icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                        label: const Text('Open Link'),
+                        label: Text(ctx.l10n.quickTextOpenLink),
                         onPressed: () async {
                           final ok = await SecureSharePlatformChannel.openUrl(primaryUrl);
                           if (ctx.mounted) {
                             Navigator.of(ctx).pop();
                             if (!ok) {
                               ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('Could not open link — copied to clipboard instead.'),
+                                SnackBar(
+                                  content: Text(context.l10n.quickTextOpenLinkFailed),
                                 ),
                               );
                               await Clipboard.setData(ClipboardData(text: primaryUrl));
@@ -791,7 +788,7 @@ Future<void> showReceivedClipboardMediaSheet(
                               ?.copyWith(fontWeight: FontWeight.bold),
                         ),
                         Text(
-                          'From ${media.senderName} • $sizeLabel (ephemeral)',
+                          ctx.l10n.clipboardMediaMeta(media.senderName, sizeLabel),
                           style: const TextStyle(fontSize: 12, color: Colors.grey),
                         ),
                       ],
@@ -817,10 +814,10 @@ Future<void> showReceivedClipboardMediaSheet(
                       child: Image.file(
                         File(media.filePath),
                         fit: BoxFit.contain,
-                        errorBuilder: (_, __, ___) => const Padding(
-                          padding: EdgeInsets.all(24),
+                        errorBuilder: (_, __, ___) => Padding(
+                          padding: const EdgeInsets.all(24),
                           child: Center(
-                            child: Text('Preview unavailable — use Open or Save to Downloads.'),
+                            child: Text(ctx.l10n.clipboardMediaPreviewUnavailable),
                           ),
                         ),
                       ),
@@ -856,9 +853,9 @@ Future<void> showReceivedClipboardMediaSheet(
                               overflow: TextOverflow.ellipsis,
                             ),
                             const SizedBox(height: 2),
-                            const Text(
-                              'Staged ephemerally — save to Downloads to keep permanently.',
-                              style: TextStyle(fontSize: 12, color: Colors.grey),
+                            Text(
+                              ctx.l10n.clipboardMediaEphemeralNote,
+                              style: const TextStyle(fontSize: 12, color: Colors.grey),
                             ),
                           ],
                         ),
@@ -872,7 +869,7 @@ Future<void> showReceivedClipboardMediaSheet(
                   Expanded(
                     child: FilledButton.icon(
                       icon: const Icon(Icons.download_rounded, size: 18),
-                      label: const Text('Save to Downloads'),
+                      label: Text(ctx.l10n.clipboardMediaSaveToDownloads),
                       onPressed: () async {
                         try {
                           final engine = ref.read(engineServiceProvider);
@@ -914,7 +911,9 @@ Future<void> showReceivedClipboardMediaSheet(
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(
                                   content: Text(
-                                    'Saved to ${saved.split(Platform.pathSeparator).last}',
+                                    context.l10n.clipboardMediaSavedTo(
+                                      saved.split(Platform.pathSeparator).last,
+                                    ),
                                   ),
                                 ),
                               );
@@ -924,7 +923,7 @@ Future<void> showReceivedClipboardMediaSheet(
                           if (ctx.mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
-                                content: Text('Could not save item: $e'),
+                                content: Text(context.l10n.clipboardMediaSaveFailed('$e')),
                                 backgroundColor: Colors.red,
                               ),
                             );
@@ -937,7 +936,7 @@ Future<void> showReceivedClipboardMediaSheet(
                   Expanded(
                     child: OutlinedButton.icon(
                       icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                      label: const Text('Open'),
+                      label: Text(ctx.l10n.actionOpen),
                       onPressed: () async {
                         if (media.itemCount > 1) {
                           await SecureSharePlatformChannel.openFolder(

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../bridge_generated/models.dart';
 import '../../core/engine_controller.dart';
+import '../../l10n/l10n.dart';
 import '../../native_channels/platform_channels.dart';
 
 const int _kSegmentBytes = 8 * 1024 * 1024;
@@ -121,21 +122,19 @@ class _PartialTransfersScreenState
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Free Allocated Space?'),
+        title: Text(ctx.l10n.partialsFreeSpaceTitle),
         content: Text(
-          'Delete all $count incomplete transfer file${count == 1 ? '' : 's'} '
-          'and reclaim ${formatStorageBytes(totalBytes)} on disk?\n\n'
-          'These transfers will start from 0% if sent again.',
+          ctx.l10n.partialsFreeSpaceBody(count, formatStorageBytes(totalBytes)),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
+            child: Text(ctx.l10n.actionCancel),
           ),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: Colors.red),
             onPressed: () => Navigator.pop(ctx, true),
-            child: Text('Clean All (${formatStorageBytes(totalBytes)})'),
+            child: Text(ctx.l10n.partialsCleanAllWithSize(formatStorageBytes(totalBytes))),
           ),
         ],
       ),
@@ -145,7 +144,7 @@ class _PartialTransfersScreenState
           ref.read(partialTransfersProvider.notifier).deleteAllPartials();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Freed ${formatStorageBytes(freed)} of allocated space'),
+          content: Text(context.l10n.partialsFreedSpace(formatStorageBytes(freed))),
         ),
       );
     }
@@ -204,8 +203,8 @@ class _PartialTransfersScreenState
                         children: [
                           Text(
                             totalAllocated > 0
-                                ? '${formatStorageBytes(totalAllocated)} reserved on disk'
-                                : 'No reserved partial space',
+                                ? context.l10n.partialsReservedOnDisk(formatStorageBytes(totalAllocated))
+                                : context.l10n.partialsNoReservedSpace,
                             style: const TextStyle(
                               fontWeight: FontWeight.bold,
                               fontSize: 15,
@@ -214,8 +213,8 @@ class _PartialTransfersScreenState
                           const SizedBox(height: 2),
                           Text(
                             totalAllocated > 0
-                                ? '${partials.length} incomplete file${partials.length == 1 ? '' : 's'} — re-send to resume or clean to reclaim space.'
-                                : 'All pre-allocated space is clean in this folder.',
+                                ? context.l10n.partialsIncompleteCountHint(partials.length)
+                                : context.l10n.partialsAllSpaceClean,
                             style: TextStyle(
                               fontSize: 12,
                               color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -232,7 +231,7 @@ class _PartialTransfersScreenState
                         ),
                         onPressed: () =>
                             _confirmCleanAll(totalAllocated, partials.length),
-                        child: const Text('Clean All'),
+                        child: Text(context.l10n.partialsCleanAll),
                       ),
                     ],
                   ],
@@ -250,17 +249,17 @@ class _PartialTransfersScreenState
                   child: TextField(
                     controller: _dirController,
                     onChanged: (_) => _userEditedDir = true,
-                    decoration: const InputDecoration(
-                      labelText: 'Scanned Receive Folder',
+                    decoration: InputDecoration(
+                      labelText: context.l10n.partialsScannedFolderLabel,
                       isDense: true,
-                      border: OutlineInputBorder(),
+                      border: const OutlineInputBorder(),
                     ),
                   ),
                 ),
                 const SizedBox(width: 6),
                 IconButton(
                   icon: const Icon(Icons.folder_open),
-                  tooltip: 'Browse folder',
+                  tooltip: context.l10n.partialsBrowseFolder,
                   onPressed: _pickFolderToScan,
                 ),
                 ElevatedButton(
@@ -269,7 +268,7 @@ class _PartialTransfersScreenState
                         .read(partialTransfersProvider.notifier)
                         .loadForDir(_dirController.text.trim());
                   },
-                  child: const Text('Scan'),
+                  child: Text(context.l10n.partialsScanAction),
                 ),
               ],
             ),
@@ -278,13 +277,13 @@ class _PartialTransfersScreenState
           // Partials list
           Expanded(
             child: partials.isEmpty
-                ? const Center(
+                ? Center(
                     child: Padding(
-                      padding: EdgeInsets.all(24.0),
+                      padding: const EdgeInsets.all(24.0),
                       child: Text(
-                        'No incomplete (.part) files found in this folder.',
+                        context.l10n.partialsEmptyFolder,
                         textAlign: TextAlign.center,
-                        style: TextStyle(color: Colors.grey),
+                        style: const TextStyle(color: Colors.grey),
                       ),
                     ),
                   )
@@ -378,12 +377,18 @@ class _PartialTransfersScreenState
                                         children: [
                                           const SizedBox(height: 2),
                                           Text(
-                                            '${formatStorageBytes(received)} received ($pct%) · '
-                                            '${formatStorageBytes(allocated)} allocated',
+                                            context.l10n.partialsReceivedAllocated(
+                                              formatStorageBytes(received),
+                                              pct,
+                                              formatStorageBytes(allocated),
+                                            ),
                                             style: const TextStyle(fontSize: 12),
                                           ),
                                           Text(
-                                            'Segments: ${item.completedSegments} / ${item.totalSegments} — re-send same file to resume',
+                                            context.l10n.partialsSegmentsHint(
+                                              item.completedSegments,
+                                              item.totalSegments,
+                                            ),
                                             style: TextStyle(
                                               fontSize: 11,
                                               color: Theme.of(context)
@@ -400,8 +405,9 @@ class _PartialTransfersScreenState
                                           Icons.delete_forever_outlined,
                                           color: Colors.red,
                                         ),
-                                        tooltip:
-                                            'Delete & free ${formatStorageBytes(allocated)}',
+                                        tooltip: context.l10n.partialsDeleteAndFree(
+                                          formatStorageBytes(allocated),
+                                        ),
                                         onPressed: () {
                                           ref
                                               .read(partialTransfersProvider.notifier)
@@ -409,7 +415,10 @@ class _PartialTransfersScreenState
                                           ScaffoldMessenger.of(context).showSnackBar(
                                             SnackBar(
                                               content: Text(
-                                                'Deleted ${item.fileName}.part — freed ${formatStorageBytes(allocated)}',
+                                                context.l10n.partialsDeletedFreed(
+                                                  item.fileName,
+                                                  formatStorageBytes(allocated),
+                                                ),
                                               ),
                                             ),
                                           );
@@ -433,11 +442,11 @@ class _PartialTransfersScreenState
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Incomplete & Storage'),
+        title: Text(context.l10n.partialsScreenTitle),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
-            tooltip: 'Rescan folder',
+            tooltip: context.l10n.partialsRescanFolder,
             onPressed: () {
               final dir = _dirController.text.trim();
               if (dir.isNotEmpty) {

@@ -147,7 +147,7 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          'Export ${records.length} Transfer Record${records.length == 1 ? '' : 's'} (JSON)',
+                          ctx.l10n.activityExportRecordsTitle(records.length),
                           style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                         ),
                       ),
@@ -160,9 +160,9 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     dense: true,
-                    title: const Text(
-                      'Anonymized (Privacy-Safe)',
-                      style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                    title: Text(
+                      ctx.l10n.activityAnonymizedTitle,
+                      style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
                     ),
                     subtitle: Text(
                       anonymized
@@ -195,7 +195,7 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                     children: [
                       TextButton(
                         onPressed: () => Navigator.pop(ctx),
-                        child: const Text('Close'),
+                        child: Text(ctx.l10n.actionClose),
                       ),
                       const SizedBox(width: 8),
                       FilledButton.icon(
@@ -207,11 +207,13 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                           if (ctx.mounted) {
                             Navigator.pop(ctx);
                           }
-                          if (mounted) {
+                          if (mounted && context.mounted) {
                             messenger.showSnackBar(
                               SnackBar(
                                 content: Text(
-                                  'Copied ${records.length} ${anonymized ? "anonymized " : ""}record${records.length == 1 ? "" : "s"} as JSON.',
+                                  anonymized
+                                      ? context.l10n.activityCopiedAnonRecords(records.length)
+                                      : context.l10n.activityCopiedRecords(records.length),
                                 ),
                               ),
                             );
@@ -262,7 +264,9 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        '${rec.direction == TransferDirection.sent ? "Sent to" : "Received from"} ${rec.peerName}',
+                        rec.direction == TransferDirection.sent
+                            ? ctx.l10n.activitySentTo(rec.peerName)
+                            : ctx.l10n.activityReceivedFrom(rec.peerName),
                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                       ),
                     ),
@@ -273,60 +277,60 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                   spacing: 10,
                   runSpacing: 8,
                   children: [
-                    _MetricPill(label: 'Status', value: rec.status.name.toUpperCase()),
+                    _MetricPill(label: ctx.l10n.metricStatus, value: rec.status.name.toUpperCase()),
                     _MetricPill(
-                      label: 'Size',
+                      label: ctx.l10n.metricSize,
                       value: rec.totalBytes > 0 && rec.bytesTransferred != rec.totalBytes
                           ? '${formatTransferBytes(rec.bytesTransferred)} / ${formatTransferBytes(rec.totalBytes)}'
                           : formatTransferBytes(rec.bytesTransferred),
                     ),
-                    _MetricPill(label: 'Duration', value: formatDurationMs(rec.durationMs)),
+                    _MetricPill(label: ctx.l10n.metricDuration, value: formatDurationMs(rec.durationMs)),
                     _MetricPill(
-                      label: 'Avg Speed',
+                      label: ctx.l10n.metricAvgSpeed,
                       value: formatSpeedFromMBps(
                         rec.avgSpeedMBps,
                         ref.read(appSettingsProvider).speedUnit,
                       ),
                     ),
                     _MetricPill(
-                      label: 'Peak Speed',
+                      label: ctx.l10n.metricPeakSpeed,
                       value: formatSpeedFromMBps(
                         rec.peakSpeedMBps,
                         ref.read(appSettingsProvider).speedUnit,
                       ),
                     ),
-                    _MetricPill(label: 'Files', value: filesLabel),
+                    _MetricPill(label: ctx.l10n.metricFiles, value: filesLabel),
                     if (rec.skippedSymlinks > 0)
                       _MetricPill(
-                        label: 'Symlinks Skipped',
+                        label: ctx.l10n.metricSymlinksSkipped,
                         value: '${rec.skippedSymlinks}',
                       ),
                     if (rec.transferMethod != null)
-                      _MetricPill(label: 'Method', value: rec.transferMethod!),
+                      _MetricPill(label: ctx.l10n.metricMethod, value: rec.transferMethod!),
                     if (rec.discoveredMedium != null)
-                      _MetricPill(label: 'Link', value: rec.discoveredMedium!),
+                      _MetricPill(label: ctx.l10n.metricLink, value: rec.discoveredMedium!),
                     if (rec.transportMedium != null && rec.transportMedium != rec.discoveredMedium)
-                      _MetricPill(label: 'Active Path', value: rec.transportMedium!),
+                      _MetricPill(label: ctx.l10n.metricActivePath, value: rec.transportMedium!),
                     if (rec.connectionCount != null)
-                      _MetricPill(label: 'Streams', value: '${rec.connectionCount} TCP'),
+                      _MetricPill(label: ctx.l10n.metricStreams, value: '${rec.connectionCount} TCP'),
                     if (rec.rttMs != null)
-                      _MetricPill(label: 'RTT', value: '${rec.rttMs} ms'),
+                      _MetricPill(label: ctx.l10n.metricRtt, value: '${rec.rttMs} ms'),
                     if (rec.stageAttribution != null &&
                           rec.stageAttribution!['bottleneck'] != null)
                       _MetricPill(
-                        label: 'Bottleneck',
+                        label: ctx.l10n.metricBottleneck,
                         value: rec.stageAttribution!['bottleneck'].toString(),
                       ),
                     if (rec.tcpStats != null &&
                           (rec.tcpStats!['total_retrans'] as num?) != null)
                       _MetricPill(
-                        label: 'TCP Retrans',
+                        label: ctx.l10n.metricTcpRetrans,
                         value: '${rec.tcpStats!['total_retrans']}',
                       ),
                     if (rec.tcpStats != null &&
                           ((rec.tcpStats!['rtt_us'] as num?)?.toInt() ?? 0) > 0)
                       _MetricPill(
-                        label: 'Kernel RTT',
+                        label: ctx.l10n.metricKernelRtt,
                         value:
                             '${(((rec.tcpStats!['rtt_us'] as num).toDouble()) / 1000.0).toStringAsFixed(1)} ms',
                       ),
@@ -334,7 +338,7 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                         (rec.wifiTelemetry!['wifiStandard'] != null ||
                             rec.wifiTelemetry!['band'] != null))
                       _MetricPill(
-                        label: 'Wi-Fi',
+                        label: ctx.l10n.metricWifi,
                         value: [
                           if (rec.wifiTelemetry!['wifiStandard'] != null)
                             rec.wifiTelemetry!['wifiStandard'].toString(),
@@ -345,51 +349,51 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                     if (rec.wifiTelemetry != null &&
                         rec.wifiTelemetry!['rssiDbm'] != null)
                       _MetricPill(
-                        label: 'Signal',
+                        label: ctx.l10n.metricSignal,
                         value: '${rec.wifiTelemetry!['rssiDbm']} dBm',
                       ),
                     if (rec.wifiTelemetry != null &&
                         rec.wifiTelemetry!['linkSpeedMbps'] != null)
                       _MetricPill(
-                        label: 'PHY Link',
+                        label: ctx.l10n.metricPhyLink,
                         value: '${rec.wifiTelemetry!['linkSpeedMbps']} Mbps',
                       ),
                     if (rec.collisionPolicy != null)
                       _MetricPill(
-                        label: 'Collision',
+                        label: ctx.l10n.metricCollision,
                         value: formatCollisionPolicyLabel(rec.collisionPolicy!),
                       ),
                     if (rec.streamsPeak != null && rec.streamsPeak != rec.connectionCount)
-                      _MetricPill(label: 'Peak Streams', value: '${rec.streamsPeak} TCP'),
+                      _MetricPill(label: ctx.l10n.metricPeakStreams, value: '${rec.streamsPeak} TCP'),
                     if (rec.cipherSuite != null)
-                      _MetricPill(label: 'Cipher', value: rec.cipherSuite!),
+                      _MetricPill(label: ctx.l10n.metricCipher, value: rec.cipherSuite!),
                     if (rec.cryptoResolver != null)
-                      _MetricPill(label: 'Crypto Backend', value: rec.cryptoResolver!),
+                      _MetricPill(label: ctx.l10n.metricCryptoBackend, value: rec.cryptoResolver!),
                     if (rec.zstdUsed == true && rec.wireBytes != null && rec.bytesTransferred > 0)
                       _MetricPill(
-                        label: 'Compression',
+                        label: ctx.l10n.metricCompression,
                         value:
                             'Zstd (${formatTransferBytes(rec.wireBytes!)} wire)',
                       )
                     else if (rec.zstdUsed == false)
-                      const _MetricPill(label: 'Compression', value: 'Raw'),
+                      _MetricPill(label: ctx.l10n.metricCompression, value: ctx.l10n.metricCompressionRaw),
                     if (rec.wasResumed)
                       _MetricPill(
-                        label: 'Resumed',
-                        value: '${formatTransferBytes(rec.resumedBytes!)} reused',
+                        label: ctx.l10n.metricResumed,
+                        value: ctx.l10n.metricResumedReused(formatTransferBytes(rec.resumedBytes!)),
                       ),
                     if ((rec.hashRetries ?? 0) > 0)
-                      _MetricPill(label: 'Hash Retries', value: '${rec.hashRetries}'),
+                      _MetricPill(label: ctx.l10n.metricHashRetries, value: '${rec.hashRetries}'),
                     if (rec.peerOsVersion != null || rec.peerDeviceOs != null)
                       _MetricPill(
-                        label: 'Peer OS',
+                        label: ctx.l10n.metricPeerOs,
                         value: rec.peerOsVersion ?? rec.peerDeviceOs!.toUpperCase(),
                       ),
                     if (rec.peerAppVersion != null)
-                      _MetricPill(label: 'Peer App', value: 'v${rec.peerAppVersion}'),
+                      _MetricPill(label: ctx.l10n.metricPeerApp, value: 'v${rec.peerAppVersion}'),
                     if (rec.localOsVersion != null || rec.localPlatform != null)
                       _MetricPill(
-                        label: 'Platform',
+                        label: ctx.l10n.metricPlatform,
                         value: rec.localOsVersion ?? rec.localPlatform!.toUpperCase(),
                       ),
                   ],
@@ -397,7 +401,7 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                 if (rec.speedTimeline.length >= 2) ...[
                   const SizedBox(height: 12),
                   Text(
-                    'Throughput Timeline (1 Hz)',
+                    ctx.l10n.activityThroughputTimeline,
                     style: Theme.of(ctx).textTheme.labelMedium?.copyWith(
                           fontWeight: FontWeight.w600,
                         ),
@@ -429,7 +433,7 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                 if (rec.destDir != null && rec.destDir!.isNotEmpty) ...[
                   const SizedBox(height: 12),
                   Text(
-                    'Saved to: ${rec.destDir}',
+                    ctx.l10n.activitySavedTo(rec.destDir!),
                     style: TextStyle(
                       fontSize: 12,
                       color: Theme.of(ctx).colorScheme.onSurfaceVariant,
@@ -438,7 +442,7 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                 ],
                 if (rec.fileNames.isNotEmpty) ...[
                   const SizedBox(height: 12),
-                  const Text('Items:', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                  Text(ctx.l10n.activityItemsHeading, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
                   const SizedBox(height: 4),
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxHeight: 140),
@@ -461,7 +465,7 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                   children: [
                     OutlinedButton.icon(
                       icon: const Icon(Icons.data_object_rounded, size: 18),
-                      label: const Text('Export JSON'),
+                      label: Text(ctx.l10n.activityExportJson),
                       onPressed: () {
                         Navigator.pop(ctx);
                         _showJsonExportSheet(context, [rec]);
@@ -470,7 +474,7 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                     if (rec.destDir != null && rec.destDir!.isNotEmpty)
                       FilledButton.tonalIcon(
                         icon: const Icon(Icons.folder_open, size: 18),
-                        label: const Text('Open Folder'),
+                        label: Text(ctx.l10n.activityOpenFolder),
                         onPressed: () {
                           Navigator.pop(ctx);
                           SecureSharePlatformChannel.openFolder(rec.destDir!);
@@ -478,7 +482,7 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                       ),
                     TextButton(
                       onPressed: () => Navigator.pop(ctx),
-                      child: const Text('Close'),
+                      child: Text(ctx.l10n.actionClose),
                     ),
                   ],
                 ),
@@ -523,11 +527,11 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                       children: [
                         IconButton(
                           icon: const Icon(Icons.close),
-                          tooltip: 'Cancel selection',
+                          tooltip: context.l10n.activityCancelSelection,
                           onPressed: _exitSelectionMode,
                         ),
                         Text(
-                          '${selectedRecords.length} selected',
+                          context.l10n.activitySelectedCount(selectedRecords.length),
                           style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
                         ),
                         TextButton(
@@ -564,11 +568,14 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                '$completedCount completed · ${formatTransferBytes(totalBytes)} total',
+                                context.l10n.activityCompletedTotal(
+                                  completedCount,
+                                  formatTransferBytes(totalBytes),
+                                ),
                                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
                               ),
                               Text(
-                                '${history.length} total recorded transfer${history.length == 1 ? '' : 's'}',
+                                context.l10n.activityRecordedTransfers(history.length),
                                 style: TextStyle(
                                   fontSize: 12,
                                   color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -580,7 +587,7 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                         if (history.isNotEmpty) ...[
                           TextButton.icon(
                             icon: const Icon(Icons.checklist_rounded, size: 18),
-                            label: const Text('Select'),
+                            label: Text(context.l10n.activitySelectAction),
                             onPressed: () => setState(() => _selectionMode = true),
                           ),
                           TextButton(
@@ -588,18 +595,16 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                               final ok = await showDialog<bool>(
                                 context: context,
                                 builder: (ctx) => AlertDialog(
-                                  title: const Text('Clear Transfer History?'),
-                                  content: const Text(
-                                    'This only clears the transfer log. Your received files on disk will not be deleted.',
-                                  ),
+                                  title: Text(ctx.l10n.activityClearHistoryTitle),
+                                  content: Text(ctx.l10n.activityClearHistoryBody),
                                   actions: [
                                     TextButton(
                                       onPressed: () => Navigator.pop(ctx, false),
-                                      child: const Text('Cancel'),
+                                      child: Text(ctx.l10n.actionCancel),
                                     ),
                                     FilledButton(
                                       onPressed: () => Navigator.pop(ctx, true),
-                                      child: const Text('Clear Log'),
+                                      child: Text(ctx.l10n.activityClearLog),
                                     ),
                                   ],
                                 ),
@@ -608,7 +613,7 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                                 await ref.read(transferHistoryProvider.notifier).clearAll();
                               }
                             },
-                            child: const Text('Clear'),
+                            child: Text(context.l10n.activityClearAction),
                           ),
                         ],
                       ],
@@ -618,13 +623,13 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
         ),
         Expanded(
           child: history.isEmpty
-              ? const Center(
+              ? Center(
                   child: Padding(
-                    padding: EdgeInsets.all(24),
+                    padding: const EdgeInsets.all(24),
                     child: Text(
-                      'No transfers recorded yet.\nCompleted, paused, and failed runs with speed metrics will appear here.',
+                      context.l10n.activityHistoryEmpty,
                       textAlign: TextAlign.center,
-                      style: TextStyle(color: Colors.grey),
+                      style: const TextStyle(color: Colors.grey),
                     ),
                   ),
                 )
@@ -684,9 +689,9 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                                 color: Colors.teal.withValues(alpha: 0.14),
                                 borderRadius: BorderRadius.circular(6),
                               ),
-                              child: const Text(
-                                'Resumed',
-                                style: TextStyle(
+                              child: Text(
+                                context.l10n.metricResumed,
+                                style: const TextStyle(
                                   fontSize: 10,
                                   fontWeight: FontWeight.w600,
                                   color: Colors.teal,
@@ -700,7 +705,15 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            '${isSent ? "To" : "From"} ${rec.peerName} · ${formatRelativeTime(rec.timestamp)}',
+                            isSent
+                                ? context.l10n.activityToPeerTime(
+                                    rec.peerName,
+                                    formatRelativeTime(rec.timestamp),
+                                  )
+                                : context.l10n.activityFromPeerTime(
+                                    rec.peerName,
+                                    formatRelativeTime(rec.timestamp),
+                                  ),
                             style: const TextStyle(fontSize: 12),
                           ),
                           if (metaLine.isNotEmpty) ...[
@@ -717,11 +730,17 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                           ],
                           const SizedBox(height: 2),
                           Text(
-                            '${formatTransferBytes(rec.bytesTransferred)} · '
-                            'Avg ${formatSpeedFromMBps(rec.avgSpeedMBps, speedUnit)} · '
-                            'Peak ${formatSpeedFromMBps(rec.peakSpeedMBps, speedUnit)} · '
-                            '${formatDurationMs(rec.durationMs)}'
-                            '${rec.skippedSymlinks > 0 ? " · ${rec.skippedSymlinks} ${rec.skippedSymlinks == 1 ? "symlink" : "symlinks"} skipped" : ""}',
+                            context.l10n.activityRowMetrics(
+                              formatTransferBytes(rec.bytesTransferred),
+                              formatSpeedFromMBps(rec.avgSpeedMBps, speedUnit),
+                              formatSpeedFromMBps(rec.peakSpeedMBps, speedUnit),
+                              formatDurationMs(rec.durationMs),
+                            ) +
+                                (rec.skippedSymlinks > 0
+                                    ? context.l10n.activitySkippedSymlinksSuffix(
+                                        rec.skippedSymlinks,
+                                      )
+                                    : ''),
                             style: TextStyle(
                               fontSize: 11,
                               color: Theme.of(ctx).colorScheme.onSurfaceVariant,
@@ -734,7 +753,7 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                           ? null
                           : IconButton(
                               icon: const Icon(Icons.close, size: 18),
-                              tooltip: 'Remove from history',
+                              tooltip: context.l10n.activityRemoveFromHistory,
                               onPressed: () =>
                                   ref.read(transferHistoryProvider.notifier).deleteById(rec.id),
                             ),
@@ -901,19 +920,22 @@ class _ReceivedFilesTabState extends ConsumerState<_ReceivedFilesTab> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Delete File?'),
+        title: Text(ctx.l10n.activityDeleteFileTitle),
         content: Text(
-          'Permanently delete "${entry.name}" (${formatTransferBytes(entry.sizeBytes)}) from disk?',
+          ctx.l10n.activityDeleteFileBody(
+            entry.name,
+            formatTransferBytes(entry.sizeBytes),
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
+            child: Text(ctx.l10n.actionCancel),
           ),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: Colors.red),
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Delete'),
+            child: Text(ctx.l10n.actionDelete),
           ),
         ],
       ),
@@ -930,7 +952,7 @@ class _ReceivedFilesTabState extends ConsumerState<_ReceivedFilesTab> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Delete failed: $e'), backgroundColor: Colors.red),
+          SnackBar(content: Text(context.l10n.activityDeleteFailed('$e')), backgroundColor: Colors.red),
         );
       }
     }
@@ -958,7 +980,7 @@ class _ReceivedFilesTabState extends ConsumerState<_ReceivedFilesTab> {
     await SecureSharePlatformChannel.scanMediaFiles(filePaths);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Indexed ${filePaths.length} file(s) for Gallery')),
+        SnackBar(content: Text(context.l10n.activityIndexedGallery(filePaths.length))),
       );
     }
   }
@@ -1002,7 +1024,7 @@ class _ReceivedFilesTabState extends ConsumerState<_ReceivedFilesTab> {
                       ),
                       IconButton(
                         icon: const Icon(Icons.refresh),
-                        tooltip: 'Refresh files',
+                        tooltip: context.l10n.activityRefreshFiles,
                         onPressed: _loadFiles,
                       ),
                     ],
@@ -1011,7 +1033,10 @@ class _ReceivedFilesTabState extends ConsumerState<_ReceivedFilesTab> {
                   Row(
                     children: [
                       Text(
-                        '${_entries.length} item${_entries.length == 1 ? '' : 's'} · ${formatTransferBytes(totalSize)}',
+                        context.l10n.activityItemsWithSize(
+                          _entries.length,
+                          formatTransferBytes(totalSize),
+                        ),
                         style: TextStyle(
                           fontSize: 12,
                           color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -1021,12 +1046,12 @@ class _ReceivedFilesTabState extends ConsumerState<_ReceivedFilesTab> {
                       if (Platform.isAndroid && _entries.isNotEmpty)
                         TextButton.icon(
                           icon: const Icon(Icons.photo_library_outlined, size: 16),
-                          label: const Text('Scan Gallery'),
+                          label: Text(context.l10n.activityScanGallery),
                           onPressed: _rescanGallery,
                         ),
                       FilledButton.tonalIcon(
                         icon: const Icon(Icons.open_in_new, size: 16),
-                        label: const Text('Open Folder'),
+                        label: Text(context.l10n.activityOpenFolder),
                         onPressed: _loadedDir.isEmpty
                             ? null
                             : () => SecureSharePlatformChannel.openFolder(_loadedDir),
@@ -1042,12 +1067,12 @@ class _ReceivedFilesTabState extends ConsumerState<_ReceivedFilesTab> {
           child: _loading
               ? const Center(child: CircularProgressIndicator())
               : _entries.isEmpty
-                  ? const Center(
+                  ? Center(
                       child: Padding(
-                        padding: EdgeInsets.all(24),
+                        padding: const EdgeInsets.all(24),
                         child: Text(
-                          'No received files found in this folder yet.',
-                          style: TextStyle(color: Colors.grey),
+                          context.l10n.activityReceivedEmpty,
+                          style: const TextStyle(color: Colors.grey),
                         ),
                       ),
                     )
@@ -1070,7 +1095,7 @@ class _ReceivedFilesTabState extends ConsumerState<_ReceivedFilesTab> {
                               style: const TextStyle(fontWeight: FontWeight.w500),
                             ),
                             subtitle: Text(
-                              '${entry.isDir ? "Folder" : formatTransferBytes(entry.sizeBytes)} · '
+                              '${entry.isDir ? context.l10n.activityFolderLabel : formatTransferBytes(entry.sizeBytes)} · '
                               '${formatRelativeTime(entry.modified)}',
                               style: const TextStyle(fontSize: 12),
                             ),
@@ -1080,15 +1105,15 @@ class _ReceivedFilesTabState extends ConsumerState<_ReceivedFilesTab> {
                                   : await SecureSharePlatformChannel.openFile(entry.path);
                               if (!opened && ctx.mounted) {
                                 ScaffoldMessenger.of(ctx).showSnackBar(
-                                  const SnackBar(
-                                    content: Text('No app found to open this file.'),
+                                  SnackBar(
+                                    content: Text(context.l10n.activityNoAppToOpen),
                                   ),
                                 );
                               }
                             },
                             trailing: IconButton(
                               icon: const Icon(Icons.delete_outline, color: Colors.red),
-                              tooltip: 'Delete file',
+                              tooltip: context.l10n.activityDeleteFileTooltip,
                               onPressed: () => _deleteEntry(entry),
                             ),
                           );

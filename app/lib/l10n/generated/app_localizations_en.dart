@@ -449,4 +449,1301 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get tabPartials => 'Partials';
+
+  @override
+  String get qrScanTitle => 'Scan Pairing QR';
+
+  @override
+  String get qrToggleFlashlight => 'Toggle Flashlight';
+
+  @override
+  String get qrSwitchCamera => 'Switch Camera';
+
+  @override
+  String get qrCameraPermissionRequired =>
+      'Camera permission is required to scan pairing QR codes.';
+
+  @override
+  String qrCameraError(String code) {
+    return 'Camera error: $code';
+  }
+
+  @override
+  String get qrRetryCamera => 'Retry Camera';
+
+  @override
+  String get qrPointCameraHint =>
+      'Point the camera at a Straight Send pairing QR code';
+
+  @override
+  String get trustLevelTrusted => 'Trusted';
+
+  @override
+  String get trustLevelVerified => 'Verified';
+
+  @override
+  String get trustLevelBlocked => 'Blocked';
+
+  @override
+  String get trustLevelUnverified => 'Unverified';
+
+  @override
+  String get trustedEmptyTitle => 'No paired or trusted devices yet.';
+
+  @override
+  String get trustedEmptyBody =>
+      'Pair with a QR code or SAS PIN once, then toggle Auto-Accept here for 1-tap transfers between your own devices.';
+
+  @override
+  String get trustedAutoAcceptBanner =>
+      'Auto-Accept starts safe transfers up to 2 GiB without an Offer popup. Executables and scripts always ask first.';
+
+  @override
+  String trustedLastSeen(String time, String id) {
+    return 'Last seen: $time • ID $id';
+  }
+
+  @override
+  String get trustedUnblockAction => 'Unblock (Set as Verified)';
+
+  @override
+  String get trustedBlockAction => 'Block Device';
+
+  @override
+  String get trustedForgetAction => 'Forget Device';
+
+  @override
+  String get trustedDeviceLabel => 'Trusted Device';
+
+  @override
+  String get trustedDeviceSubtitle =>
+      'Visible in Trusted Only mode & enables auto-accept rules';
+
+  @override
+  String get trustedAutoAcceptFilesTitle => 'Auto-accept files & folders';
+
+  @override
+  String get trustedAutoAcceptFilesSubtitle =>
+      'Save safe files up to the size limit below without an Offer popup';
+
+  @override
+  String get trustedAutoAcceptMaxSize => 'Auto-accept max size';
+
+  @override
+  String get trustedUnlimited => 'Unlimited';
+
+  @override
+  String get trustedAutoAcceptClipboardTitle => 'Auto-accept clipboard drops';
+
+  @override
+  String get trustedAutoAcceptClipboardSubtitle =>
+      'Accept text, links & screenshots into private staging';
+
+  @override
+  String get trustedAutoCopyClipboardTitle => 'Auto-copy received clipboard';
+
+  @override
+  String get trustedAutoCopyClipboardSubtitle =>
+      'Copy received clipboard text to OS clipboard automatically';
+
+  @override
+  String get partialsFreeSpaceTitle => 'Free Allocated Space?';
+
+  @override
+  String partialsFreeSpaceBody(int count, String size) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Delete all $count incomplete transfer files and reclaim $size on disk?\n\nThese transfers will start from 0% if sent again.',
+      one:
+          'Delete all 1 incomplete transfer file and reclaim $size on disk?\n\nThese transfers will start from 0% if sent again.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String partialsCleanAllWithSize(String size) {
+    return 'Clean All ($size)';
+  }
+
+  @override
+  String partialsFreedSpace(String size) {
+    return 'Freed $size of allocated space';
+  }
+
+  @override
+  String partialsReservedOnDisk(String size) {
+    return '$size reserved on disk';
+  }
+
+  @override
+  String get partialsNoReservedSpace => 'No reserved partial space';
+
+  @override
+  String partialsIncompleteCountHint(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count incomplete files — re-send to resume or clean to reclaim space.',
+      one: '1 incomplete file — re-send to resume or clean to reclaim space.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get partialsAllSpaceClean =>
+      'All pre-allocated space is clean in this folder.';
+
+  @override
+  String get partialsCleanAll => 'Clean All';
+
+  @override
+  String get partialsScannedFolderLabel => 'Scanned Receive Folder';
+
+  @override
+  String get partialsBrowseFolder => 'Browse folder';
+
+  @override
+  String get partialsScanAction => 'Scan';
+
+  @override
+  String get partialsEmptyFolder =>
+      'No incomplete (.part) files found in this folder.';
+
+  @override
+  String partialsReceivedAllocated(
+      String received, String percent, String allocated) {
+    return '$received received ($percent%) · $allocated allocated';
+  }
+
+  @override
+  String partialsSegmentsHint(int done, int total) {
+    return 'Segments: $done / $total — re-send same file to resume';
+  }
+
+  @override
+  String partialsDeleteAndFree(String size) {
+    return 'Delete & free $size';
+  }
+
+  @override
+  String partialsDeletedFreed(String fileName, String size) {
+    return 'Deleted $fileName.part — freed $size';
+  }
+
+  @override
+  String get partialsScreenTitle => 'Incomplete & Storage';
+
+  @override
+  String get partialsRescanFolder => 'Rescan folder';
+
+  @override
+  String get settingsRenameDeviceTitle => 'Rename This Device';
+
+  @override
+  String get settingsDeviceNameLabel => 'Device Name';
+
+  @override
+  String get settingsDeviceNameHint => 'e.g. Premansh Laptop or Galaxy M12';
+
+  @override
+  String get settingsEnableAllFilesFirst =>
+      'Enable \"All files access\" first, then pick your receive folder again.';
+
+  @override
+  String get settingsNoFolderSelected =>
+      'No folder selected (or provider unsupported). Pick a folder inside Internal Storage or Downloads.';
+
+  @override
+  String settingsCouldNotUseFolder(String error) {
+    return 'Could not use folder: $error';
+  }
+
+  @override
+  String settingsPrivacyPolicyDialogTitle(String appName) {
+    return '$appName Privacy Policy';
+  }
+
+  @override
+  String get privacySection1Title => '1. Offline-First & End-to-End Encrypted';
+
+  @override
+  String get privacySection1Body =>
+      'Transfers happen directly over your local network using Noise XX/NNpsk0 encryption. No server ever sees your files, folders, clipboard items, or device keys.';
+
+  @override
+  String get privacySection2Title => '2. On-Device Data Only';
+
+  @override
+  String get privacySection2Body =>
+      'Settings, trusted peer fingerprints, transfer history, and the 5 MB rolling sanitized log stay strictly on your device. Ephemeral clipboard drops auto-expire after 15 minutes.';
+
+  @override
+  String get privacySection3Title =>
+      '3. Optional Zero-PII Anonymous Stats (Default OFF)';
+
+  @override
+  String get privacySection3Body =>
+      'If you explicitly opt in, only coarse metrics (app version, OS, transport class, wire error code, size/speed bucket) are sent over HTTPS with IP headers stripped at the edge. No data is shared with third parties, and you can withdraw consent at any time in Settings.';
+
+  @override
+  String get settingsOpenWebPolicy => 'Open Web Policy';
+
+  @override
+  String get updateCheckDisabledTitle => 'Update Check Disabled';
+
+  @override
+  String get updateCheckDisabledBody =>
+      'Update checks are disabled at compile time (DISABLE_UPDATE_CHECK=true). Please update through your system package manager or app store.';
+
+  @override
+  String updateLatestInstalled(String latest, String installed) {
+    return 'Latest: v$latest  (Installed: v$installed)';
+  }
+
+  @override
+  String updateMinRecommended(String version) {
+    return 'Minimum recommended version is v$version. Updating is strongly advised.';
+  }
+
+  @override
+  String get updateWhatsNew => 'What\'s New';
+
+  @override
+  String get updateDownloadAction => 'Download Update';
+
+  @override
+  String get updateUpToDateTitle => 'You\'re Up to Date';
+
+  @override
+  String updateUpToDateBody(String appName, String version) {
+    return '$appName v$version is the latest available release.';
+  }
+
+  @override
+  String get updateCheckUnavailableTitle => 'Update Check Unavailable';
+
+  @override
+  String updateCheckUnavailableBody(String url) {
+    return 'Could not reach $url. Straight Send works fully offline — try again when connected to the internet.';
+  }
+
+  @override
+  String get diagnosticsModalTitle => 'Sanitized Diagnostics Export';
+
+  @override
+  String get diagnosticsSaveJson => 'Save JSON file';
+
+  @override
+  String diagnosticsSavedFile(String fileName) {
+    return 'Saved $fileName';
+  }
+
+  @override
+  String diagnosticsSaveFailed(String error) {
+    return 'Could not save diagnostics: $error';
+  }
+
+  @override
+  String get diagnosticsCopyTooltip => 'Copy to clipboard';
+
+  @override
+  String get diagnosticsCopied => 'Diagnostics copied to clipboard';
+
+  @override
+  String get diagnosticsReportGitHubTooltip => 'Report an issue on GitHub';
+
+  @override
+  String get diagnosticsModalDescription =>
+      'Includes OS/app version, crypto backend, interface summary, firewall status, and up to 200 sanitized wire error codes. Usernames, file paths, and IP addresses are stripped.';
+
+  @override
+  String get settingsSectionDeviceStorage => 'Device & Storage';
+
+  @override
+  String get settingsRenameAction => 'Rename';
+
+  @override
+  String get settingsReceiveFolderTitle => 'Receive Folder';
+
+  @override
+  String get settingsChangeAction => 'Change';
+
+  @override
+  String get settingsResetDownloads =>
+      'Reset to Default Downloads/Straight Send';
+
+  @override
+  String get settingsAllFilesAccessTitle => 'All Files Access (Zero-Copy)';
+
+  @override
+  String get settingsAllFilesGranted =>
+      'Granted — direct public Downloads & fast large-file sending';
+
+  @override
+  String get settingsAllFilesRequired =>
+      'Required for public folder receiving and zero-copy sending';
+
+  @override
+  String get settingsGrantAction => 'Grant';
+
+  @override
+  String get settingsSectionConflictPolicy => 'File Conflict Policy';
+
+  @override
+  String get settingsConflictAutoRenameTitle => 'Auto-rename (recommended)';
+
+  @override
+  String get settingsConflictAutoRenameSubtitle =>
+      'Saves duplicates as \"file (1).ext\" and merges folders safely';
+
+  @override
+  String get settingsConflictSkipTitle => 'Skip existing files';
+
+  @override
+  String get settingsConflictSkipSubtitle =>
+      'Keeps existing files untouched and skips transferring duplicates';
+
+  @override
+  String get settingsConflictOverwriteTitle => 'Overwrite existing files';
+
+  @override
+  String get settingsConflictOverwriteSubtitle =>
+      'Atomically replaces existing files with the incoming version';
+
+  @override
+  String get settingsSectionSpeedUnits => 'Speed Display Units';
+
+  @override
+  String get settingsSectionLinkPrefs => 'Link Preferences (§4.4, §9.5)';
+
+  @override
+  String get settingsLinkAllTitle => 'Use all available links (Aggressive LAN)';
+
+  @override
+  String get settingsLinkAllSubtitle =>
+      'Races Thunderbolt, 2.5G/1G Ethernet, and Wi-Fi simultaneously';
+
+  @override
+  String get settingsLinkPreferWiredTitle => 'Prefer wired links';
+
+  @override
+  String get settingsLinkPreferWiredSubtitle =>
+      'Prioritizes Thunderbolt and Ethernet over Wi-Fi';
+
+  @override
+  String get settingsLinkWiredOnlyTitle => 'Wired only';
+
+  @override
+  String get settingsLinkWiredOnlySubtitle =>
+      'Disables transfers over wireless adapters';
+
+  @override
+  String get settingsSectionPrivacyLogging => 'Privacy & Logging (§9.5)';
+
+  @override
+  String get settingsTrayTitle => 'Keep Running in System Tray';
+
+  @override
+  String get settingsTrayUnavailable =>
+      'AppIndicator tray is unavailable on this desktop (e.g., stock GNOME) — closing the window will exit normally.';
+
+  @override
+  String get settingsTraySubtitle =>
+      'Closing the window hides Straight Send to the system tray so nearby devices can keep sending files.';
+
+  @override
+  String get settingsLaunchAtLoginTitle => 'Launch at Login';
+
+  @override
+  String get settingsLaunchAtLoginSubtitle =>
+      'Automatically start Straight Send when you sign in to your desktop.';
+
+  @override
+  String get settingsAutoClearClipboardTitle =>
+      'Auto-Clear Received Clipboard Text';
+
+  @override
+  String settingsAutoClearClipboardActive(int seconds) {
+    return 'Clears auto-copied clipboard text after $seconds seconds if unchanged.';
+  }
+
+  @override
+  String get settingsAutoClearClipboardInactive =>
+      'Optional: automatically clear sensitive auto-copied clipboard text after a short delay.';
+
+  @override
+  String get settingsDimScreenTitle => 'Keep Screen Dimmed During Transfers';
+
+  @override
+  String get settingsDimScreenSubtitle =>
+      'Dims screen brightness while awake to save battery and reduce heat on multi-GB transfers.';
+
+  @override
+  String get settingsUnredactedLogTitle => 'Unredacted Debug Logging';
+
+  @override
+  String get settingsUnredactedLogSubtitle =>
+      'Includes exact file paths and IP addresses in straightsend.log (5 MB rolling cap). Keep disabled for privacy.';
+
+  @override
+  String get settingsAnonymousStatsTitle => 'Anonymous Usage Stats (Optional)';
+
+  @override
+  String get settingsStatsCompiledOut =>
+      'Disabled at compile time (DISABLE_TELEMETRY).';
+
+  @override
+  String get settingsStatsSubtitle =>
+      'Default OFF. Sends only coarse version, OS, transport, error code, and size/speed buckets — zero filenames, IPs, or device IDs.';
+
+  @override
+  String settingsPrivacyPolicySubtitle(String domain) {
+    return 'Offline-first P2P · Zero third-party sharing · $domain/privacy';
+  }
+
+  @override
+  String settingsShareAppLinkSubtitle(String domain) {
+    return 'Invite a nearby device · $domain/downloads';
+  }
+
+  @override
+  String settingsLicensesSubtitle(String appName, String appVersion) {
+    return '$appName $appVersion · Third-party attributions';
+  }
+
+  @override
+  String get settingsAutoUpdateTitle => 'Automatic Update Checks';
+
+  @override
+  String get settingsAutoUpdateCompiledOut =>
+      'Disabled at compile time (DISABLE_UPDATE_CHECK).';
+
+  @override
+  String get settingsAutoUpdateSubtitle =>
+      'Checks static updates.json over HTTPS with zero device IDs; silent no-op offline.';
+
+  @override
+  String get settingsCheckUpdatesTitle => 'Check for Updates';
+
+  @override
+  String settingsCheckUpdatesManaged(String version) {
+    return 'v$version · Managed by package distribution';
+  }
+
+  @override
+  String settingsCheckUpdatesInstalled(String version, String domain) {
+    return 'Installed: v$version · $domain/updates.json';
+  }
+
+  @override
+  String get settingsIdentityKeyTitle => 'Identity Key Protection';
+
+  @override
+  String settingsKeyWrapActive(String backend) {
+    return 'Hardware KeyWrap active ($backend)';
+  }
+
+  @override
+  String get settingsKeyWrapFallback =>
+      'Wrapped key file present (software fallback)';
+
+  @override
+  String get settingsKeyWrapSoftware =>
+      'Software key storage (no OS hardware keystore on this platform)';
+
+  @override
+  String get settingsCryptoBackendTitle => 'Transport Crypto Backend';
+
+  @override
+  String get settingsLinuxFirewallTitle =>
+      'Linux Firewall Rules (41330–41349/tcp, 41318 & 5353/udp)';
+
+  @override
+  String settingsCopyCommand(String tool) {
+    return 'Copy $tool command';
+  }
+
+  @override
+  String settingsCopiedCommand(String tool) {
+    return 'Copied $tool command';
+  }
+
+  @override
+  String shareAppDialogTitle(String appName) {
+    return 'Share $appName';
+  }
+
+  @override
+  String shareAppDialogBody(String appName) {
+    return 'Scan this QR code on another phone or computer to download $appName.';
+  }
+
+  @override
+  String get shareAppCopiedLink => 'Copied download link';
+
+  @override
+  String get mainDeviceNotSeenYet =>
+      'Device not seen yet — tap a nearby device to send.';
+
+  @override
+  String mainSendingDirectly(String peerName, int session) {
+    return 'Sending directly to $peerName (#$session)…';
+  }
+
+  @override
+  String mainDirectShareFailed(String error) {
+    return 'Direct share failed: $error';
+  }
+
+  @override
+  String mainPairedAndTrusted(String peerName) {
+    return 'Paired & trusted: $peerName';
+  }
+
+  @override
+  String mainPreallocatedAcross(String size, int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$size is currently pre-allocated across $count incomplete files.',
+      one: '$size is currently pre-allocated across 1 incomplete file.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get mainInspectPartials => 'Inspect Partials';
+
+  @override
+  String get mainKeepForResume => 'Keep for Resume';
+
+  @override
+  String get mainKeepAnyway => 'Keep Anyway';
+
+  @override
+  String mainCleanedFreed(String size) {
+    return 'Cleaned incomplete files — freed $size';
+  }
+
+  @override
+  String mainCleanAndFree(String size) {
+    return 'Clean & Free $size';
+  }
+
+  @override
+  String get mainUpdateRequiredTitle => 'Update Required';
+
+  @override
+  String mainProtocolIncompatibleBody(String appVersion, String appName) {
+    return 'This device (v$appVersion) and the other device are running incompatible protocol versions.\n\nUpdate $appName on the older device — or update both devices to the latest release — and try again.';
+  }
+
+  @override
+  String get mainCheckThisDevice => 'Check This Device';
+
+  @override
+  String get mainOpenDownloads => 'Open Downloads';
+
+  @override
+  String mainInstalledLatest(String installed, String latest) {
+    return 'Installed: v$installed  →  Latest: v$latest';
+  }
+
+  @override
+  String sasIdentityChangedWarning(String peerName) {
+    return 'WARNING: $peerName\'s cryptographic identity changed! Only confirm if you know this device was reinstalled or reset.';
+  }
+
+  @override
+  String sasPeerLabel(String peerName) {
+    return 'Peer: $peerName';
+  }
+
+  @override
+  String get sasCompareCodeHint =>
+      'Compare the security code on both screens to defeat network interception:';
+
+  @override
+  String sasSemanticsPin(String pin) {
+    return 'Pairing security code: $pin';
+  }
+
+  @override
+  String sasSemanticsWords(String words) {
+    return 'High assurance security words: $words';
+  }
+
+  @override
+  String sasKeyChangeAck(String peerName) {
+    return 'I verified $peerName was reset/reinstalled and the codes match';
+  }
+
+  @override
+  String get offerExecutableWarning =>
+      'Warning: incoming transfer contains executable files or scripts. Exercise caution.';
+
+  @override
+  String offerFromSender(String senderName) {
+    return 'From: $senderName';
+  }
+
+  @override
+  String get offerTotalSizeLabel => 'Total Size:';
+
+  @override
+  String get offerEstimating => 'estimating…';
+
+  @override
+  String offerItemsList(String items) {
+    return 'Items: $items';
+  }
+
+  @override
+  String get offerPolicyAutoRename => 'Auto Rename (name (1))';
+
+  @override
+  String get offerPolicyOverwrite => 'Overwrite';
+
+  @override
+  String get offerPolicySkip => 'Skip Existing';
+
+  @override
+  String get offerAllowStorageHint =>
+      'Allow file access to save in Downloads/StraightSend, then tap Accept again.';
+
+  @override
+  String get offerDeclineAndMute => 'Decline & Mute for this session';
+
+  @override
+  String offerMutedSender(String senderName) {
+    return 'Muted offers from $senderName for this session';
+  }
+
+  @override
+  String get actionUndo => 'Undo';
+
+  @override
+  String get quickTextCopyAction => 'Copy Text';
+
+  @override
+  String get quickTextCopied => 'Copied received text to clipboard';
+
+  @override
+  String get quickTextOpenLink => 'Open Link';
+
+  @override
+  String get quickTextOpenLinkFailed =>
+      'Could not open link — copied to clipboard instead.';
+
+  @override
+  String clipboardMediaMeta(String senderName, String size) {
+    return 'From $senderName • $size (ephemeral)';
+  }
+
+  @override
+  String get clipboardMediaPreviewUnavailable =>
+      'Preview unavailable — use Open or Save to Downloads.';
+
+  @override
+  String get clipboardMediaEphemeralNote =>
+      'Staged ephemerally — save to Downloads to keep permanently.';
+
+  @override
+  String get clipboardMediaSaveToDownloads => 'Save to Downloads';
+
+  @override
+  String clipboardMediaSavedTo(String fileName) {
+    return 'Saved to $fileName';
+  }
+
+  @override
+  String clipboardMediaSaveFailed(String error) {
+    return 'Could not save item: $error';
+  }
+
+  @override
+  String activityExportRecordsTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Export $count Transfer Records (JSON)',
+      one: 'Export 1 Transfer Record (JSON)',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get activityAnonymizedTitle => 'Anonymized (Privacy-Safe)';
+
+  @override
+  String activityCopiedRecords(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Copied $count records as JSON.',
+      one: 'Copied 1 record as JSON.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityCopiedAnonRecords(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Copied $count anonymized records as JSON.',
+      one: 'Copied 1 anonymized record as JSON.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activitySentTo(String peerName) {
+    return 'Sent to $peerName';
+  }
+
+  @override
+  String activityReceivedFrom(String peerName) {
+    return 'Received from $peerName';
+  }
+
+  @override
+  String get metricStatus => 'Status';
+
+  @override
+  String get metricSize => 'Size';
+
+  @override
+  String get metricDuration => 'Duration';
+
+  @override
+  String get metricAvgSpeed => 'Avg Speed';
+
+  @override
+  String get metricPeakSpeed => 'Peak Speed';
+
+  @override
+  String get metricFiles => 'Files';
+
+  @override
+  String get metricSymlinksSkipped => 'Symlinks Skipped';
+
+  @override
+  String get metricMethod => 'Method';
+
+  @override
+  String get metricLink => 'Link';
+
+  @override
+  String get metricActivePath => 'Active Path';
+
+  @override
+  String get metricStreams => 'Streams';
+
+  @override
+  String get metricRtt => 'RTT';
+
+  @override
+  String get metricBottleneck => 'Bottleneck';
+
+  @override
+  String get metricTcpRetrans => 'TCP Retrans';
+
+  @override
+  String get metricKernelRtt => 'Kernel RTT';
+
+  @override
+  String get metricWifi => 'Wi-Fi';
+
+  @override
+  String get metricSignal => 'Signal';
+
+  @override
+  String get metricPhyLink => 'PHY Link';
+
+  @override
+  String get metricCollision => 'Collision';
+
+  @override
+  String get metricPeakStreams => 'Peak Streams';
+
+  @override
+  String get metricCipher => 'Cipher';
+
+  @override
+  String get metricCryptoBackend => 'Crypto Backend';
+
+  @override
+  String get metricCompression => 'Compression';
+
+  @override
+  String get metricCompressionRaw => 'Raw';
+
+  @override
+  String get metricResumed => 'Resumed';
+
+  @override
+  String metricResumedReused(String size) {
+    return '$size reused';
+  }
+
+  @override
+  String get metricHashRetries => 'Hash Retries';
+
+  @override
+  String get metricPeerOs => 'Peer OS';
+
+  @override
+  String get metricPeerApp => 'Peer App';
+
+  @override
+  String get metricPlatform => 'Platform';
+
+  @override
+  String get activityThroughputTimeline => 'Throughput Timeline (1 Hz)';
+
+  @override
+  String activitySavedTo(String dir) {
+    return 'Saved to: $dir';
+  }
+
+  @override
+  String get activityItemsHeading => 'Items:';
+
+  @override
+  String get activityExportJson => 'Export JSON';
+
+  @override
+  String get activityOpenFolder => 'Open Folder';
+
+  @override
+  String get activityCancelSelection => 'Cancel selection';
+
+  @override
+  String activitySelectedCount(int count) {
+    return '$count selected';
+  }
+
+  @override
+  String activityCompletedTotal(int count, String size) {
+    return '$count completed · $size total';
+  }
+
+  @override
+  String activityRecordedTransfers(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count total recorded transfers',
+      one: '1 total recorded transfer',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get activitySelectAction => 'Select';
+
+  @override
+  String get activityClearHistoryTitle => 'Clear Transfer History?';
+
+  @override
+  String get activityClearHistoryBody =>
+      'This only clears the transfer log. Your received files on disk will not be deleted.';
+
+  @override
+  String get activityClearLog => 'Clear Log';
+
+  @override
+  String get activityClearAction => 'Clear';
+
+  @override
+  String get activityHistoryEmpty =>
+      'No transfers recorded yet.\nCompleted, paused, and failed runs with speed metrics will appear here.';
+
+  @override
+  String activityToPeerTime(String peerName, String time) {
+    return 'To $peerName · $time';
+  }
+
+  @override
+  String activityFromPeerTime(String peerName, String time) {
+    return 'From $peerName · $time';
+  }
+
+  @override
+  String activityRowMetrics(
+      String size, String avgSpeed, String peakSpeed, String duration) {
+    return '$size · Avg $avgSpeed · Peak $peakSpeed · $duration';
+  }
+
+  @override
+  String activitySkippedSymlinksSuffix(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: ' · $count symlinks skipped',
+      one: ' · 1 symlink skipped',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get activityRemoveFromHistory => 'Remove from history';
+
+  @override
+  String get activityDeleteFileTitle => 'Delete File?';
+
+  @override
+  String activityDeleteFileBody(String fileName, String size) {
+    return 'Permanently delete \"$fileName\" ($size) from disk?';
+  }
+
+  @override
+  String get actionDelete => 'Delete';
+
+  @override
+  String activityDeleteFailed(String error) {
+    return 'Delete failed: $error';
+  }
+
+  @override
+  String activityIndexedGallery(int count) {
+    return 'Indexed $count file(s) for Gallery';
+  }
+
+  @override
+  String get activityRefreshFiles => 'Refresh files';
+
+  @override
+  String activityItemsWithSize(int count, String size) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count items · $size',
+      one: '1 item · $size',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get activityScanGallery => 'Scan Gallery';
+
+  @override
+  String get activityReceivedEmpty =>
+      'No received files found in this folder yet.';
+
+  @override
+  String get activityFolderLabel => 'Folder';
+
+  @override
+  String get activityNoAppToOpen => 'No app found to open this file.';
+
+  @override
+  String get activityDeleteFileTooltip => 'Delete file';
+
+  @override
+  String get nearbyPairDeviceTitle => 'Pair Device with QR or Code';
+
+  @override
+  String get nearbyStraightSendQr => 'Straight Send QR';
+
+  @override
+  String get nearbyWifiJoinQr => 'Wi-Fi Join QR';
+
+  @override
+  String nearbyHotspotBanner(String ssid, String band, String passphrase) {
+    return 'Hotspot: $ssid · $band · Pass: $passphrase';
+  }
+
+  @override
+  String get nearbyNoLocalAddressTitle =>
+      'No Local Wi-Fi / LAN Address Detected';
+
+  @override
+  String get nearbyNoLocalAddressBody =>
+      'Cellular and loopback (127.0.0.1) addresses cannot be used for local transfers. Join the same Wi-Fi or turn on a Hotspot, then tap Refresh.';
+
+  @override
+  String get nearbyRefreshNetwork => 'Refresh Network';
+
+  @override
+  String get nearbyCopyPairingCode => 'Copy pairing code';
+
+  @override
+  String nearbyCopiedPairingCode(String code) {
+    return 'Copied pairing code $code';
+  }
+
+  @override
+  String get nearbyFullIpCodeHint =>
+      'Full-IP Code (works across campus/enterprise subnets)';
+
+  @override
+  String get nearbyCopyFullIpCode => 'Copy full-IP code';
+
+  @override
+  String nearbyCopiedFullIpCode(String code) {
+    return 'Copied full-IP code $code';
+  }
+
+  @override
+  String get nearbyWifiQrHint =>
+      'That is a Wi-Fi network QR code — scan it with your phone\'s Camera app to join the Wi-Fi first.';
+
+  @override
+  String get nearbyUnrecognizedQr =>
+      'Unrecognized QR code. Scan a Straight Send pairing QR.';
+
+  @override
+  String get nearbyPairingQrScannedTitle => 'Pairing QR Scanned';
+
+  @override
+  String nearbyReadyToConnect(String target) {
+    return 'Ready to connect to $target. Choose an action:';
+  }
+
+  @override
+  String nearbyReachablePeer(String name, int rttMs, String addr) {
+    return 'Reachable: $name • $rttMs ms ($addr)';
+  }
+
+  @override
+  String get nearbyPeerFallback => 'Peer';
+
+  @override
+  String get nearbyPairOnly => 'Pair Only';
+
+  @override
+  String get nearbyFolderAction => 'Folder';
+
+  @override
+  String get nearbySendFilesAction => 'Send Files';
+
+  @override
+  String get nearbyConnectingForPairing => 'Connecting to peer for pairing...';
+
+  @override
+  String nearbyStartingPairingSession(int session) {
+    return 'Starting pairing session #$session...';
+  }
+
+  @override
+  String nearbyPairingFailed(String error) {
+    return 'Pairing failed: $error';
+  }
+
+  @override
+  String nearbySendingTextToPeer(String peerName, int session) {
+    return 'Sending text to $peerName (session #$session)...';
+  }
+
+  @override
+  String get nearbyQuickTextTitle => 'Quick Text / Clipboard Drop';
+
+  @override
+  String get nearbyPasteAction => 'Paste';
+
+  @override
+  String nearbyStagedFromClipboard(String summary) {
+    return 'Staged from clipboard: $summary';
+  }
+
+  @override
+  String get nearbyQuickTextHint =>
+      'Paste a link, command, Wi-Fi note, or short message...';
+
+  @override
+  String get nearbyTapDeviceToSend =>
+      'Tap a nearby device to send immediately:';
+
+  @override
+  String get nearbyConnectByCodeTitle => 'Connect by Code or IP';
+
+  @override
+  String get nearbyCodeOrIpLabel => '6-digit PIN, ST- code, or ip:port';
+
+  @override
+  String get nearbyCodeOrIpHint => '084-073 or 192.168.1.100:41330';
+
+  @override
+  String nearbyFixHint(String hint) {
+    return 'Fix: $hint';
+  }
+
+  @override
+  String nearbyLocalTargetSubnets(String localSubnets, String target) {
+    return 'Local: $localSubnets  •  Target: $target';
+  }
+
+  @override
+  String get nearbyTrustedOnlyDevice => 'Trusted-only device';
+
+  @override
+  String get nearbyReachablePeerFallback => 'Reachable peer';
+
+  @override
+  String get nearbyManualConnectTip =>
+      'Tip: Open \"Show Pairing QR\" on the receiving device to see its 6-digit code.';
+
+  @override
+  String get nearbyPairAction => 'Pair';
+
+  @override
+  String nearbyStartingTransfer(int session) {
+    return 'Starting transfer session #$session...';
+  }
+
+  @override
+  String nearbyTransferInitFailed(String error) {
+    return 'Failed to initiate transfer: $error';
+  }
+
+  @override
+  String nearbyStartingFolderTransfer(int session) {
+    return 'Starting folder transfer session #$session...';
+  }
+
+  @override
+  String nearbyFolderTransferInitFailed(String error) {
+    return 'Failed to initiate folder transfer: $error';
+  }
+
+  @override
+  String get nearbyClipboardEmpty =>
+      'Clipboard is empty (no files, image, or text found).';
+
+  @override
+  String get nearbyClipboardTooLarge =>
+      'Clipboard text exceeds 1 MB Quick Text limit.';
+
+  @override
+  String nearbyReadyToShareClipboard(String summary) {
+    return 'Ready to share from clipboard: $summary';
+  }
+
+  @override
+  String nearbyTestingLinkTitle(String peerName) {
+    return 'Testing Link to $peerName';
+  }
+
+  @override
+  String get nearbyTestingLinkBody =>
+      'Streaming 3 s encrypted memory-only burst (zero disk I/O)…';
+
+  @override
+  String nearbyLinkTestResultTitle(String peerName) {
+    return 'Link Test: $peerName';
+  }
+
+  @override
+  String nearbyLinkEndpoint(String addr) {
+    return 'Endpoint: $addr';
+  }
+
+  @override
+  String nearbyLinkRtt(String rtt) {
+    return 'RTT: $rtt';
+  }
+
+  @override
+  String nearbyLinkCipher(String cipher) {
+    return 'Cipher: $cipher';
+  }
+
+  @override
+  String nearbyLinkRetransmits(int count) {
+    return 'TCP Retransmits: $count';
+  }
+
+  @override
+  String nearbyLinkCwnd(int segs) {
+    return 'Congestion Window: $segs segs';
+  }
+
+  @override
+  String nearbyLinkTestFailed(String error) {
+    return 'Link speed test failed: $error';
+  }
+
+  @override
+  String get nearbyWinFirewallBody =>
+      'Allow TCP 41330-41349 and UDP 41318/5353 on Private networks so nearby devices can discover and connect to this PC.';
+
+  @override
+  String get nearbyAllowPorts => 'Allow Ports';
+
+  @override
+  String get nearbyCopiedNetsh => 'Copied netsh firewall command to clipboard';
+
+  @override
+  String get nearbyCopyNetshCommand => 'Copy netsh Command';
+
+  @override
+  String get nearbyByCodeAction => 'By Code';
+
+  @override
+  String get nearbyClearStagedItems => 'Clear staged items';
+
+  @override
+  String get visibilityEveryone => 'Everyone';
+
+  @override
+  String get visibilityTrustedOnly => 'Trusted Only';
+
+  @override
+  String get visibilityOff => 'Off';
+
+  @override
+  String get nearbyHiddenBanner =>
+      'Hidden from nearby devices — incoming transfers are blocked, but you can still send.';
+
+  @override
+  String nearbyMutedSendersCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count muted senders this session',
+      one: '1 muted sender this session',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get nearbyUnmuteAll => 'Unmute All';
+
+  @override
+  String get nearbyLookingForDevices => 'Looking for nearby devices...';
+
+  @override
+  String get nearbyNotSeeingDeviceTitle => 'Not seeing your device?';
+
+  @override
+  String get nearbyNotSeeingDeviceTips =>
+      '• Connect both devices to the same Wi-Fi, Ethernet, or a phone Hotspot.\n• Make sure Visibility is set to Everyone (or pair once for Trusted Only).\n• Campus / public Wi-Fi blocking discovery? Pair directly with QR or IP.';
+
+  @override
+  String get nearbyShowQrCode => 'Show QR / Code';
+
+  @override
+  String get nearbyScanQr => 'Scan QR';
+
+  @override
+  String nearbyLinuxFirewallBlocking(String tool) {
+    return 'Linux firewall blocking discovery? ($tool)';
+  }
+
+  @override
+  String get nearbyCopyFirewallCommand => 'Copy firewall command';
+
+  @override
+  String get nearbyFirewallCommandCopied =>
+      'Firewall command copied to clipboard';
+
+  @override
+  String nearbyPairingWithPeer(String peerName, int session) {
+    return 'Pairing with $peerName (session #$session)...';
+  }
 }

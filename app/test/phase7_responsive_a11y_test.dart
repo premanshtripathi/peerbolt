@@ -62,12 +62,12 @@ void main() {
       expect(find.text('मेल नहीं खाता (10m ब्लॉक)'), findsOneWidget);
 
       expect(
-        find.bySemanticsLabel(RegExp('Pairing security code: 1 2 3 4 5 6')),
+        find.bySemanticsLabel(RegExp('पेयरिंग सुरक्षा कोड: 1 2 3 4 5 6')),
         findsOneWidget,
       );
       expect(
         find.bySemanticsLabel(
-          RegExp('High assurance security words: alpha bravo charlie delta'),
+          RegExp('उच्च सुरक्षा शब्द: alpha bravo charlie delta'),
         ),
         findsOneWidget,
       );

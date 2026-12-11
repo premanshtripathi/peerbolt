@@ -919,6 +919,1964 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Partials'**
   String get tabPartials;
+
+  /// No description provided for @qrScanTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan Pairing QR'**
+  String get qrScanTitle;
+
+  /// No description provided for @qrToggleFlashlight.
+  ///
+  /// In en, this message translates to:
+  /// **'Toggle Flashlight'**
+  String get qrToggleFlashlight;
+
+  /// No description provided for @qrSwitchCamera.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch Camera'**
+  String get qrSwitchCamera;
+
+  /// No description provided for @qrCameraPermissionRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Camera permission is required to scan pairing QR codes.'**
+  String get qrCameraPermissionRequired;
+
+  /// No description provided for @qrCameraError.
+  ///
+  /// In en, this message translates to:
+  /// **'Camera error: {code}'**
+  String qrCameraError(String code);
+
+  /// No description provided for @qrRetryCamera.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry Camera'**
+  String get qrRetryCamera;
+
+  /// No description provided for @qrPointCameraHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Point the camera at a Straight Send pairing QR code'**
+  String get qrPointCameraHint;
+
+  /// No description provided for @trustLevelTrusted.
+  ///
+  /// In en, this message translates to:
+  /// **'Trusted'**
+  String get trustLevelTrusted;
+
+  /// No description provided for @trustLevelVerified.
+  ///
+  /// In en, this message translates to:
+  /// **'Verified'**
+  String get trustLevelVerified;
+
+  /// No description provided for @trustLevelBlocked.
+  ///
+  /// In en, this message translates to:
+  /// **'Blocked'**
+  String get trustLevelBlocked;
+
+  /// No description provided for @trustLevelUnverified.
+  ///
+  /// In en, this message translates to:
+  /// **'Unverified'**
+  String get trustLevelUnverified;
+
+  /// No description provided for @trustedEmptyTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'No paired or trusted devices yet.'**
+  String get trustedEmptyTitle;
+
+  /// No description provided for @trustedEmptyBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Pair with a QR code or SAS PIN once, then toggle Auto-Accept here for 1-tap transfers between your own devices.'**
+  String get trustedEmptyBody;
+
+  /// No description provided for @trustedAutoAcceptBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-Accept starts safe transfers up to 2 GiB without an Offer popup. Executables and scripts always ask first.'**
+  String get trustedAutoAcceptBanner;
+
+  /// No description provided for @trustedLastSeen.
+  ///
+  /// In en, this message translates to:
+  /// **'Last seen: {time} • ID {id}'**
+  String trustedLastSeen(String time, String id);
+
+  /// No description provided for @trustedUnblockAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Unblock (Set as Verified)'**
+  String get trustedUnblockAction;
+
+  /// No description provided for @trustedBlockAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Block Device'**
+  String get trustedBlockAction;
+
+  /// No description provided for @trustedForgetAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Forget Device'**
+  String get trustedForgetAction;
+
+  /// No description provided for @trustedDeviceLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Trusted Device'**
+  String get trustedDeviceLabel;
+
+  /// No description provided for @trustedDeviceSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Visible in Trusted Only mode & enables auto-accept rules'**
+  String get trustedDeviceSubtitle;
+
+  /// No description provided for @trustedAutoAcceptFilesTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-accept files & folders'**
+  String get trustedAutoAcceptFilesTitle;
+
+  /// No description provided for @trustedAutoAcceptFilesSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Save safe files up to the size limit below without an Offer popup'**
+  String get trustedAutoAcceptFilesSubtitle;
+
+  /// No description provided for @trustedAutoAcceptMaxSize.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-accept max size'**
+  String get trustedAutoAcceptMaxSize;
+
+  /// No description provided for @trustedUnlimited.
+  ///
+  /// In en, this message translates to:
+  /// **'Unlimited'**
+  String get trustedUnlimited;
+
+  /// No description provided for @trustedAutoAcceptClipboardTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-accept clipboard drops'**
+  String get trustedAutoAcceptClipboardTitle;
+
+  /// No description provided for @trustedAutoAcceptClipboardSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Accept text, links & screenshots into private staging'**
+  String get trustedAutoAcceptClipboardSubtitle;
+
+  /// No description provided for @trustedAutoCopyClipboardTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-copy received clipboard'**
+  String get trustedAutoCopyClipboardTitle;
+
+  /// No description provided for @trustedAutoCopyClipboardSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy received clipboard text to OS clipboard automatically'**
+  String get trustedAutoCopyClipboardSubtitle;
+
+  /// No description provided for @partialsFreeSpaceTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Free Allocated Space?'**
+  String get partialsFreeSpaceTitle;
+
+  /// No description provided for @partialsFreeSpaceBody.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Delete all 1 incomplete transfer file and reclaim {size} on disk?\n\nThese transfers will start from 0% if sent again.} other{Delete all {count} incomplete transfer files and reclaim {size} on disk?\n\nThese transfers will start from 0% if sent again.}}'**
+  String partialsFreeSpaceBody(int count, String size);
+
+  /// No description provided for @partialsCleanAllWithSize.
+  ///
+  /// In en, this message translates to:
+  /// **'Clean All ({size})'**
+  String partialsCleanAllWithSize(String size);
+
+  /// No description provided for @partialsFreedSpace.
+  ///
+  /// In en, this message translates to:
+  /// **'Freed {size} of allocated space'**
+  String partialsFreedSpace(String size);
+
+  /// No description provided for @partialsReservedOnDisk.
+  ///
+  /// In en, this message translates to:
+  /// **'{size} reserved on disk'**
+  String partialsReservedOnDisk(String size);
+
+  /// No description provided for @partialsNoReservedSpace.
+  ///
+  /// In en, this message translates to:
+  /// **'No reserved partial space'**
+  String get partialsNoReservedSpace;
+
+  /// No description provided for @partialsIncompleteCountHint.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 incomplete file — re-send to resume or clean to reclaim space.} other{{count} incomplete files — re-send to resume or clean to reclaim space.}}'**
+  String partialsIncompleteCountHint(int count);
+
+  /// No description provided for @partialsAllSpaceClean.
+  ///
+  /// In en, this message translates to:
+  /// **'All pre-allocated space is clean in this folder.'**
+  String get partialsAllSpaceClean;
+
+  /// No description provided for @partialsCleanAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Clean All'**
+  String get partialsCleanAll;
+
+  /// No description provided for @partialsScannedFolderLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Scanned Receive Folder'**
+  String get partialsScannedFolderLabel;
+
+  /// No description provided for @partialsBrowseFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Browse folder'**
+  String get partialsBrowseFolder;
+
+  /// No description provided for @partialsScanAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan'**
+  String get partialsScanAction;
+
+  /// No description provided for @partialsEmptyFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'No incomplete (.part) files found in this folder.'**
+  String get partialsEmptyFolder;
+
+  /// No description provided for @partialsReceivedAllocated.
+  ///
+  /// In en, this message translates to:
+  /// **'{received} received ({percent}%) · {allocated} allocated'**
+  String partialsReceivedAllocated(
+      String received, String percent, String allocated);
+
+  /// No description provided for @partialsSegmentsHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Segments: {done} / {total} — re-send same file to resume'**
+  String partialsSegmentsHint(int done, int total);
+
+  /// No description provided for @partialsDeleteAndFree.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete & free {size}'**
+  String partialsDeleteAndFree(String size);
+
+  /// No description provided for @partialsDeletedFreed.
+  ///
+  /// In en, this message translates to:
+  /// **'Deleted {fileName}.part — freed {size}'**
+  String partialsDeletedFreed(String fileName, String size);
+
+  /// No description provided for @partialsScreenTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Incomplete & Storage'**
+  String get partialsScreenTitle;
+
+  /// No description provided for @partialsRescanFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Rescan folder'**
+  String get partialsRescanFolder;
+
+  /// No description provided for @settingsRenameDeviceTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Rename This Device'**
+  String get settingsRenameDeviceTitle;
+
+  /// No description provided for @settingsDeviceNameLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Device Name'**
+  String get settingsDeviceNameLabel;
+
+  /// No description provided for @settingsDeviceNameHint.
+  ///
+  /// In en, this message translates to:
+  /// **'e.g. Premansh Laptop or Galaxy M12'**
+  String get settingsDeviceNameHint;
+
+  /// No description provided for @settingsEnableAllFilesFirst.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable \"All files access\" first, then pick your receive folder again.'**
+  String get settingsEnableAllFilesFirst;
+
+  /// No description provided for @settingsNoFolderSelected.
+  ///
+  /// In en, this message translates to:
+  /// **'No folder selected (or provider unsupported). Pick a folder inside Internal Storage or Downloads.'**
+  String get settingsNoFolderSelected;
+
+  /// No description provided for @settingsCouldNotUseFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not use folder: {error}'**
+  String settingsCouldNotUseFolder(String error);
+
+  /// No description provided for @settingsPrivacyPolicyDialogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'{appName} Privacy Policy'**
+  String settingsPrivacyPolicyDialogTitle(String appName);
+
+  /// No description provided for @privacySection1Title.
+  ///
+  /// In en, this message translates to:
+  /// **'1. Offline-First & End-to-End Encrypted'**
+  String get privacySection1Title;
+
+  /// No description provided for @privacySection1Body.
+  ///
+  /// In en, this message translates to:
+  /// **'Transfers happen directly over your local network using Noise XX/NNpsk0 encryption. No server ever sees your files, folders, clipboard items, or device keys.'**
+  String get privacySection1Body;
+
+  /// No description provided for @privacySection2Title.
+  ///
+  /// In en, this message translates to:
+  /// **'2. On-Device Data Only'**
+  String get privacySection2Title;
+
+  /// No description provided for @privacySection2Body.
+  ///
+  /// In en, this message translates to:
+  /// **'Settings, trusted peer fingerprints, transfer history, and the 5 MB rolling sanitized log stay strictly on your device. Ephemeral clipboard drops auto-expire after 15 minutes.'**
+  String get privacySection2Body;
+
+  /// No description provided for @privacySection3Title.
+  ///
+  /// In en, this message translates to:
+  /// **'3. Optional Zero-PII Anonymous Stats (Default OFF)'**
+  String get privacySection3Title;
+
+  /// No description provided for @privacySection3Body.
+  ///
+  /// In en, this message translates to:
+  /// **'If you explicitly opt in, only coarse metrics (app version, OS, transport class, wire error code, size/speed bucket) are sent over HTTPS with IP headers stripped at the edge. No data is shared with third parties, and you can withdraw consent at any time in Settings.'**
+  String get privacySection3Body;
+
+  /// No description provided for @settingsOpenWebPolicy.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Web Policy'**
+  String get settingsOpenWebPolicy;
+
+  /// No description provided for @updateCheckDisabledTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Update Check Disabled'**
+  String get updateCheckDisabledTitle;
+
+  /// No description provided for @updateCheckDisabledBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Update checks are disabled at compile time (DISABLE_UPDATE_CHECK=true). Please update through your system package manager or app store.'**
+  String get updateCheckDisabledBody;
+
+  /// No description provided for @updateLatestInstalled.
+  ///
+  /// In en, this message translates to:
+  /// **'Latest: v{latest}  (Installed: v{installed})'**
+  String updateLatestInstalled(String latest, String installed);
+
+  /// No description provided for @updateMinRecommended.
+  ///
+  /// In en, this message translates to:
+  /// **'Minimum recommended version is v{version}. Updating is strongly advised.'**
+  String updateMinRecommended(String version);
+
+  /// No description provided for @updateWhatsNew.
+  ///
+  /// In en, this message translates to:
+  /// **'What\'s New'**
+  String get updateWhatsNew;
+
+  /// No description provided for @updateDownloadAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Download Update'**
+  String get updateDownloadAction;
+
+  /// No description provided for @updateUpToDateTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'You\'re Up to Date'**
+  String get updateUpToDateTitle;
+
+  /// No description provided for @updateUpToDateBody.
+  ///
+  /// In en, this message translates to:
+  /// **'{appName} v{version} is the latest available release.'**
+  String updateUpToDateBody(String appName, String version);
+
+  /// No description provided for @updateCheckUnavailableTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Update Check Unavailable'**
+  String get updateCheckUnavailableTitle;
+
+  /// No description provided for @updateCheckUnavailableBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not reach {url}. Straight Send works fully offline — try again when connected to the internet.'**
+  String updateCheckUnavailableBody(String url);
+
+  /// No description provided for @diagnosticsModalTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Sanitized Diagnostics Export'**
+  String get diagnosticsModalTitle;
+
+  /// No description provided for @diagnosticsSaveJson.
+  ///
+  /// In en, this message translates to:
+  /// **'Save JSON file'**
+  String get diagnosticsSaveJson;
+
+  /// No description provided for @diagnosticsSavedFile.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved {fileName}'**
+  String diagnosticsSavedFile(String fileName);
+
+  /// No description provided for @diagnosticsSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not save diagnostics: {error}'**
+  String diagnosticsSaveFailed(String error);
+
+  /// No description provided for @diagnosticsCopyTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy to clipboard'**
+  String get diagnosticsCopyTooltip;
+
+  /// No description provided for @diagnosticsCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Diagnostics copied to clipboard'**
+  String get diagnosticsCopied;
+
+  /// No description provided for @diagnosticsReportGitHubTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Report an issue on GitHub'**
+  String get diagnosticsReportGitHubTooltip;
+
+  /// No description provided for @diagnosticsModalDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Includes OS/app version, crypto backend, interface summary, firewall status, and up to 200 sanitized wire error codes. Usernames, file paths, and IP addresses are stripped.'**
+  String get diagnosticsModalDescription;
+
+  /// No description provided for @settingsSectionDeviceStorage.
+  ///
+  /// In en, this message translates to:
+  /// **'Device & Storage'**
+  String get settingsSectionDeviceStorage;
+
+  /// No description provided for @settingsRenameAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Rename'**
+  String get settingsRenameAction;
+
+  /// No description provided for @settingsReceiveFolderTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Receive Folder'**
+  String get settingsReceiveFolderTitle;
+
+  /// No description provided for @settingsChangeAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Change'**
+  String get settingsChangeAction;
+
+  /// No description provided for @settingsResetDownloads.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset to Default Downloads/Straight Send'**
+  String get settingsResetDownloads;
+
+  /// No description provided for @settingsAllFilesAccessTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'All Files Access (Zero-Copy)'**
+  String get settingsAllFilesAccessTitle;
+
+  /// No description provided for @settingsAllFilesGranted.
+  ///
+  /// In en, this message translates to:
+  /// **'Granted — direct public Downloads & fast large-file sending'**
+  String get settingsAllFilesGranted;
+
+  /// No description provided for @settingsAllFilesRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Required for public folder receiving and zero-copy sending'**
+  String get settingsAllFilesRequired;
+
+  /// No description provided for @settingsGrantAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Grant'**
+  String get settingsGrantAction;
+
+  /// No description provided for @settingsSectionConflictPolicy.
+  ///
+  /// In en, this message translates to:
+  /// **'File Conflict Policy'**
+  String get settingsSectionConflictPolicy;
+
+  /// No description provided for @settingsConflictAutoRenameTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-rename (recommended)'**
+  String get settingsConflictAutoRenameTitle;
+
+  /// No description provided for @settingsConflictAutoRenameSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Saves duplicates as \"file (1).ext\" and merges folders safely'**
+  String get settingsConflictAutoRenameSubtitle;
+
+  /// No description provided for @settingsConflictSkipTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Skip existing files'**
+  String get settingsConflictSkipTitle;
+
+  /// No description provided for @settingsConflictSkipSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Keeps existing files untouched and skips transferring duplicates'**
+  String get settingsConflictSkipSubtitle;
+
+  /// No description provided for @settingsConflictOverwriteTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Overwrite existing files'**
+  String get settingsConflictOverwriteTitle;
+
+  /// No description provided for @settingsConflictOverwriteSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Atomically replaces existing files with the incoming version'**
+  String get settingsConflictOverwriteSubtitle;
+
+  /// No description provided for @settingsSectionSpeedUnits.
+  ///
+  /// In en, this message translates to:
+  /// **'Speed Display Units'**
+  String get settingsSectionSpeedUnits;
+
+  /// No description provided for @settingsSectionLinkPrefs.
+  ///
+  /// In en, this message translates to:
+  /// **'Link Preferences (§4.4, §9.5)'**
+  String get settingsSectionLinkPrefs;
+
+  /// No description provided for @settingsLinkAllTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Use all available links (Aggressive LAN)'**
+  String get settingsLinkAllTitle;
+
+  /// No description provided for @settingsLinkAllSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Races Thunderbolt, 2.5G/1G Ethernet, and Wi-Fi simultaneously'**
+  String get settingsLinkAllSubtitle;
+
+  /// No description provided for @settingsLinkPreferWiredTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Prefer wired links'**
+  String get settingsLinkPreferWiredTitle;
+
+  /// No description provided for @settingsLinkPreferWiredSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Prioritizes Thunderbolt and Ethernet over Wi-Fi'**
+  String get settingsLinkPreferWiredSubtitle;
+
+  /// No description provided for @settingsLinkWiredOnlyTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Wired only'**
+  String get settingsLinkWiredOnlyTitle;
+
+  /// No description provided for @settingsLinkWiredOnlySubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Disables transfers over wireless adapters'**
+  String get settingsLinkWiredOnlySubtitle;
+
+  /// No description provided for @settingsSectionPrivacyLogging.
+  ///
+  /// In en, this message translates to:
+  /// **'Privacy & Logging (§9.5)'**
+  String get settingsSectionPrivacyLogging;
+
+  /// No description provided for @settingsTrayTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep Running in System Tray'**
+  String get settingsTrayTitle;
+
+  /// No description provided for @settingsTrayUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'AppIndicator tray is unavailable on this desktop (e.g., stock GNOME) — closing the window will exit normally.'**
+  String get settingsTrayUnavailable;
+
+  /// No description provided for @settingsTraySubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Closing the window hides Straight Send to the system tray so nearby devices can keep sending files.'**
+  String get settingsTraySubtitle;
+
+  /// No description provided for @settingsLaunchAtLoginTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Launch at Login'**
+  String get settingsLaunchAtLoginTitle;
+
+  /// No description provided for @settingsLaunchAtLoginSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Automatically start Straight Send when you sign in to your desktop.'**
+  String get settingsLaunchAtLoginSubtitle;
+
+  /// No description provided for @settingsAutoClearClipboardTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-Clear Received Clipboard Text'**
+  String get settingsAutoClearClipboardTitle;
+
+  /// No description provided for @settingsAutoClearClipboardActive.
+  ///
+  /// In en, this message translates to:
+  /// **'Clears auto-copied clipboard text after {seconds} seconds if unchanged.'**
+  String settingsAutoClearClipboardActive(int seconds);
+
+  /// No description provided for @settingsAutoClearClipboardInactive.
+  ///
+  /// In en, this message translates to:
+  /// **'Optional: automatically clear sensitive auto-copied clipboard text after a short delay.'**
+  String get settingsAutoClearClipboardInactive;
+
+  /// No description provided for @settingsDimScreenTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep Screen Dimmed During Transfers'**
+  String get settingsDimScreenTitle;
+
+  /// No description provided for @settingsDimScreenSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Dims screen brightness while awake to save battery and reduce heat on multi-GB transfers.'**
+  String get settingsDimScreenSubtitle;
+
+  /// No description provided for @settingsUnredactedLogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Unredacted Debug Logging'**
+  String get settingsUnredactedLogTitle;
+
+  /// No description provided for @settingsUnredactedLogSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Includes exact file paths and IP addresses in straightsend.log (5 MB rolling cap). Keep disabled for privacy.'**
+  String get settingsUnredactedLogSubtitle;
+
+  /// No description provided for @settingsAnonymousStatsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Anonymous Usage Stats (Optional)'**
+  String get settingsAnonymousStatsTitle;
+
+  /// No description provided for @settingsStatsCompiledOut.
+  ///
+  /// In en, this message translates to:
+  /// **'Disabled at compile time (DISABLE_TELEMETRY).'**
+  String get settingsStatsCompiledOut;
+
+  /// No description provided for @settingsStatsSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Default OFF. Sends only coarse version, OS, transport, error code, and size/speed buckets — zero filenames, IPs, or device IDs.'**
+  String get settingsStatsSubtitle;
+
+  /// No description provided for @settingsPrivacyPolicySubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Offline-first P2P · Zero third-party sharing · {domain}/privacy'**
+  String settingsPrivacyPolicySubtitle(String domain);
+
+  /// No description provided for @settingsShareAppLinkSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Invite a nearby device · {domain}/downloads'**
+  String settingsShareAppLinkSubtitle(String domain);
+
+  /// No description provided for @settingsLicensesSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'{appName} {appVersion} · Third-party attributions'**
+  String settingsLicensesSubtitle(String appName, String appVersion);
+
+  /// No description provided for @settingsAutoUpdateTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Automatic Update Checks'**
+  String get settingsAutoUpdateTitle;
+
+  /// No description provided for @settingsAutoUpdateCompiledOut.
+  ///
+  /// In en, this message translates to:
+  /// **'Disabled at compile time (DISABLE_UPDATE_CHECK).'**
+  String get settingsAutoUpdateCompiledOut;
+
+  /// No description provided for @settingsAutoUpdateSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Checks static updates.json over HTTPS with zero device IDs; silent no-op offline.'**
+  String get settingsAutoUpdateSubtitle;
+
+  /// No description provided for @settingsCheckUpdatesTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Check for Updates'**
+  String get settingsCheckUpdatesTitle;
+
+  /// No description provided for @settingsCheckUpdatesManaged.
+  ///
+  /// In en, this message translates to:
+  /// **'v{version} · Managed by package distribution'**
+  String settingsCheckUpdatesManaged(String version);
+
+  /// No description provided for @settingsCheckUpdatesInstalled.
+  ///
+  /// In en, this message translates to:
+  /// **'Installed: v{version} · {domain}/updates.json'**
+  String settingsCheckUpdatesInstalled(String version, String domain);
+
+  /// No description provided for @settingsIdentityKeyTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Identity Key Protection'**
+  String get settingsIdentityKeyTitle;
+
+  /// No description provided for @settingsKeyWrapActive.
+  ///
+  /// In en, this message translates to:
+  /// **'Hardware KeyWrap active ({backend})'**
+  String settingsKeyWrapActive(String backend);
+
+  /// No description provided for @settingsKeyWrapFallback.
+  ///
+  /// In en, this message translates to:
+  /// **'Wrapped key file present (software fallback)'**
+  String get settingsKeyWrapFallback;
+
+  /// No description provided for @settingsKeyWrapSoftware.
+  ///
+  /// In en, this message translates to:
+  /// **'Software key storage (no OS hardware keystore on this platform)'**
+  String get settingsKeyWrapSoftware;
+
+  /// No description provided for @settingsCryptoBackendTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Transport Crypto Backend'**
+  String get settingsCryptoBackendTitle;
+
+  /// No description provided for @settingsLinuxFirewallTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Linux Firewall Rules (41330–41349/tcp, 41318 & 5353/udp)'**
+  String get settingsLinuxFirewallTitle;
+
+  /// No description provided for @settingsCopyCommand.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy {tool} command'**
+  String settingsCopyCommand(String tool);
+
+  /// No description provided for @settingsCopiedCommand.
+  ///
+  /// In en, this message translates to:
+  /// **'Copied {tool} command'**
+  String settingsCopiedCommand(String tool);
+
+  /// No description provided for @shareAppDialogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Share {appName}'**
+  String shareAppDialogTitle(String appName);
+
+  /// No description provided for @shareAppDialogBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan this QR code on another phone or computer to download {appName}.'**
+  String shareAppDialogBody(String appName);
+
+  /// No description provided for @shareAppCopiedLink.
+  ///
+  /// In en, this message translates to:
+  /// **'Copied download link'**
+  String get shareAppCopiedLink;
+
+  /// No description provided for @mainDeviceNotSeenYet.
+  ///
+  /// In en, this message translates to:
+  /// **'Device not seen yet — tap a nearby device to send.'**
+  String get mainDeviceNotSeenYet;
+
+  /// No description provided for @mainSendingDirectly.
+  ///
+  /// In en, this message translates to:
+  /// **'Sending directly to {peerName} (#{session})…'**
+  String mainSendingDirectly(String peerName, int session);
+
+  /// No description provided for @mainDirectShareFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Direct share failed: {error}'**
+  String mainDirectShareFailed(String error);
+
+  /// No description provided for @mainPairedAndTrusted.
+  ///
+  /// In en, this message translates to:
+  /// **'Paired & trusted: {peerName}'**
+  String mainPairedAndTrusted(String peerName);
+
+  /// No description provided for @mainPreallocatedAcross.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{{size} is currently pre-allocated across 1 incomplete file.} other{{size} is currently pre-allocated across {count} incomplete files.}}'**
+  String mainPreallocatedAcross(String size, int count);
+
+  /// No description provided for @mainInspectPartials.
+  ///
+  /// In en, this message translates to:
+  /// **'Inspect Partials'**
+  String get mainInspectPartials;
+
+  /// No description provided for @mainKeepForResume.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep for Resume'**
+  String get mainKeepForResume;
+
+  /// No description provided for @mainKeepAnyway.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep Anyway'**
+  String get mainKeepAnyway;
+
+  /// No description provided for @mainCleanedFreed.
+  ///
+  /// In en, this message translates to:
+  /// **'Cleaned incomplete files — freed {size}'**
+  String mainCleanedFreed(String size);
+
+  /// No description provided for @mainCleanAndFree.
+  ///
+  /// In en, this message translates to:
+  /// **'Clean & Free {size}'**
+  String mainCleanAndFree(String size);
+
+  /// No description provided for @mainUpdateRequiredTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Update Required'**
+  String get mainUpdateRequiredTitle;
+
+  /// No description provided for @mainProtocolIncompatibleBody.
+  ///
+  /// In en, this message translates to:
+  /// **'This device (v{appVersion}) and the other device are running incompatible protocol versions.\n\nUpdate {appName} on the older device — or update both devices to the latest release — and try again.'**
+  String mainProtocolIncompatibleBody(String appVersion, String appName);
+
+  /// No description provided for @mainCheckThisDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Check This Device'**
+  String get mainCheckThisDevice;
+
+  /// No description provided for @mainOpenDownloads.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Downloads'**
+  String get mainOpenDownloads;
+
+  /// No description provided for @mainInstalledLatest.
+  ///
+  /// In en, this message translates to:
+  /// **'Installed: v{installed}  →  Latest: v{latest}'**
+  String mainInstalledLatest(String installed, String latest);
+
+  /// No description provided for @sasIdentityChangedWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'WARNING: {peerName}\'s cryptographic identity changed! Only confirm if you know this device was reinstalled or reset.'**
+  String sasIdentityChangedWarning(String peerName);
+
+  /// No description provided for @sasPeerLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Peer: {peerName}'**
+  String sasPeerLabel(String peerName);
+
+  /// No description provided for @sasCompareCodeHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Compare the security code on both screens to defeat network interception:'**
+  String get sasCompareCodeHint;
+
+  /// No description provided for @sasSemanticsPin.
+  ///
+  /// In en, this message translates to:
+  /// **'Pairing security code: {pin}'**
+  String sasSemanticsPin(String pin);
+
+  /// No description provided for @sasSemanticsWords.
+  ///
+  /// In en, this message translates to:
+  /// **'High assurance security words: {words}'**
+  String sasSemanticsWords(String words);
+
+  /// No description provided for @sasKeyChangeAck.
+  ///
+  /// In en, this message translates to:
+  /// **'I verified {peerName} was reset/reinstalled and the codes match'**
+  String sasKeyChangeAck(String peerName);
+
+  /// No description provided for @offerExecutableWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'Warning: incoming transfer contains executable files or scripts. Exercise caution.'**
+  String get offerExecutableWarning;
+
+  /// No description provided for @offerFromSender.
+  ///
+  /// In en, this message translates to:
+  /// **'From: {senderName}'**
+  String offerFromSender(String senderName);
+
+  /// No description provided for @offerTotalSizeLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Total Size:'**
+  String get offerTotalSizeLabel;
+
+  /// No description provided for @offerEstimating.
+  ///
+  /// In en, this message translates to:
+  /// **'estimating…'**
+  String get offerEstimating;
+
+  /// No description provided for @offerItemsList.
+  ///
+  /// In en, this message translates to:
+  /// **'Items: {items}'**
+  String offerItemsList(String items);
+
+  /// No description provided for @offerPolicyAutoRename.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto Rename (name (1))'**
+  String get offerPolicyAutoRename;
+
+  /// No description provided for @offerPolicyOverwrite.
+  ///
+  /// In en, this message translates to:
+  /// **'Overwrite'**
+  String get offerPolicyOverwrite;
+
+  /// No description provided for @offerPolicySkip.
+  ///
+  /// In en, this message translates to:
+  /// **'Skip Existing'**
+  String get offerPolicySkip;
+
+  /// No description provided for @offerAllowStorageHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow file access to save in Downloads/StraightSend, then tap Accept again.'**
+  String get offerAllowStorageHint;
+
+  /// No description provided for @offerDeclineAndMute.
+  ///
+  /// In en, this message translates to:
+  /// **'Decline & Mute for this session'**
+  String get offerDeclineAndMute;
+
+  /// No description provided for @offerMutedSender.
+  ///
+  /// In en, this message translates to:
+  /// **'Muted offers from {senderName} for this session'**
+  String offerMutedSender(String senderName);
+
+  /// No description provided for @actionUndo.
+  ///
+  /// In en, this message translates to:
+  /// **'Undo'**
+  String get actionUndo;
+
+  /// No description provided for @quickTextCopyAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy Text'**
+  String get quickTextCopyAction;
+
+  /// No description provided for @quickTextCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Copied received text to clipboard'**
+  String get quickTextCopied;
+
+  /// No description provided for @quickTextOpenLink.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Link'**
+  String get quickTextOpenLink;
+
+  /// No description provided for @quickTextOpenLinkFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not open link — copied to clipboard instead.'**
+  String get quickTextOpenLinkFailed;
+
+  /// No description provided for @clipboardMediaMeta.
+  ///
+  /// In en, this message translates to:
+  /// **'From {senderName} • {size} (ephemeral)'**
+  String clipboardMediaMeta(String senderName, String size);
+
+  /// No description provided for @clipboardMediaPreviewUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Preview unavailable — use Open or Save to Downloads.'**
+  String get clipboardMediaPreviewUnavailable;
+
+  /// No description provided for @clipboardMediaEphemeralNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Staged ephemerally — save to Downloads to keep permanently.'**
+  String get clipboardMediaEphemeralNote;
+
+  /// No description provided for @clipboardMediaSaveToDownloads.
+  ///
+  /// In en, this message translates to:
+  /// **'Save to Downloads'**
+  String get clipboardMediaSaveToDownloads;
+
+  /// No description provided for @clipboardMediaSavedTo.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved to {fileName}'**
+  String clipboardMediaSavedTo(String fileName);
+
+  /// No description provided for @clipboardMediaSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not save item: {error}'**
+  String clipboardMediaSaveFailed(String error);
+
+  /// No description provided for @activityExportRecordsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Export 1 Transfer Record (JSON)} other{Export {count} Transfer Records (JSON)}}'**
+  String activityExportRecordsTitle(int count);
+
+  /// No description provided for @activityAnonymizedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Anonymized (Privacy-Safe)'**
+  String get activityAnonymizedTitle;
+
+  /// No description provided for @activityCopiedRecords.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Copied 1 record as JSON.} other{Copied {count} records as JSON.}}'**
+  String activityCopiedRecords(int count);
+
+  /// No description provided for @activityCopiedAnonRecords.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Copied 1 anonymized record as JSON.} other{Copied {count} anonymized records as JSON.}}'**
+  String activityCopiedAnonRecords(int count);
+
+  /// No description provided for @activitySentTo.
+  ///
+  /// In en, this message translates to:
+  /// **'Sent to {peerName}'**
+  String activitySentTo(String peerName);
+
+  /// No description provided for @activityReceivedFrom.
+  ///
+  /// In en, this message translates to:
+  /// **'Received from {peerName}'**
+  String activityReceivedFrom(String peerName);
+
+  /// No description provided for @metricStatus.
+  ///
+  /// In en, this message translates to:
+  /// **'Status'**
+  String get metricStatus;
+
+  /// No description provided for @metricSize.
+  ///
+  /// In en, this message translates to:
+  /// **'Size'**
+  String get metricSize;
+
+  /// No description provided for @metricDuration.
+  ///
+  /// In en, this message translates to:
+  /// **'Duration'**
+  String get metricDuration;
+
+  /// No description provided for @metricAvgSpeed.
+  ///
+  /// In en, this message translates to:
+  /// **'Avg Speed'**
+  String get metricAvgSpeed;
+
+  /// No description provided for @metricPeakSpeed.
+  ///
+  /// In en, this message translates to:
+  /// **'Peak Speed'**
+  String get metricPeakSpeed;
+
+  /// No description provided for @metricFiles.
+  ///
+  /// In en, this message translates to:
+  /// **'Files'**
+  String get metricFiles;
+
+  /// No description provided for @metricSymlinksSkipped.
+  ///
+  /// In en, this message translates to:
+  /// **'Symlinks Skipped'**
+  String get metricSymlinksSkipped;
+
+  /// No description provided for @metricMethod.
+  ///
+  /// In en, this message translates to:
+  /// **'Method'**
+  String get metricMethod;
+
+  /// No description provided for @metricLink.
+  ///
+  /// In en, this message translates to:
+  /// **'Link'**
+  String get metricLink;
+
+  /// No description provided for @metricActivePath.
+  ///
+  /// In en, this message translates to:
+  /// **'Active Path'**
+  String get metricActivePath;
+
+  /// No description provided for @metricStreams.
+  ///
+  /// In en, this message translates to:
+  /// **'Streams'**
+  String get metricStreams;
+
+  /// No description provided for @metricRtt.
+  ///
+  /// In en, this message translates to:
+  /// **'RTT'**
+  String get metricRtt;
+
+  /// No description provided for @metricBottleneck.
+  ///
+  /// In en, this message translates to:
+  /// **'Bottleneck'**
+  String get metricBottleneck;
+
+  /// No description provided for @metricTcpRetrans.
+  ///
+  /// In en, this message translates to:
+  /// **'TCP Retrans'**
+  String get metricTcpRetrans;
+
+  /// No description provided for @metricKernelRtt.
+  ///
+  /// In en, this message translates to:
+  /// **'Kernel RTT'**
+  String get metricKernelRtt;
+
+  /// No description provided for @metricWifi.
+  ///
+  /// In en, this message translates to:
+  /// **'Wi-Fi'**
+  String get metricWifi;
+
+  /// No description provided for @metricSignal.
+  ///
+  /// In en, this message translates to:
+  /// **'Signal'**
+  String get metricSignal;
+
+  /// No description provided for @metricPhyLink.
+  ///
+  /// In en, this message translates to:
+  /// **'PHY Link'**
+  String get metricPhyLink;
+
+  /// No description provided for @metricCollision.
+  ///
+  /// In en, this message translates to:
+  /// **'Collision'**
+  String get metricCollision;
+
+  /// No description provided for @metricPeakStreams.
+  ///
+  /// In en, this message translates to:
+  /// **'Peak Streams'**
+  String get metricPeakStreams;
+
+  /// No description provided for @metricCipher.
+  ///
+  /// In en, this message translates to:
+  /// **'Cipher'**
+  String get metricCipher;
+
+  /// No description provided for @metricCryptoBackend.
+  ///
+  /// In en, this message translates to:
+  /// **'Crypto Backend'**
+  String get metricCryptoBackend;
+
+  /// No description provided for @metricCompression.
+  ///
+  /// In en, this message translates to:
+  /// **'Compression'**
+  String get metricCompression;
+
+  /// No description provided for @metricCompressionRaw.
+  ///
+  /// In en, this message translates to:
+  /// **'Raw'**
+  String get metricCompressionRaw;
+
+  /// No description provided for @metricResumed.
+  ///
+  /// In en, this message translates to:
+  /// **'Resumed'**
+  String get metricResumed;
+
+  /// No description provided for @metricResumedReused.
+  ///
+  /// In en, this message translates to:
+  /// **'{size} reused'**
+  String metricResumedReused(String size);
+
+  /// No description provided for @metricHashRetries.
+  ///
+  /// In en, this message translates to:
+  /// **'Hash Retries'**
+  String get metricHashRetries;
+
+  /// No description provided for @metricPeerOs.
+  ///
+  /// In en, this message translates to:
+  /// **'Peer OS'**
+  String get metricPeerOs;
+
+  /// No description provided for @metricPeerApp.
+  ///
+  /// In en, this message translates to:
+  /// **'Peer App'**
+  String get metricPeerApp;
+
+  /// No description provided for @metricPlatform.
+  ///
+  /// In en, this message translates to:
+  /// **'Platform'**
+  String get metricPlatform;
+
+  /// No description provided for @activityThroughputTimeline.
+  ///
+  /// In en, this message translates to:
+  /// **'Throughput Timeline (1 Hz)'**
+  String get activityThroughputTimeline;
+
+  /// No description provided for @activitySavedTo.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved to: {dir}'**
+  String activitySavedTo(String dir);
+
+  /// No description provided for @activityItemsHeading.
+  ///
+  /// In en, this message translates to:
+  /// **'Items:'**
+  String get activityItemsHeading;
+
+  /// No description provided for @activityExportJson.
+  ///
+  /// In en, this message translates to:
+  /// **'Export JSON'**
+  String get activityExportJson;
+
+  /// No description provided for @activityOpenFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Folder'**
+  String get activityOpenFolder;
+
+  /// No description provided for @activityCancelSelection.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel selection'**
+  String get activityCancelSelection;
+
+  /// No description provided for @activitySelectedCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} selected'**
+  String activitySelectedCount(int count);
+
+  /// No description provided for @activityCompletedTotal.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} completed · {size} total'**
+  String activityCompletedTotal(int count, String size);
+
+  /// No description provided for @activityRecordedTransfers.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 total recorded transfer} other{{count} total recorded transfers}}'**
+  String activityRecordedTransfers(int count);
+
+  /// No description provided for @activitySelectAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Select'**
+  String get activitySelectAction;
+
+  /// No description provided for @activityClearHistoryTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear Transfer History?'**
+  String get activityClearHistoryTitle;
+
+  /// No description provided for @activityClearHistoryBody.
+  ///
+  /// In en, this message translates to:
+  /// **'This only clears the transfer log. Your received files on disk will not be deleted.'**
+  String get activityClearHistoryBody;
+
+  /// No description provided for @activityClearLog.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear Log'**
+  String get activityClearLog;
+
+  /// No description provided for @activityClearAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear'**
+  String get activityClearAction;
+
+  /// No description provided for @activityHistoryEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No transfers recorded yet.\nCompleted, paused, and failed runs with speed metrics will appear here.'**
+  String get activityHistoryEmpty;
+
+  /// No description provided for @activityToPeerTime.
+  ///
+  /// In en, this message translates to:
+  /// **'To {peerName} · {time}'**
+  String activityToPeerTime(String peerName, String time);
+
+  /// No description provided for @activityFromPeerTime.
+  ///
+  /// In en, this message translates to:
+  /// **'From {peerName} · {time}'**
+  String activityFromPeerTime(String peerName, String time);
+
+  /// No description provided for @activityRowMetrics.
+  ///
+  /// In en, this message translates to:
+  /// **'{size} · Avg {avgSpeed} · Peak {peakSpeed} · {duration}'**
+  String activityRowMetrics(
+      String size, String avgSpeed, String peakSpeed, String duration);
+
+  /// No description provided for @activitySkippedSymlinksSuffix.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{ · 1 symlink skipped} other{ · {count} symlinks skipped}}'**
+  String activitySkippedSymlinksSuffix(int count);
+
+  /// No description provided for @activityRemoveFromHistory.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove from history'**
+  String get activityRemoveFromHistory;
+
+  /// No description provided for @activityDeleteFileTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete File?'**
+  String get activityDeleteFileTitle;
+
+  /// No description provided for @activityDeleteFileBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Permanently delete \"{fileName}\" ({size}) from disk?'**
+  String activityDeleteFileBody(String fileName, String size);
+
+  /// No description provided for @actionDelete.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete'**
+  String get actionDelete;
+
+  /// No description provided for @activityDeleteFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete failed: {error}'**
+  String activityDeleteFailed(String error);
+
+  /// No description provided for @activityIndexedGallery.
+  ///
+  /// In en, this message translates to:
+  /// **'Indexed {count} file(s) for Gallery'**
+  String activityIndexedGallery(int count);
+
+  /// No description provided for @activityRefreshFiles.
+  ///
+  /// In en, this message translates to:
+  /// **'Refresh files'**
+  String get activityRefreshFiles;
+
+  /// No description provided for @activityItemsWithSize.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 item · {size}} other{{count} items · {size}}}'**
+  String activityItemsWithSize(int count, String size);
+
+  /// No description provided for @activityScanGallery.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan Gallery'**
+  String get activityScanGallery;
+
+  /// No description provided for @activityReceivedEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No received files found in this folder yet.'**
+  String get activityReceivedEmpty;
+
+  /// No description provided for @activityFolderLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Folder'**
+  String get activityFolderLabel;
+
+  /// No description provided for @activityNoAppToOpen.
+  ///
+  /// In en, this message translates to:
+  /// **'No app found to open this file.'**
+  String get activityNoAppToOpen;
+
+  /// No description provided for @activityDeleteFileTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete file'**
+  String get activityDeleteFileTooltip;
+
+  /// No description provided for @nearbyPairDeviceTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Pair Device with QR or Code'**
+  String get nearbyPairDeviceTitle;
+
+  /// No description provided for @nearbyStraightSendQr.
+  ///
+  /// In en, this message translates to:
+  /// **'Straight Send QR'**
+  String get nearbyStraightSendQr;
+
+  /// No description provided for @nearbyWifiJoinQr.
+  ///
+  /// In en, this message translates to:
+  /// **'Wi-Fi Join QR'**
+  String get nearbyWifiJoinQr;
+
+  /// No description provided for @nearbyHotspotBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'Hotspot: {ssid} · {band} · Pass: {passphrase}'**
+  String nearbyHotspotBanner(String ssid, String band, String passphrase);
+
+  /// No description provided for @nearbyNoLocalAddressTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'No Local Wi-Fi / LAN Address Detected'**
+  String get nearbyNoLocalAddressTitle;
+
+  /// No description provided for @nearbyNoLocalAddressBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Cellular and loopback (127.0.0.1) addresses cannot be used for local transfers. Join the same Wi-Fi or turn on a Hotspot, then tap Refresh.'**
+  String get nearbyNoLocalAddressBody;
+
+  /// No description provided for @nearbyRefreshNetwork.
+  ///
+  /// In en, this message translates to:
+  /// **'Refresh Network'**
+  String get nearbyRefreshNetwork;
+
+  /// No description provided for @nearbyCopyPairingCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy pairing code'**
+  String get nearbyCopyPairingCode;
+
+  /// No description provided for @nearbyCopiedPairingCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Copied pairing code {code}'**
+  String nearbyCopiedPairingCode(String code);
+
+  /// No description provided for @nearbyFullIpCodeHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Full-IP Code (works across campus/enterprise subnets)'**
+  String get nearbyFullIpCodeHint;
+
+  /// No description provided for @nearbyCopyFullIpCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy full-IP code'**
+  String get nearbyCopyFullIpCode;
+
+  /// No description provided for @nearbyCopiedFullIpCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Copied full-IP code {code}'**
+  String nearbyCopiedFullIpCode(String code);
+
+  /// No description provided for @nearbyWifiQrHint.
+  ///
+  /// In en, this message translates to:
+  /// **'That is a Wi-Fi network QR code — scan it with your phone\'s Camera app to join the Wi-Fi first.'**
+  String get nearbyWifiQrHint;
+
+  /// No description provided for @nearbyUnrecognizedQr.
+  ///
+  /// In en, this message translates to:
+  /// **'Unrecognized QR code. Scan a Straight Send pairing QR.'**
+  String get nearbyUnrecognizedQr;
+
+  /// No description provided for @nearbyPairingQrScannedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Pairing QR Scanned'**
+  String get nearbyPairingQrScannedTitle;
+
+  /// No description provided for @nearbyReadyToConnect.
+  ///
+  /// In en, this message translates to:
+  /// **'Ready to connect to {target}. Choose an action:'**
+  String nearbyReadyToConnect(String target);
+
+  /// No description provided for @nearbyReachablePeer.
+  ///
+  /// In en, this message translates to:
+  /// **'Reachable: {name} • {rttMs} ms ({addr})'**
+  String nearbyReachablePeer(String name, int rttMs, String addr);
+
+  /// No description provided for @nearbyPeerFallback.
+  ///
+  /// In en, this message translates to:
+  /// **'Peer'**
+  String get nearbyPeerFallback;
+
+  /// No description provided for @nearbyPairOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Pair Only'**
+  String get nearbyPairOnly;
+
+  /// No description provided for @nearbyFolderAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Folder'**
+  String get nearbyFolderAction;
+
+  /// No description provided for @nearbySendFilesAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Send Files'**
+  String get nearbySendFilesAction;
+
+  /// No description provided for @nearbyConnectingForPairing.
+  ///
+  /// In en, this message translates to:
+  /// **'Connecting to peer for pairing...'**
+  String get nearbyConnectingForPairing;
+
+  /// No description provided for @nearbyStartingPairingSession.
+  ///
+  /// In en, this message translates to:
+  /// **'Starting pairing session #{session}...'**
+  String nearbyStartingPairingSession(int session);
+
+  /// No description provided for @nearbyPairingFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Pairing failed: {error}'**
+  String nearbyPairingFailed(String error);
+
+  /// No description provided for @nearbySendingTextToPeer.
+  ///
+  /// In en, this message translates to:
+  /// **'Sending text to {peerName} (session #{session})...'**
+  String nearbySendingTextToPeer(String peerName, int session);
+
+  /// No description provided for @nearbyQuickTextTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Quick Text / Clipboard Drop'**
+  String get nearbyQuickTextTitle;
+
+  /// No description provided for @nearbyPasteAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste'**
+  String get nearbyPasteAction;
+
+  /// No description provided for @nearbyStagedFromClipboard.
+  ///
+  /// In en, this message translates to:
+  /// **'Staged from clipboard: {summary}'**
+  String nearbyStagedFromClipboard(String summary);
+
+  /// No description provided for @nearbyQuickTextHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste a link, command, Wi-Fi note, or short message...'**
+  String get nearbyQuickTextHint;
+
+  /// No description provided for @nearbyTapDeviceToSend.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap a nearby device to send immediately:'**
+  String get nearbyTapDeviceToSend;
+
+  /// No description provided for @nearbyConnectByCodeTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect by Code or IP'**
+  String get nearbyConnectByCodeTitle;
+
+  /// No description provided for @nearbyCodeOrIpLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'6-digit PIN, ST- code, or ip:port'**
+  String get nearbyCodeOrIpLabel;
+
+  /// No description provided for @nearbyCodeOrIpHint.
+  ///
+  /// In en, this message translates to:
+  /// **'084-073 or 192.168.1.100:41330'**
+  String get nearbyCodeOrIpHint;
+
+  /// No description provided for @nearbyFixHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Fix: {hint}'**
+  String nearbyFixHint(String hint);
+
+  /// No description provided for @nearbyLocalTargetSubnets.
+  ///
+  /// In en, this message translates to:
+  /// **'Local: {localSubnets}  •  Target: {target}'**
+  String nearbyLocalTargetSubnets(String localSubnets, String target);
+
+  /// No description provided for @nearbyTrustedOnlyDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Trusted-only device'**
+  String get nearbyTrustedOnlyDevice;
+
+  /// No description provided for @nearbyReachablePeerFallback.
+  ///
+  /// In en, this message translates to:
+  /// **'Reachable peer'**
+  String get nearbyReachablePeerFallback;
+
+  /// No description provided for @nearbyManualConnectTip.
+  ///
+  /// In en, this message translates to:
+  /// **'Tip: Open \"Show Pairing QR\" on the receiving device to see its 6-digit code.'**
+  String get nearbyManualConnectTip;
+
+  /// No description provided for @nearbyPairAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Pair'**
+  String get nearbyPairAction;
+
+  /// No description provided for @nearbyStartingTransfer.
+  ///
+  /// In en, this message translates to:
+  /// **'Starting transfer session #{session}...'**
+  String nearbyStartingTransfer(int session);
+
+  /// No description provided for @nearbyTransferInitFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to initiate transfer: {error}'**
+  String nearbyTransferInitFailed(String error);
+
+  /// No description provided for @nearbyStartingFolderTransfer.
+  ///
+  /// In en, this message translates to:
+  /// **'Starting folder transfer session #{session}...'**
+  String nearbyStartingFolderTransfer(int session);
+
+  /// No description provided for @nearbyFolderTransferInitFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to initiate folder transfer: {error}'**
+  String nearbyFolderTransferInitFailed(String error);
+
+  /// No description provided for @nearbyClipboardEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Clipboard is empty (no files, image, or text found).'**
+  String get nearbyClipboardEmpty;
+
+  /// No description provided for @nearbyClipboardTooLarge.
+  ///
+  /// In en, this message translates to:
+  /// **'Clipboard text exceeds 1 MB Quick Text limit.'**
+  String get nearbyClipboardTooLarge;
+
+  /// No description provided for @nearbyReadyToShareClipboard.
+  ///
+  /// In en, this message translates to:
+  /// **'Ready to share from clipboard: {summary}'**
+  String nearbyReadyToShareClipboard(String summary);
+
+  /// No description provided for @nearbyTestingLinkTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Testing Link to {peerName}'**
+  String nearbyTestingLinkTitle(String peerName);
+
+  /// No description provided for @nearbyTestingLinkBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Streaming 3 s encrypted memory-only burst (zero disk I/O)…'**
+  String get nearbyTestingLinkBody;
+
+  /// No description provided for @nearbyLinkTestResultTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Link Test: {peerName}'**
+  String nearbyLinkTestResultTitle(String peerName);
+
+  /// No description provided for @nearbyLinkEndpoint.
+  ///
+  /// In en, this message translates to:
+  /// **'Endpoint: {addr}'**
+  String nearbyLinkEndpoint(String addr);
+
+  /// No description provided for @nearbyLinkRtt.
+  ///
+  /// In en, this message translates to:
+  /// **'RTT: {rtt}'**
+  String nearbyLinkRtt(String rtt);
+
+  /// No description provided for @nearbyLinkCipher.
+  ///
+  /// In en, this message translates to:
+  /// **'Cipher: {cipher}'**
+  String nearbyLinkCipher(String cipher);
+
+  /// No description provided for @nearbyLinkRetransmits.
+  ///
+  /// In en, this message translates to:
+  /// **'TCP Retransmits: {count}'**
+  String nearbyLinkRetransmits(int count);
+
+  /// No description provided for @nearbyLinkCwnd.
+  ///
+  /// In en, this message translates to:
+  /// **'Congestion Window: {segs} segs'**
+  String nearbyLinkCwnd(int segs);
+
+  /// No description provided for @nearbyLinkTestFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Link speed test failed: {error}'**
+  String nearbyLinkTestFailed(String error);
+
+  /// No description provided for @nearbyWinFirewallBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow TCP 41330-41349 and UDP 41318/5353 on Private networks so nearby devices can discover and connect to this PC.'**
+  String get nearbyWinFirewallBody;
+
+  /// No description provided for @nearbyAllowPorts.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow Ports'**
+  String get nearbyAllowPorts;
+
+  /// No description provided for @nearbyCopiedNetsh.
+  ///
+  /// In en, this message translates to:
+  /// **'Copied netsh firewall command to clipboard'**
+  String get nearbyCopiedNetsh;
+
+  /// No description provided for @nearbyCopyNetshCommand.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy netsh Command'**
+  String get nearbyCopyNetshCommand;
+
+  /// No description provided for @nearbyByCodeAction.
+  ///
+  /// In en, this message translates to:
+  /// **'By Code'**
+  String get nearbyByCodeAction;
+
+  /// No description provided for @nearbyClearStagedItems.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear staged items'**
+  String get nearbyClearStagedItems;
+
+  /// No description provided for @visibilityEveryone.
+  ///
+  /// In en, this message translates to:
+  /// **'Everyone'**
+  String get visibilityEveryone;
+
+  /// No description provided for @visibilityTrustedOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Trusted Only'**
+  String get visibilityTrustedOnly;
+
+  /// No description provided for @visibilityOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Off'**
+  String get visibilityOff;
+
+  /// No description provided for @nearbyHiddenBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'Hidden from nearby devices — incoming transfers are blocked, but you can still send.'**
+  String get nearbyHiddenBanner;
+
+  /// No description provided for @nearbyMutedSendersCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 muted sender this session} other{{count} muted senders this session}}'**
+  String nearbyMutedSendersCount(int count);
+
+  /// No description provided for @nearbyUnmuteAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Unmute All'**
+  String get nearbyUnmuteAll;
+
+  /// No description provided for @nearbyLookingForDevices.
+  ///
+  /// In en, this message translates to:
+  /// **'Looking for nearby devices...'**
+  String get nearbyLookingForDevices;
+
+  /// No description provided for @nearbyNotSeeingDeviceTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Not seeing your device?'**
+  String get nearbyNotSeeingDeviceTitle;
+
+  /// No description provided for @nearbyNotSeeingDeviceTips.
+  ///
+  /// In en, this message translates to:
+  /// **'• Connect both devices to the same Wi-Fi, Ethernet, or a phone Hotspot.\n• Make sure Visibility is set to Everyone (or pair once for Trusted Only).\n• Campus / public Wi-Fi blocking discovery? Pair directly with QR or IP.'**
+  String get nearbyNotSeeingDeviceTips;
+
+  /// No description provided for @nearbyShowQrCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Show QR / Code'**
+  String get nearbyShowQrCode;
+
+  /// No description provided for @nearbyScanQr.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan QR'**
+  String get nearbyScanQr;
+
+  /// No description provided for @nearbyLinuxFirewallBlocking.
+  ///
+  /// In en, this message translates to:
+  /// **'Linux firewall blocking discovery? ({tool})'**
+  String nearbyLinuxFirewallBlocking(String tool);
+
+  /// No description provided for @nearbyCopyFirewallCommand.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy firewall command'**
+  String get nearbyCopyFirewallCommand;
+
+  /// No description provided for @nearbyFirewallCommandCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Firewall command copied to clipboard'**
+  String get nearbyFirewallCommandCopied;
+
+  /// No description provided for @nearbyPairingWithPeer.
+  ///
+  /// In en, this message translates to:
+  /// **'Pairing with {peerName} (session #{session})...'**
+  String nearbyPairingWithPeer(String peerName, int session);
 }
 
 class _AppLocalizationsDelegate

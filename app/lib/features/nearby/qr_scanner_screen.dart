@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:permission_handler/permission_handler.dart';
+import '../../l10n/l10n.dart';
 
 /// Camera QR scanner for Android pairing (`stsend://`, `ST-`, 6-digit PIN, or `WIFI:`).
 class QrScannerScreen extends StatefulWidget {
@@ -69,17 +70,17 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Scan Pairing QR'),
+        title: Text(context.l10n.qrScanTitle),
         actions: [
           if (controller != null) ...[
             IconButton(
               icon: const Icon(Icons.flash_on),
-              tooltip: 'Toggle Flashlight',
+              tooltip: context.l10n.qrToggleFlashlight,
               onPressed: () => controller.toggleTorch(),
             ),
             IconButton(
               icon: const Icon(Icons.cameraswitch),
-              tooltip: 'Switch Camera',
+              tooltip: context.l10n.qrSwitchCamera,
               onPressed: () => controller.switchCamera(),
             ),
           ],
@@ -96,8 +97,8 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
                       children: [
                         const Icon(Icons.camera_alt_outlined, size: 56),
                         const SizedBox(height: 16),
-                        const Text(
-                          'Camera permission is required to scan pairing QR codes.',
+                        Text(
+                          context.l10n.qrCameraPermissionRequired,
                           textAlign: TextAlign.center,
                         ),
                         const SizedBox(height: 16),
@@ -134,7 +135,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
                                 const Icon(Icons.error_outline, size: 48, color: Colors.red),
                                 const SizedBox(height: 12),
                                 Text(
-                                  'Camera error: ${error.errorCode.name}',
+                                  context.l10n.qrCameraError(error.errorCode.name),
                                   style: const TextStyle(fontWeight: FontWeight.bold),
                                 ),
                                 if (error.errorDetails?.message != null) ...[
@@ -147,7 +148,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
                                 const SizedBox(height: 16),
                                 OutlinedButton(
                                   onPressed: () => controller.start(),
-                                  child: const Text('Retry Camera'),
+                                  child: Text(context.l10n.qrRetryCamera),
                                 ),
                               ],
                             ),
@@ -161,10 +162,10 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
                         width: double.infinity,
                         color: Colors.black54,
                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                        child: const Text(
-                          'Point the camera at a Straight Send pairing QR code',
+                        child: Text(
+                          context.l10n.qrPointCameraHint,
                           textAlign: TextAlign.center,
-                          style: TextStyle(color: Colors.white),
+                          style: const TextStyle(color: Colors.white),
                         ),
                       ),
                     ),

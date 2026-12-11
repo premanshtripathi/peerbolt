@@ -211,5 +211,1079 @@
   "offerIfFileExists": "If file exists:",
   "tabHistory": "History",
   "tabReceived": "Received",
-  "tabPartials": "Partials"
+  "tabPartials": "Partials",
+  "qrScanTitle": "Scan Pairing QR",
+  "qrToggleFlashlight": "Toggle Flashlight",
+  "qrSwitchCamera": "Switch Camera",
+  "qrCameraPermissionRequired": "Camera permission is required to scan pairing QR codes.",
+  "qrCameraError": "Camera error: {code}",
+  "@qrCameraError": {
+    "placeholders": {
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "qrRetryCamera": "Retry Camera",
+  "qrPointCameraHint": "Point the camera at a Straight Send pairing QR code",
+  "trustLevelTrusted": "Trusted",
+  "trustLevelVerified": "Verified",
+  "trustLevelBlocked": "Blocked",
+  "trustLevelUnverified": "Unverified",
+  "trustedEmptyTitle": "No paired or trusted devices yet.",
+  "trustedEmptyBody": "Pair with a QR code or SAS PIN once, then toggle Auto-Accept here for 1-tap transfers between your own devices.",
+  "trustedAutoAcceptBanner": "Auto-Accept starts safe transfers up to 2 GiB without an Offer popup. Executables and scripts always ask first.",
+  "trustedLastSeen": "Last seen: {time} • ID {id}",
+  "@trustedLastSeen": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      },
+      "id": {
+        "type": "String"
+      }
+    }
+  },
+  "trustedUnblockAction": "Unblock (Set as Verified)",
+  "trustedBlockAction": "Block Device",
+  "trustedForgetAction": "Forget Device",
+  "trustedDeviceLabel": "Trusted Device",
+  "trustedDeviceSubtitle": "Visible in Trusted Only mode & enables auto-accept rules",
+  "trustedAutoAcceptFilesTitle": "Auto-accept files & folders",
+  "trustedAutoAcceptFilesSubtitle": "Save safe files up to the size limit below without an Offer popup",
+  "trustedAutoAcceptMaxSize": "Auto-accept max size",
+  "trustedUnlimited": "Unlimited",
+  "trustedAutoAcceptClipboardTitle": "Auto-accept clipboard drops",
+  "trustedAutoAcceptClipboardSubtitle": "Accept text, links & screenshots into private staging",
+  "trustedAutoCopyClipboardTitle": "Auto-copy received clipboard",
+  "trustedAutoCopyClipboardSubtitle": "Copy received clipboard text to OS clipboard automatically",
+  "partialsFreeSpaceTitle": "Free Allocated Space?",
+  "partialsFreeSpaceBody": "{count, plural, =1{Delete all 1 incomplete transfer file and reclaim {size} on disk?\n\nThese transfers will start from 0% if sent again.} other{Delete all {count} incomplete transfer files and reclaim {size} on disk?\n\nThese transfers will start from 0% if sent again.}}",
+  "@partialsFreeSpaceBody": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "partialsCleanAllWithSize": "Clean All ({size})",
+  "@partialsCleanAllWithSize": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "partialsFreedSpace": "Freed {size} of allocated space",
+  "@partialsFreedSpace": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "partialsReservedOnDisk": "{size} reserved on disk",
+  "@partialsReservedOnDisk": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "partialsNoReservedSpace": "No reserved partial space",
+  "partialsIncompleteCountHint": "{count, plural, =1{1 incomplete file — re-send to resume or clean to reclaim space.} other{{count} incomplete files — re-send to resume or clean to reclaim space.}}",
+  "@partialsIncompleteCountHint": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "partialsAllSpaceClean": "All pre-allocated space is clean in this folder.",
+  "partialsCleanAll": "Clean All",
+  "partialsScannedFolderLabel": "Scanned Receive Folder",
+  "partialsBrowseFolder": "Browse folder",
+  "partialsScanAction": "Scan",
+  "partialsEmptyFolder": "No incomplete (.part) files found in this folder.",
+  "partialsReceivedAllocated": "{received} received ({percent}%) · {allocated} allocated",
+  "@partialsReceivedAllocated": {
+    "placeholders": {
+      "received": {
+        "type": "String"
+      },
+      "percent": {
+        "type": "String"
+      },
+      "allocated": {
+        "type": "String"
+      }
+    }
+  },
+  "partialsSegmentsHint": "Segments: {done} / {total} — re-send same file to resume",
+  "@partialsSegmentsHint": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "partialsDeleteAndFree": "Delete & free {size}",
+  "@partialsDeleteAndFree": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "partialsDeletedFreed": "Deleted {fileName}.part — freed {size}",
+  "@partialsDeletedFreed": {
+    "placeholders": {
+      "fileName": {
+        "type": "String"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "partialsScreenTitle": "Incomplete & Storage",
+  "partialsRescanFolder": "Rescan folder",
+  "settingsRenameDeviceTitle": "Rename This Device",
+  "settingsDeviceNameLabel": "Device Name",
+  "settingsDeviceNameHint": "e.g. Premansh Laptop or Galaxy M12",
+  "settingsEnableAllFilesFirst": "Enable \"All files access\" first, then pick your receive folder again.",
+  "settingsNoFolderSelected": "No folder selected (or provider unsupported). Pick a folder inside Internal Storage or Downloads.",
+  "settingsCouldNotUseFolder": "Could not use folder: {error}",
+  "@settingsCouldNotUseFolder": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsPrivacyPolicyDialogTitle": "{appName} Privacy Policy",
+  "@settingsPrivacyPolicyDialogTitle": {
+    "placeholders": {
+      "appName": {
+        "type": "String"
+      }
+    }
+  },
+  "privacySection1Title": "1. Offline-First & End-to-End Encrypted",
+  "privacySection1Body": "Transfers happen directly over your local network using Noise XX/NNpsk0 encryption. No server ever sees your files, folders, clipboard items, or device keys.",
+  "privacySection2Title": "2. On-Device Data Only",
+  "privacySection2Body": "Settings, trusted peer fingerprints, transfer history, and the 5 MB rolling sanitized log stay strictly on your device. Ephemeral clipboard drops auto-expire after 15 minutes.",
+  "privacySection3Title": "3. Optional Zero-PII Anonymous Stats (Default OFF)",
+  "privacySection3Body": "If you explicitly opt in, only coarse metrics (app version, OS, transport class, wire error code, size/speed bucket) are sent over HTTPS with IP headers stripped at the edge. No data is shared with third parties, and you can withdraw consent at any time in Settings.",
+  "settingsOpenWebPolicy": "Open Web Policy",
+  "updateCheckDisabledTitle": "Update Check Disabled",
+  "updateCheckDisabledBody": "Update checks are disabled at compile time (DISABLE_UPDATE_CHECK=true). Please update through your system package manager or app store.",
+  "updateLatestInstalled": "Latest: v{latest}  (Installed: v{installed})",
+  "@updateLatestInstalled": {
+    "placeholders": {
+      "latest": {
+        "type": "String"
+      },
+      "installed": {
+        "type": "String"
+      }
+    }
+  },
+  "updateMinRecommended": "Minimum recommended version is v{version}. Updating is strongly advised.",
+  "@updateMinRecommended": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updateWhatsNew": "What's New",
+  "updateDownloadAction": "Download Update",
+  "updateUpToDateTitle": "You're Up to Date",
+  "updateUpToDateBody": "{appName} v{version} is the latest available release.",
+  "@updateUpToDateBody": {
+    "placeholders": {
+      "appName": {
+        "type": "String"
+      },
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updateCheckUnavailableTitle": "Update Check Unavailable",
+  "updateCheckUnavailableBody": "Could not reach {url}. Straight Send works fully offline — try again when connected to the internet.",
+  "@updateCheckUnavailableBody": {
+    "placeholders": {
+      "url": {
+        "type": "String"
+      }
+    }
+  },
+  "diagnosticsModalTitle": "Sanitized Diagnostics Export",
+  "diagnosticsSaveJson": "Save JSON file",
+  "diagnosticsSavedFile": "Saved {fileName}",
+  "@diagnosticsSavedFile": {
+    "placeholders": {
+      "fileName": {
+        "type": "String"
+      }
+    }
+  },
+  "diagnosticsSaveFailed": "Could not save diagnostics: {error}",
+  "@diagnosticsSaveFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "diagnosticsCopyTooltip": "Copy to clipboard",
+  "diagnosticsCopied": "Diagnostics copied to clipboard",
+  "diagnosticsReportGitHubTooltip": "Report an issue on GitHub",
+  "diagnosticsModalDescription": "Includes OS/app version, crypto backend, interface summary, firewall status, and up to 200 sanitized wire error codes. Usernames, file paths, and IP addresses are stripped.",
+  "settingsSectionDeviceStorage": "Device & Storage",
+  "settingsRenameAction": "Rename",
+  "settingsReceiveFolderTitle": "Receive Folder",
+  "settingsChangeAction": "Change",
+  "settingsResetDownloads": "Reset to Default Downloads/Straight Send",
+  "settingsAllFilesAccessTitle": "All Files Access (Zero-Copy)",
+  "settingsAllFilesGranted": "Granted — direct public Downloads & fast large-file sending",
+  "settingsAllFilesRequired": "Required for public folder receiving and zero-copy sending",
+  "settingsGrantAction": "Grant",
+  "settingsSectionConflictPolicy": "File Conflict Policy",
+  "settingsConflictAutoRenameTitle": "Auto-rename (recommended)",
+  "settingsConflictAutoRenameSubtitle": "Saves duplicates as \"file (1).ext\" and merges folders safely",
+  "settingsConflictSkipTitle": "Skip existing files",
+  "settingsConflictSkipSubtitle": "Keeps existing files untouched and skips transferring duplicates",
+  "settingsConflictOverwriteTitle": "Overwrite existing files",
+  "settingsConflictOverwriteSubtitle": "Atomically replaces existing files with the incoming version",
+  "settingsSectionSpeedUnits": "Speed Display Units",
+  "settingsSectionLinkPrefs": "Link Preferences (§4.4, §9.5)",
+  "settingsLinkAllTitle": "Use all available links (Aggressive LAN)",
+  "settingsLinkAllSubtitle": "Races Thunderbolt, 2.5G/1G Ethernet, and Wi-Fi simultaneously",
+  "settingsLinkPreferWiredTitle": "Prefer wired links",
+  "settingsLinkPreferWiredSubtitle": "Prioritizes Thunderbolt and Ethernet over Wi-Fi",
+  "settingsLinkWiredOnlyTitle": "Wired only",
+  "settingsLinkWiredOnlySubtitle": "Disables transfers over wireless adapters",
+  "settingsSectionPrivacyLogging": "Privacy & Logging (§9.5)",
+  "settingsTrayTitle": "Keep Running in System Tray",
+  "settingsTrayUnavailable": "AppIndicator tray is unavailable on this desktop (e.g., stock GNOME) — closing the window will exit normally.",
+  "settingsTraySubtitle": "Closing the window hides Straight Send to the system tray so nearby devices can keep sending files.",
+  "settingsLaunchAtLoginTitle": "Launch at Login",
+  "settingsLaunchAtLoginSubtitle": "Automatically start Straight Send when you sign in to your desktop.",
+  "settingsAutoClearClipboardTitle": "Auto-Clear Received Clipboard Text",
+  "settingsAutoClearClipboardActive": "Clears auto-copied clipboard text after {seconds} seconds if unchanged.",
+  "@settingsAutoClearClipboardActive": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsAutoClearClipboardInactive": "Optional: automatically clear sensitive auto-copied clipboard text after a short delay.",
+  "settingsDimScreenTitle": "Keep Screen Dimmed During Transfers",
+  "settingsDimScreenSubtitle": "Dims screen brightness while awake to save battery and reduce heat on multi-GB transfers.",
+  "settingsUnredactedLogTitle": "Unredacted Debug Logging",
+  "settingsUnredactedLogSubtitle": "Includes exact file paths and IP addresses in straightsend.log (5 MB rolling cap). Keep disabled for privacy.",
+  "settingsAnonymousStatsTitle": "Anonymous Usage Stats (Optional)",
+  "settingsStatsCompiledOut": "Disabled at compile time (DISABLE_TELEMETRY).",
+  "settingsStatsSubtitle": "Default OFF. Sends only coarse version, OS, transport, error code, and size/speed buckets — zero filenames, IPs, or device IDs.",
+  "settingsPrivacyPolicySubtitle": "Offline-first P2P · Zero third-party sharing · {domain}/privacy",
+  "@settingsPrivacyPolicySubtitle": {
+    "placeholders": {
+      "domain": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsShareAppLinkSubtitle": "Invite a nearby device · {domain}/downloads",
+  "@settingsShareAppLinkSubtitle": {
+    "placeholders": {
+      "domain": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsLicensesSubtitle": "{appName} {appVersion} · Third-party attributions",
+  "@settingsLicensesSubtitle": {
+    "placeholders": {
+      "appName": {
+        "type": "String"
+      },
+      "appVersion": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAutoUpdateTitle": "Automatic Update Checks",
+  "settingsAutoUpdateCompiledOut": "Disabled at compile time (DISABLE_UPDATE_CHECK).",
+  "settingsAutoUpdateSubtitle": "Checks static updates.json over HTTPS with zero device IDs; silent no-op offline.",
+  "settingsCheckUpdatesTitle": "Check for Updates",
+  "settingsCheckUpdatesManaged": "v{version} · Managed by package distribution",
+  "@settingsCheckUpdatesManaged": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsCheckUpdatesInstalled": "Installed: v{version} · {domain}/updates.json",
+  "@settingsCheckUpdatesInstalled": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      },
+      "domain": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsIdentityKeyTitle": "Identity Key Protection",
+  "settingsKeyWrapActive": "Hardware KeyWrap active ({backend})",
+  "@settingsKeyWrapActive": {
+    "placeholders": {
+      "backend": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsKeyWrapFallback": "Wrapped key file present (software fallback)",
+  "settingsKeyWrapSoftware": "Software key storage (no OS hardware keystore on this platform)",
+  "settingsCryptoBackendTitle": "Transport Crypto Backend",
+  "settingsLinuxFirewallTitle": "Linux Firewall Rules (41330–41349/tcp, 41318 & 5353/udp)",
+  "settingsCopyCommand": "Copy {tool} command",
+  "@settingsCopyCommand": {
+    "placeholders": {
+      "tool": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsCopiedCommand": "Copied {tool} command",
+  "@settingsCopiedCommand": {
+    "placeholders": {
+      "tool": {
+        "type": "String"
+      }
+    }
+  },
+  "shareAppDialogTitle": "Share {appName}",
+  "@shareAppDialogTitle": {
+    "placeholders": {
+      "appName": {
+        "type": "String"
+      }
+    }
+  },
+  "shareAppDialogBody": "Scan this QR code on another phone or computer to download {appName}.",
+  "@shareAppDialogBody": {
+    "placeholders": {
+      "appName": {
+        "type": "String"
+      }
+    }
+  },
+  "shareAppCopiedLink": "Copied download link",
+  "mainDeviceNotSeenYet": "Device not seen yet — tap a nearby device to send.",
+  "mainSendingDirectly": "Sending directly to {peerName} (#{session})…",
+  "@mainSendingDirectly": {
+    "placeholders": {
+      "peerName": {
+        "type": "String"
+      },
+      "session": {
+        "type": "int"
+      }
+    }
+  },
+  "mainDirectShareFailed": "Direct share failed: {error}",
+  "@mainDirectShareFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "mainPairedAndTrusted": "Paired & trusted: {peerName}",
+  "@mainPairedAndTrusted": {
+    "placeholders": {
+      "peerName": {
+        "type": "String"
+      }
+    }
+  },
+  "mainPreallocatedAcross": "{count, plural, =1{{size} is currently pre-allocated across 1 incomplete file.} other{{size} is currently pre-allocated across {count} incomplete files.}}",
+  "@mainPreallocatedAcross": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mainInspectPartials": "Inspect Partials",
+  "mainKeepForResume": "Keep for Resume",
+  "mainKeepAnyway": "Keep Anyway",
+  "mainCleanedFreed": "Cleaned incomplete files — freed {size}",
+  "@mainCleanedFreed": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "mainCleanAndFree": "Clean & Free {size}",
+  "@mainCleanAndFree": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "mainUpdateRequiredTitle": "Update Required",
+  "mainProtocolIncompatibleBody": "This device (v{appVersion}) and the other device are running incompatible protocol versions.\n\nUpdate {appName} on the older device — or update both devices to the latest release — and try again.",
+  "@mainProtocolIncompatibleBody": {
+    "placeholders": {
+      "appVersion": {
+        "type": "String"
+      },
+      "appName": {
+        "type": "String"
+      }
+    }
+  },
+  "mainCheckThisDevice": "Check This Device",
+  "mainOpenDownloads": "Open Downloads",
+  "mainInstalledLatest": "Installed: v{installed}  →  Latest: v{latest}",
+  "@mainInstalledLatest": {
+    "placeholders": {
+      "installed": {
+        "type": "String"
+      },
+      "latest": {
+        "type": "String"
+      }
+    }
+  },
+  "sasIdentityChangedWarning": "WARNING: {peerName}'s cryptographic identity changed! Only confirm if you know this device was reinstalled or reset.",
+  "@sasIdentityChangedWarning": {
+    "placeholders": {
+      "peerName": {
+        "type": "String"
+      }
+    }
+  },
+  "sasPeerLabel": "Peer: {peerName}",
+  "@sasPeerLabel": {
+    "placeholders": {
+      "peerName": {
+        "type": "String"
+      }
+    }
+  },
+  "sasCompareCodeHint": "Compare the security code on both screens to defeat network interception:",
+  "sasSemanticsPin": "Pairing security code: {pin}",
+  "@sasSemanticsPin": {
+    "placeholders": {
+      "pin": {
+        "type": "String"
+      }
+    }
+  },
+  "sasSemanticsWords": "High assurance security words: {words}",
+  "@sasSemanticsWords": {
+    "placeholders": {
+      "words": {
+        "type": "String"
+      }
+    }
+  },
+  "sasKeyChangeAck": "I verified {peerName} was reset/reinstalled and the codes match",
+  "@sasKeyChangeAck": {
+    "placeholders": {
+      "peerName": {
+        "type": "String"
+      }
+    }
+  },
+  "offerExecutableWarning": "Warning: incoming transfer contains executable files or scripts. Exercise caution.",
+  "offerFromSender": "From: {senderName}",
+  "@offerFromSender": {
+    "placeholders": {
+      "senderName": {
+        "type": "String"
+      }
+    }
+  },
+  "offerTotalSizeLabel": "Total Size:",
+  "offerEstimating": "estimating…",
+  "offerItemsList": "Items: {items}",
+  "@offerItemsList": {
+    "placeholders": {
+      "items": {
+        "type": "String"
+      }
+    }
+  },
+  "offerPolicyAutoRename": "Auto Rename (name (1))",
+  "offerPolicyOverwrite": "Overwrite",
+  "offerPolicySkip": "Skip Existing",
+  "offerAllowStorageHint": "Allow file access to save in Downloads/StraightSend, then tap Accept again.",
+  "offerDeclineAndMute": "Decline & Mute for this session",
+  "offerMutedSender": "Muted offers from {senderName} for this session",
+  "@offerMutedSender": {
+    "placeholders": {
+      "senderName": {
+        "type": "String"
+      }
+    }
+  },
+  "actionUndo": "Undo",
+  "quickTextCopyAction": "Copy Text",
+  "quickTextCopied": "Copied received text to clipboard",
+  "quickTextOpenLink": "Open Link",
+  "quickTextOpenLinkFailed": "Could not open link — copied to clipboard instead.",
+  "clipboardMediaMeta": "From {senderName} • {size} (ephemeral)",
+  "@clipboardMediaMeta": {
+    "placeholders": {
+      "senderName": {
+        "type": "String"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "clipboardMediaPreviewUnavailable": "Preview unavailable — use Open or Save to Downloads.",
+  "clipboardMediaEphemeralNote": "Staged ephemerally — save to Downloads to keep permanently.",
+  "clipboardMediaSaveToDownloads": "Save to Downloads",
+  "clipboardMediaSavedTo": "Saved to {fileName}",
+  "@clipboardMediaSavedTo": {
+    "placeholders": {
+      "fileName": {
+        "type": "String"
+      }
+    }
+  },
+  "clipboardMediaSaveFailed": "Could not save item: {error}",
+  "@clipboardMediaSaveFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "activityExportRecordsTitle": "{count, plural, =1{Export 1 Transfer Record (JSON)} other{Export {count} Transfer Records (JSON)}}",
+  "@activityExportRecordsTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "activityAnonymizedTitle": "Anonymized (Privacy-Safe)",
+  "activityCopiedRecords": "{count, plural, =1{Copied 1 record as JSON.} other{Copied {count} records as JSON.}}",
+  "@activityCopiedRecords": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "activityCopiedAnonRecords": "{count, plural, =1{Copied 1 anonymized record as JSON.} other{Copied {count} anonymized records as JSON.}}",
+  "@activityCopiedAnonRecords": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "activitySentTo": "Sent to {peerName}",
+  "@activitySentTo": {
+    "placeholders": {
+      "peerName": {
+        "type": "String"
+      }
+    }
+  },
+  "activityReceivedFrom": "Received from {peerName}",
+  "@activityReceivedFrom": {
+    "placeholders": {
+      "peerName": {
+        "type": "String"
+      }
+    }
+  },
+  "metricStatus": "Status",
+  "metricSize": "Size",
+  "metricDuration": "Duration",
+  "metricAvgSpeed": "Avg Speed",
+  "metricPeakSpeed": "Peak Speed",
+  "metricFiles": "Files",
+  "metricSymlinksSkipped": "Symlinks Skipped",
+  "metricMethod": "Method",
+  "metricLink": "Link",
+  "metricActivePath": "Active Path",
+  "metricStreams": "Streams",
+  "metricRtt": "RTT",
+  "metricBottleneck": "Bottleneck",
+  "metricTcpRetrans": "TCP Retrans",
+  "metricKernelRtt": "Kernel RTT",
+  "metricWifi": "Wi-Fi",
+  "metricSignal": "Signal",
+  "metricPhyLink": "PHY Link",
+  "metricCollision": "Collision",
+  "metricPeakStreams": "Peak Streams",
+  "metricCipher": "Cipher",
+  "metricCryptoBackend": "Crypto Backend",
+  "metricCompression": "Compression",
+  "metricCompressionRaw": "Raw",
+  "metricResumed": "Resumed",
+  "metricResumedReused": "{size} reused",
+  "@metricResumedReused": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "metricHashRetries": "Hash Retries",
+  "metricPeerOs": "Peer OS",
+  "metricPeerApp": "Peer App",
+  "metricPlatform": "Platform",
+  "activityThroughputTimeline": "Throughput Timeline (1 Hz)",
+  "activitySavedTo": "Saved to: {dir}",
+  "@activitySavedTo": {
+    "placeholders": {
+      "dir": {
+        "type": "String"
+      }
+    }
+  },
+  "activityItemsHeading": "Items:",
+  "activityExportJson": "Export JSON",
+  "activityOpenFolder": "Open Folder",
+  "activityCancelSelection": "Cancel selection",
+  "activitySelectedCount": "{count} selected",
+  "@activitySelectedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "activityCompletedTotal": "{count} completed · {size} total",
+  "@activityCompletedTotal": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "activityRecordedTransfers": "{count, plural, =1{1 total recorded transfer} other{{count} total recorded transfers}}",
+  "@activityRecordedTransfers": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "activitySelectAction": "Select",
+  "activityClearHistoryTitle": "Clear Transfer History?",
+  "activityClearHistoryBody": "This only clears the transfer log. Your received files on disk will not be deleted.",
+  "activityClearLog": "Clear Log",
+  "activityClearAction": "Clear",
+  "activityHistoryEmpty": "No transfers recorded yet.\nCompleted, paused, and failed runs with speed metrics will appear here.",
+  "activityToPeerTime": "To {peerName} · {time}",
+  "@activityToPeerTime": {
+    "placeholders": {
+      "peerName": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "activityFromPeerTime": "From {peerName} · {time}",
+  "@activityFromPeerTime": {
+    "placeholders": {
+      "peerName": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "activityRowMetrics": "{size} · Avg {avgSpeed} · Peak {peakSpeed} · {duration}",
+  "@activityRowMetrics": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      },
+      "avgSpeed": {
+        "type": "String"
+      },
+      "peakSpeed": {
+        "type": "String"
+      },
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "activitySkippedSymlinksSuffix": "{count, plural, =1{ · 1 symlink skipped} other{ · {count} symlinks skipped}}",
+  "@activitySkippedSymlinksSuffix": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "activityRemoveFromHistory": "Remove from history",
+  "activityDeleteFileTitle": "Delete File?",
+  "activityDeleteFileBody": "Permanently delete \"{fileName}\" ({size}) from disk?",
+  "@activityDeleteFileBody": {
+    "placeholders": {
+      "fileName": {
+        "type": "String"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "actionDelete": "Delete",
+  "activityDeleteFailed": "Delete failed: {error}",
+  "@activityDeleteFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "activityIndexedGallery": "Indexed {count} file(s) for Gallery",
+  "@activityIndexedGallery": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "activityRefreshFiles": "Refresh files",
+  "activityItemsWithSize": "{count, plural, =1{1 item · {size}} other{{count} items · {size}}}",
+  "@activityItemsWithSize": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "activityScanGallery": "Scan Gallery",
+  "activityReceivedEmpty": "No received files found in this folder yet.",
+  "activityFolderLabel": "Folder",
+  "activityNoAppToOpen": "No app found to open this file.",
+  "activityDeleteFileTooltip": "Delete file",
+  "nearbyPairDeviceTitle": "Pair Device with QR or Code",
+  "nearbyStraightSendQr": "Straight Send QR",
+  "nearbyWifiJoinQr": "Wi-Fi Join QR",
+  "nearbyHotspotBanner": "Hotspot: {ssid} · {band} · Pass: {passphrase}",
+  "@nearbyHotspotBanner": {
+    "placeholders": {
+      "ssid": {
+        "type": "String"
+      },
+      "band": {
+        "type": "String"
+      },
+      "passphrase": {
+        "type": "String"
+      }
+    }
+  },
+  "nearbyNoLocalAddressTitle": "No Local Wi-Fi / LAN Address Detected",
+  "nearbyNoLocalAddressBody": "Cellular and loopback (127.0.0.1) addresses cannot be used for local transfers. Join the same Wi-Fi or turn on a Hotspot, then tap Refresh.",
+  "nearbyRefreshNetwork": "Refresh Network",
+  "nearbyCopyPairingCode": "Copy pairing code",
+  "nearbyCopiedPairingCode": "Copied pairing code {code}",
+  "@nearbyCopiedPairingCode": {
+    "placeholders": {
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "nearbyFullIpCodeHint": "Full-IP Code (works across campus/enterprise subnets)",
+  "nearbyCopyFullIpCode": "Copy full-IP code",
+  "nearbyCopiedFullIpCode": "Copied full-IP code {code}",
+  "@nearbyCopiedFullIpCode": {
+    "placeholders": {
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "nearbyWifiQrHint": "That is a Wi-Fi network QR code — scan it with your phone's Camera app to join the Wi-Fi first.",
+  "nearbyUnrecognizedQr": "Unrecognized QR code. Scan a Straight Send pairing QR.",
+  "nearbyPairingQrScannedTitle": "Pairing QR Scanned",
+  "nearbyReadyToConnect": "Ready to connect to {target}. Choose an action:",
+  "@nearbyReadyToConnect": {
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "nearbyReachablePeer": "Reachable: {name} • {rttMs} ms ({addr})",
+  "@nearbyReachablePeer": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "rttMs": {
+        "type": "int"
+      },
+      "addr": {
+        "type": "String"
+      }
+    }
+  },
+  "nearbyPeerFallback": "Peer",
+  "nearbyPairOnly": "Pair Only",
+  "nearbyFolderAction": "Folder",
+  "nearbySendFilesAction": "Send Files",
+  "nearbyConnectingForPairing": "Connecting to peer for pairing...",
+  "nearbyStartingPairingSession": "Starting pairing session #{session}...",
+  "@nearbyStartingPairingSession": {
+    "placeholders": {
+      "session": {
+        "type": "int"
+      }
+    }
+  },
+  "nearbyPairingFailed": "Pairing failed: {error}",
+  "@nearbyPairingFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "nearbySendingTextToPeer": "Sending text to {peerName} (session #{session})...",
+  "@nearbySendingTextToPeer": {
+    "placeholders": {
+      "peerName": {
+        "type": "String"
+      },
+      "session": {
+        "type": "int"
+      }
+    }
+  },
+  "nearbyQuickTextTitle": "Quick Text / Clipboard Drop",
+  "nearbyPasteAction": "Paste",
+  "nearbyStagedFromClipboard": "Staged from clipboard: {summary}",
+  "@nearbyStagedFromClipboard": {
+    "placeholders": {
+      "summary": {
+        "type": "String"
+      }
+    }
+  },
+  "nearbyQuickTextHint": "Paste a link, command, Wi-Fi note, or short message...",
+  "nearbyTapDeviceToSend": "Tap a nearby device to send immediately:",
+  "nearbyConnectByCodeTitle": "Connect by Code or IP",
+  "nearbyCodeOrIpLabel": "6-digit PIN, ST- code, or ip:port",
+  "nearbyCodeOrIpHint": "084-073 or 192.168.1.100:41330",
+  "nearbyFixHint": "Fix: {hint}",
+  "@nearbyFixHint": {
+    "placeholders": {
+      "hint": {
+        "type": "String"
+      }
+    }
+  },
+  "nearbyLocalTargetSubnets": "Local: {localSubnets}  •  Target: {target}",
+  "@nearbyLocalTargetSubnets": {
+    "placeholders": {
+      "localSubnets": {
+        "type": "String"
+      },
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "nearbyTrustedOnlyDevice": "Trusted-only device",
+  "nearbyReachablePeerFallback": "Reachable peer",
+  "nearbyManualConnectTip": "Tip: Open \"Show Pairing QR\" on the receiving device to see its 6-digit code.",
+  "nearbyPairAction": "Pair",
+  "nearbyStartingTransfer": "Starting transfer session #{session}...",
+  "@nearbyStartingTransfer": {
+    "placeholders": {
+      "session": {
+        "type": "int"
+      }
+    }
+  },
+  "nearbyTransferInitFailed": "Failed to initiate transfer: {error}",
+  "@nearbyTransferInitFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "nearbyStartingFolderTransfer": "Starting folder transfer session #{session}...",
+  "@nearbyStartingFolderTransfer": {
+    "placeholders": {
+      "session": {
+        "type": "int"
+      }
+    }
+  },
+  "nearbyFolderTransferInitFailed": "Failed to initiate folder transfer: {error}",
+  "@nearbyFolderTransferInitFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "nearbyClipboardEmpty": "Clipboard is empty (no files, image, or text found).",
+  "nearbyClipboardTooLarge": "Clipboard text exceeds 1 MB Quick Text limit.",
+  "nearbyReadyToShareClipboard": "Ready to share from clipboard: {summary}",
+  "@nearbyReadyToShareClipboard": {
+    "placeholders": {
+      "summary": {
+        "type": "String"
+      }
+    }
+  },
+  "nearbyTestingLinkTitle": "Testing Link to {peerName}",
+  "@nearbyTestingLinkTitle": {
+    "placeholders": {
+      "peerName": {
+        "type": "String"
+      }
+    }
+  },
+  "nearbyTestingLinkBody": "Streaming 3 s encrypted memory-only burst (zero disk I/O)…",
+  "nearbyLinkTestResultTitle": "Link Test: {peerName}",
+  "@nearbyLinkTestResultTitle": {
+    "placeholders": {
+      "peerName": {
+        "type": "String"
+      }
+    }
+  },
+  "nearbyLinkEndpoint": "Endpoint: {addr}",
+  "@nearbyLinkEndpoint": {
+    "placeholders": {
+      "addr": {
+        "type": "String"
+      }
+    }
+  },
+  "nearbyLinkRtt": "RTT: {rtt}",
+  "@nearbyLinkRtt": {
+    "placeholders": {
+      "rtt": {
+        "type": "String"
+      }
+    }
+  },
+  "nearbyLinkCipher": "Cipher: {cipher}",
+  "@nearbyLinkCipher": {
+    "placeholders": {
+      "cipher": {
+        "type": "String"
+      }
+    }
+  },
+  "nearbyLinkRetransmits": "TCP Retransmits: {count}",
+  "@nearbyLinkRetransmits": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "nearbyLinkCwnd": "Congestion Window: {segs} segs",
+  "@nearbyLinkCwnd": {
+    "placeholders": {
+      "segs": {
+        "type": "int"
+      }
+    }
+  },
+  "nearbyLinkTestFailed": "Link speed test failed: {error}",
+  "@nearbyLinkTestFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "nearbyWinFirewallBody": "Allow TCP 41330-41349 and UDP 41318/5353 on Private networks so nearby devices can discover and connect to this PC.",
+  "nearbyAllowPorts": "Allow Ports",
+  "nearbyCopiedNetsh": "Copied netsh firewall command to clipboard",
+  "nearbyCopyNetshCommand": "Copy netsh Command",
+  "nearbyByCodeAction": "By Code",
+  "nearbyClearStagedItems": "Clear staged items",
+  "visibilityEveryone": "Everyone",
+  "visibilityTrustedOnly": "Trusted Only",
+  "visibilityOff": "Off",
+  "nearbyHiddenBanner": "Hidden from nearby devices — incoming transfers are blocked, but you can still send.",
+  "nearbyMutedSendersCount": "{count, plural, =1{1 muted sender this session} other{{count} muted senders this session}}",
+  "@nearbyMutedSendersCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "nearbyUnmuteAll": "Unmute All",
+  "nearbyLookingForDevices": "Looking for nearby devices...",
+  "nearbyNotSeeingDeviceTitle": "Not seeing your device?",
+  "nearbyNotSeeingDeviceTips": "• Connect both devices to the same Wi-Fi, Ethernet, or a phone Hotspot.\n• Make sure Visibility is set to Everyone (or pair once for Trusted Only).\n• Campus / public Wi-Fi blocking discovery? Pair directly with QR or IP.",
+  "nearbyShowQrCode": "Show QR / Code",
+  "nearbyScanQr": "Scan QR",
+  "nearbyLinuxFirewallBlocking": "Linux firewall blocking discovery? ({tool})",
+  "@nearbyLinuxFirewallBlocking": {
+    "placeholders": {
+      "tool": {
+        "type": "String"
+      }
+    }
+  },
+  "nearbyCopyFirewallCommand": "Copy firewall command",
+  "nearbyFirewallCommandCopied": "Firewall command copied to clipboard",
+  "nearbyPairingWithPeer": "Pairing with {peerName} (session #{session})...",
+  "@nearbyPairingWithPeer": {
+    "placeholders": {
+      "peerName": {
+        "type": "String"
+      },
+      "session": {
+        "type": "int"
+      }
+    }
+  }
 }

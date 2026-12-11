@@ -365,7 +365,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    'Pair Device with QR or Code',
+                    ctx.l10n.nearbyPairDeviceTitle,
                     style: Theme.of(ctx).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 8),
@@ -450,14 +450,14 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                     if (hotspot != null) ...[
                       const SizedBox(height: 8),
                       SegmentedButton<bool>(
-                        segments: const [
+                        segments: [
                           ButtonSegment<bool>(
                             value: false,
-                            label: Text('Straight Send QR', style: TextStyle(fontSize: 11)),
+                            label: Text(ctx.l10n.nearbyStraightSendQr, style: const TextStyle(fontSize: 11)),
                           ),
                           ButtonSegment<bool>(
                             value: true,
-                            label: Text('Wi-Fi Join QR', style: TextStyle(fontSize: 11)),
+                            label: Text(ctx.l10n.nearbyWifiJoinQr, style: const TextStyle(fontSize: 11)),
                           ),
                         ],
                         selected: {showWifiQr},
@@ -466,7 +466,11 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        'Hotspot: ${hotspot!.ssid} · ${hotspot!.band} · Pass: ${hotspot!.passphrase}',
+                        ctx.l10n.nearbyHotspotBanner(
+                          hotspot!.ssid,
+                          hotspot!.band,
+                          hotspot!.passphrase,
+                        ),
                         textAlign: TextAlign.center,
                         style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),
                       ),
@@ -486,15 +490,14 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                         children: [
                           Icon(Icons.wifi_off_rounded, size: 42, color: Colors.orange.shade800),
                           const SizedBox(height: 10),
-                          const Text(
-                            'No Local Wi-Fi / LAN Address Detected',
-                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                          Text(
+                            ctx.l10n.nearbyNoLocalAddressTitle,
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                             textAlign: TextAlign.center,
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            'Cellular and loopback (127.0.0.1) addresses cannot be used for local transfers. '
-                            'Join the same Wi-Fi or turn on a Hotspot, then tap Refresh.',
+                            ctx.l10n.nearbyNoLocalAddressBody,
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               fontSize: 12,
@@ -504,7 +507,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                           const SizedBox(height: 12),
                           FilledButton.icon(
                             icon: const Icon(Icons.refresh),
-                            label: const Text('Refresh Network'),
+                            label: Text(ctx.l10n.nearbyRefreshNetwork),
                             onPressed: () async {
                               final updated = await _resolveLocalIpv4Cidrs(engine);
                               if (!ctx.mounted) return;
@@ -600,12 +603,12 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                                 ),
                                 IconButton(
                                   icon: const Icon(Icons.copy),
-                                  tooltip: 'Copy pairing code',
+                                  tooltip: ctx.l10n.nearbyCopyPairingCode,
                                   onPressed: () {
                                     final code = sixDigitPin ?? compactCode ?? '';
                                     Clipboard.setData(ClipboardData(text: code));
                                     ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(content: Text('Copied pairing code $code')),
+                                      SnackBar(content: Text(context.l10n.nearbyCopiedPairingCode(code))),
                                     );
                                   },
                                 ),
@@ -619,9 +622,9 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                                     child: Column(
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
-                                        const Text(
-                                          'Full-IP Code (works across campus/enterprise subnets)',
-                                          style: TextStyle(fontSize: 10, color: Colors.grey),
+                                        Text(
+                                          ctx.l10n.nearbyFullIpCodeHint,
+                                          style: const TextStyle(fontSize: 10, color: Colors.grey),
                                         ),
                                         SelectableText(
                                           compactCode,
@@ -636,11 +639,11 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                                   ),
                                   IconButton(
                                     icon: const Icon(Icons.copy_all_outlined, size: 18),
-                                    tooltip: 'Copy full-IP code',
+                                    tooltip: ctx.l10n.nearbyCopyFullIpCode,
                                     onPressed: () {
                                       Clipboard.setData(ClipboardData(text: compactCode));
                                       ScaffoldMessenger.of(context).showSnackBar(
-                                        SnackBar(content: Text('Copied full-IP code $compactCode')),
+                                        SnackBar(content: Text(context.l10n.nearbyCopiedFullIpCode(compactCode))),
                                       );
                                     },
                                   ),
@@ -656,7 +659,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                     width: double.infinity,
                     child: OutlinedButton(
                       onPressed: () => Navigator.pop(ctx),
-                      child: const Text('Close'),
+                      child: Text(ctx.l10n.actionClose),
                     ),
                   ),
                 ],
@@ -678,10 +681,8 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     final raw = scanned.trim();
     if (raw.toUpperCase().startsWith('WIFI:')) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'That is a Wi-Fi network QR code — scan it with your phone\'s Camera app to join the Wi-Fi first.',
-          ),
+        SnackBar(
+          content: Text(context.l10n.nearbyWifiQrHint),
         ),
       );
       return;
@@ -696,8 +697,8 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     );
     if (resolved == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Unrecognized QR code. Scan a Straight Send pairing QR.'),
+        SnackBar(
+          content: Text(context.l10n.nearbyUnrecognizedQr),
           backgroundColor: Colors.red,
         ),
       );
@@ -753,12 +754,12 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
           }
 
           return AlertDialog(
-            title: const Text('Pairing QR Scanned'),
+            title: Text(ctx.l10n.nearbyPairingQrScannedTitle),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Ready to connect to $targetLabel. Choose an action:'),
+                Text(ctx.l10n.nearbyReadyToConnect(targetLabel)),
                 const SizedBox(height: 12),
                 OutlinedButton.icon(
                   onPressed: probing ? null : testQrConnection,
@@ -785,7 +786,13 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            'Reachable: ${(probeResult!.displayName?.isNotEmpty ?? false) ? probeResult!.displayName! : "Peer"} • ${probeResult!.rttMs} ms (${probeResult!.resolvedAddr})',
+                            ctx.l10n.nearbyReachablePeer(
+                              (probeResult!.displayName?.isNotEmpty ?? false)
+                                  ? probeResult!.displayName!
+                                  : ctx.l10n.nearbyPeerFallback,
+                              probeResult!.rttMs,
+                              probeResult!.resolvedAddr,
+                            ),
                             style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
                           ),
                         ),
@@ -805,21 +812,21 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(ctx),
-                child: const Text('Cancel'),
+                child: Text(ctx.l10n.actionCancel),
               ),
               TextButton.icon(
                 onPressed: () => Navigator.pop(ctx, 'pair'),
                 icon: const Icon(Icons.verified_user_outlined),
-                label: const Text('Pair Only'),
+                label: Text(ctx.l10n.nearbyPairOnly),
               ),
               TextButton.icon(
                 onPressed: () => Navigator.pop(ctx, 'folder'),
                 icon: const Icon(Icons.folder_outlined),
-                label: const Text('Folder'),
+                label: Text(ctx.l10n.nearbyFolderAction),
               ),
               FilledButton(
                 onPressed: () => Navigator.pop(ctx, 'files'),
-                child: const Text('Send Files'),
+                child: Text(ctx.l10n.nearbySendFilesAction),
               ),
             ],
           );
@@ -830,7 +837,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     if (!mounted || choice == null) return;
     if (choice == 'pair') {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Connecting to peer for pairing...')),
+        SnackBar(content: Text(context.l10n.nearbyConnectingForPairing)),
       );
       try {
         final session = await engine.pairPeer(
@@ -839,13 +846,13 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
         );
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Starting pairing session #$session...')),
+            SnackBar(content: Text(context.l10n.nearbyStartingPairingSession(session))),
           );
         }
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Pairing failed: $e'), backgroundColor: Colors.red),
+            SnackBar(content: Text(context.l10n.nearbyPairingFailed('$e')), backgroundColor: Colors.red),
           );
         }
       }
@@ -908,7 +915,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
-                      content: Text('Sending text to ${peer.displayName} (session #$session)...'),
+                      content: Text(context.l10n.nearbySendingTextToPeer(peer.displayName, session)),
                     ),
                   );
                 }
@@ -951,7 +958,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                         const Icon(Icons.text_fields_rounded),
                         const SizedBox(width: 8),
                         Text(
-                          'Quick Text / Clipboard Drop',
+                          ctx.l10n.nearbyQuickTextTitle,
                           style: Theme.of(ctx)
                               .textTheme
                               .titleMedium
@@ -960,7 +967,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                         const Spacer(),
                         TextButton.icon(
                           icon: const Icon(Icons.content_paste_rounded, size: 16),
-                          label: const Text('Paste'),
+                          label: Text(ctx.l10n.nearbyPasteAction),
                           onPressed: () async {
                             final rich = await SecureSharePlatformChannel.readRichClipboard();
                             if (rich.kind == RichClipboardKind.image ||
@@ -971,7 +978,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                                 Navigator.of(ctx).pop();
                                 if (mounted) {
                                   ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text('Staged from clipboard: ${staged.summaryLabel}')),
+                                    SnackBar(content: Text(context.l10n.nearbyStagedFromClipboard(staged.summaryLabel))),
                                   );
                                 }
                               }
@@ -998,7 +1005,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                       autofocus: true,
                       onChanged: (_) => setSheetState(() => errorText = null),
                       decoration: InputDecoration(
-                        hintText: 'Paste a link, command, Wi-Fi note, or short message...',
+                        hintText: ctx.l10n.nearbyQuickTextHint,
                         border: const OutlineInputBorder(),
                         errorText: errorText,
                         helperText: overLimit
@@ -1010,9 +1017,9 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                     ),
                     const SizedBox(height: 12),
                     if (peers.isNotEmpty) ...[
-                      const Text(
-                        'Tap a nearby device to send immediately:',
-                        style: TextStyle(fontSize: 12, color: Colors.grey),
+                      Text(
+                        ctx.l10n.nearbyTapDeviceToSend,
+                        style: const TextStyle(fontSize: 12, color: Colors.grey),
                       ),
                       const SizedBox(height: 6),
                       Wrap(
@@ -1040,7 +1047,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                       children: [
                         TextButton(
                           onPressed: () => Navigator.of(ctx).pop(),
-                          child: const Text('Cancel'),
+                          child: Text(ctx.l10n.actionCancel),
                         ),
                         const SizedBox(width: 8),
                         FilledButton.icon(
@@ -1202,7 +1209,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
             if (mode == 'pair') {
               if (mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Connecting to peer for pairing...')),
+                  SnackBar(content: Text(context.l10n.nearbyConnectingForPairing)),
                 );
               }
               try {
@@ -1212,13 +1219,13 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                 );
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Starting pairing session #$session...')),
+                    SnackBar(content: Text(context.l10n.nearbyStartingPairingSession(session))),
                   );
                 }
               } catch (e) {
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Pairing failed: $e'), backgroundColor: Colors.red),
+                    SnackBar(content: Text(context.l10n.nearbyPairingFailed('$e')), backgroundColor: Colors.red),
                   );
                 }
               }
@@ -1241,7 +1248,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
           }
 
           return AlertDialog(
-            title: const Text('Connect by Code or IP'),
+            title: Text(ctx.l10n.nearbyConnectByCodeTitle),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1250,8 +1257,8 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                   controller: controller,
                   autofocus: true,
                   decoration: InputDecoration(
-                    labelText: '6-digit PIN, ST- code, or ip:port',
-                    hintText: '084-073 or 192.168.1.100:41330',
+                    labelText: ctx.l10n.nearbyCodeOrIpLabel,
+                    hintText: ctx.l10n.nearbyCodeOrIpHint,
                     errorText: errorText,
                   ),
                   keyboardType: TextInputType.url,
@@ -1316,7 +1323,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                         Text(diagnosis!.summary, style: const TextStyle(fontSize: 11.5)),
                         const SizedBox(height: 4),
                         Text(
-                          'Fix: ${diagnosis!.actionHint}',
+                          ctx.l10n.nearbyFixHint(diagnosis!.actionHint),
                           style: TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w600,
@@ -1328,7 +1335,10 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                         if (diagnosis!.localSubnets.isNotEmpty) ...[
                           const SizedBox(height: 4),
                           Text(
-                            'Local: ${diagnosis!.localSubnets.join(', ')}  •  Target: ${diagnosis!.targetEndpoint}',
+                            ctx.l10n.nearbyLocalTargetSubnets(
+                              diagnosis!.localSubnets.join(', '),
+                              diagnosis!.targetEndpoint,
+                            ),
                             style: const TextStyle(
                               fontSize: 10.5,
                               fontFamily: 'monospace',
@@ -1354,7 +1364,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            '${probeResult!.displayName ?? (probeResult!.visibilityRestricted ? "Trusted-only device" : "Reachable peer")} '
+                            '${probeResult!.displayName ?? (probeResult!.visibilityRestricted ? ctx.l10n.nearbyTrustedOnlyDevice : ctx.l10n.nearbyReachablePeerFallback)} '
                             '(${probeResult!.rttMs} ms · ${probeResult!.trustLevel.name})',
                             style: const TextStyle(fontSize: 12),
                           ),
@@ -1364,27 +1374,27 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                   ),
                 ],
                 const SizedBox(height: 8),
-                const Text(
-                  'Tip: Open "Show Pairing QR" on the receiving device to see its 6-digit code.',
-                  style: TextStyle(fontSize: 11, color: Colors.grey),
+                Text(
+                  ctx.l10n.nearbyManualConnectTip,
+                  style: const TextStyle(fontSize: 11, color: Colors.grey),
                 ),
               ],
             ),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+              TextButton(onPressed: () => Navigator.pop(ctx), child: Text(ctx.l10n.actionCancel)),
               TextButton.icon(
                 icon: const Icon(Icons.verified_user_outlined, size: 18),
-                label: const Text('Pair'),
+                label: Text(ctx.l10n.nearbyPairAction),
                 onPressed: () => submit(mode: 'pair'),
               ),
               TextButton.icon(
                 icon: const Icon(Icons.drive_folder_upload_outlined, size: 18),
-                label: const Text('Folder'),
+                label: Text(ctx.l10n.nearbyFolderAction),
                 onPressed: () => submit(mode: 'folder'),
               ),
               ElevatedButton(
                 onPressed: () => submit(mode: 'files'),
-                child: const Text('Send Files'),
+                child: Text(ctx.l10n.nearbySendFilesAction),
               ),
             ],
           );
@@ -1440,13 +1450,13 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
       }
       if (lastSession != null && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Starting transfer session #$lastSession...')),
+          SnackBar(content: Text(context.l10n.nearbyStartingTransfer(lastSession))),
         );
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to initiate transfer: $e'), backgroundColor: Colors.red),
+          SnackBar(content: Text(context.l10n.nearbyTransferInitFailed('$e')), backgroundColor: Colors.red),
         );
       }
     }
@@ -1488,13 +1498,13 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Starting transfer session #$session...')),
+          SnackBar(content: Text(context.l10n.nearbyStartingTransfer(session))),
         );
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to initiate transfer: $e'), backgroundColor: Colors.red),
+          SnackBar(content: Text(context.l10n.nearbyTransferInitFailed('$e')), backgroundColor: Colors.red),
         );
       }
     }
@@ -1518,13 +1528,13 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Starting folder transfer session #$session...')),
+          SnackBar(content: Text(context.l10n.nearbyStartingFolderTransfer(session))),
         );
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to initiate folder transfer: $e'), backgroundColor: Colors.red),
+          SnackBar(content: Text(context.l10n.nearbyFolderTransferInitFailed('$e')), backgroundColor: Colors.red),
         );
       }
     }
@@ -1535,7 +1545,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     if (!mounted) return;
     if (rich.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Clipboard is empty (no files, image, or text found).')),
+        SnackBar(content: Text(context.l10n.nearbyClipboardEmpty)),
       );
       return;
     }
@@ -1543,7 +1553,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
       final len = QuickTextHelper.utf8ByteLength(rich.text!.trim());
       if (len > QuickTextHelper.maxBytes) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Clipboard text exceeds 1 MB Quick Text limit.')),
+          SnackBar(content: Text(context.l10n.nearbyClipboardTooLarge)),
         );
         return;
       }
@@ -1552,7 +1562,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     if (payload == null) return;
     replacePendingShare(ref, payload);
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Ready to share from clipboard: ${payload.summaryLabel}')),
+      SnackBar(content: Text(context.l10n.nearbyReadyToShareClipboard(payload.summaryLabel))),
     );
   }
 
@@ -1565,19 +1575,17 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
       context: context,
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
-        title: Text('Testing Link to ${peer.displayName}'),
-        content: const Row(
+        title: Text(ctx.l10n.nearbyTestingLinkTitle(peer.displayName)),
+        content: Row(
           children: [
-            SizedBox(
+            const SizedBox(
               width: 24,
               height: 24,
               child: CircularProgressIndicator(strokeWidth: 2.5),
             ),
-            SizedBox(width: 16),
+            const SizedBox(width: 16),
             Expanded(
-              child: Text(
-                'Streaming 3 s encrypted memory-only burst (zero disk I/O)…',
-              ),
+              child: Text(ctx.l10n.nearbyTestingLinkBody),
             ),
           ],
         ),
@@ -1606,7 +1614,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: Text('Link Test: ${res.peerName ?? peer.displayName}'),
+          title: Text(ctx.l10n.nearbyLinkTestResultTitle(res.peerName ?? peer.displayName)),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1619,11 +1627,11 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                     ),
               ),
               const SizedBox(height: 8),
-              Text('Endpoint: ${res.resolvedAddr}'),
-              Text('RTT: $rttText'),
-              Text('Cipher: ${res.cipherSuite}'),
-              if (retrans != null) Text('TCP Retransmits: $retrans'),
-              if (res.sndCwnd != null) Text('Congestion Window: ${res.sndCwnd} segs'),
+              Text(ctx.l10n.nearbyLinkEndpoint(res.resolvedAddr)),
+              Text(ctx.l10n.nearbyLinkRtt(rttText)),
+              Text(ctx.l10n.nearbyLinkCipher(res.cipherSuite)),
+              if (retrans != null) Text(ctx.l10n.nearbyLinkRetransmits(retrans)),
+              if (res.sndCwnd != null) Text(ctx.l10n.nearbyLinkCwnd(res.sndCwnd!)),
               const SizedBox(height: 10),
               Text(
                 verdict,
@@ -1636,7 +1644,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Close'),
+              child: Text(ctx.l10n.actionClose),
             ),
           ],
         ),
@@ -1646,7 +1654,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
       Navigator.of(context, rootNavigator: true).pop();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Link speed test failed: $e'),
+          content: Text(context.l10n.nearbyLinkTestFailed('$e')),
           backgroundColor: Colors.red,
         ),
       );
@@ -1800,7 +1808,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                         ),
                         IconButton(
                           icon: const Icon(Icons.close, size: 18),
-                          tooltip: 'Dismiss',
+                          tooltip: context.l10n.actionDismiss,
                           visualDensity: VisualDensity.compact,
                           onPressed: () => setState(() => _dismissedFirewallBanner = true),
                         ),
@@ -1808,7 +1816,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Allow TCP 41330-41349 and UDP 41318/5353 on Private networks so nearby devices can discover and connect to this PC.',
+                      context.l10n.nearbyWinFirewallBody,
                       style: TextStyle(
                         fontSize: 12,
                         color: Theme.of(context).colorScheme.onErrorContainer,
@@ -1828,7 +1836,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                                   child: CircularProgressIndicator(strokeWidth: 2),
                                 )
                               : const Icon(Icons.admin_panel_settings, size: 16),
-                          label: const Text('Allow Ports'),
+                          label: Text(context.l10n.nearbyAllowPorts),
                         ),
                         OutlinedButton.icon(
                           onPressed: () {
@@ -1838,13 +1846,13 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                               ),
                             );
                             ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Copied netsh firewall command to clipboard'),
+                              SnackBar(
+                                content: Text(context.l10n.nearbyCopiedNetsh),
                               ),
                             );
                           },
                           icon: const Icon(Icons.copy, size: 16),
-                          label: const Text('Copy netsh Command'),
+                          label: Text(context.l10n.nearbyCopyNetshCommand),
                         ),
                       ],
                     ),
@@ -1920,16 +1928,16 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                           replacePendingShare(ref, null);
                           _pickAndSendFiles(targetAddrs: const [], qrUri: qr);
                         },
-                        child: const Text('Send'),
+                        child: Text(context.l10n.actionSend),
                       )
                     else
                       TextButton(
                         onPressed: _showManualConnectDialog,
-                        child: const Text('By Code'),
+                        child: Text(context.l10n.nearbyByCodeAction),
                       ),
                     IconButton(
                       icon: const Icon(Icons.close, size: 18),
-                      tooltip: 'Clear staged items',
+                      tooltip: context.l10n.nearbyClearStagedItems,
                       onPressed: () => replacePendingShare(ref, null),
                     ),
                   ],
@@ -1947,21 +1955,21 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                   visualDensity: VisualDensity.compact,
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
-                segments: const [
+                segments: [
                   ButtonSegment(
                     value: FfiVisibilityMode.everyone,
-                    icon: Icon(Icons.public_rounded, size: 16),
-                    label: Text('Everyone'),
+                    icon: const Icon(Icons.public_rounded, size: 16),
+                    label: Text(context.l10n.visibilityEveryone),
                   ),
                   ButtonSegment(
                     value: FfiVisibilityMode.contacts,
-                    icon: Icon(Icons.verified_user_rounded, size: 16),
-                    label: Text('Trusted Only'),
+                    icon: const Icon(Icons.verified_user_rounded, size: 16),
+                    label: Text(context.l10n.visibilityTrustedOnly),
                   ),
                   ButtonSegment(
                     value: FfiVisibilityMode.hidden,
-                    icon: Icon(Icons.visibility_off_rounded, size: 16),
-                    label: Text('Off'),
+                    icon: const Icon(Icons.visibility_off_rounded, size: 16),
+                    label: Text(context.l10n.visibilityOff),
                   ),
                 ],
                 selected: {_visibility},
@@ -1983,16 +1991,16 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                     .surfaceContainerHighest
                     .withValues(alpha: 0.6),
                 borderRadius: BorderRadius.circular(10),
-                child: const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
                   child: Row(
                     children: [
-                      Icon(Icons.visibility_off_rounded, size: 15, color: Colors.grey),
-                      SizedBox(width: 8),
+                      const Icon(Icons.visibility_off_rounded, size: 15, color: Colors.grey),
+                      const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          'Hidden from nearby devices — incoming transfers are blocked, but you can still send.',
-                          style: TextStyle(fontSize: 11.5, color: Colors.grey),
+                          context.l10n.nearbyHiddenBanner,
+                          style: const TextStyle(fontSize: 11.5, color: Colors.grey),
                         ),
                       ),
                     ],
@@ -2015,7 +2023,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          '${mutedPeers.length} muted sender${mutedPeers.length == 1 ? '' : 's'} this session',
+                          context.l10n.nearbyMutedSendersCount(mutedPeers.length),
                           style: const TextStyle(fontSize: 12),
                         ),
                       ),
@@ -2024,7 +2032,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                           ref.read(mutedOfferPeersProvider.notifier).state =
                               const <String>{};
                         },
-                        child: const Text('Unmute All'),
+                        child: Text(context.l10n.nearbyUnmuteAll),
                       ),
                     ],
                   ),
@@ -2043,9 +2051,9 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                         children: [
                           const CircularProgressIndicator(),
                           const SizedBox(height: 14),
-                          const Text(
-                            'Looking for nearby devices...',
-                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                          Text(
+                            context.l10n.nearbyLookingForDevices,
+                            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
                           ),
                           const SizedBox(height: 12),
                           ConstrainedBox(
@@ -2063,13 +2071,13 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    const Row(
+                                    Row(
                                       children: [
-                                        Icon(Icons.help_outline_rounded, size: 18),
-                                        SizedBox(width: 8),
+                                        const Icon(Icons.help_outline_rounded, size: 18),
+                                        const SizedBox(width: 8),
                                         Text(
-                                          'Not seeing your device?',
-                                          style: TextStyle(
+                                          context.l10n.nearbyNotSeeingDeviceTitle,
+                                          style: const TextStyle(
                                             fontWeight: FontWeight.bold,
                                             fontSize: 13,
                                           ),
@@ -2077,11 +2085,9 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                                       ],
                                     ),
                                     const SizedBox(height: 8),
-                                    const Text(
-                                      '• Connect both devices to the same Wi-Fi, Ethernet, or a phone Hotspot.\n'
-                                      '• Make sure Visibility is set to Everyone (or pair once for Trusted Only).\n'
-                                      '• Campus / public Wi-Fi blocking discovery? Pair directly with QR or IP.',
-                                      style: TextStyle(fontSize: 12, height: 1.45),
+                                    Text(
+                                      context.l10n.nearbyNotSeeingDeviceTips,
+                                      style: const TextStyle(fontSize: 12, height: 1.45),
                                     ),
                                     const SizedBox(height: 10),
                                     Wrap(
@@ -2090,18 +2096,18 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                                       children: [
                                         FilledButton.tonalIcon(
                                           icon: const Icon(Icons.qr_code_2, size: 16),
-                                          label: const Text('Show QR / Code'),
+                                          label: Text(context.l10n.nearbyShowQrCode),
                                           onPressed: _showQrModal,
                                         ),
                                         if (Platform.isAndroid)
                                           FilledButton.tonalIcon(
                                             icon: const Icon(Icons.qr_code_scanner, size: 16),
-                                            label: const Text('Scan QR'),
+                                            label: Text(context.l10n.nearbyScanQr),
                                             onPressed: _openQrScanner,
                                           ),
                                         OutlinedButton.icon(
                                           icon: const Icon(Icons.add_link, size: 16),
-                                          label: const Text('Connect to IP'),
+                                          label: Text(context.l10n.actionConnectToIp),
                                           onPressed: _showManualConnectDialog,
                                         ),
                                       ],
@@ -2132,7 +2138,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                                             const SizedBox(width: 6),
                                             Expanded(
                                               child: Text(
-                                                'Linux firewall blocking discovery? (${hint.toolName})',
+                                                context.l10n.nearbyLinuxFirewallBlocking(hint.toolName),
                                                 style: const TextStyle(
                                                   fontSize: 12,
                                                   fontWeight: FontWeight.bold,
@@ -2141,15 +2147,15 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                                             ),
                                             IconButton(
                                               icon: const Icon(Icons.copy, size: 16),
-                                              tooltip: 'Copy firewall command',
+                                              tooltip: context.l10n.nearbyCopyFirewallCommand,
                                               visualDensity: VisualDensity.compact,
                                               onPressed: () {
                                                 Clipboard.setData(
                                                   ClipboardData(text: hint.command),
                                                 );
                                                 ScaffoldMessenger.of(ctx).showSnackBar(
-                                                  const SnackBar(
-                                                    content: Text('Firewall command copied to clipboard'),
+                                                  SnackBar(
+                                                    content: Text(ctx.l10n.nearbyFirewallCommandCopied),
                                                   ),
                                                 );
                                               },
@@ -2203,7 +2209,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                                       ScaffoldMessenger.of(context).showSnackBar(
                                         SnackBar(
                                           content: Text(
-                                            'Pairing with ${peer.displayName} (session #$session)...',
+                                            context.l10n.nearbyPairingWithPeer(peer.displayName, session),
                                           ),
                                         ),
                                       );

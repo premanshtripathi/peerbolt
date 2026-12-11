@@ -450,4 +450,1311 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get tabPartials => 'अधूरे';
+
+  @override
+  String get qrScanTitle => 'पेयरिंग QR स्कैन करें';
+
+  @override
+  String get qrToggleFlashlight => 'फ्लैशलाइट चालू/बंद करें';
+
+  @override
+  String get qrSwitchCamera => 'कैमरा बदलें';
+
+  @override
+  String get qrCameraPermissionRequired =>
+      'पेयरिंग QR कोड स्कैन करने के लिए कैमरा अनुमति आवश्यक है।';
+
+  @override
+  String qrCameraError(String code) {
+    return 'कैमरा त्रुटि: $code';
+  }
+
+  @override
+  String get qrRetryCamera => 'कैमरा पुनः प्रयास करें';
+
+  @override
+  String get qrPointCameraHint =>
+      'कैमरे को Straight Send पेयरिंग QR कोड की ओर रखें';
+
+  @override
+  String get trustLevelTrusted => 'विश्वसनीय';
+
+  @override
+  String get trustLevelVerified => 'सत्यापित';
+
+  @override
+  String get trustLevelBlocked => 'ब्लॉक किया गया';
+
+  @override
+  String get trustLevelUnverified => 'असत्यापित';
+
+  @override
+  String get trustedEmptyTitle =>
+      'अभी तक कोई पेयर या विश्वसनीय डिवाइस नहीं है।';
+
+  @override
+  String get trustedEmptyBody =>
+      'एक बार QR कोड या SAS PIN से पेयर करें, फिर अपने डिवाइसों के बीच 1-टैप ट्रांसफर के लिए यहाँ ऑटो-एक्सेप्ट चालू करें।';
+
+  @override
+  String get trustedAutoAcceptBanner =>
+      'ऑटो-एक्सेप्ट बिना ऑफर पॉपअप के 2 GiB तक के सुरक्षित ट्रांसफर शुरू कर देता है। निष्पादन योग्य फ़ाइलें और स्क्रिप्ट हमेशा पहले अनुमति माँगती हैं।';
+
+  @override
+  String trustedLastSeen(String time, String id) {
+    return 'आखिरी बार देखा गया: $time • ID $id';
+  }
+
+  @override
+  String get trustedUnblockAction => 'अनब्लॉक करें (सत्यापित सेट करें)';
+
+  @override
+  String get trustedBlockAction => 'डिवाइस ब्लॉक करें';
+
+  @override
+  String get trustedForgetAction => 'डिवाइस हटाएँ';
+
+  @override
+  String get trustedDeviceLabel => 'विश्वसनीय डिवाइस';
+
+  @override
+  String get trustedDeviceSubtitle =>
+      'केवल विश्वसनीय मोड में दिखता है और ऑटो-एक्सेप्ट नियम सक्षम करता है';
+
+  @override
+  String get trustedAutoAcceptFilesTitle =>
+      'फ़ाइलें और फ़ोल्डर स्वतः स्वीकार करें';
+
+  @override
+  String get trustedAutoAcceptFilesSubtitle =>
+      'ऑफर पॉपअप के बिना नीचे दी गई सीमा तक सुरक्षित फ़ाइलें सहेजें';
+
+  @override
+  String get trustedAutoAcceptMaxSize => 'स्वतः स्वीकार अधिकतम आकार';
+
+  @override
+  String get trustedUnlimited => 'असीमित';
+
+  @override
+  String get trustedAutoAcceptClipboardTitle =>
+      'क्लिपबोर्ड ड्रॉप स्वतः स्वीकार करें';
+
+  @override
+  String get trustedAutoAcceptClipboardSubtitle =>
+      'टेक्स्ट, लिंक और स्क्रीनशॉट को निजी स्टेजिंग में स्वीकार करें';
+
+  @override
+  String get trustedAutoCopyClipboardTitle =>
+      'प्राप्त क्लिपबोर्ड स्वतः कॉपी करें';
+
+  @override
+  String get trustedAutoCopyClipboardSubtitle =>
+      'प्राप्त क्लिपबोर्ड टेक्स्ट को स्वतः OS क्लिपबोर्ड पर कॉपी करें';
+
+  @override
+  String get partialsFreeSpaceTitle => 'आवंटित स्थान खाली करें?';
+
+  @override
+  String partialsFreeSpaceBody(int count, String size) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'सभी $count अधूरी ट्रांसफर फ़ाइलें हटाएँ और डिस्क पर $size स्थान खाली करें?\n\nदोबारा भेजने पर ये ट्रांसफर 0% से शुरू होंगे।',
+      one:
+          '1 अधूरी ट्रांसफर फ़ाइल हटाएँ और डिस्क पर $size स्थान खाली करें?\n\nदोबारा भेजने पर यह ट्रांसफर 0% से शुरू होगा।',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String partialsCleanAllWithSize(String size) {
+    return 'सभी साफ़ करें ($size)';
+  }
+
+  @override
+  String partialsFreedSpace(String size) {
+    return '$size आवंटित स्थान खाली किया गया';
+  }
+
+  @override
+  String partialsReservedOnDisk(String size) {
+    return 'डिस्क पर $size आरक्षित';
+  }
+
+  @override
+  String get partialsNoReservedSpace => 'कोई आरक्षित आंशिक स्थान नहीं';
+
+  @override
+  String partialsIncompleteCountHint(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count अधूरी फ़ाइलें — फिर से शुरू करने के लिए दोबारा भेजें या स्थान खाली करने के लिए साफ़ करें।',
+      one:
+          '1 अधूरी फ़ाइल — फिर से शुरू करने के लिए दोबारा भेजें या स्थान खाली करने के लिए साफ़ करें।',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get partialsAllSpaceClean =>
+      'इस फ़ोल्डर में सभी पूर्व-आवंटित स्थान साफ़ है।';
+
+  @override
+  String get partialsCleanAll => 'सभी साफ़ करें';
+
+  @override
+  String get partialsScannedFolderLabel => 'स्कैन किया गया प्राप्ति फ़ोल्डर';
+
+  @override
+  String get partialsBrowseFolder => 'फ़ोल्डर चुनें';
+
+  @override
+  String get partialsScanAction => 'स्कैन करें';
+
+  @override
+  String get partialsEmptyFolder =>
+      'इस फ़ोल्डर में कोई अधूरी (.part) फ़ाइल नहीं मिली।';
+
+  @override
+  String partialsReceivedAllocated(
+      String received, String percent, String allocated) {
+    return '$received प्राप्त ($percent%) · $allocated आवंटित';
+  }
+
+  @override
+  String partialsSegmentsHint(int done, int total) {
+    return 'सेगमेंट: $done / $total — फिर से शुरू करने के लिए वही फ़ाइल दोबारा भेजें';
+  }
+
+  @override
+  String partialsDeleteAndFree(String size) {
+    return 'हटाएँ और $size खाली करें';
+  }
+
+  @override
+  String partialsDeletedFreed(String fileName, String size) {
+    return '$fileName.part हटाया गया — $size खाली हुआ';
+  }
+
+  @override
+  String get partialsScreenTitle => 'अधूरे ट्रांसफर और स्टोरेज';
+
+  @override
+  String get partialsRescanFolder => 'फ़ोल्डर पुनः स्कैन करें';
+
+  @override
+  String get settingsRenameDeviceTitle => 'इस डिवाइस का नाम बदलें';
+
+  @override
+  String get settingsDeviceNameLabel => 'डिवाइस का नाम';
+
+  @override
+  String get settingsDeviceNameHint => 'उदा. Premansh Laptop या Galaxy M12';
+
+  @override
+  String get settingsEnableAllFilesFirst =>
+      'पहले \"सभी फ़ाइलों की अनुमति\" सक्षम करें, फिर अपना प्राप्ति फ़ोल्डर दोबारा चुनें।';
+
+  @override
+  String get settingsNoFolderSelected =>
+      'कोई फ़ोल्डर नहीं चुना गया (या प्रदाता असमर्थित है)। Internal Storage या Downloads के भीतर कोई फ़ोल्डर चुनें।';
+
+  @override
+  String settingsCouldNotUseFolder(String error) {
+    return 'फ़ोल्डर का उपयोग नहीं हो सका: $error';
+  }
+
+  @override
+  String settingsPrivacyPolicyDialogTitle(String appName) {
+    return '$appName गोपनीयता नीति';
+  }
+
+  @override
+  String get privacySection1Title =>
+      '1. ऑफ़लाइन-फ़र्स्ट और एंड-टू-एंड एन्क्रिप्टेड';
+
+  @override
+  String get privacySection1Body =>
+      'ट्रांसफर सीधे आपके लोकल नेटवर्क पर Noise XX/NNpsk0 एन्क्रिप्शन के साथ होते हैं। कोई भी सर्वर आपकी फ़ाइलें, फ़ोल्डर, क्लिपबोर्ड आइटम या डिवाइस कुंजियाँ नहीं देखता।';
+
+  @override
+  String get privacySection2Title => '2. डेटा केवल आपके डिवाइस पर';
+
+  @override
+  String get privacySection2Body =>
+      'सेटिंग्स, विश्वसनीय डिवाइस फ़िंगरप्रिंट, ट्रांसफर इतिहास और 5 MB रोलिंग सैनिटाइज़्ड लॉग केवल आपके डिवाइस पर रहते हैं। अस्थायी क्लिपबोर्ड आइटम 15 मिनट बाद अपने आप हट जाते हैं।';
+
+  @override
+  String get privacySection3Title => '3. वैकल्पिक गुमनाम आँकड़े (डिफ़ॉल्ट बंद)';
+
+  @override
+  String get privacySection3Body =>
+      'यदि आप स्पष्ट रूप से अनुमति देते हैं, तो केवल सामान्य मेट्रिक्स (ऐप संस्करण, OS, ट्रांसपोर्ट वर्ग, त्रुटि कोड, आकार/गति श्रेणी) HTTPS पर भेजे जाते हैं और IP हेडर हटा दिए जाते हैं। तीसरे पक्ष के साथ कोई डेटा साझा नहीं होता, और आप सेटिंग्स में कभी भी सहमति वापस ले सकते हैं।';
+
+  @override
+  String get settingsOpenWebPolicy => 'वेब नीति खोलें';
+
+  @override
+  String get updateCheckDisabledTitle => 'अपडेट जाँच अक्षम है';
+
+  @override
+  String get updateCheckDisabledBody =>
+      'अपडेट जाँच कंपाइल समय पर अक्षम है (DISABLE_UPDATE_CHECK=true)। कृपया अपने सिस्टम पैकेज मैनेजर या ऐप स्टोर से अपडेट करें।';
+
+  @override
+  String updateLatestInstalled(String latest, String installed) {
+    return 'नवीनतम: v$latest  (इंस्टॉल: v$installed)';
+  }
+
+  @override
+  String updateMinRecommended(String version) {
+    return 'न्यूनतम अनुशंसित संस्करण v$version है। अपडेट करने की कड़ी सलाह दी जाती है।';
+  }
+
+  @override
+  String get updateWhatsNew => 'नया क्या है';
+
+  @override
+  String get updateDownloadAction => 'अपडेट डाउनलोड करें';
+
+  @override
+  String get updateUpToDateTitle => 'आपका ऐप अप-टू-डेट है';
+
+  @override
+  String updateUpToDateBody(String appName, String version) {
+    return '$appName v$version नवीनतम उपलब्ध संस्करण है।';
+  }
+
+  @override
+  String get updateCheckUnavailableTitle => 'अपडेट जाँच उपलब्ध नहीं';
+
+  @override
+  String updateCheckUnavailableBody(String url) {
+    return '$url तक नहीं पहुँचा जा सका। Straight Send पूरी तरह ऑफ़लाइन काम करता है — इंटरनेट से जुड़ने पर पुनः प्रयास करें।';
+  }
+
+  @override
+  String get diagnosticsModalTitle => 'सैनिटाइज़्ड डायग्नोस्टिक्स निर्यात';
+
+  @override
+  String get diagnosticsSaveJson => 'JSON फ़ाइल सहेजें';
+
+  @override
+  String diagnosticsSavedFile(String fileName) {
+    return '$fileName सहेजा गया';
+  }
+
+  @override
+  String diagnosticsSaveFailed(String error) {
+    return 'डायग्नोस्टिक्स सहेजे नहीं जा सके: $error';
+  }
+
+  @override
+  String get diagnosticsCopyTooltip => 'क्लिपबोर्ड पर कॉपी करें';
+
+  @override
+  String get diagnosticsCopied => 'डायग्नोस्टिक्स क्लिपबोर्ड पर कॉपी किए गए';
+
+  @override
+  String get diagnosticsReportGitHubTooltip =>
+      'GitHub पर समस्या की रिपोर्ट करें';
+
+  @override
+  String get diagnosticsModalDescription =>
+      'इसमें OS/ऐप संस्करण, क्रिप्टो बैकएंड, इंटरफ़ेस सारांश, फ़ायरवॉल स्थिति और अधिकतम 200 सैनिटाइज़्ड वायर त्रुटि कोड शामिल हैं। उपयोगकर्ता नाम, फ़ाइल पथ और IP पते हटा दिए जाते हैं।';
+
+  @override
+  String get settingsSectionDeviceStorage => 'डिवाइस और स्टोरेज';
+
+  @override
+  String get settingsRenameAction => 'नाम बदलें';
+
+  @override
+  String get settingsReceiveFolderTitle => 'प्राप्ति फ़ोल्डर';
+
+  @override
+  String get settingsChangeAction => 'बदलें';
+
+  @override
+  String get settingsResetDownloads =>
+      'डिफ़ॉल्ट Downloads/Straight Send पर रीसेट करें';
+
+  @override
+  String get settingsAllFilesAccessTitle =>
+      'सभी फ़ाइलों की अनुमति (ज़ीरो-कॉपी)';
+
+  @override
+  String get settingsAllFilesGranted =>
+      'स्वीकृत — सीधा सार्वजनिक Downloads और तेज़ बड़ी फ़ाइल ट्रांसफर';
+
+  @override
+  String get settingsAllFilesRequired =>
+      'सार्वजनिक फ़ोल्डर में प्राप्ति और ज़ीरो-कॉपी भेजने के लिए आवश्यक';
+
+  @override
+  String get settingsGrantAction => 'अनुमति दें';
+
+  @override
+  String get settingsSectionConflictPolicy => 'फ़ाइल टकराव नीति';
+
+  @override
+  String get settingsConflictAutoRenameTitle => 'स्वतः नाम बदलें (अनुशंसित)';
+
+  @override
+  String get settingsConflictAutoRenameSubtitle =>
+      'डुप्लिकेट को \"file (1).ext\" के रूप में सहेजता है और फ़ोल्डर सुरक्षित रूप से मर्ज करता है';
+
+  @override
+  String get settingsConflictSkipTitle => 'मौजूदा फ़ाइलें छोड़ें';
+
+  @override
+  String get settingsConflictSkipSubtitle =>
+      'मौजूदा फ़ाइलों को बिना बदले रखता है और डुप्लिकेट ट्रांसफर छोड़ देता है';
+
+  @override
+  String get settingsConflictOverwriteTitle => 'मौजूदा फ़ाइलें ओवरराइट करें';
+
+  @override
+  String get settingsConflictOverwriteSubtitle =>
+      'मौजूदा फ़ाइलों को आने वाले संस्करण से सुरक्षित रूप से बदल देता है';
+
+  @override
+  String get settingsSectionSpeedUnits => 'गति प्रदर्शन इकाइयाँ';
+
+  @override
+  String get settingsSectionLinkPrefs => 'लिंक प्राथमिकताएँ';
+
+  @override
+  String get settingsLinkAllTitle => 'सभी उपलब्ध लिंक उपयोग करें (तेज़ LAN)';
+
+  @override
+  String get settingsLinkAllSubtitle =>
+      'Thunderbolt, 2.5G/1G ईथरनेट और Wi-Fi का एक साथ उपयोग करता है';
+
+  @override
+  String get settingsLinkPreferWiredTitle => 'वायर्ड लिंक को प्राथमिकता दें';
+
+  @override
+  String get settingsLinkPreferWiredSubtitle =>
+      'Wi-Fi के बजाय Thunderbolt और ईथरनेट को प्राथमिकता देता है';
+
+  @override
+  String get settingsLinkWiredOnlyTitle => 'केवल वायर्ड';
+
+  @override
+  String get settingsLinkWiredOnlySubtitle =>
+      'वायरलेस एडेप्टर पर ट्रांसफर अक्षम करता है';
+
+  @override
+  String get settingsSectionPrivacyLogging => 'गोपनीयता और लॉगिंग';
+
+  @override
+  String get settingsTrayTitle => 'सिस्टम ट्रे में चलता रखें';
+
+  @override
+  String get settingsTrayUnavailable =>
+      'इस डेस्कटॉप (जैसे स्टॉक GNOME) पर AppIndicator ट्रे उपलब्ध नहीं है — विंडो बंद करने पर ऐप सामान्य रूप से बंद हो जाएगा।';
+
+  @override
+  String get settingsTraySubtitle =>
+      'विंडो बंद करने पर Straight Send सिस्टम ट्रे में छिप जाता है ताकि आस-पास के डिवाइस फ़ाइलें भेज सकें।';
+
+  @override
+  String get settingsLaunchAtLoginTitle => 'लॉगिन पर स्वतः शुरू करें';
+
+  @override
+  String get settingsLaunchAtLoginSubtitle =>
+      'डेस्कटॉप में साइन इन करने पर Straight Send अपने आप शुरू हो जाएगा।';
+
+  @override
+  String get settingsAutoClearClipboardTitle =>
+      'प्राप्त क्लिपबोर्ड टेक्स्ट स्वतः साफ़ करें';
+
+  @override
+  String settingsAutoClearClipboardActive(int seconds) {
+    return 'यदि बदला न गया हो, तो $seconds सेकंड बाद स्वतः कॉपी किया गया क्लिपबोर्ड टेक्स्ट साफ़ कर देता है।';
+  }
+
+  @override
+  String get settingsAutoClearClipboardInactive =>
+      'वैकल्पिक: संवेदनशील स्वतः कॉपी किए गए क्लिपबोर्ड टेक्स्ट को थोड़ी देर बाद अपने आप साफ़ करें।';
+
+  @override
+  String get settingsDimScreenTitle => 'ट्रांसफर के दौरान स्क्रीन मंद रखें';
+
+  @override
+  String get settingsDimScreenSubtitle =>
+      'बड़े ट्रांसफर के दौरान बैटरी बचाने और गर्मी कम करने के लिए स्क्रीन की चमक कम रखता है।';
+
+  @override
+  String get settingsUnredactedLogTitle => 'अनरेडैक्टेड डीबग लॉगिंग';
+
+  @override
+  String get settingsUnredactedLogSubtitle =>
+      'straightsend.log (अधिकतम 5 MB) में सटीक फ़ाइल पथ और IP पते शामिल करता है। गोपनीयता के लिए बंद रखें।';
+
+  @override
+  String get settingsAnonymousStatsTitle => 'गुमनाम उपयोग आँकड़े (वैकल्पिक)';
+
+  @override
+  String get settingsStatsCompiledOut =>
+      'कंपाइल समय पर अक्षम (DISABLE_TELEMETRY)।';
+
+  @override
+  String get settingsStatsSubtitle =>
+      'डिफ़ॉल्ट बंद। केवल सामान्य संस्करण, OS, ट्रांसपोर्ट, त्रुटि कोड और आकार/गति श्रेणी भेजता है — कोई फ़ाइल नाम, IP या डिवाइस ID नहीं।';
+
+  @override
+  String settingsPrivacyPolicySubtitle(String domain) {
+    return 'ऑफ़लाइन-फ़र्स्ट P2P · कोई तृतीय-पक्ष साझाकरण नहीं · $domain/privacy';
+  }
+
+  @override
+  String settingsShareAppLinkSubtitle(String domain) {
+    return 'आस-पास के डिवाइस को आमंत्रित करें · $domain/downloads';
+  }
+
+  @override
+  String settingsLicensesSubtitle(String appName, String appVersion) {
+    return '$appName $appVersion · तृतीय-पक्ष लाइसेंस';
+  }
+
+  @override
+  String get settingsAutoUpdateTitle => 'स्वतः अपडेट जाँच';
+
+  @override
+  String get settingsAutoUpdateCompiledOut =>
+      'कंपाइल समय पर अक्षम (DISABLE_UPDATE_CHECK)।';
+
+  @override
+  String get settingsAutoUpdateSubtitle =>
+      'बिना किसी डिवाइस ID के HTTPS पर updates.json जाँचता है; ऑफ़लाइन होने पर शांत रहता है।';
+
+  @override
+  String get settingsCheckUpdatesTitle => 'अपडेट जाँचें';
+
+  @override
+  String settingsCheckUpdatesManaged(String version) {
+    return 'v$version · पैकेज वितरण द्वारा प्रबंधित';
+  }
+
+  @override
+  String settingsCheckUpdatesInstalled(String version, String domain) {
+    return 'इंस्टॉल: v$version · $domain/updates.json';
+  }
+
+  @override
+  String get settingsIdentityKeyTitle => 'पहचान कुंजी सुरक्षा';
+
+  @override
+  String settingsKeyWrapActive(String backend) {
+    return 'हार्डवेयर KeyWrap सक्रिय ($backend)';
+  }
+
+  @override
+  String get settingsKeyWrapFallback =>
+      'रैप्ड कुंजी फ़ाइल मौजूद (सॉफ़्टवेयर फ़ॉलबैक)';
+
+  @override
+  String get settingsKeyWrapSoftware =>
+      'सॉफ़्टवेयर कुंजी संग्रहण (इस प्लेटफ़ॉर्म पर OS हार्डवेयर कीस्टोर नहीं)';
+
+  @override
+  String get settingsCryptoBackendTitle => 'ट्रांसपोर्ट क्रिप्टो बैकएंड';
+
+  @override
+  String get settingsLinuxFirewallTitle =>
+      'Linux फ़ायरवॉल नियम (41330–41349/tcp, 41318 व 5353/udp)';
+
+  @override
+  String settingsCopyCommand(String tool) {
+    return '$tool कमांड कॉपी करें';
+  }
+
+  @override
+  String settingsCopiedCommand(String tool) {
+    return '$tool कमांड कॉपी किया गया';
+  }
+
+  @override
+  String shareAppDialogTitle(String appName) {
+    return '$appName साझा करें';
+  }
+
+  @override
+  String shareAppDialogBody(String appName) {
+    return '$appName डाउनलोड करने के लिए दूसरे फ़ोन या कंप्यूटर पर यह QR कोड स्कैन करें।';
+  }
+
+  @override
+  String get shareAppCopiedLink => 'डाउनलोड लिंक कॉपी किया गया';
+
+  @override
+  String get mainDeviceNotSeenYet =>
+      'डिवाइस अभी नहीं दिखा — भेजने के लिए किसी नज़दीकी डिवाइस पर टैप करें।';
+
+  @override
+  String mainSendingDirectly(String peerName, int session) {
+    return '$peerName को सीधे भेजा जा रहा है (#$session)…';
+  }
+
+  @override
+  String mainDirectShareFailed(String error) {
+    return 'सीधा शेयर विफल रहा: $error';
+  }
+
+  @override
+  String mainPairedAndTrusted(String peerName) {
+    return 'पेयर और विश्वसनीय: $peerName';
+  }
+
+  @override
+  String mainPreallocatedAcross(String size, int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count अधूरी फ़ाइलों में वर्तमान में $size पूर्व-आवंटित है।',
+      one: '1 अधूरी फ़ाइल में वर्तमान में $size पूर्व-आवंटित है।',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get mainInspectPartials => 'अधूरी फ़ाइलें देखें';
+
+  @override
+  String get mainKeepForResume => 'फिर से शुरू करने हेतु रखें';
+
+  @override
+  String get mainKeepAnyway => 'फिर भी रखें';
+
+  @override
+  String mainCleanedFreed(String size) {
+    return 'अधूरी फ़ाइलें साफ़ की गईं — $size खाली हुआ';
+  }
+
+  @override
+  String mainCleanAndFree(String size) {
+    return 'साफ़ करें और $size खाली करें';
+  }
+
+  @override
+  String get mainUpdateRequiredTitle => 'अपडेट आवश्यक है';
+
+  @override
+  String mainProtocolIncompatibleBody(String appVersion, String appName) {
+    return 'यह डिवाइस (v$appVersion) और दूसरा डिवाइस असंगत प्रोटोकॉल संस्करण चला रहे हैं।\n\nपुराने डिवाइस पर $appName अपडेट करें — या दोनों डिवाइस को नवीनतम संस्करण पर अपडेट करें — और पुनः प्रयास करें।';
+  }
+
+  @override
+  String get mainCheckThisDevice => 'इस डिवाइस की जाँच करें';
+
+  @override
+  String get mainOpenDownloads => 'डाउनलोड खोलें';
+
+  @override
+  String mainInstalledLatest(String installed, String latest) {
+    return 'इंस्टॉल: v$installed  →  नवीनतम: v$latest';
+  }
+
+  @override
+  String sasIdentityChangedWarning(String peerName) {
+    return 'चेतावनी: $peerName की क्रिप्टोग्राफ़िक पहचान बदल गई है! तभी पुष्टि करें जब आप जानते हों कि यह डिवाइस रीइंस्टॉल या रीसेट हुआ था।';
+  }
+
+  @override
+  String sasPeerLabel(String peerName) {
+    return 'डिवाइस: $peerName';
+  }
+
+  @override
+  String get sasCompareCodeHint =>
+      'नेटवर्क इंटरसेप्शन से बचने के लिए दोनों स्क्रीन पर सुरक्षा कोड की तुलना करें:';
+
+  @override
+  String sasSemanticsPin(String pin) {
+    return 'पेयरिंग सुरक्षा कोड: $pin';
+  }
+
+  @override
+  String sasSemanticsWords(String words) {
+    return 'उच्च सुरक्षा शब्द: $words';
+  }
+
+  @override
+  String sasKeyChangeAck(String peerName) {
+    return 'मैंने सत्यापित कर लिया है कि $peerName रीसेट/रीइंस्टॉल हुआ था और कोड मेल खाते हैं';
+  }
+
+  @override
+  String get offerExecutableWarning =>
+      'चेतावनी: आने वाले ट्रांसफर में निष्पादन योग्य फ़ाइलें या स्क्रिप्ट शामिल हैं। सावधानी बरतें।';
+
+  @override
+  String offerFromSender(String senderName) {
+    return 'प्रेषक: $senderName';
+  }
+
+  @override
+  String get offerTotalSizeLabel => 'कुल आकार:';
+
+  @override
+  String get offerEstimating => 'अनुमान लगाया जा रहा है…';
+
+  @override
+  String offerItemsList(String items) {
+    return 'आइटम: $items';
+  }
+
+  @override
+  String get offerPolicyAutoRename => 'स्वतः नाम बदलें (name (1))';
+
+  @override
+  String get offerPolicyOverwrite => 'ओवरराइट करें';
+
+  @override
+  String get offerPolicySkip => 'मौजूदा फ़ाइलें छोड़ें';
+
+  @override
+  String get offerAllowStorageHint =>
+      'Downloads/StraightSend में सहेजने के लिए फ़ाइल अनुमति दें, फिर दोबारा स्वीकार करें।';
+
+  @override
+  String get offerDeclineAndMute =>
+      'अस्वीकार करें और इस सत्र के लिए म्यूट करें';
+
+  @override
+  String offerMutedSender(String senderName) {
+    return 'इस सत्र के लिए $senderName के ऑफर म्यूट किए गए';
+  }
+
+  @override
+  String get actionUndo => 'पूर्ववत करें';
+
+  @override
+  String get quickTextCopyAction => 'टेक्स्ट कॉपी करें';
+
+  @override
+  String get quickTextCopied => 'प्राप्त टेक्स्ट क्लिपबोर्ड पर कॉपी किया गया';
+
+  @override
+  String get quickTextOpenLink => 'लिंक खोलें';
+
+  @override
+  String get quickTextOpenLinkFailed =>
+      'लिंक नहीं खुल सका — इसके बजाय क्लिपबोर्ड पर कॉपी किया गया।';
+
+  @override
+  String clipboardMediaMeta(String senderName, String size) {
+    return '$senderName से • $size (अस्थायी)';
+  }
+
+  @override
+  String get clipboardMediaPreviewUnavailable =>
+      'प्रीव्यू उपलब्ध नहीं — खोलें या Downloads में सहेजें का उपयोग करें।';
+
+  @override
+  String get clipboardMediaEphemeralNote =>
+      'अस्थायी रूप से सहेजा गया — स्थायी रखने के लिए Downloads में सहेजें।';
+
+  @override
+  String get clipboardMediaSaveToDownloads => 'Downloads में सहेजें';
+
+  @override
+  String clipboardMediaSavedTo(String fileName) {
+    return '$fileName में सहेजा गया';
+  }
+
+  @override
+  String clipboardMediaSaveFailed(String error) {
+    return 'आइटम सहेजा नहीं जा सका: $error';
+  }
+
+  @override
+  String activityExportRecordsTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ट्रांसफर रिकॉर्ड निर्यात करें (JSON)',
+      one: '1 ट्रांसफर रिकॉर्ड निर्यात करें (JSON)',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get activityAnonymizedTitle => 'गुमनाम (गोपनीयता-सुरक्षित)';
+
+  @override
+  String activityCopiedRecords(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count रिकॉर्ड JSON के रूप में कॉपी किए गए।',
+      one: '1 रिकॉर्ड JSON के रूप में कॉपी किया गया।',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityCopiedAnonRecords(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count गुमनाम रिकॉर्ड JSON के रूप में कॉपी किए गए।',
+      one: '1 गुमनाम रिकॉर्ड JSON के रूप में कॉपी किया गया।',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activitySentTo(String peerName) {
+    return '$peerName को भेजा गया';
+  }
+
+  @override
+  String activityReceivedFrom(String peerName) {
+    return '$peerName से प्राप्त';
+  }
+
+  @override
+  String get metricStatus => 'स्थिति';
+
+  @override
+  String get metricSize => 'आकार';
+
+  @override
+  String get metricDuration => 'अवधि';
+
+  @override
+  String get metricAvgSpeed => 'औसत गति';
+
+  @override
+  String get metricPeakSpeed => 'अधिकतम गति';
+
+  @override
+  String get metricFiles => 'फ़ाइलें';
+
+  @override
+  String get metricSymlinksSkipped => 'छोड़े गए सिमलिंक';
+
+  @override
+  String get metricMethod => 'विधि';
+
+  @override
+  String get metricLink => 'लिंक';
+
+  @override
+  String get metricActivePath => 'सक्रिय पथ';
+
+  @override
+  String get metricStreams => 'स्ट्रीम्स';
+
+  @override
+  String get metricRtt => 'RTT';
+
+  @override
+  String get metricBottleneck => 'बॉटलनेक';
+
+  @override
+  String get metricTcpRetrans => 'TCP Retrans';
+
+  @override
+  String get metricKernelRtt => 'Kernel RTT';
+
+  @override
+  String get metricWifi => 'Wi-Fi';
+
+  @override
+  String get metricSignal => 'सिग्नल';
+
+  @override
+  String get metricPhyLink => 'PHY लिंक';
+
+  @override
+  String get metricCollision => 'टकराव नीति';
+
+  @override
+  String get metricPeakStreams => 'अधिकतम स्ट्रीम्स';
+
+  @override
+  String get metricCipher => 'साइफ़र';
+
+  @override
+  String get metricCryptoBackend => 'क्रिप्टो बैकएंड';
+
+  @override
+  String get metricCompression => 'कम्प्रेशन';
+
+  @override
+  String get metricCompressionRaw => 'असंपीड़ित';
+
+  @override
+  String get metricResumed => 'पुनः शुरू';
+
+  @override
+  String metricResumedReused(String size) {
+    return '$size पुनः उपयोग';
+  }
+
+  @override
+  String get metricHashRetries => 'हैश पुनः प्रयास';
+
+  @override
+  String get metricPeerOs => 'पीयर OS';
+
+  @override
+  String get metricPeerApp => 'पीयर ऐप';
+
+  @override
+  String get metricPlatform => 'प्लेटफ़ॉर्म';
+
+  @override
+  String get activityThroughputTimeline => 'थ्रूपुट टाइमलाइन (1 Hz)';
+
+  @override
+  String activitySavedTo(String dir) {
+    return 'सहेजा गया: $dir';
+  }
+
+  @override
+  String get activityItemsHeading => 'आइटम:';
+
+  @override
+  String get activityExportJson => 'JSON निर्यात करें';
+
+  @override
+  String get activityOpenFolder => 'फ़ोल्डर खोलें';
+
+  @override
+  String get activityCancelSelection => 'चयन रद्द करें';
+
+  @override
+  String activitySelectedCount(int count) {
+    return '$count चयनित';
+  }
+
+  @override
+  String activityCompletedTotal(int count, String size) {
+    return '$count पूर्ण · कुल $size';
+  }
+
+  @override
+  String activityRecordedTransfers(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'कुल $count रिकॉर्ड किए गए ट्रांसफर',
+      one: 'कुल 1 रिकॉर्ड किया गया ट्रांसफर',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get activitySelectAction => 'चुनें';
+
+  @override
+  String get activityClearHistoryTitle => 'ट्रांसफर इतिहास साफ़ करें?';
+
+  @override
+  String get activityClearHistoryBody =>
+      'यह केवल ट्रांसफर लॉग साफ़ करता है। डिस्क पर आपकी प्राप्त फ़ाइलें नहीं हटाई जाएँगी।';
+
+  @override
+  String get activityClearLog => 'लॉग साफ़ करें';
+
+  @override
+  String get activityClearAction => 'साफ़ करें';
+
+  @override
+  String get activityHistoryEmpty =>
+      'अभी तक कोई ट्रांसफर रिकॉर्ड नहीं हुआ है।\nपूर्ण, रोके गए और विफल ट्रांसफर गति विवरण के साथ यहाँ दिखेंगे।';
+
+  @override
+  String activityToPeerTime(String peerName, String time) {
+    return '$peerName को · $time';
+  }
+
+  @override
+  String activityFromPeerTime(String peerName, String time) {
+    return '$peerName से · $time';
+  }
+
+  @override
+  String activityRowMetrics(
+      String size, String avgSpeed, String peakSpeed, String duration) {
+    return '$size · औसत $avgSpeed · अधिकतम $peakSpeed · $duration';
+  }
+
+  @override
+  String activitySkippedSymlinksSuffix(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: ' · $count सिमलिंक छोड़े गए',
+      one: ' · 1 सिमलिंक छोड़ा गया',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get activityRemoveFromHistory => 'इतिहास से हटाएँ';
+
+  @override
+  String get activityDeleteFileTitle => 'फ़ाइल हटाएँ?';
+
+  @override
+  String activityDeleteFileBody(String fileName, String size) {
+    return 'क्या \"$fileName\" ($size) को डिस्क से स्थायी रूप से हटाएँ?';
+  }
+
+  @override
+  String get actionDelete => 'हटाएँ';
+
+  @override
+  String activityDeleteFailed(String error) {
+    return 'हटाना विफल रहा: $error';
+  }
+
+  @override
+  String activityIndexedGallery(int count) {
+    return 'गैलरी के लिए $count फ़ाइल(ें) इंडेक्स की गईं';
+  }
+
+  @override
+  String get activityRefreshFiles => 'फ़ाइलें ताज़ा करें';
+
+  @override
+  String activityItemsWithSize(int count, String size) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count आइटम · $size',
+      one: '1 आइटम · $size',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get activityScanGallery => 'गैलरी स्कैन करें';
+
+  @override
+  String get activityReceivedEmpty =>
+      'इस फ़ोल्डर में अभी तक कोई प्राप्त फ़ाइल नहीं मिली।';
+
+  @override
+  String get activityFolderLabel => 'फ़ोल्डर';
+
+  @override
+  String get activityNoAppToOpen =>
+      'इस फ़ाइल को खोलने के लिए कोई ऐप नहीं मिला।';
+
+  @override
+  String get activityDeleteFileTooltip => 'फ़ाइल हटाएँ';
+
+  @override
+  String get nearbyPairDeviceTitle => 'QR या कोड से डिवाइस पेयर करें';
+
+  @override
+  String get nearbyStraightSendQr => 'Straight Send QR';
+
+  @override
+  String get nearbyWifiJoinQr => 'Wi-Fi जॉइन QR';
+
+  @override
+  String nearbyHotspotBanner(String ssid, String band, String passphrase) {
+    return 'हॉटस्पॉट: $ssid · $band · पासवर्ड: $passphrase';
+  }
+
+  @override
+  String get nearbyNoLocalAddressTitle => 'कोई लोकल Wi-Fi / LAN पता नहीं मिला';
+
+  @override
+  String get nearbyNoLocalAddressBody =>
+      'सेलुलर और लूपबैक (127.0.0.1) पते लोकल ट्रांसफर के लिए उपयोग नहीं किए जा सकते। एक ही Wi-Fi से जुड़ें या हॉटस्पॉट चालू करें, फिर ताज़ा करें पर टैप करें।';
+
+  @override
+  String get nearbyRefreshNetwork => 'नेटवर्क ताज़ा करें';
+
+  @override
+  String get nearbyCopyPairingCode => 'पेयरिंग कोड कॉपी करें';
+
+  @override
+  String nearbyCopiedPairingCode(String code) {
+    return 'पेयरिंग कोड $code कॉपी किया गया';
+  }
+
+  @override
+  String get nearbyFullIpCodeHint =>
+      'पूर्ण-IP कोड (कैंपस/एंटरप्राइज़ सबनेट पर काम करता है)';
+
+  @override
+  String get nearbyCopyFullIpCode => 'पूर्ण-IP कोड कॉपी करें';
+
+  @override
+  String nearbyCopiedFullIpCode(String code) {
+    return 'पूर्ण-IP कोड $code कॉपी किया गया';
+  }
+
+  @override
+  String get nearbyWifiQrHint =>
+      'यह एक Wi-Fi नेटवर्क QR कोड है — पहले Wi-Fi से जुड़ने के लिए इसे अपने फ़ोन के कैमरा ऐप से स्कैन करें।';
+
+  @override
+  String get nearbyUnrecognizedQr =>
+      'अज्ञात QR कोड। कृपया Straight Send पेयरिंग QR स्कैन करें।';
+
+  @override
+  String get nearbyPairingQrScannedTitle => 'पेयरिंग QR स्कैन हो गया';
+
+  @override
+  String nearbyReadyToConnect(String target) {
+    return '$target से जुड़ने के लिए तैयार। एक विकल्प चुनें:';
+  }
+
+  @override
+  String nearbyReachablePeer(String name, int rttMs, String addr) {
+    return 'उपलब्ध: $name • $rttMs ms ($addr)';
+  }
+
+  @override
+  String get nearbyPeerFallback => 'डिवाइस';
+
+  @override
+  String get nearbyPairOnly => 'केवल पेयर करें';
+
+  @override
+  String get nearbyFolderAction => 'फ़ोल्डर';
+
+  @override
+  String get nearbySendFilesAction => 'फ़ाइलें भेजें';
+
+  @override
+  String get nearbyConnectingForPairing =>
+      'पेयरिंग के लिए डिवाइस से जुड़ रहा है...';
+
+  @override
+  String nearbyStartingPairingSession(int session) {
+    return 'पेयरिंग सत्र #$session शुरू हो रहा है...';
+  }
+
+  @override
+  String nearbyPairingFailed(String error) {
+    return 'पेयरिंग विफल रही: $error';
+  }
+
+  @override
+  String nearbySendingTextToPeer(String peerName, int session) {
+    return '$peerName को टेक्स्ट भेजा जा रहा है (सत्र #$session)...';
+  }
+
+  @override
+  String get nearbyQuickTextTitle => 'त्वरित टेक्स्ट / क्लिपबोर्ड ड्रॉप';
+
+  @override
+  String get nearbyPasteAction => 'पेस्ट करें';
+
+  @override
+  String nearbyStagedFromClipboard(String summary) {
+    return 'क्लिपबोर्ड से तैयार: $summary';
+  }
+
+  @override
+  String get nearbyQuickTextHint =>
+      'कोई लिंक, कमांड, Wi-Fi नोट या छोटा संदेश पेस्ट करें...';
+
+  @override
+  String get nearbyTapDeviceToSend =>
+      'तुरंत भेजने के लिए किसी नज़दीकी डिवाइस पर टैप करें:';
+
+  @override
+  String get nearbyConnectByCodeTitle => 'कोड या IP से जुड़ें';
+
+  @override
+  String get nearbyCodeOrIpLabel => '6-अंकीय PIN, ST- कोड या ip:port';
+
+  @override
+  String get nearbyCodeOrIpHint => '084-073 या 192.168.1.100:41330';
+
+  @override
+  String nearbyFixHint(String hint) {
+    return 'समाधान: $hint';
+  }
+
+  @override
+  String nearbyLocalTargetSubnets(String localSubnets, String target) {
+    return 'लोकल: $localSubnets  •  लक्ष्य: $target';
+  }
+
+  @override
+  String get nearbyTrustedOnlyDevice => 'केवल विश्वसनीय डिवाइस';
+
+  @override
+  String get nearbyReachablePeerFallback => 'उपलब्ध डिवाइस';
+
+  @override
+  String get nearbyManualConnectTip =>
+      'सुझाव: 6-अंकीय कोड देखने के लिए प्राप्त करने वाले डिवाइस पर \"पेयरिंग QR दिखाएँ\" खोलें।';
+
+  @override
+  String get nearbyPairAction => 'पेयर करें';
+
+  @override
+  String nearbyStartingTransfer(int session) {
+    return 'ट्रांसफर सत्र #$session शुरू हो रहा है...';
+  }
+
+  @override
+  String nearbyTransferInitFailed(String error) {
+    return 'ट्रांसफर शुरू नहीं हो सका: $error';
+  }
+
+  @override
+  String nearbyStartingFolderTransfer(int session) {
+    return 'फ़ोल्डर ट्रांसफर सत्र #$session शुरू हो रहा है...';
+  }
+
+  @override
+  String nearbyFolderTransferInitFailed(String error) {
+    return 'फ़ोल्डर ट्रांसफर शुरू नहीं हो सका: $error';
+  }
+
+  @override
+  String get nearbyClipboardEmpty =>
+      'क्लिपबोर्ड खाली है (कोई फ़ाइल, छवि या टेक्स्ट नहीं मिला)।';
+
+  @override
+  String get nearbyClipboardTooLarge =>
+      'क्लिपबोर्ड टेक्स्ट 1 MB त्वरित टेक्स्ट सीमा से अधिक है।';
+
+  @override
+  String nearbyReadyToShareClipboard(String summary) {
+    return 'क्लिपबोर्ड से साझा करने के लिए तैयार: $summary';
+  }
+
+  @override
+  String nearbyTestingLinkTitle(String peerName) {
+    return '$peerName के साथ लिंक जाँच हो रही है';
+  }
+
+  @override
+  String get nearbyTestingLinkBody =>
+      '3 सेकंड का एन्क्रिप्टेड मेमोरी-ओनली परीक्षण चल रहा है (शून्य डिस्क I/O)…';
+
+  @override
+  String nearbyLinkTestResultTitle(String peerName) {
+    return 'लिंक परीक्षण: $peerName';
+  }
+
+  @override
+  String nearbyLinkEndpoint(String addr) {
+    return 'एंडपॉइंट: $addr';
+  }
+
+  @override
+  String nearbyLinkRtt(String rtt) {
+    return 'RTT: $rtt';
+  }
+
+  @override
+  String nearbyLinkCipher(String cipher) {
+    return 'साइफ़र: $cipher';
+  }
+
+  @override
+  String nearbyLinkRetransmits(int count) {
+    return 'TCP रिट्रांसमिट्स: $count';
+  }
+
+  @override
+  String nearbyLinkCwnd(int segs) {
+    return 'कंजेशन विंडो: $segs segs';
+  }
+
+  @override
+  String nearbyLinkTestFailed(String error) {
+    return 'लिंक गति परीक्षण विफल रहा: $error';
+  }
+
+  @override
+  String get nearbyWinFirewallBody =>
+      'निजी नेटवर्क पर TCP 41330-41349 और UDP 41318/5353 की अनुमति दें ताकि नज़दीकी डिवाइस इस PC को खोज सकें और जुड़ सकें।';
+
+  @override
+  String get nearbyAllowPorts => 'पोर्ट की अनुमति दें';
+
+  @override
+  String get nearbyCopiedNetsh =>
+      'netsh फ़ायरवॉल कमांड क्लिपबोर्ड पर कॉपी किया गया';
+
+  @override
+  String get nearbyCopyNetshCommand => 'netsh कमांड कॉपी करें';
+
+  @override
+  String get nearbyByCodeAction => 'कोड से';
+
+  @override
+  String get nearbyClearStagedItems => 'तैयार आइटम साफ़ करें';
+
+  @override
+  String get visibilityEveryone => 'सभी';
+
+  @override
+  String get visibilityTrustedOnly => 'विश्वसनीय';
+
+  @override
+  String get visibilityOff => 'बंद';
+
+  @override
+  String get nearbyHiddenBanner =>
+      'नज़दीकी डिवाइसों से छिपा हुआ — आने वाले ट्रांसफर अवरुद्ध हैं, पर आप अभी भी भेज सकते हैं।';
+
+  @override
+  String nearbyMutedSendersCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'इस सत्र में $count म्यूट प्रेषक',
+      one: 'इस सत्र में 1 म्यूट प्रेषक',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get nearbyUnmuteAll => 'सभी को अनम्यूट करें';
+
+  @override
+  String get nearbyLookingForDevices => 'नज़दीकी डिवाइस खोजे जा रहे हैं...';
+
+  @override
+  String get nearbyNotSeeingDeviceTitle => 'क्या आपका डिवाइस नहीं दिख रहा है?';
+
+  @override
+  String get nearbyNotSeeingDeviceTips =>
+      '• दोनों डिवाइस को एक ही Wi-Fi, ईथरनेट या फ़ोन हॉटस्पॉट से जोड़ें।\n• सुनिश्चित करें कि दृश्यता \"सभी\" पर सेट है (या \"विश्वसनीय\" के लिए एक बार पेयर करें)।\n• कैंपस / पब्लिक Wi-Fi खोज रोक रहा है? सीधे QR या IP से पेयर करें।';
+
+  @override
+  String get nearbyShowQrCode => 'QR / कोड दिखाएँ';
+
+  @override
+  String get nearbyScanQr => 'QR स्कैन करें';
+
+  @override
+  String nearbyLinuxFirewallBlocking(String tool) {
+    return 'क्या Linux फ़ायरवॉल खोज रोक रहा है? ($tool)';
+  }
+
+  @override
+  String get nearbyCopyFirewallCommand => 'फ़ायरवॉल कमांड कॉपी करें';
+
+  @override
+  String get nearbyFirewallCommandCopied =>
+      'फ़ायरवॉल कमांड क्लिपबोर्ड पर कॉपी किया गया';
+
+  @override
+  String nearbyPairingWithPeer(String peerName, int session) {
+    return '$peerName के साथ पेयर हो रहा है (सत्र #$session)...';
+  }
 }

@@ -314,7 +314,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
     if (!mounted) return;
     if (peer == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Device not seen yet — tap a nearby device to send.')),
+        SnackBar(content: Text(context.l10n.mainDeviceNotSeenYet)),
       );
       return;
     }
@@ -324,13 +324,13 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
       final session = await engine.sendPendingPayloadToPeer(payload: payload, peer: peer);
       if (session != null && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Sending directly to ${peer.displayName} (#$session)…')),
+          SnackBar(content: Text(context.l10n.mainSendingDirectly(peer.displayName, session))),
         );
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Direct share failed: $e'), backgroundColor: Colors.red),
+          SnackBar(content: Text(context.l10n.mainDirectShareFailed('$e')), backgroundColor: Colors.red),
         );
       }
     }
@@ -528,7 +528,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
           ));
         } else if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Paired & trusted: ${event.peerName}')),
+            SnackBar(content: Text(context.l10n.mainPairedAndTrusted(event.peerName))),
           );
         }
       }());
@@ -647,8 +647,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
-                  '$sizeStr is currently pre-allocated across '
-                  '${partials.length} incomplete file${partials.length == 1 ? '' : 's'}.',
+                  ctx.l10n.mainPreallocatedAcross(sizeStr, partials.length),
                   style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
               ),
@@ -668,17 +667,17 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
                 ref.read(activityTabIndexProvider.notifier).state = 2;
                 setState(() => _currentIndex = 1);
               },
-              child: const Text('Inspect Partials'),
+              child: Text(ctx.l10n.mainInspectPartials),
             ),
             if (!nonResumable)
               OutlinedButton(
                 onPressed: () => Navigator.pop(ctx),
-                child: const Text('Keep for Resume'),
+                child: Text(ctx.l10n.mainKeepForResume),
               )
             else
               TextButton(
                 onPressed: () => Navigator.pop(ctx),
-                child: const Text('Keep Anyway'),
+                child: Text(ctx.l10n.mainKeepAnyway),
               ),
             FilledButton(
               style: FilledButton.styleFrom(backgroundColor: Colors.red),
@@ -691,13 +690,13 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
                       content: Text(
-                        'Cleaned incomplete files — freed ${formatStorageBytes(freed)}',
+                        context.l10n.mainCleanedFreed(formatStorageBytes(freed)),
                       ),
                     ),
                   );
                 }
               },
-              child: Text('Clean & Free $sizeStr'),
+              child: Text(ctx.l10n.mainCleanAndFree(sizeStr)),
             ),
           ],
         ),
@@ -710,21 +709,23 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
       showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Row(
+          title: Row(
             children: [
-              Icon(Icons.system_update_alt_rounded, color: Colors.orange),
-              SizedBox(width: 8),
-              Expanded(child: Text('Update Required')),
+              const Icon(Icons.system_update_alt_rounded, color: Colors.orange),
+              const SizedBox(width: 8),
+              Expanded(child: Text(ctx.l10n.mainUpdateRequiredTitle)),
             ],
           ),
-          content: const Text(
-            'This device (v${BrandConfig.appVersion}) and the other device are running incompatible protocol versions.\n\n'
-            'Update ${BrandConfig.appName} on the older device — or update both devices to the latest release — and try again.',
+          content: Text(
+            ctx.l10n.mainProtocolIncompatibleBody(
+              BrandConfig.appVersion,
+              BrandConfig.appName,
+            ),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Close'),
+              child: Text(ctx.l10n.actionClose),
             ),
             if (!BrandConfig.updateCheckCompiledOut)
               OutlinedButton(
@@ -732,11 +733,11 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
                   Navigator.of(ctx).pop();
                   unawaited(_checkForUpdatesFromDialog());
                 },
-                child: const Text('Check This Device'),
+                child: Text(ctx.l10n.mainCheckThisDevice),
               ),
             FilledButton.icon(
               icon: const Icon(Icons.open_in_new, size: 16),
-              label: const Text('Open Downloads'),
+              label: Text(ctx.l10n.mainOpenDownloads),
               onPressed: () {
                 unawaited(SecureSharePlatformChannel.openUrl(BrandConfig.downloadsUrl));
                 Navigator.of(ctx).pop();
@@ -810,7 +811,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Installed: v${result.currentVersion}  →  Latest: v${manifest.latestVersion}',
+                ctx.l10n.mainInstalledLatest(result.currentVersion, manifest.latestVersion),
                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
               ),
               if (manifest.message.isNotEmpty) ...[
@@ -819,9 +820,9 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
               ],
               if (manifest.changelog.isNotEmpty) ...[
                 const SizedBox(height: 10),
-                const Text(
-                  "What's New",
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                Text(
+                  ctx.l10n.updateWhatsNew,
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
                 ),
                 const SizedBox(height: 4),
                 for (final item in manifest.changelog)
@@ -836,11 +837,11 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Later'),
+            child: Text(ctx.l10n.actionLater),
           ),
           FilledButton.icon(
             icon: const Icon(Icons.open_in_new, size: 16),
-            label: const Text('Download Update'),
+            label: Text(ctx.l10n.updateDownloadAction),
             onPressed: () {
               unawaited(SecureSharePlatformChannel.openUrl(url));
               Navigator.of(ctx).pop();

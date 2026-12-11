@@ -79,25 +79,25 @@ class _SettingsDiagnosticsScreenState
     final newName = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Rename This Device'),
+        title: Text(ctx.l10n.settingsRenameDeviceTitle),
         content: TextField(
           controller: controller,
           autofocus: true,
           maxLength: 48,
-          decoration: const InputDecoration(
-            labelText: 'Device Name',
-            hintText: 'e.g. Premansh Laptop or Galaxy M12',
-            border: OutlineInputBorder(),
+          decoration: InputDecoration(
+            labelText: ctx.l10n.settingsDeviceNameLabel,
+            hintText: ctx.l10n.settingsDeviceNameHint,
+            border: const OutlineInputBorder(),
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
+            child: Text(ctx.l10n.actionCancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, controller.text.trim()),
-            child: const Text('Save'),
+            child: Text(ctx.l10n.actionSave),
           ),
         ],
       ),
@@ -129,10 +129,8 @@ class _SettingsDiagnosticsScreenState
         await _refreshStoragePerm();
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                'Enable "All files access" first, then pick your receive folder again.',
-              ),
+            SnackBar(
+              content: Text(context.l10n.settingsEnableAllFilesFirst),
             ),
           );
         }
@@ -154,10 +152,8 @@ class _SettingsDiagnosticsScreenState
     if (picked == null || picked.isEmpty) {
       if (mounted && Platform.isAndroid) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'No folder selected (or provider unsupported). Pick a folder inside Internal Storage or Downloads.',
-            ),
+          SnackBar(
+            content: Text(context.l10n.settingsNoFolderSelected),
           ),
         );
       }
@@ -187,7 +183,7 @@ class _SettingsDiagnosticsScreenState
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Could not use folder: $e'),
+          content: Text(context.l10n.settingsCouldNotUseFolder('$e')),
           backgroundColor: Colors.red,
         ),
       );
@@ -212,40 +208,40 @@ class _SettingsDiagnosticsScreenState
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('${BrandConfig.appName} Privacy Policy'),
-        content: const SingleChildScrollView(
+        title: Text(ctx.l10n.settingsPrivacyPolicyDialogTitle(BrandConfig.appName)),
+        content: SingleChildScrollView(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                '1. Offline-First & End-to-End Encrypted',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                ctx.l10n.privacySection1Title,
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
               ),
-              SizedBox(height: 4),
+              const SizedBox(height: 4),
               Text(
-                'Transfers happen directly over your local network using Noise XX/NNpsk0 encryption. No server ever sees your files, folders, clipboard items, or device keys.',
-                style: TextStyle(fontSize: 12.5),
+                ctx.l10n.privacySection1Body,
+                style: const TextStyle(fontSize: 12.5),
               ),
-              SizedBox(height: 12),
+              const SizedBox(height: 12),
               Text(
-                '2. On-Device Data Only',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                ctx.l10n.privacySection2Title,
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
               ),
-              SizedBox(height: 4),
+              const SizedBox(height: 4),
               Text(
-                'Settings, trusted peer fingerprints, transfer history, and the 5 MB rolling sanitized log stay strictly on your device. Ephemeral clipboard drops auto-expire after 15 minutes.',
-                style: TextStyle(fontSize: 12.5),
+                ctx.l10n.privacySection2Body,
+                style: const TextStyle(fontSize: 12.5),
               ),
-              SizedBox(height: 12),
+              const SizedBox(height: 12),
               Text(
-                '3. Optional Zero-PII Anonymous Stats (Default OFF)',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                ctx.l10n.privacySection3Title,
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
               ),
-              SizedBox(height: 4),
+              const SizedBox(height: 4),
               Text(
-                'If you explicitly opt in, only coarse metrics (app version, OS, transport class, wire error code, size/speed bucket) are sent over HTTPS with IP headers stripped at the edge. No data is shared with third parties, and you can withdraw consent at any time in Settings.',
-                style: TextStyle(fontSize: 12.5),
+                ctx.l10n.privacySection3Body,
+                style: const TextStyle(fontSize: 12.5),
               ),
             ],
           ),
@@ -256,11 +252,11 @@ class _SettingsDiagnosticsScreenState
               unawaited(SecureSharePlatformChannel.openUrl(BrandConfig.privacyPolicyUrl));
               Navigator.of(ctx).pop();
             },
-            child: const Text('Open Web Policy'),
+            child: Text(ctx.l10n.settingsOpenWebPolicy),
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Close'),
+            child: Text(ctx.l10n.actionClose),
           ),
         ],
       ),
@@ -281,15 +277,12 @@ class _SettingsDiagnosticsScreenState
       builder: (ctx) {
         if (result.status == UpdateCheckStatus.compiledOut) {
           return AlertDialog(
-            title: const Text('Update Check Disabled'),
-            content: const Text(
-              'Update checks are disabled at compile time (DISABLE_UPDATE_CHECK=true). '
-              'Please update through your system package manager or app store.',
-            ),
+            title: Text(ctx.l10n.updateCheckDisabledTitle),
+            content: Text(ctx.l10n.updateCheckDisabledBody),
             actions: [
               FilledButton(
                 onPressed: () => Navigator.of(ctx).pop(),
-                child: const Text('Close'),
+                child: Text(ctx.l10n.actionClose),
               ),
             ],
           );
@@ -322,13 +315,13 @@ class _SettingsDiagnosticsScreenState
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Latest: v${m.latestVersion}  (Installed: v${result.currentVersion})',
+                    ctx.l10n.updateLatestInstalled(m.latestVersion, result.currentVersion),
                     style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
                   if (result.belowMinRecommended && m.minRecommendedVersion != null) ...[
                     const SizedBox(height: 6),
                     Text(
-                      'Minimum recommended version is v${m.minRecommendedVersion}. Updating is strongly advised.',
+                      ctx.l10n.updateMinRecommended(m.minRecommendedVersion!),
                       style: TextStyle(color: badgeColor, fontSize: 12.5, fontWeight: FontWeight.w600),
                     ),
                   ],
@@ -338,9 +331,9 @@ class _SettingsDiagnosticsScreenState
                   ],
                   if (m.changelog.isNotEmpty) ...[
                     const SizedBox(height: 10),
-                    const Text(
-                      "What's New",
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                    Text(
+                      ctx.l10n.updateWhatsNew,
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
                     ),
                     const SizedBox(height: 4),
                     for (final item in m.changelog)
@@ -355,11 +348,11 @@ class _SettingsDiagnosticsScreenState
             actions: [
               TextButton(
                 onPressed: () => Navigator.of(ctx).pop(),
-                child: const Text('Later'),
+                child: Text(ctx.l10n.actionLater),
               ),
               FilledButton.icon(
                 icon: const Icon(Icons.open_in_new, size: 16),
-                label: const Text('Download Update'),
+                label: Text(ctx.l10n.updateDownloadAction),
                 onPressed: () {
                   unawaited(SecureSharePlatformChannel.openUrl(url));
                   Navigator.of(ctx).pop();
@@ -371,42 +364,41 @@ class _SettingsDiagnosticsScreenState
 
         if (result.status == UpdateCheckStatus.upToDate) {
           return AlertDialog(
-            title: const Row(
+            title: Row(
               children: [
-                Icon(Icons.check_circle_outline, color: Colors.green),
-                SizedBox(width: 8),
-                Text("You're Up to Date"),
+                const Icon(Icons.check_circle_outline, color: Colors.green),
+                const SizedBox(width: 8),
+                Flexible(child: Text(ctx.l10n.updateUpToDateTitle)),
               ],
             ),
             content: Text(
-              '${BrandConfig.appName} v${result.currentVersion} is the latest available release.',
+              ctx.l10n.updateUpToDateBody(BrandConfig.appName, result.currentVersion),
             ),
             actions: [
               FilledButton(
                 onPressed: () => Navigator.of(ctx).pop(),
-                child: const Text('OK'),
+                child: Text(ctx.l10n.actionOk),
               ),
             ],
           );
         }
 
         return AlertDialog(
-          title: const Row(
+          title: Row(
             children: [
-              Icon(Icons.cloud_off_outlined, color: Colors.blueGrey),
-              SizedBox(width: 8),
-              Text('Update Check Unavailable'),
+              const Icon(Icons.cloud_off_outlined, color: Colors.blueGrey),
+              const SizedBox(width: 8),
+              Flexible(child: Text(ctx.l10n.updateCheckUnavailableTitle)),
             ],
           ),
           content: Text(
             result.errorDetail ??
-                'Could not reach ${BrandConfig.updatesManifestUrl}. '
-                    'Straight Send works fully offline — try again when connected to the internet.',
+                ctx.l10n.updateCheckUnavailableBody(BrandConfig.updatesManifestUrl),
           ),
           actions: [
             FilledButton(
               onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Close'),
+              child: Text(ctx.l10n.actionClose),
             ),
           ],
         );
@@ -476,15 +468,15 @@ class _SettingsDiagnosticsScreenState
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Text(
-                      'Sanitized Diagnostics Export',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                      context.l10n.diagnosticsModalTitle,
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                     ),
                   ),
                   IconButton(
                     icon: const Icon(Icons.save_alt_rounded),
-                    tooltip: 'Save JSON file',
+                    tooltip: context.l10n.diagnosticsSaveJson,
                     onPressed: () async {
                       try {
                         final dir = engine.activeDownloadDir.isNotEmpty
@@ -498,7 +490,9 @@ class _SettingsDiagnosticsScreenState
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
                               content: Text(
-                                'Saved ${savedPath.split(Platform.pathSeparator).last}',
+                                context.l10n.diagnosticsSavedFile(
+                                  savedPath.split(Platform.pathSeparator).last,
+                                ),
                               ),
                             ),
                           );
@@ -507,7 +501,7 @@ class _SettingsDiagnosticsScreenState
                         if (mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
-                              content: Text('Could not save diagnostics: $e'),
+                              content: Text(context.l10n.diagnosticsSaveFailed('$e')),
                               backgroundColor: Colors.red,
                             ),
                           );
@@ -517,26 +511,26 @@ class _SettingsDiagnosticsScreenState
                   ),
                   IconButton(
                     icon: const Icon(Icons.copy),
-                    tooltip: 'Copy to clipboard',
+                    tooltip: context.l10n.diagnosticsCopyTooltip,
                     onPressed: () {
                       Clipboard.setData(ClipboardData(text: formattedJson));
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Diagnostics copied to clipboard'),
+                        SnackBar(
+                          content: Text(context.l10n.diagnosticsCopied),
                         ),
                       );
                     },
                   ),
                   IconButton(
                     icon: const Icon(Icons.bug_report_outlined),
-                    tooltip: 'Report an issue on GitHub',
+                    tooltip: context.l10n.diagnosticsReportGitHubTooltip,
                     onPressed: _reportIssueWithDiagnostics,
                   ),
                 ],
               ),
-              const Text(
-                'Includes OS/app version, crypto backend, interface summary, firewall status, and up to 200 sanitized wire error codes. Usernames, file paths, and IP addresses are stripped.',
-                style: TextStyle(fontSize: 12, color: Colors.grey),
+              Text(
+                context.l10n.diagnosticsModalDescription,
+                style: const TextStyle(fontSize: 12, color: Colors.grey),
               ),
               const Divider(),
               Expanded(
@@ -578,7 +572,7 @@ class _SettingsDiagnosticsScreenState
         children: [
           // Device Identity & Receive Storage
           Text(
-            'Device & Storage',
+            context.l10n.settingsSectionDeviceStorage,
             style: Theme.of(context)
                 .textTheme
                 .titleMedium
@@ -590,7 +584,7 @@ class _SettingsDiagnosticsScreenState
               children: [
                 ListTile(
                   leading: const Icon(Icons.devices_rounded),
-                  title: const Text('Device Name'),
+                  title: Text(context.l10n.settingsDeviceNameLabel),
                   subtitle: Text(
                     settings.deviceName.isNotEmpty
                         ? settings.deviceName
@@ -598,14 +592,14 @@ class _SettingsDiagnosticsScreenState
                   ),
                   trailing: TextButton.icon(
                     icon: const Icon(Icons.edit, size: 18),
-                    label: const Text('Rename'),
+                    label: Text(context.l10n.settingsRenameAction),
                     onPressed: () => _editDeviceName(settings.deviceName),
                   ),
                 ),
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.folder_special_outlined),
-                  title: const Text('Receive Folder'),
+                  title: Text(context.l10n.settingsReceiveFolderTitle),
                   subtitle: Text(
                     settings.downloadDir.isNotEmpty
                         ? settings.downloadDir
@@ -614,7 +608,7 @@ class _SettingsDiagnosticsScreenState
                   ),
                   trailing: FilledButton.tonal(
                     onPressed: _pickReceiveFolder,
-                    child: const Text('Change'),
+                    child: Text(context.l10n.settingsChangeAction),
                   ),
                 ),
                 if (isCustomDir)
@@ -631,7 +625,7 @@ class _SettingsDiagnosticsScreenState
                               .read(partialTransfersProvider.notifier)
                               .loadActiveDir();
                         },
-                        child: const Text('Reset to Default Downloads/Straight Send'),
+                        child: Text(context.l10n.settingsResetDownloads),
                       ),
                     ),
                   ),
@@ -645,11 +639,11 @@ class _SettingsDiagnosticsScreenState
                       color:
                           _hasStoragePerm == true ? Colors.green : Colors.orange,
                     ),
-                    title: const Text('All Files Access (Zero-Copy)'),
+                    title: Text(context.l10n.settingsAllFilesAccessTitle),
                     subtitle: Text(
                       _hasStoragePerm == true
-                          ? 'Granted — direct public Downloads & fast large-file sending'
-                          : 'Required for public folder receiving and zero-copy sending',
+                          ? context.l10n.settingsAllFilesGranted
+                          : context.l10n.settingsAllFilesRequired,
                       style: const TextStyle(fontSize: 12),
                     ),
                     trailing: _hasStoragePerm == true
@@ -660,7 +654,7 @@ class _SettingsDiagnosticsScreenState
                                   .requestStoragePermission();
                               await _refreshStoragePerm();
                             },
-                            child: const Text('Grant'),
+                            child: Text(context.l10n.settingsGrantAction),
                           ),
                   ),
                 ],
@@ -672,7 +666,7 @@ class _SettingsDiagnosticsScreenState
 
           // File Conflict Policy
           Text(
-            'File Conflict Policy',
+            context.l10n.settingsSectionConflictPolicy,
             style: Theme.of(context)
                 .textTheme
                 .titleMedium
@@ -688,27 +682,21 @@ class _SettingsDiagnosticsScreenState
                     .update(collisionPolicy: val);
               }
             },
-            child: const Column(
+            child: Column(
               children: [
                 RadioListTile<FfiCollisionPolicy>(
-                  title: Text('Auto-rename (recommended)'),
-                  subtitle: Text(
-                    'Saves duplicates as "file (1).ext" and merges folders safely',
-                  ),
+                  title: Text(context.l10n.settingsConflictAutoRenameTitle),
+                  subtitle: Text(context.l10n.settingsConflictAutoRenameSubtitle),
                   value: FfiCollisionPolicy.autoRename,
                 ),
                 RadioListTile<FfiCollisionPolicy>(
-                  title: Text('Skip existing files'),
-                  subtitle: Text(
-                    'Keeps existing files untouched and skips transferring duplicates',
-                  ),
+                  title: Text(context.l10n.settingsConflictSkipTitle),
+                  subtitle: Text(context.l10n.settingsConflictSkipSubtitle),
                   value: FfiCollisionPolicy.skip,
                 ),
                 RadioListTile<FfiCollisionPolicy>(
-                  title: Text('Overwrite existing files'),
-                  subtitle: Text(
-                    'Atomically replaces existing files with the incoming version',
-                  ),
+                  title: Text(context.l10n.settingsConflictOverwriteTitle),
+                  subtitle: Text(context.l10n.settingsConflictOverwriteSubtitle),
                   value: FfiCollisionPolicy.overwrite,
                 ),
               ],
@@ -719,7 +707,7 @@ class _SettingsDiagnosticsScreenState
 
           // Speed Units (#41b / B5)
           Text(
-            'Speed Display Units',
+            context.l10n.settingsSectionSpeedUnits,
             style: Theme.of(context)
                 .textTheme
                 .titleMedium
@@ -762,7 +750,7 @@ class _SettingsDiagnosticsScreenState
 
           // Link Preferences
           Text(
-            'Link Preferences (§4.4, §9.5)',
+            context.l10n.settingsSectionLinkPrefs,
             style: Theme.of(context)
                 .textTheme
                 .titleMedium
@@ -778,23 +766,21 @@ class _SettingsDiagnosticsScreenState
                     .update(linkPreference: val);
               }
             },
-            child: const Column(
+            child: Column(
               children: [
                 RadioListTile<String>(
-                  title: Text('Use all available links (Aggressive LAN)'),
-                  subtitle: Text(
-                    'Races Thunderbolt, 2.5G/1G Ethernet, and Wi-Fi simultaneously',
-                  ),
+                  title: Text(context.l10n.settingsLinkAllTitle),
+                  subtitle: Text(context.l10n.settingsLinkAllSubtitle),
                   value: 'all',
                 ),
                 RadioListTile<String>(
-                  title: Text('Prefer wired links'),
-                  subtitle: Text('Prioritizes Thunderbolt and Ethernet over Wi-Fi'),
+                  title: Text(context.l10n.settingsLinkPreferWiredTitle),
+                  subtitle: Text(context.l10n.settingsLinkPreferWiredSubtitle),
                   value: 'prefer_wired',
                 ),
                 RadioListTile<String>(
-                  title: Text('Wired only'),
-                  subtitle: Text('Disables transfers over wireless adapters'),
+                  title: Text(context.l10n.settingsLinkWiredOnlyTitle),
+                  subtitle: Text(context.l10n.settingsLinkWiredOnlySubtitle),
                   value: 'wired_only',
                 ),
               ],
@@ -805,7 +791,7 @@ class _SettingsDiagnosticsScreenState
 
           // Privacy & Logging
           Text(
-            'Privacy & Logging (§9.5)',
+            context.l10n.settingsSectionPrivacyLogging,
             style: Theme.of(context)
                 .textTheme
                 .titleMedium
@@ -813,13 +799,13 @@ class _SettingsDiagnosticsScreenState
           ),
           if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) ...[
             SwitchListTile(
-              title: const Text('Keep Running in System Tray'),
+              title: Text(context.l10n.settingsTrayTitle),
               subtitle: Text(
                 Platform.isLinux &&
                         settings.minimizeToTray &&
                         !ref.read(engineServiceProvider).systemTrayAvailable
-                    ? 'AppIndicator tray is unavailable on this desktop (e.g., stock GNOME) — closing the window will exit normally.'
-                    : 'Closing the window hides Straight Send to the system tray so nearby devices can keep sending files.',
+                    ? context.l10n.settingsTrayUnavailable
+                    : context.l10n.settingsTraySubtitle,
               ),
               value: settings.minimizeToTray,
               onChanged: (val) => ref
@@ -827,10 +813,8 @@ class _SettingsDiagnosticsScreenState
                   .update(minimizeToTray: val),
             ),
             SwitchListTile(
-              title: const Text('Launch at Login'),
-              subtitle: const Text(
-                'Automatically start Straight Send when you sign in to your desktop.',
-              ),
+              title: Text(context.l10n.settingsLaunchAtLoginTitle),
+              subtitle: Text(context.l10n.settingsLaunchAtLoginSubtitle),
               value: settings.launchAtLogin,
               onChanged: (val) => ref
                   .read(appSettingsProvider.notifier)
@@ -838,11 +822,13 @@ class _SettingsDiagnosticsScreenState
             ),
           ],
           SwitchListTile(
-            title: const Text('Auto-Clear Received Clipboard Text'),
+            title: Text(context.l10n.settingsAutoClearClipboardTitle),
             subtitle: Text(
               settings.clipboardAutoClearSeconds > 0
-                  ? 'Clears auto-copied clipboard text after ${settings.clipboardAutoClearSeconds} seconds if unchanged.'
-                  : 'Optional: automatically clear sensitive auto-copied clipboard text after a short delay.',
+                  ? context.l10n.settingsAutoClearClipboardActive(
+                      settings.clipboardAutoClearSeconds,
+                    )
+                  : context.l10n.settingsAutoClearClipboardInactive,
             ),
             value: settings.clipboardAutoClearSeconds > 0,
             onChanged: (val) => ref.read(appSettingsProvider.notifier).update(
@@ -867,20 +853,16 @@ class _SettingsDiagnosticsScreenState
             ),
           if (Platform.isAndroid)
             SwitchListTile(
-              title: const Text('Keep Screen Dimmed During Transfers'),
-              subtitle: const Text(
-                'Dims screen brightness while awake to save battery and reduce heat on multi-GB transfers.',
-              ),
+              title: Text(context.l10n.settingsDimScreenTitle),
+              subtitle: Text(context.l10n.settingsDimScreenSubtitle),
               value: settings.dimScreenWhileTransferring,
               onChanged: (val) => ref
                   .read(appSettingsProvider.notifier)
                   .update(dimScreenWhileTransferring: val),
             ),
           SwitchListTile(
-            title: const Text('Unredacted Debug Logging'),
-            subtitle: const Text(
-              'Includes exact file paths and IP addresses in straightsend.log (5 MB rolling cap). Keep disabled for privacy.',
-            ),
+            title: Text(context.l10n.settingsUnredactedLogTitle),
+            subtitle: Text(context.l10n.settingsUnredactedLogSubtitle),
             value: settings.unredactedLogging,
             onChanged: (val) => ref
                 .read(appSettingsProvider.notifier)
@@ -892,11 +874,11 @@ class _SettingsDiagnosticsScreenState
                   BrandConfig.telemetryCompiledOut ||
                   ref.read(engineServiceProvider).isTelemetryCompiledOut;
               return SwitchListTile(
-                title: const Text('Anonymous Usage Stats (Optional)'),
+                title: Text(context.l10n.settingsAnonymousStatsTitle),
                 subtitle: Text(
                   compiledOut
-                      ? 'Disabled at compile time (DISABLE_TELEMETRY).'
-                      : 'Default OFF. Sends only coarse version, OS, transport, error code, and size/speed buckets — zero filenames, IPs, or device IDs.',
+                      ? context.l10n.settingsStatsCompiledOut
+                      : context.l10n.settingsStatsSubtitle,
                 ),
                 value: !compiledOut && settings.anonymousStatsEnabled,
                 onChanged: compiledOut
@@ -1000,9 +982,9 @@ class _SettingsDiagnosticsScreenState
             child: ListTile(
               leading: const Icon(Icons.privacy_tip_outlined, color: Colors.indigo),
               title: Text(context.l10n.settingsPrivacyPolicyTitle),
-              subtitle: const Text(
-                'Offline-first P2P · Zero third-party sharing · ${BrandConfig.siteDomain}/privacy',
-                style: TextStyle(fontSize: 12),
+              subtitle: Text(
+                context.l10n.settingsPrivacyPolicySubtitle(BrandConfig.siteDomain),
+                style: const TextStyle(fontSize: 12),
               ),
               trailing: const Icon(Icons.chevron_right),
               onTap: _showPrivacyPolicyDialog,
@@ -1011,10 +993,10 @@ class _SettingsDiagnosticsScreenState
           Card(
             child: ListTile(
               leading: const Icon(Icons.qr_code_2, color: Colors.teal),
-              title: const Text('Share App Link'),
-              subtitle: const Text(
-                'Invite a nearby device · ${BrandConfig.siteDomain}/downloads',
-                style: TextStyle(fontSize: 12),
+              title: Text(context.l10n.settingsShareAppLinkTitle),
+              subtitle: Text(
+                context.l10n.settingsShareAppLinkSubtitle(BrandConfig.siteDomain),
+                style: const TextStyle(fontSize: 12),
               ),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => showShareAppLinkDialog(context),
@@ -1023,10 +1005,13 @@ class _SettingsDiagnosticsScreenState
           Card(
             child: ListTile(
               leading: const Icon(Icons.description_outlined, color: Colors.blueGrey),
-              title: const Text('Open-Source Licenses'),
-              subtitle: const Text(
-                '${BrandConfig.appName} ${BrandConfig.appVersion} · Third-party attributions',
-                style: TextStyle(fontSize: 12),
+              title: Text(context.l10n.settingsOpenSourceLicensesTitle),
+              subtitle: Text(
+                context.l10n.settingsLicensesSubtitle(
+                  BrandConfig.appName,
+                  BrandConfig.appVersion,
+                ),
+                style: const TextStyle(fontSize: 12),
               ),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => showAppLicensesPage(context),
@@ -1037,11 +1022,11 @@ class _SettingsDiagnosticsScreenState
             builder: (context) {
               const updateCompiledOut = BrandConfig.updateCheckCompiledOut;
               return SwitchListTile(
-                title: const Text('Automatic Update Checks'),
-                subtitle: const Text(
+                title: Text(context.l10n.settingsAutoUpdateTitle),
+                subtitle: Text(
                   updateCompiledOut
-                      ? 'Disabled at compile time (DISABLE_UPDATE_CHECK).'
-                      : 'Checks static updates.json over HTTPS with zero device IDs; silent no-op offline.',
+                      ? context.l10n.settingsAutoUpdateCompiledOut
+                      : context.l10n.settingsAutoUpdateSubtitle,
                 ),
                 value: !updateCompiledOut && settings.autoUpdateCheckEnabled,
                 onChanged: updateCompiledOut
@@ -1061,12 +1046,15 @@ class _SettingsDiagnosticsScreenState
                       child: CircularProgressIndicator(strokeWidth: 2.2),
                     )
                   : const Icon(Icons.system_update_alt_rounded, color: Colors.teal),
-              title: const Text('Check for Updates'),
-              subtitle: const Text(
+              title: Text(context.l10n.settingsCheckUpdatesTitle),
+              subtitle: Text(
                 BrandConfig.updateCheckCompiledOut
-                    ? 'v${BrandConfig.appVersion} · Managed by package distribution'
-                    : 'Installed: v${BrandConfig.appVersion} · ${BrandConfig.siteDomain}/updates.json',
-                style: TextStyle(fontSize: 12),
+                    ? context.l10n.settingsCheckUpdatesManaged(BrandConfig.appVersion)
+                    : context.l10n.settingsCheckUpdatesInstalled(
+                        BrandConfig.appVersion,
+                        BrandConfig.siteDomain,
+                      ),
+                style: const TextStyle(fontSize: 12),
               ),
               trailing: const Icon(Icons.chevron_right),
               onTap: _checkingUpdates ? null : _runManualUpdateCheck,
@@ -1084,13 +1072,15 @@ class _SettingsDiagnosticsScreenState
                     hwActive ? Icons.verified_user_rounded : Icons.vpn_key_outlined,
                     color: hwActive ? Colors.green : Colors.blueGrey,
                   ),
-                  title: const Text('Identity Key Protection'),
+                  title: Text(context.l10n.settingsIdentityKeyTitle),
                   subtitle: Text(
                     hwActive
-                        ? 'Hardware KeyWrap active (${Platform.isAndroid ? "Android Keystore AES-256-GCM" : "OS Keychain/DPAPI"})'
+                        ? context.l10n.settingsKeyWrapActive(
+                            Platform.isAndroid ? 'Android Keystore AES-256-GCM' : 'OS Keychain/DPAPI',
+                          )
                         : hasWrapped
-                            ? 'Wrapped key file present (software fallback)'
-                            : 'Software key storage (no OS hardware keystore on this platform)',
+                            ? context.l10n.settingsKeyWrapFallback
+                            : context.l10n.settingsKeyWrapSoftware,
                     style: const TextStyle(fontSize: 12),
                   ),
                   trailing: const Icon(Icons.chevron_right),
@@ -1116,7 +1106,7 @@ class _SettingsDiagnosticsScreenState
                     hwAes ? Icons.bolt_rounded : Icons.lock_outline_rounded,
                     color: hwAes ? Colors.teal : Colors.blueGrey,
                   ),
-                  title: const Text('Transport Crypto Backend'),
+                  title: Text(context.l10n.settingsCryptoBackendTitle),
                   subtitle: Text(
                     '$resolver · $preferred${hwAes ? " (HW AES-NI / ARMv8)" : ""}',
                     style: const TextStyle(fontSize: 12),
@@ -1135,13 +1125,15 @@ class _SettingsDiagnosticsScreenState
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Row(
+                    Row(
                       children: [
-                        Icon(Icons.shield_outlined, size: 18),
-                        SizedBox(width: 8),
-                        Text(
-                          'Linux Firewall Rules (41330–41349/tcp, 41318 & 5353/udp)',
-                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                        const Icon(Icons.shield_outlined, size: 18),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            context.l10n.settingsLinuxFirewallTitle,
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                          ),
                         ),
                       ],
                     ),
@@ -1157,13 +1149,13 @@ class _SettingsDiagnosticsScreenState
                           ),
                           IconButton(
                             icon: const Icon(Icons.copy, size: 16),
-                            tooltip: 'Copy ${hint.toolName} command',
+                            tooltip: context.l10n.settingsCopyCommand(hint.toolName),
                             visualDensity: VisualDensity.compact,
                             onPressed: () {
                               Clipboard.setData(ClipboardData(text: hint.command));
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(
-                                  content: Text('Copied ${hint.toolName} command'),
+                                  content: Text(context.l10n.settingsCopiedCommand(hint.toolName)),
                                 ),
                               );
                             },
@@ -1188,12 +1180,12 @@ class _SettingsDiagnosticsScreenState
             children: [
               FilledButton.tonalIcon(
                 icon: const Icon(Icons.analytics_outlined),
-                label: const Text('Export Sanitized Diagnostics'),
+                label: Text(context.l10n.settingsExportDiagnostics),
                 onPressed: _showDiagnosticsModal,
               ),
               OutlinedButton.icon(
                 icon: const Icon(Icons.bug_report_outlined),
-                label: const Text('Report an Issue'),
+                label: Text(context.l10n.settingsReportIssue),
                 onPressed: _reportIssueWithDiagnostics,
               ),
             ],
@@ -1231,17 +1223,17 @@ class ShareAppLinkDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final url = BrandConfig.downloadsUrl;
     return AlertDialog(
-      title: const Text('Share ${BrandConfig.appName}'),
+      title: Text(context.l10n.shareAppDialogTitle(BrandConfig.appName)),
       content: SizedBox(
         width: 280,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text(
-                'Scan this QR code on another phone or computer to download ${BrandConfig.appName}.',
+              Text(
+                context.l10n.shareAppDialogBody(BrandConfig.appName),
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 13),
+                style: const TextStyle(fontSize: 13),
               ),
               const SizedBox(height: 16),
               Container(
@@ -1276,17 +1268,17 @@ class ShareAppLinkDialog extends StatelessWidget {
       actions: [
         TextButton.icon(
           icon: const Icon(Icons.copy, size: 16),
-          label: const Text('Copy Link'),
+          label: Text(context.l10n.actionCopyLink),
           onPressed: () {
             Clipboard.setData(ClipboardData(text: url));
             ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Copied download link')),
+              SnackBar(content: Text(context.l10n.shareAppCopiedLink)),
             );
           },
         ),
         TextButton.icon(
           icon: const Icon(Icons.open_in_new, size: 16),
-          label: const Text('Open'),
+          label: Text(context.l10n.actionOpen),
           onPressed: () {
             unawaited(SecureSharePlatformChannel.openUrl(url));
             Navigator.of(context).pop();
@@ -1294,7 +1286,7 @@ class ShareAppLinkDialog extends StatelessWidget {
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Close'),
+          child: Text(context.l10n.actionClose),
         ),
       ],
     );

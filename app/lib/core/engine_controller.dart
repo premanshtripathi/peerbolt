@@ -547,6 +547,9 @@ class SecureShareEngineService {
     _userCancelledSessions.clear();
     _userCancelledForHistory.clear();
     _sessionStartTimes.clear();
+    _sessionPeakTrackers.clear();
+    _sessionTimelines.clear();
+    _sessionWifiTelemetry.clear();
     _sessionPeakSpeedMBps.clear();
     _sessionLastBytes.clear();
     _sessionTotalBytes.clear();
@@ -1912,15 +1915,17 @@ class SecureShareEngineService {
             useSmoothedRate: !_receiveSessions.contains(tick.session),
           ),
         );
-        tracker.addSample(
-          timestampMs: DateTime.now().millisecondsSinceEpoch,
-          bytesDone: tick.bytesDone,
-          emaSpeedMBps: spd,
-        );
-        final trackedPeak = tracker.peakMBps;
-        final prevPeak = _sessionPeakSpeedMBps[tick.session] ?? 0.0;
-        if (trackedPeak > prevPeak) {
-          _sessionPeakSpeedMBps[tick.session] = trackedPeak;
+        if (tick.state == FfiSessionState.streaming && tick.bytesDone > 0) {
+          tracker.addSample(
+            timestampMs: DateTime.now().millisecondsSinceEpoch,
+            bytesDone: tick.bytesDone,
+            emaSpeedMBps: spd,
+          );
+          final trackedPeak = tracker.peakMBps;
+          final prevPeak = _sessionPeakSpeedMBps[tick.session] ?? 0.0;
+          if (trackedPeak > prevPeak) {
+            _sessionPeakSpeedMBps[tick.session] = trackedPeak;
+          }
         }
         if (_sessionTimelines.length > 32 &&
             !_sessionTimelines.containsKey(tick.session)) {

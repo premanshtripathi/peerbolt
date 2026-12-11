@@ -4,7 +4,7 @@
 
 use crossbeam_utils::CachePadded;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -66,13 +66,14 @@ struct EmaState {
     instant_bps: f64,
     eta_bps: f64,
     last_bytes: u64,
-    tick_count: u32,
-    slot_last_bytes: [u64; 16],
-    slot_ticks_since_progress: [u32; 16],
-    slot_last_interval_ticks: [u32; 16],
-    slot_bps: [f64; 16],
-    slot_eta_bps: [f64; 16],
-    slot_has_progress: [bool; 16],
+    tick_count: u64,
+    /// Aggregate confirmed-byte checkpoints `(tick_count, bytes_done)` seeded with `(0, cur)`
+    /// on Stream entry so pipelined 8 MiB UnitCommit bursts and idle streams never double-count.
+    history: VecDeque<(u64, u64)>,
+    ticks_since_progress: u32,
+    last_progress_gap_ticks: u32,
+    max_recent_delta: u64,
+    has_progress: bool,
 }
 
 /// Callback invoked on session lifecycle state transitions.
@@ -294,12 +295,11 @@ impl TransferTelemetry {
                 eta_bps: 0.0,
                 last_bytes: 0,
                 tick_count: 0,
-                slot_last_bytes: [0; 16],
-                slot_ticks_since_progress: [0; 16],
-                slot_last_interval_ticks: [0; 16],
-                slot_bps: [0.0; 16],
-                slot_eta_bps: [0.0; 16],
-                slot_has_progress: [false; 16],
+                history: VecDeque::from([(0, 0)]),
+                ticks_since_progress: 0,
+                last_progress_gap_ticks: 0,
+                max_recent_delta: 0,
+                has_progress: false,
             }),
             state: Mutex::new(SessionState::Stream),
             state_callback: Mutex::new(None),
@@ -310,10 +310,18 @@ impl TransferTelemetry {
     pub fn set_state(&self, state: SessionState) {
         *self.state.lock().unwrap() = state;
         if state == SessionState::Stream {
-            // Reset per-stream inter-commit elapsed timers when active streaming starts/resumes
-            // so Offer/Manifest wait time never skews initial confirmed rate (#22c).
+            // Reset aggregate streaming window on Stream entry/resume so Offer/Manifest wait time
+            // or reconnect pauses never skew confirmed throughput (#22c).
             let mut ema = self.ema.lock().unwrap();
-            ema.slot_ticks_since_progress = [0; 16];
+            let cur = ema.last_bytes;
+            ema.tick_count = 0;
+            ema.history.clear();
+            ema.history.push_back((0, cur));
+            ema.ticks_since_progress = 0;
+            ema.last_progress_gap_ticks = 0;
+            ema.has_progress = false;
+            ema.instant_bps = 0.0;
+            ema.eta_bps = 0.0;
         }
         let cb = self.state_callback.lock().unwrap().clone();
         if let Some(cb) = cb {
@@ -418,15 +426,12 @@ impl TransferTelemetry {
         &self.stage_timers
     }
 
-    /// Executes a 10 Hz ticker step, recalculating per-stream time-normalized EMAs and
-    /// generating a `ProgressTick` (§9.2, #22c).
+    /// Executes a 10 Hz ticker step, computing aggregate sliding-window throughput
+    /// anchored on actual progress checkpoints and generating a `ProgressTick` (§9.2, #22c).
     pub fn tick(&self, session: u32, state: SessionState, total_is_final: bool) -> ProgressTick {
-        let mut slot_bytes = [0u64; 16];
         let mut current_bytes = 0u64;
-        for (i, c) in self.conn_bytes.iter().enumerate() {
-            let v = c.load(Ordering::Relaxed);
-            slot_bytes[i] = v;
-            current_bytes = current_bytes.saturating_add(v);
+        for c in &self.conn_bytes {
+            current_bytes = current_bytes.saturating_add(c.load(Ordering::Relaxed));
         }
         let total_bytes = self.bytes_total();
         let f_done = self.files_done();
@@ -434,65 +439,97 @@ impl TransferTelemetry {
         let internal_state = self.state();
 
         let mut ema = self.ema.lock().unwrap();
+        let prev_bytes = ema.last_bytes;
         ema.last_bytes = current_bytes;
 
         if internal_state == SessionState::Stream {
             ema.tick_count = ema.tick_count.saturating_add(1);
+            ema.ticks_since_progress = ema.ticks_since_progress.saturating_add(1);
 
-            for (i, &cur) in slot_bytes.iter().enumerate() {
-                let prev = ema.slot_last_bytes[i];
-                ema.slot_ticks_since_progress[i] =
-                    ema.slot_ticks_since_progress[i].saturating_add(1);
+            if current_bytes > prev_bytes {
+                let delta = current_bytes - prev_bytes;
+                if delta > ema.max_recent_delta {
+                    ema.max_recent_delta = delta;
+                }
+                let is_coarse = ema.max_recent_delta >= 2 * 1024 * 1024;
+                // Coarse 8 MiB UnitCommit senders use a >= 5.0 s aggregate window so pipelined
+                // multi-stream ACK clusters never inflate speed; smooth 512 KiB chunk receivers
+                // use a responsive 1.5 s window.
+                let window_ticks: u64 = if is_coarse { 50 } else { 15 };
+                let tick_now = ema.tick_count;
 
-                if cur > prev {
-                    let delta = cur - prev;
-                    let elapsed_ticks = ema.slot_ticks_since_progress[i].max(1);
-                    let dt_secs = elapsed_ticks as f64 * 0.1;
-                    let raw_bps = (delta as f64) * 8.0 / dt_secs;
-
-                    if !ema.slot_has_progress[i] {
-                        ema.slot_bps[i] = raw_bps;
-                        ema.slot_eta_bps[i] = raw_bps;
-                        ema.slot_has_progress[i] = true;
+                // Pick the newest checkpoint at least `window_ticks` old; fall back to Stream start.
+                let mut anchor_idx = 0usize;
+                for (idx, &(t, _)) in ema.history.iter().enumerate() {
+                    if tick_now.saturating_sub(t) >= window_ticks {
+                        anchor_idx = idx;
                     } else {
-                        // Continuous-time equivalent of 10 Hz alpha=0.08 (tau=1.2s) and
-                        // alpha=0.05 (tau=2.0s) so slow UnitCommit intervals and 10 Hz ticks
-                        // share identical smoothing dynamics without clustering spikes (#22c).
-                        let alpha_inst = 1.0 - (-dt_secs / 1.2).exp();
-                        let alpha_eta = 1.0 - (-dt_secs / 2.0).exp();
-                        ema.slot_bps[i] =
-                            alpha_inst * raw_bps + (1.0 - alpha_inst) * ema.slot_bps[i];
-                        ema.slot_eta_bps[i] =
-                            alpha_eta * raw_bps + (1.0 - alpha_eta) * ema.slot_eta_bps[i];
+                        break;
                     }
+                }
+                let (anchor_tick, anchor_bytes) =
+                    ema.history.get(anchor_idx).copied().unwrap_or((0, 0));
 
-                    ema.slot_last_bytes[i] = cur;
-                    ema.slot_last_interval_ticks[i] = elapsed_ticks;
-                    ema.slot_ticks_since_progress[i] = 0;
-                } else if cur < prev {
-                    // Corrupted segment rollback (SEGMENT_NACK): keep timer running so retry
-                    // wall-time is honestly accounted for.
-                    ema.slot_last_bytes[i] = cur;
-                } else if ema.slot_has_progress[i] {
-                    // Hold steady inside bounded inter-commit grace window (2.0s..10.0s);
-                    // decay smoothly on genuine stalls.
-                    let grace_ticks =
-                        ((ema.slot_last_interval_ticks[i] as f64) * 2.5).clamp(20.0, 100.0) as u32;
-                    if ema.slot_ticks_since_progress[i] > grace_ticks {
-                        ema.slot_bps[i] *= 0.85;
-                        ema.slot_eta_bps[i] *= 0.90;
-                        if ema.slot_bps[i] < 100.0 {
-                            ema.slot_bps[i] = 0.0;
-                        }
-                        if ema.slot_eta_bps[i] < 100.0 {
-                            ema.slot_eta_bps[i] = 0.0;
-                        }
+                let window_dt_secs = tick_now.saturating_sub(anchor_tick).max(1) as f64 * 0.1;
+                let window_dbytes = current_bytes.saturating_sub(anchor_bytes);
+                let window_bps = (window_dbytes as f64) * 8.0 / window_dt_secs;
+
+                let step_dt_secs = ema.ticks_since_progress.max(1) as f64 * 0.1;
+                if !ema.has_progress || anchor_tick == 0 {
+                    // During initial fill before the window slides past Stream start, `window_bps`
+                    // is already the exact cumulative average over `[0..tick_now]`.
+                    ema.instant_bps = window_bps;
+                    ema.eta_bps = window_bps;
+                    ema.has_progress = true;
+                } else {
+                    let tau_inst = if is_coarse { 2.0 } else { 0.8 };
+                    let alpha_inst = 1.0 - (-step_dt_secs / tau_inst).exp();
+                    let alpha_eta = 1.0 - (-step_dt_secs / 2.5).exp();
+                    ema.instant_bps =
+                        alpha_inst * window_bps + (1.0 - alpha_inst) * ema.instant_bps;
+                    ema.eta_bps = alpha_eta * window_bps + (1.0 - alpha_eta) * ema.eta_bps;
+                }
+
+                // Prune checkpoints strictly older than the active anchor.
+                if anchor_idx > 0 {
+                    ema.history.drain(..anchor_idx);
+                }
+                ema.history.push_back((tick_now, current_bytes));
+                while ema.history.len() > 512 {
+                    ema.history.pop_front();
+                }
+
+                ema.last_progress_gap_ticks = ema.ticks_since_progress;
+                ema.ticks_since_progress = 0;
+            } else if current_bytes < prev_bytes {
+                // Corrupted segment rollback (SEGMENT_NACK): clamp checkpoint history so retry
+                // never double-counts rolled-back bytes, and keep timer running.
+                for (_, b) in &mut ema.history {
+                    if *b > current_bytes {
+                        *b = current_bytes;
+                    }
+                }
+            } else if ema.has_progress {
+                let is_coarse = ema.max_recent_delta >= 2 * 1024 * 1024;
+                let expected_commit_ticks = if is_coarse && ema.eta_bps > 1_000.0 {
+                    ((8.0 * 1024.0 * 1024.0 * 8.0) / ema.eta_bps) * 10.0
+                } else {
+                    10.0
+                };
+                let grace_ticks = (expected_commit_ticks * 2.2)
+                    .max(ema.last_progress_gap_ticks as f64 * 2.0)
+                    .clamp(25.0, 90.0) as u32;
+                if ema.ticks_since_progress > grace_ticks {
+                    ema.instant_bps *= 0.85;
+                    ema.eta_bps *= 0.90;
+                    if ema.instant_bps < 100.0 {
+                        ema.instant_bps = 0.0;
+                    }
+                    if ema.eta_bps < 100.0 {
+                        ema.eta_bps = 0.0;
                     }
                 }
             }
-
-            ema.instant_bps = ema.slot_bps.iter().sum();
-            ema.eta_bps = ema.slot_eta_bps.iter().sum();
         }
 
         // ETA calculation: slower EMA (tau = 2.0s); None for the first 2s (20 ticks)
@@ -647,6 +684,49 @@ mod tests {
         assert_eq!(telem.current_speed_bps(), tick.speed_bps);
         assert_eq!(telem.current_goodput_bytes_per_sec(), tick.speed_bps / 8);
         assert!(telem.current_goodput_bytes_per_sec() >= 9_000_000);
+    }
+
+    #[test]
+    fn test_pipelined_unit_commit_ack_burst_no_bloated_peak() {
+        let telem = TransferTelemetry::new();
+        telem.set_bytes_total(128 * 1024 * 1024);
+        telem.set_state(SessionState::Stream);
+
+        // Simulate a 3.5 MB/s Wi-Fi link with 3 parallel streams where pipelined 8 MiB
+        // UnitCommits land in tight 200 ms bursts and streams go idle between bursts.
+        let seg_len = 8 * 1024 * 1024u64;
+        let commit_schedule: &[(u32, usize)] = &[
+            (45, 0),
+            (47, 1),
+            (72, 2),
+            (118, 0),
+            (120, 0), // Pipelined ACK burst 200 ms apart on same stream
+            (122, 1),
+            (170, 2),
+            (172, 0),
+            (218, 1),
+            (220, 2),
+        ];
+
+        let mut peak_mbps = 0.0f64;
+        for tick_idx in 1..=230 {
+            for &(t, cid) in commit_schedule {
+                if t == tick_idx {
+                    telem.add_bytes(cid, seg_len);
+                }
+            }
+            let snap = telem.tick(1, SessionState::Stream, true);
+            let mb_per_sec = snap.speed_bps as f64 / 8.0 / 1_000_000.0;
+            if mb_per_sec > peak_mbps {
+                peak_mbps = mb_per_sec;
+            }
+        }
+
+        // True average is ~3.8 MB/s; peak must stay truthful (< 6.0 MB/s), never 17+ MB/s.
+        assert!(
+            (3.0..6.0).contains(&peak_mbps),
+            "expected truthful sender peak in 3.0..6.0 MB/s, got {peak_mbps:.2} MB/s"
+        );
     }
 
     #[test]

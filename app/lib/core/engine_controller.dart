@@ -2391,14 +2391,16 @@ class SecureShareEngineService {
         final found = findOnlinePeerById(tp.peerIdHex, fallbackName: tp.displayName);
         final hasCached = (_cachedTrustedAddrs[tp.peerIdHex]?.isNotEmpty == true);
         final reachable = found != null || hasCached;
+        final displayLabel =
+            (found == null && hasCached) ? '${tp.displayName} (last IP)' : tp.displayName;
         if (found != null) matchedOnlineKeys.add(found.peerIdHex);
         payload.add(<String, Object>{
           'peerId': tp.peerIdHex,
-          'name': tp.displayName,
+          'name': displayLabel,
           'online': reachable,
           'trusted': true,
         });
-        sigParts.add('T:${tp.peerIdHex}:${tp.displayName}:$reachable');
+        sigParts.add('T:${tp.peerIdHex}:$displayLabel:$reachable');
       }
       for (final p in _peersById.values) {
         if (p.addresses.isEmpty || matchedOnlineKeys.contains(p.peerIdHex)) continue;
@@ -2506,6 +2508,43 @@ class SecureShareEngineService {
   }
 
   Future<void> _handleQuickClipboardSend(QuickClipboardSendEvent ev) async {
+    if (ev.peerId.startsWith('addr:')) {
+      final raw = ev.peerId.substring(5).trim();
+      if (raw.isEmpty) return;
+      final colonCount = ':'.allMatches(raw).length;
+      final hasExplicitPort = raw.startsWith('[') ? raw.contains(']:') : colonCount == 1;
+      final hostForPort = (!hasExplicitPort && colonCount > 1 && !raw.startsWith('['))
+          ? '[$raw]'
+          : raw;
+      final candidateAddrs = hasExplicitPort
+          ? <String>[raw]
+          : <String>[
+              '$hostForPort:41330',
+              '$hostForPort:41331',
+              '$hostForPort:41332',
+              '$hostForPort:41333',
+            ];
+      try {
+        final probe = await probePeer(targetAddrs: candidateAddrs, timeoutMs: 3500);
+        final resolved = probe.resolvedAddr.isNotEmpty
+            ? probe.resolvedAddr
+            : candidateAddrs.first;
+        final probedName = probe.displayName?.trim() ?? '';
+        final peerName = probedName.isNotEmpty ? probedName : raw;
+        await sendPendingPayloadToAddrs(
+          payload: ev.payload,
+          targetAddrs: <String>[resolved],
+          peerName: peerName,
+          isClipboard: ev.isClipboard,
+        );
+      } catch (e) {
+        unawaited(SecureSharePlatformChannel.showNotification(
+          title: 'Clipboard send failed',
+          body: 'Could not reach $raw: ${e.toString().replaceFirst('Exception: ', '')}',
+        ));
+      }
+      return;
+    }
     String? fallbackName;
     try {
       final match = listTrustedPeers().where((p) => p.peerIdHex == ev.peerId);

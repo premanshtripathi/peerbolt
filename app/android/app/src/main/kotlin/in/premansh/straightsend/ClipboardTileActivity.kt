@@ -10,6 +10,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
+import android.widget.LinearLayout
+import android.widget.EditText
+import android.text.InputType
 
 class ClipboardTileActivity : Activity() {
     private var handled = false
@@ -133,56 +136,116 @@ class ClipboardTileActivity : Activity() {
     }
 
     private fun showTrustedChooser(
-     text: String?,
-     uris: List<Uri>,
-     isClipboard: Boolean,
-     @Suppress("UNUSED_PARAMETER") allowOpenAppFallback: Boolean
- ) {
-     val peers = TransferPlatformPlugin.getOnlineTrustedPeers()
-     val preview = when {
-         uris.size == 1 -> "1 item"
-         uris.size > 1 -> "${uris.size} items"
-         else -> {
-             val clean = (text ?: "").replace(Regex("\\s+"), " ").trim()
-             if (clean.length > 36) "\"${clean.substring(0, 36)}…\"" else "\"$clean\""
-         }
-     }
+        text: String?,
+        uris: List<Uri>,
+        isClipboard: Boolean,
+        @Suppress("UNUSED_PARAMETER") allowOpenAppFallback: Boolean
+    ) {
+        val peers = TransferPlatformPlugin.getOnlineTrustedPeers()
+        val preview = when {
+            uris.size == 1 -> "1 item"
+            uris.size > 1 -> "${uris.size} items"
+            else -> {
+                val clean = (text ?: "").replace(Regex("\\s+"), " ").trim()
+                if (clean.length > 36) "\"${clean.substring(0, 36)}…\"" else "\"$clean\""
+            }
+        }
 
-     val builder = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-         .setNegativeButton("Cancel") { _, _ -> finish() }
-         .setOnCancelListener { finish() }
+        val builder = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setNegativeButton("Cancel") { _, _ -> finish() }
+            .setOnCancelListener { finish() }
 
-     if (peers.isEmpty()) {
-         builder
-             .setTitle("Send $preview")
-             .setMessage("No online trusted devices nearby.\nOpen Straight Send to send to another device.")
-             .setPositiveButton("Open App") { _, _ ->
-                 forwardToMainActivity(text, uris)
-                 finish()
-             }
-     } else {
-         val labels = peers.map { it.name }.toTypedArray()
-         builder
-             .setTitle("Send $preview to")
-             .setItems(labels) { _, which ->
-                 val target = peers[which]
-                 Toast.makeText(applicationContext, "Sending to ${target.name}…", Toast.LENGTH_SHORT).show()
-                 TransferPlatformPlugin.dispatchQuickClipboardSend(
-                     peerId = target.peerId,
-                     text = text,
-                     uris = uris,
-                     isClipboard = isClipboard
-                 ) {
-                     runOnUiThread { if (!isFinishing) finish() }
-                 }
-             }
-             .setNeutralButton("Open App") { _, _ ->
-                 forwardToMainActivity(text, uris)
-                 finish()
-             }
-     }
-     builder.show()
- }
+        if (peers.isEmpty()) {
+            builder
+                .setTitle("Send $preview")
+                .setMessage("No devices discovered via LAN multicast.\nEnter IP:port directly or open Straight Send.")
+                .setPositiveButton("Enter IP:Port") { _, _ ->
+                    showDirectIpDialog(text, uris, isClipboard, preview)
+                }
+                .setNeutralButton("Open App") { _, _ ->
+                    forwardToMainActivity(text, uris)
+                    finish()
+                }
+        } else {
+            val labels = (peers.map { it.name } + "Enter IP:Port…").toTypedArray()
+            builder
+                .setTitle("Send $preview to")
+                .setItems(labels) { _, which ->
+                    if (which == peers.size) {
+                        showDirectIpDialog(text, uris, isClipboard, preview)
+                        return@setItems
+                    }
+                    val target = peers[which]
+                    Toast.makeText(applicationContext, "Sending to ${target.name}…", Toast.LENGTH_SHORT).show()
+                    TransferPlatformPlugin.dispatchQuickClipboardSend(
+                        peerId = target.peerId,
+                        text = text,
+                        uris = uris,
+                        isClipboard = isClipboard
+                    ) {
+                        runOnUiThread { if (!isFinishing) finish() }
+                    }
+                }
+                .setNeutralButton("Open App") { _, _ ->
+                    forwardToMainActivity(text, uris)
+                    finish()
+                }
+        }
+        builder.show()
+    }
+
+    private fun showDirectIpDialog(
+        text: String?,
+        uris: List<Uri>,
+        isClipboard: Boolean,
+        preview: String
+    ) {
+        val prefs = getSharedPreferences("straightsend_quick_tile", Context.MODE_PRIVATE)
+        val lastEndpoint = prefs.getString("last_direct_endpoint", "") ?: ""
+        val density = resources.displayMetrics.density
+        val padH = (24 * density).toInt()
+        val padV = (8 * density).toInt()
+
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            hint = "192.168.x.x or 192.168.x.x:41330"
+            setSingleLine(true)
+            setText(lastEndpoint)
+            if (lastEndpoint.isNotEmpty()) {
+                selectAll()
+            }
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padH, padV, padH, padV)
+            addView(input)
+        }
+
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Send $preview to IP")
+            .setView(container)
+            .setPositiveButton("Send") { _, _ ->
+                val endpoint = input.text?.toString()?.trim() ?: ""
+                if (endpoint.isEmpty()) {
+                    Toast.makeText(applicationContext, "Enter a valid IP or IP:port", Toast.LENGTH_SHORT).show()
+                    finish()
+                    return@setPositiveButton
+                }
+                prefs.edit().putString("last_direct_endpoint", endpoint).apply()
+                Toast.makeText(applicationContext, "Sending to $endpoint…", Toast.LENGTH_SHORT).show()
+                TransferPlatformPlugin.dispatchQuickClipboardSend(
+                    peerId = "addr:$endpoint",
+                    text = text,
+                    uris = uris,
+                    isClipboard = isClipboard
+                ) {
+                    runOnUiThread { if (!isFinishing) finish() }
+                }
+            }
+            .setNegativeButton("Cancel") { _, _ -> finish() }
+            .setOnCancelListener { finish() }
+            .show()
+    }
 
     private fun forwardToMainActivity(text: String?, uris: List<Uri>) {
         val launch = Intent(this, MainActivity::class.java).apply {

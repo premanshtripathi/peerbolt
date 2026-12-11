@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../l10n/l10n.dart';
 import '../../core/engine_controller.dart';
 import '../../native_channels/platform_channels.dart';
 import 'partial_transfers_screen.dart';
@@ -56,21 +57,22 @@ class _ActivityHubScreenState extends ConsumerState<ActivityHubScreen>
 
     final partialsCount = ref.watch(partialTransfersProvider).length;
 
+    final l10n = context.l10n;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Transfers'),
+        title: Text(l10n.navTransfers),
         bottom: TabBar(
           controller: _tabController,
           tabs: [
-            const Tab(icon: Icon(Icons.history), text: 'History'),
-            const Tab(icon: Icon(Icons.folder_copy_outlined), text: 'Received'),
+            Tab(icon: const Icon(Icons.history), text: l10n.tabHistory),
+            Tab(icon: const Icon(Icons.folder_copy_outlined), text: l10n.tabReceived),
             Tab(
               icon: Badge(
                 isLabelVisible: partialsCount > 0,
                 label: Text('$partialsCount'),
                 child: const Icon(Icons.incomplete_circle),
               ),
-              text: 'Partials',
+              text: l10n.tabPartials,
             ),
           ],
         ),
@@ -514,18 +516,19 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               child: _selectionMode
-                  ? Row(
+                  ? Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 6,
+                      runSpacing: 6,
                       children: [
                         IconButton(
                           icon: const Icon(Icons.close),
                           tooltip: 'Cancel selection',
                           onPressed: _exitSelectionMode,
                         ),
-                        Expanded(
-                          child: Text(
-                            '${selectedRecords.length} selected',
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                          ),
+                        Text(
+                          '${selectedRecords.length} selected',
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
                         ),
                         TextButton(
                           onPressed: () {
@@ -543,7 +546,6 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                             _selectedIds.length == history.length ? 'None' : 'All',
                           ),
                         ),
-                        const SizedBox(width: 4),
                         FilledButton.icon(
                           icon: const Icon(Icons.data_object_rounded, size: 16),
                           label: const Text('JSON'),

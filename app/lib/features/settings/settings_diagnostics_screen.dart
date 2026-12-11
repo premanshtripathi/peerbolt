@@ -571,7 +571,7 @@ class _SettingsDiagnosticsScreenState
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Settings & Diagnostics'),
+        title: Text(context.l10n.settingsTitle),
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),
@@ -951,9 +951,9 @@ class _SettingsDiagnosticsScreenState
             child: ListTile(
               leading: const Icon(Icons.checklist_rtl_rounded, color: Colors.blue),
               title: Text(context.l10n.settingsSetupWizardTitle),
-              subtitle: const Text(
-                'Review notifications, receive folder, local network & battery tips',
-                style: TextStyle(fontSize: 12),
+              subtitle: Text(
+                context.l10n.settingsSetupWizardSubtitle,
+                style: const TextStyle(fontSize: 12),
               ),
               trailing: const Icon(Icons.chevron_right),
               onTap: () {
@@ -999,7 +999,7 @@ class _SettingsDiagnosticsScreenState
           Card(
             child: ListTile(
               leading: const Icon(Icons.privacy_tip_outlined, color: Colors.indigo),
-              title: const Text('Privacy Policy'),
+              title: Text(context.l10n.settingsPrivacyPolicyTitle),
               subtitle: const Text(
                 'Offline-first P2P · Zero third-party sharing · ${BrandConfig.siteDomain}/privacy',
                 style: TextStyle(fontSize: 12),

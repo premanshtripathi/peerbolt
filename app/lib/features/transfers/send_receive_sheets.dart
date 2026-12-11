@@ -163,46 +163,65 @@ Future<void> showSasPairingModal(
 
                 const SizedBox(height: 16),
 
-                // Action Buttons
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: Colors.red,
-                          side: const BorderSide(color: Colors.red),
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                        ),
-                        onPressed: () {
-                          Navigator.pop(ctx);
-                          engine.confirmSas(sasEvent.session, false);
-                        },
-                        child: const Text("Doesn't Match (Block 10m)"),
+                // Action Buttons (stacks on narrow/large-text viewports)
+                LayoutBuilder(
+                  builder: (btnCtx, btnConstraints) {
+                    final l10n = btnCtx.l10n;
+                    final rejectBtn = OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.red,
+                        side: const BorderSide(color: Colors.red),
+                        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: ElevatedButton(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor:
-                              sasEvent.keyChanged ? Colors.deepOrange : Colors.green,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                        ),
-                        onPressed: keyChangeAcknowledged
-                            ? () {
-                                Navigator.pop(ctx);
-                                engine.confirmSas(sasEvent.session, true);
-                              }
-                            : null,
-                        child: Text(
-                          sasEvent.keyChanged
-                              ? 'Trust New Identity'
-                              : 'Codes Match (Verify)',
-                        ),
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        engine.confirmSas(sasEvent.session, false);
+                      },
+                      child: Text(
+                        l10n.sasDoesNotMatchBlock,
+                        textAlign: TextAlign.center,
                       ),
-                    ),
-                  ],
+                    );
+                    final confirmBtn = ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor:
+                            sasEvent.keyChanged ? Colors.deepOrange : Colors.green,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
+                      ),
+                      onPressed: keyChangeAcknowledged
+                          ? () {
+                              Navigator.pop(ctx);
+                              engine.confirmSas(sasEvent.session, true);
+                            }
+                          : null,
+                      child: Text(
+                        sasEvent.keyChanged
+                            ? l10n.sasTrustNewIdentity
+                            : l10n.sasCodesMatchVerify,
+                        textAlign: TextAlign.center,
+                      ),
+                    );
+                    final stackVertical = btnConstraints.maxWidth < 360 ||
+                        MediaQuery.textScalerOf(btnCtx).scale(14) >= 20;
+                    if (stackVertical) {
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          confirmBtn,
+                          const SizedBox(height: 10),
+                          rejectBtn,
+                        ],
+                      );
+                    }
+                    return Row(
+                      children: [
+                        Expanded(child: rejectBtn),
+                        const SizedBox(width: 12),
+                        Expanded(child: confirmBtn),
+                      ],
+                    );
+                  },
                 ),
               ],
             ),
@@ -299,9 +318,12 @@ Future<void> showIncomingOfferSheet(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            offerTitle,
-                            style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                          Semantics(
+                            header: true,
+                            child: Text(
+                              offerTitle,
+                              style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                            ),
                           ),
                           Text(
                             'From: ${offer.senderName}',
@@ -350,39 +372,53 @@ Future<void> showIncomingOfferSheet(
                         ),
                         const Divider(height: 16),
                       ],
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Text('Total Size:'),
-                          Row(
-                            children: [
-                              Text(formattedSize, style: const TextStyle(fontWeight: FontWeight.bold)),
-                              if (!offer.isFinal)
-                                Container(
-                                  margin: const EdgeInsets.only(left: 6),
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: Colors.orange.shade100,
-                                    borderRadius: BorderRadius.circular(8),
+                      SizedBox(
+                        width: double.infinity,
+                        child: Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 8,
+                          runSpacing: 4,
+                          children: [
+                            const Text('Total Size:'),
+                            Wrap(
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 6,
+                              runSpacing: 4,
+                              children: [
+                                Text(formattedSize, style: const TextStyle(fontWeight: FontWeight.bold)),
+                                if (!offer.isFinal)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: Colors.orange.shade100,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: const Text('estimating…', style: TextStyle(fontSize: 10, color: Colors.orange)),
                                   ),
-                                  child: const Text('estimating…', style: TextStyle(fontSize: 10, color: Colors.orange)),
-                                ),
-                            ],
-                          ),
-                        ],
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
                       const SizedBox(height: 6),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(isFolder ? 'Contents:' : 'Files:'),
-                          Text(
-                            isFolder
-                                ? '${offer.totalFiles} ${offer.totalFiles == 1 ? 'file' : 'files'} in ${offer.totalDirs} ${offer.totalDirs == 1 ? 'folder' : 'folders'}'
-                                : '${offer.totalFiles}',
-                            style: const TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                        ],
+                      SizedBox(
+                        width: double.infinity,
+                        child: Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 8,
+                          runSpacing: 4,
+                          children: [
+                            Text(isFolder ? 'Contents:' : 'Files:'),
+                            Text(
+                              isFolder
+                                  ? '${offer.totalFiles} ${offer.totalFiles == 1 ? 'file' : 'files'} in ${offer.totalDirs} ${offer.totalDirs == 1 ? 'folder' : 'folders'}'
+                                  : '${offer.totalFiles}',
+                              style: const TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                          ],
+                        ),
                       ),
                       if (!isFolder) ...[
                         const Divider(height: 16),
@@ -403,14 +439,14 @@ Future<void> showIncomingOfferSheet(
                 const SizedBox(height: 16),
 
                 // Collision Policy Selector (§6.8, §10.3)
-                Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 8,
-                  runSpacing: 4,
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Text(ctx.l10n.offerIfFileExists),
+                    const SizedBox(height: 4),
                     DropdownButton<FfiCollisionPolicy>(
+                      isExpanded: true,
+                      itemHeight: null,
                       value: selectedPolicy,
                       onChanged: (p) {
                         if (p != null) setSheetState(() => selectedPolicy = p);
@@ -418,15 +454,24 @@ Future<void> showIncomingOfferSheet(
                       items: const [
                         DropdownMenuItem(
                           value: FfiCollisionPolicy.autoRename,
-                          child: Text('Auto Rename (name (1))'),
+                          child: Text(
+                            'Auto Rename (name (1))',
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                         DropdownMenuItem(
                           value: FfiCollisionPolicy.overwrite,
-                          child: Text('Overwrite'),
+                          child: Text(
+                            'Overwrite',
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                         DropdownMenuItem(
                           value: FfiCollisionPolicy.skip,
-                          child: Text('Skip Existing'),
+                          child: Text(
+                            'Skip Existing',
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ],
                     ),
@@ -435,64 +480,88 @@ Future<void> showIncomingOfferSheet(
 
                 const SizedBox(height: 20),
 
-                // Accept / Decline Buttons
-                Row(
-                  children: [
-                    OutlinedButton(
+                // Accept / Decline Buttons (wraps cleanly on narrow/large-text viewports)
+                LayoutBuilder(
+                  builder: (btnCtx, btnConstraints) {
+                    final l10n = btnCtx.l10n;
+                    final blockBtn = OutlinedButton(
                       style: OutlinedButton.styleFrom(foregroundColor: Colors.red),
                       onPressed: () {
                         Navigator.pop(ctx);
                         engine.declineOffer(offer.session, blockPeer: true);
                       },
-                      child: const Text('Block'),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () {
-                          Navigator.pop(ctx);
-                          engine.declineOffer(offer.session, blockPeer: false);
-                        },
-                        child: const Text('Decline'),
+                      child: Text(l10n.actionBlock),
+                    );
+                    final declineBtn = OutlinedButton(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        engine.declineOffer(offer.session, blockPeer: false);
+                      },
+                      child: Text(l10n.actionDecline),
+                    );
+                    final acceptBtn = ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.green,
+                        foregroundColor: Colors.white,
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: ElevatedButton(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.green,
-                          foregroundColor: Colors.white,
-                        ),
-                        onPressed: () async {
-                          final (proceed, destDir) =
-                              await engine.prepareReceiveDir(offer.session);
-                          if (!proceed) {
-                            if (ctx.mounted) {
-                              ScaffoldMessenger.of(ctx).showSnackBar(
-                                const SnackBar(
-                                  content: Text(
-                                    'Allow file access to save in Downloads/StraightSend, then tap Accept again.',
-                                  ),
-                                ),
-                              );
-                            }
-                            return;
-                          }
-                          ref.read(appSettingsProvider.notifier).syncFromEngine();
-                          ref.read(partialTransfersProvider.notifier).loadActiveDir();
+                      onPressed: () async {
+                        final (proceed, destDir) =
+                            await engine.prepareReceiveDir(offer.session);
+                        if (!proceed) {
                           if (ctx.mounted) {
-                            Navigator.pop(ctx);
+                            ScaffoldMessenger.of(ctx).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Allow file access to save in Downloads/StraightSend, then tap Accept again.',
+                                ),
+                              ),
+                            );
                           }
-                          engine.acceptOffer(
-                            session: offer.session,
-                            destDir: destDir,
-                            policy: selectedPolicy,
-                          );
-                        },
-                        child: const Text('Accept'),
-                      ),
-                    ),
-                  ],
+                          return;
+                        }
+                        ref.read(appSettingsProvider.notifier).syncFromEngine();
+                        ref.read(partialTransfersProvider.notifier).loadActiveDir();
+                        if (ctx.mounted) {
+                          Navigator.pop(ctx);
+                        }
+                        engine.acceptOffer(
+                          session: offer.session,
+                          destDir: destDir,
+                          policy: selectedPolicy,
+                        );
+                      },
+                      child: Text(l10n.actionAccept),
+                    );
+                    final stackCompact = btnConstraints.maxWidth < 380 ||
+                        MediaQuery.textScalerOf(btnCtx).scale(14) >= 20;
+                    if (stackCompact) {
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          acceptBtn,
+                          const SizedBox(height: 8),
+                          Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              blockBtn,
+                              declineBtn,
+                            ],
+                          ),
+                        ],
+                      );
+                    }
+                    return Row(
+                      children: [
+                        blockBtn,
+                        const SizedBox(width: 8),
+                        Expanded(child: declineBtn),
+                        const SizedBox(width: 8),
+                        Expanded(child: acceptBtn),
+                      ],
+                    );
+                  },
                 ),
                 const SizedBox(height: 6),
                 Align(

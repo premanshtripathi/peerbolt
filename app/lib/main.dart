@@ -255,6 +255,8 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
         if (!mounted) return;
         final l10n = context.l10n;
         final sizeStr = _formatBytes(media.sizeBytes);
+        final alreadySaved =
+            engine.savedClipboardPathForSession(media.session) != null;
         final spec = QuickTextHelper.buildReceivedClipboardMediaNotification(
           media,
           sizeStr,
@@ -264,6 +266,8 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
           bodyOverride: media.itemCount > 1
               ? l10n.itemsAndSize(media.itemCount, sizeStr)
               : '${media.fileName} · $sizeStr',
+          alreadySaved: alreadySaved,
+          copyLabel: l10n.notifActionCopy,
           saveLabel: l10n.actionSave,
           openLabel: l10n.actionOpen,
         );

@@ -1979,4 +1979,41 @@ class AppLocalizationsHi extends AppLocalizations {
   @override
   String get settingsNotificationsRequired =>
       'आने वाले फ़ाइल ऑफर और प्रगति अलर्ट के लिए Android 13+ पर आवश्यक';
+
+  @override
+  String get clipboardImageCopyAction => 'छवि कॉपी करें';
+
+  @override
+  String get clipboardImageCopiedSnack => 'छवि क्लिपबोर्ड में कॉपी की गई।';
+
+  @override
+  String get clipboardImageCopyFailed => 'छवि क्लिपबोर्ड में कॉपी नहीं हो सकी।';
+
+  @override
+  String get clipboardMediaSavedBadge => 'सहेजा गया';
+
+  @override
+  String get clipboardMediaSavedInDownloads => 'StraightSend में सहेजा गया';
+
+  @override
+  String get clipboardImageTempCacheNote =>
+      'अस्थायी कैश में है — StraightSend में रखने के लिए सहेजें पर टैप करें।';
+
+  @override
+  String get clipboardFileAlreadyInDownloads =>
+      'सीधे StraightSend में सहेजा गया।';
+
+  @override
+  String clipboardMediaSavedCount(int count) {
+    return '$count आइटम StraightSend में सहेजे गए';
+  }
+
+  @override
+  String get clipboardMediaReceivedImage => 'प्राप्त क्लिपबोर्ड छवि';
+
+  @override
+  String get clipboardMediaReceivedFiles => 'प्राप्त क्लिपबोर्ड फ़ाइलें';
+
+  @override
+  String get clipboardMediaReceivedFile => 'प्राप्त क्लिपबोर्ड फ़ाइल';
 }

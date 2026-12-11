@@ -1986,4 +1986,47 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get settingsNotificationsRequired =>
       'Required on Android 13+ for incoming file offers and progress alerts';
+
+  @override
+  String get clipboardImageCopyAction => 'Copy Image';
+
+  @override
+  String get clipboardImageCopiedSnack => 'Image copied to clipboard.';
+
+  @override
+  String get clipboardImageCopyFailed => 'Could not copy image to clipboard.';
+
+  @override
+  String get clipboardMediaSavedBadge => 'Saved';
+
+  @override
+  String get clipboardMediaSavedInDownloads => 'Saved in StraightSend';
+
+  @override
+  String get clipboardImageTempCacheNote =>
+      'Cached temporarily — tap Save to keep in StraightSend.';
+
+  @override
+  String get clipboardFileAlreadyInDownloads =>
+      'Saved directly in StraightSend.';
+
+  @override
+  String clipboardMediaSavedCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count items',
+      one: '1 item',
+    );
+    return 'Saved $_temp0 to StraightSend';
+  }
+
+  @override
+  String get clipboardMediaReceivedImage => 'Received Clipboard Image';
+
+  @override
+  String get clipboardMediaReceivedFiles => 'Received Clipboard Files';
+
+  @override
+  String get clipboardMediaReceivedFile => 'Received Clipboard File';
 }

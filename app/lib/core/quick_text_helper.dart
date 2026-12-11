@@ -176,6 +176,8 @@ class QuickTextHelper {
     String sizeLabel, {
     String? titleOverride,
     String? bodyOverride,
+    bool alreadySaved = false,
+    String copyLabel = 'Copy',
     String saveLabel = 'Save',
     String openLabel = 'Open',
   }) {
@@ -187,13 +189,15 @@ class QuickTextHelper {
         (media.itemCount > 1
             ? '${media.itemCount} items · $sizeLabel'
             : '${media.fileName} · $sizeLabel');
+    final actions = <Map<String, String>>[
+      if (media.isImage) {'id': 'copy_clip', 'label': copyLabel},
+      if (!alreadySaved) {'id': 'save_clip', 'label': saveLabel},
+      {'id': 'open_clip', 'label': openLabel},
+    ];
     return ClipboardNotificationSpec(
       title: title,
       body: body,
-      actions: <Map<String, String>>[
-        {'id': 'save_clip', 'label': saveLabel},
-        {'id': 'open_clip', 'label': openLabel},
-      ],
+      actions: actions,
     );
   }
 }

@@ -1,4 +1,7 @@
 #include "flutter_window.h"
+#include <wincodec.h>
+#include <fstream>
+#include <cctype>
 
 #include <optional>
 
@@ -195,6 +198,133 @@ struct ToastActionDispatch {
   int session = 0;
   int notif_id = 0;
 };
+
+static bool WriteWindowsClipboardImage(HWND hwnd, const std::string& utf8_path) {
+  if (utf8_path.empty()) return false;
+  int wlen = MultiByteToWideChar(CP_UTF8, 0, utf8_path.c_str(), -1, nullptr, 0);
+  if (wlen <= 1) return false;
+  std::wstring wpath(static_cast<size_t>(wlen - 1), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, utf8_path.c_str(), -1, &wpath[0], wlen);
+
+  HRESULT co_hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  bool should_uninit = SUCCEEDED(co_hr);
+
+  IWICImagingFactory* factory = nullptr;
+  IWICBitmapDecoder* decoder = nullptr;
+  IWICBitmapFrameDecode* frame = nullptr;
+  IWICFormatConverter* converter = nullptr;
+  bool ok = false;
+
+  HRESULT hr = CoCreateInstance(
+      CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+      IID_PPV_ARGS(&factory));
+  if (SUCCEEDED(hr) && factory) {
+    hr = factory->CreateDecoderFromFilename(
+        wpath.c_str(), nullptr, GENERIC_READ,
+        WICDecodeMetadataCacheOnLoad, &decoder);
+  }
+  if (SUCCEEDED(hr) && decoder) {
+    hr = decoder->GetFrame(0, &frame);
+  }
+  if (SUCCEEDED(hr) && frame) {
+    hr = factory->CreateFormatConverter(&converter);
+  }
+  if (SUCCEEDED(hr) && converter) {
+    hr = converter->Initialize(
+        frame, GUID_WICPixelFormat32bppBGRA,
+        WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom);
+  }
+  UINT width = 0, height = 0;
+  if (SUCCEEDED(hr) && converter) {
+    hr = converter->GetSize(&width, &height);
+  }
+  if (SUCCEEDED(hr) && width > 0 && height > 0 && width <= 16384 && height <= 16384) {
+    const UINT stride = width * 4;
+    const size_t pixel_bytes = static_cast<size_t>(stride) * static_cast<size_t>(height);
+    std::vector<BYTE> top_down(pixel_bytes);
+    hr = converter->CopyPixels(nullptr, stride, static_cast<UINT>(pixel_bytes), top_down.data());
+    if (SUCCEEDED(hr)) {
+      const size_t dib_size = sizeof(BITMAPINFOHEADER) + pixel_bytes;
+      HGLOBAL h_dib = GlobalAlloc(GMEM_MOVEABLE, dib_size);
+      if (h_dib) {
+        BYTE* dst = static_cast<BYTE*>(GlobalLock(h_dib));
+        if (dst) {
+          BITMAPINFOHEADER bih = {};
+          bih.biSize = sizeof(BITMAPINFOHEADER);
+          bih.biWidth = static_cast<LONG>(width);
+          bih.biHeight = static_cast<LONG>(height);
+          bih.biPlanes = 1;
+          bih.biBitCount = 32;
+          bih.biCompression = BI_RGB;
+          bih.biSizeImage = static_cast<DWORD>(pixel_bytes);
+          memcpy(dst, &bih, sizeof(BITMAPINFOHEADER));
+          BYTE* dst_pixels = dst + sizeof(BITMAPINFOHEADER);
+          for (UINT y = 0; y < height; ++y) {
+            memcpy(
+                dst_pixels + static_cast<size_t>(y) * stride,
+                top_down.data() + static_cast<size_t>(height - 1 - y) * stride,
+                stride);
+          }
+          GlobalUnlock(h_dib);
+
+          HGLOBAL h_png = nullptr;
+          if (utf8_path.size() >= 4) {
+            std::string tail = utf8_path.substr(utf8_path.size() - 4);
+            for (auto& c : tail) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+            if (tail == ".png") {
+              std::ifstream ifs(wpath.c_str(), std::ios::binary | std::ios::ate);
+              if (ifs) {
+                auto sz = ifs.tellg();
+                if (sz > 0 && sz <= 64 * 1024 * 1024) {
+                  h_png = GlobalAlloc(GMEM_MOVEABLE, static_cast<size_t>(sz));
+                  if (h_png) {
+                    void* png_ptr = GlobalLock(h_png);
+                    if (png_ptr) {
+                      ifs.seekg(0, std::ios::beg);
+                      ifs.read(static_cast<char*>(png_ptr), sz);
+                      GlobalUnlock(h_png);
+                    } else {
+                      GlobalFree(h_png);
+                      h_png = nullptr;
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          if (OpenClipboard(hwnd)) {
+            EmptyClipboard();
+            if (SetClipboardData(CF_DIB, h_dib) != nullptr) {
+              h_dib = nullptr;
+              ok = true;
+            }
+            if (h_png) {
+              UINT png_fmt = RegisterClipboardFormatW(L"PNG");
+              if (png_fmt != 0 && SetClipboardData(png_fmt, h_png) != nullptr) {
+                h_png = nullptr;
+                ok = true;
+              }
+            }
+            CloseClipboard();
+          }
+          if (h_dib) GlobalFree(h_dib);
+          if (h_png) GlobalFree(h_png);
+        } else {
+          GlobalFree(h_dib);
+        }
+      }
+    }
+  }
+
+  if (converter) converter->Release();
+  if (frame) frame->Release();
+  if (decoder) decoder->Release();
+  if (factory) factory->Release();
+  if (should_uninit) CoUninitialize();
+  return ok;
+}
+
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
 
@@ -481,6 +611,16 @@ bool FlutterWindow::OnCreate() {
           result->Success(flutter::EncodableValue(true));
         } else if (method == "readRichClipboard") {
           result->Success(flutter::EncodableValue(ReadWindowsRichClipboard(GetHandle())));
+        } else if (method == "writeClipboardImage") {
+          std::string path;
+          if (const auto* args = std::get_if<flutter::EncodableMap>(call.arguments())) {
+            auto it = args->find(flutter::EncodableValue("path"));
+            if (it != args->end()) {
+              if (const auto* s = std::get_if<std::string>(&it->second)) path = *s;
+            }
+          }
+          bool ok = WriteWindowsClipboardImage(GetHandle(), path);
+          result->Success(flutter::EncodableValue(ok));
         } else {
           result->NotImplemented();
         }

@@ -462,6 +462,23 @@ class SecureSharePlatformChannel {
     }
   }
 
+  /// Writes an image file at [filePath] into the OS system clipboard across Android, Linux, Windows, and macOS.
+  static Future<bool> writeClipboardImage(String filePath) async {
+    if (filePath.isEmpty) return false;
+    if (!(Platform.isAndroid || Platform.isLinux || Platform.isWindows || Platform.isMacOS)) {
+      return false;
+    }
+    try {
+      return await _channel.invokeMethod<bool>(
+            'writeClipboardImage',
+            {'path': filePath},
+          ) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<RichClipboardPayload> readRichClipboard() async {
     try {
       final raw = await _channel.invokeMapMethod<dynamic, dynamic>('readRichClipboard');

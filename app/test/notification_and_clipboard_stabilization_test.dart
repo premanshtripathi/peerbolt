@@ -1,5 +1,6 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:secureshare/core/engine_controller.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:secureshare/core/quick_text_helper.dart';
@@ -113,7 +114,14 @@ void main() {
       );
       expect(imgSpec.title, 'Clipboard image from Pixel');
       expect(imgSpec.body, 'Clipboard_20261208.png · 240 KB');
-      expect(imgSpec.actions.map((a) => a['id']).toList(), ['save_clip', 'open_clip']);
+      expect(imgSpec.actions.map((a) => a['id']).toList(), ['copy_clip', 'save_clip', 'open_clip']);
+
+      final savedImgSpec = QuickTextHelper.buildReceivedClipboardMediaNotification(
+        imageEvt,
+        '240 KB',
+        alreadySaved: true,
+      );
+      expect(savedImgSpec.actions.map((a) => a['id']).toList(), ['copy_clip', 'open_clip']);
 
       const nonTextEvt = ReceivedClipboardMediaEvent(
         session: 12,
@@ -131,6 +139,60 @@ void main() {
       expect(dropSpec.title, 'Clipboard drop from Laptop');
       expect(dropSpec.body, '3 items · 1.0 MB');
       expect(dropSpec.actions.map((a) => a['id']).toList(), ['save_clip', 'open_clip']);
+
+      final directDropSpec = QuickTextHelper.buildReceivedClipboardMediaNotification(
+        nonTextEvt,
+        '1.0 MB',
+        alreadySaved: true,
+      );
+      expect(directDropSpec.actions.map((a) => a['id']).toList(), ['open_clip']);
+    });
+
+    testWidgets('showReceivedClipboardMediaSheet shows Copy/Save/Open for image and disables Save once saved',
+        (tester) async {
+      const media = ReceivedClipboardMediaEvent(
+        session: 77,
+        senderName: 'Pixel',
+        fileName: 'Clipboard_20261211.png',
+        filePath: '/tmp/nonexistent/Clipboard_20261211.png',
+        sizeBytes: 65536,
+        isImage: true,
+        itemCount: 1,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            savedClipboardPathsProvider.overrideWith(
+              (_) => Stream.value(const {77: '/tmp/StraightSend/Clipboard_20261211.png'}),
+            ),
+          ],
+          child: MaterialApp(
+            home: Consumer(
+              builder: (context, ref, _) => Scaffold(
+                body: Center(
+                  child: ElevatedButton(
+                    onPressed: () => showReceivedClipboardMediaSheet(context, ref, media),
+                    child: const Text('Open Sheet'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open Sheet'));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('clipboard_sheet_copy_image')), findsOneWidget);
+      expect(find.byKey(const Key('clipboard_sheet_save')), findsOneWidget);
+      expect(find.byKey(const Key('clipboard_sheet_open')), findsOneWidget);
+      expect(find.text('Saved'), findsOneWidget);
+      final saveBtn = tester.widget<ButtonStyleButton>(
+        find.byKey(const Key('clipboard_sheet_save')),
+      );
+      expect(saveBtn.onPressed, isNull);
     });
 
     testWidgets('showReceivedClipboardMediaSheet renders non-text clipboard file drop cleanly',

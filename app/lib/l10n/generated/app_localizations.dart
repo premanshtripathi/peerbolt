@@ -3213,6 +3213,72 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Required on Android 13+ for incoming file offers and progress alerts'**
   String get settingsNotificationsRequired;
+
+  /// No description provided for @clipboardImageCopyAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy Image'**
+  String get clipboardImageCopyAction;
+
+  /// No description provided for @clipboardImageCopiedSnack.
+  ///
+  /// In en, this message translates to:
+  /// **'Image copied to clipboard.'**
+  String get clipboardImageCopiedSnack;
+
+  /// No description provided for @clipboardImageCopyFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not copy image to clipboard.'**
+  String get clipboardImageCopyFailed;
+
+  /// No description provided for @clipboardMediaSavedBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved'**
+  String get clipboardMediaSavedBadge;
+
+  /// No description provided for @clipboardMediaSavedInDownloads.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved in StraightSend'**
+  String get clipboardMediaSavedInDownloads;
+
+  /// No description provided for @clipboardImageTempCacheNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Cached temporarily — tap Save to keep in StraightSend.'**
+  String get clipboardImageTempCacheNote;
+
+  /// No description provided for @clipboardFileAlreadyInDownloads.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved directly in StraightSend.'**
+  String get clipboardFileAlreadyInDownloads;
+
+  /// No description provided for @clipboardMediaSavedCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved {count, plural, =1{1 item} other{{count} items}} to StraightSend'**
+  String clipboardMediaSavedCount(int count);
+
+  /// No description provided for @clipboardMediaReceivedImage.
+  ///
+  /// In en, this message translates to:
+  /// **'Received Clipboard Image'**
+  String get clipboardMediaReceivedImage;
+
+  /// No description provided for @clipboardMediaReceivedFiles.
+  ///
+  /// In en, this message translates to:
+  /// **'Received Clipboard Files'**
+  String get clipboardMediaReceivedFiles;
+
+  /// No description provided for @clipboardMediaReceivedFile.
+  ///
+  /// In en, this message translates to:
+  /// **'Received Clipboard File'**
+  String get clipboardMediaReceivedFile;
 }
 
 class _AppLocalizationsDelegate

@@ -171,6 +171,13 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
                 result(self.readRichClipboardInternal())
             }
 
+        case "writeClipboardImage":
+            let args = call.arguments as? [String: Any]
+            let path = (args?["path"] as? String) ?? ""
+            DispatchQueue.main.async {
+                result(self.writeClipboardImageInternal(path: path))
+            }
+
         case "getPublicDownloadsDir":
             if let pw = getpwuid(getuid()), let homePtr = pw.pointee.pw_dir {
                 let realHome = String(cString: homePtr)
@@ -597,6 +604,20 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
     }
 
     // MARK: - Rich Clipboard (Files, Screenshots, Text)
+
+    private func writeClipboardImageInternal(path: String) -> Bool {
+        guard !path.isEmpty, FileManager.default.fileExists(atPath: path) else { return false }
+        let url = URL(fileURLWithPath: path)
+        guard let image = NSImage(contentsOf: url) else { return false }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        var wrote = pb.writeObjects([image])
+        if path.lowercased().hasSuffix(".png"), let data = try? Data(contentsOf: url) {
+            pb.setData(data, forType: .png)
+            wrote = true
+        }
+        return wrote
+    }
 
     private func readRichClipboardInternal() -> [String: Any] {
         let pb = NSPasteboard.general

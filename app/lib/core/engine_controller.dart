@@ -2486,6 +2486,15 @@ class SecureShareEngineService {
           unawaited(SecureSharePlatformChannel.openUrl(url));
         }
         break;
+      case 'copy_clip':
+        final media = _recentClipboardMedia[ev.session];
+        if (media != null && media.isImage) {
+          final targetPath = _savedClipboardPathsBySession[ev.session] ?? media.filePath;
+          if (await File(targetPath).exists()) {
+            unawaited(SecureSharePlatformChannel.writeClipboardImage(targetPath));
+          }
+        }
+        break;
       case 'open_clip':
         final media = _recentClipboardMedia[ev.session];
         if (media != null) {

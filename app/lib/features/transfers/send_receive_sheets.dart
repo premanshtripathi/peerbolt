@@ -746,219 +746,370 @@ Future<void> showReceivedClipboardMediaSheet(
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
     ),
-    builder: (ctx) {
-      final sizeLabel = formatTransferBytes(media.sizeBytes);
-      return SafeArea(
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(
-            24,
-            20,
-            24,
-            24 + MediaQuery.of(ctx).viewInsets.bottom,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  CircleAvatar(
-                    backgroundColor: Theme.of(ctx).colorScheme.primaryContainer,
-                    child: Icon(
-                      media.isImage
-                          ? Icons.image_outlined
-                          : Icons.content_paste_go_rounded,
-                      color: Theme.of(ctx).colorScheme.onPrimaryContainer,
-                    ),
+    builder: (ctx) => _ReceivedClipboardMediaSheet(
+      media: media,
+      parentContext: context,
+    ),
+  );
+}
+
+class _ReceivedClipboardMediaSheet extends ConsumerStatefulWidget {
+  final ReceivedClipboardMediaEvent media;
+  final BuildContext parentContext;
+
+  const _ReceivedClipboardMediaSheet({
+    required this.media,
+    required this.parentContext,
+  });
+
+  @override
+  ConsumerState<_ReceivedClipboardMediaSheet> createState() =>
+      _ReceivedClipboardMediaSheetState();
+}
+
+class _ReceivedClipboardMediaSheetState
+    extends ConsumerState<_ReceivedClipboardMediaSheet> {
+  bool _saving = false;
+  bool _copying = false;
+  bool _copied = false;
+  String? _localSavedPath;
+
+  String? _resolveSavedPath() {
+    final map = ref.watch(savedClipboardPathsProvider).valueOrNull;
+    return _localSavedPath ??
+        map?[widget.media.session] ??
+        ref.read(engineServiceProvider).savedClipboardPathForSession(widget.media.session);
+  }
+
+  void _showNotice(String text, {bool isError = false}) {
+    final targetCtx = widget.parentContext.mounted ? widget.parentContext : context;
+    if (!targetCtx.mounted) return;
+    ScaffoldMessenger.of(targetCtx).showSnackBar(
+      SnackBar(
+        content: Text(text),
+        backgroundColor: isError ? Colors.red : null,
+      ),
+    );
+  }
+
+  Future<void> _handleCopyImage(String activePath) async {
+    if (_copying) return;
+    setState(() => _copying = true);
+    try {
+      final ok = await SecureSharePlatformChannel.writeClipboardImage(activePath);
+      if (!mounted) return;
+      if (ok) {
+        setState(() => _copied = true);
+        _showNotice(context.l10n.clipboardImageCopiedSnack);
+      } else {
+        _showNotice(context.l10n.clipboardImageCopyFailed, isError: true);
+      }
+    } finally {
+      if (mounted) setState(() => _copying = false);
+    }
+  }
+
+  Future<void> _handleSave() async {
+    if (_saving || _resolveSavedPath() != null) return;
+    setState(() => _saving = true);
+    try {
+      final engine = ref.read(engineServiceProvider);
+      final media = widget.media;
+      if (media.itemCount > 1) {
+        final rec = engine.recordForSession(media.session);
+        final srcDir = rec?.destDir ?? File(media.filePath).parent.path;
+        var savedCount = 0;
+        String? firstSaved;
+        if (rec != null) {
+          for (final name in rec.fileNames) {
+            final f = File('$srcDir${Platform.pathSeparator}$name');
+            if (await f.exists()) {
+              final saved = await engine.saveStagedClipboardFileToDownloads(
+                sourcePath: f.path,
+                preferredFileName: name,
+              );
+              firstSaved ??= saved;
+              savedCount++;
+            }
+          }
+        }
+        if (firstSaved != null) {
+          engine.markClipboardSessionSaved(media.session, firstSaved);
+          if (mounted) setState(() => _localSavedPath = firstSaved);
+        }
+        if (mounted) {
+          _showNotice(context.l10n.clipboardMediaSavedCount(savedCount));
+        }
+      } else {
+        final saved = await engine.saveStagedClipboardFileToDownloads(
+          sourcePath: media.filePath,
+          preferredFileName: media.fileName,
+          session: media.session,
+        );
+        if (mounted) {
+          setState(() => _localSavedPath = saved);
+          _showNotice(
+            context.l10n.clipboardMediaSavedTo(
+              saved.split(Platform.pathSeparator).last,
+            ),
+          );
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        _showNotice(context.l10n.clipboardMediaSaveFailed('$e'), isError: true);
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _handleOpen(String activePath) async {
+    final media = widget.media;
+    if (media.itemCount > 1) {
+      await SecureSharePlatformChannel.openFolder(File(activePath).parent.path);
+    } else if (await Directory(activePath).exists()) {
+      await SecureSharePlatformChannel.openFolder(activePath);
+    } else {
+      await SecureSharePlatformChannel.openFile(activePath);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final media = widget.media;
+    final l10n = context.l10n;
+    final cs = Theme.of(context).colorScheme;
+    final savedPath = _resolveSavedPath();
+    final isSaved = savedPath != null;
+    final activePath = savedPath ?? media.filePath;
+    final sizeLabel = formatTransferBytes(media.sizeBytes);
+
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          24,
+          20,
+          24,
+          24 + MediaQuery.of(context).viewInsets.bottom,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                CircleAvatar(
+                  backgroundColor: cs.primaryContainer,
+                  child: Icon(
+                    media.isImage
+                        ? Icons.image_outlined
+                        : Icons.content_paste_go_rounded,
+                    color: cs.onPrimaryContainer,
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          media.isImage
-                              ? 'Received Clipboard Image'
-                              : (media.itemCount > 1
-                                  ? 'Received Clipboard Files'
-                                  : 'Received Clipboard File'),
-                          style: Theme.of(ctx)
-                              .textTheme
-                              .titleMedium
-                              ?.copyWith(fontWeight: FontWeight.bold),
-                        ),
-                        Text(
-                          ctx.l10n.clipboardMediaMeta(media.senderName, sizeLabel),
-                          style: const TextStyle(fontSize: 12, color: Colors.grey),
-                        ),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close),
-                    onPressed: () => Navigator.of(ctx).pop(),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              if (media.isImage)
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(12),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 260),
-                    child: Container(
-                      color: Theme.of(ctx)
-                          .colorScheme
-                          .surfaceContainerHighest
-                          .withValues(alpha: 0.5),
-                      child: Image.file(
-                        File(media.filePath),
-                        fit: BoxFit.contain,
-                        errorBuilder: (_, __, ___) => Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Center(
-                            child: Text(ctx.l10n.clipboardMediaPreviewUnavailable),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                )
-              else
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: Theme.of(ctx)
-                        .colorScheme
-                        .surfaceContainerHighest
-                        .withValues(alpha: 0.6),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Icon(Icons.insert_drive_file_outlined, size: 28),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              media.itemCount > 1
-                                  ? '${media.fileName} (+${media.itemCount - 1} more)'
-                                  : media.fileName,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                                fontSize: 14,
-                              ),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              ctx.l10n.clipboardMediaEphemeralNote,
-                              style: const TextStyle(fontSize: 12, color: Colors.grey),
-                            ),
-                          ],
-                        ),
+                      Text(
+                        media.isImage
+                            ? l10n.clipboardMediaReceivedImage
+                            : (media.itemCount > 1
+                                ? l10n.clipboardMediaReceivedFiles
+                                : l10n.clipboardMediaReceivedFile),
+                        style: Theme.of(context)
+                            .textTheme
+                            .titleMedium
+                            ?.copyWith(fontWeight: FontWeight.bold),
+                      ),
+                      Text(
+                        l10n.clipboardMediaMeta(media.senderName, sizeLabel),
+                        style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
                       ),
                     ],
                   ),
                 ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(
-                    child: FilledButton.icon(
-                      icon: const Icon(Icons.download_rounded, size: 18),
-                      label: Text(ctx.l10n.clipboardMediaSaveToDownloads),
-                      onPressed: () async {
-                        try {
-                          final engine = ref.read(engineServiceProvider);
-                          if (media.itemCount > 1) {
-                            final rec = engine.recordForSession(media.session);
-                            final srcDir = rec?.destDir ?? File(media.filePath).parent.path;
-                            var savedCount = 0;
-                            if (rec != null) {
-                              for (final name in rec.fileNames) {
-                                final f = File('$srcDir${Platform.pathSeparator}$name');
-                                if (await f.exists()) {
-                                  await engine.saveStagedClipboardFileToDownloads(
-                                    sourcePath: f.path,
-                                    preferredFileName: name,
-                                  );
-                                  savedCount++;
-                                }
-                              }
-                            }
-                            if (ctx.mounted) {
-                              Navigator.of(ctx).pop();
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    savedCount > 0
-                                        ? 'Saved $savedCount item${savedCount == 1 ? '' : 's'} to Downloads'
-                                        : 'Opened staging folder',
-                                  ),
-                                ),
-                              );
-                            }
-                          } else {
-                            final saved = await engine.saveStagedClipboardFileToDownloads(
-                              sourcePath: media.filePath,
-                              preferredFileName: media.fileName,
-                            );
-                            if (ctx.mounted) {
-                              Navigator.of(ctx).pop();
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    context.l10n.clipboardMediaSavedTo(
-                                      saved.split(Platform.pathSeparator).last,
-                                    ),
-                                  ),
-                                ),
-                              );
-                            }
-                          }
-                        } catch (e) {
-                          if (ctx.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(context.l10n.clipboardMediaSaveFailed('$e')),
-                                backgroundColor: Colors.red,
-                              ),
-                            );
-                          }
-                        }
-                      },
+                IconButton(
+                  icon: const Icon(Icons.close),
+                  onPressed: () => Navigator.of(context).pop(),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            if (media.isImage) ...[
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 260),
+                  child: Container(
+                    color: cs.surfaceContainerHighest.withValues(alpha: 0.5),
+                    child: Image.file(
+                      File(activePath),
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, __, ___) => Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Center(
+                          child: Text(l10n.clipboardMediaPreviewUnavailable),
+                        ),
+                      ),
                     ),
                   ),
-                  const SizedBox(width: 10),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Icon(
+                    isSaved ? Icons.check_circle_outline : Icons.schedule_outlined,
+                    size: 15,
+                    color: isSaved ? Colors.green : cs.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 6),
                   Expanded(
-                    child: OutlinedButton.icon(
-                      icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                      label: Text(ctx.l10n.actionOpen),
-                      onPressed: () async {
-                        if (media.itemCount > 1) {
-                          await SecureSharePlatformChannel.openFolder(
-                            File(media.filePath).parent.path,
-                          );
-                        } else if (await Directory(media.filePath).exists()) {
-                          await SecureSharePlatformChannel.openFolder(media.filePath);
-                        } else {
-                          await SecureSharePlatformChannel.openFile(media.filePath);
-                        }
-                        if (ctx.mounted) {
-                          Navigator.of(ctx).pop();
-                        }
-                      },
+                    child: Text(
+                      isSaved
+                          ? l10n.clipboardMediaSavedTo(
+                              savedPath.split(Platform.pathSeparator).last,
+                            )
+                          : l10n.clipboardImageTempCacheNote,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: isSaved ? Colors.green : cs.onSurfaceVariant,
+                      ),
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                 ],
               ),
-            ],
-          ),
+            ] else
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerHighest.withValues(alpha: 0.6),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.insert_drive_file_outlined, size: 28),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            media.itemCount > 1
+                                ? '${media.fileName} (+${media.itemCount - 1})'
+                                : media.fileName,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 14,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            isSaved
+                                ? l10n.clipboardFileAlreadyInDownloads
+                                : l10n.clipboardMediaEphemeralNote,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: isSaved ? Colors.green : cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            const SizedBox(height: 16),
+            if (media.isImage)
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      key: const Key('clipboard_sheet_copy_image'),
+                      icon: Icon(
+                        _copied ? Icons.check_rounded : Icons.copy_rounded,
+                        size: 17,
+                      ),
+                      label: Text(
+                        l10n.notifActionCopy,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      onPressed: _copying ? null : () => _handleCopyImage(activePath),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton.icon(
+                      key: const Key('clipboard_sheet_save'),
+                      icon: Icon(
+                        isSaved ? Icons.check_rounded : Icons.download_rounded,
+                        size: 17,
+                      ),
+                      label: Text(
+                        isSaved ? l10n.clipboardMediaSavedBadge : l10n.actionSave,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      onPressed: (isSaved || _saving) ? null : _handleSave,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      key: const Key('clipboard_sheet_open'),
+                      icon: const Icon(Icons.open_in_new_rounded, size: 17),
+                      label: Text(
+                        l10n.actionOpen,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      onPressed: () => _handleOpen(activePath),
+                    ),
+                  ),
+                ],
+              )
+            else
+              Row(
+                children: [
+                  if (!isSaved) ...[
+                    Expanded(
+                      child: FilledButton.icon(
+                        key: const Key('clipboard_sheet_save'),
+                        icon: const Icon(Icons.download_rounded, size: 18),
+                        label: Text(l10n.clipboardMediaSaveToDownloads),
+                        onPressed: _saving ? null : _handleSave,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                  ],
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      key: const Key('clipboard_sheet_open'),
+                      icon: Icon(
+                        media.itemCount > 1
+                            ? Icons.folder_open_rounded
+                            : Icons.open_in_new_rounded,
+                        size: 18,
+                      ),
+                      label: Text(
+                        media.itemCount > 1
+                            ? l10n.activityOpenFolder
+                            : l10n.actionOpen,
+                      ),
+                      onPressed: () => _handleOpen(activePath),
+                    ),
+                  ),
+                ],
+              ),
+          ],
         ),
-      );
-    },
-  );
+      ),
+    );
+  }
 }

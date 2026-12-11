@@ -410,6 +410,70 @@ void rebuild_tray_clipboard_submenu(FlValue* peers_list) {
   gtk_widget_show_all(GTK_WIDGET(g_tray_clipboard_submenu));
 }
 
+static const char* image_mime_for_path(const char* path) {
+  if (path == nullptr) return "image/png";
+  const char* dot = strrchr(path, '.');
+  if (dot == nullptr) return "image/png";
+  if (g_ascii_strcasecmp(dot, ".jpg") == 0 || g_ascii_strcasecmp(dot, ".jpeg") == 0) {
+    return "image/jpeg";
+  }
+  if (g_ascii_strcasecmp(dot, ".webp") == 0) return "image/webp";
+  if (g_ascii_strcasecmp(dot, ".gif") == 0) return "image/gif";
+  if (g_ascii_strcasecmp(dot, ".bmp") == 0) return "image/bmp";
+  return "image/png";
+}
+
+static bool write_linux_clipboard_image(const char* path) {
+  if (path == nullptr || path[0] == '\0') return false;
+  if (!g_file_test(path, G_FILE_TEST_IS_REGULAR)) return false;
+
+  bool ok = false;
+  GError* pb_err = nullptr;
+  GdkPixbuf* pixbuf = gdk_pixbuf_new_from_file(path, &pb_err);
+  if (pb_err != nullptr) g_error_free(pb_err);
+  if (pixbuf != nullptr) {
+    GtkClipboard* cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+    if (cb != nullptr) {
+      gtk_clipboard_set_image(cb, pixbuf);
+      gtk_clipboard_store(cb);
+      ok = true;
+    }
+    g_object_unref(pixbuf);
+  }
+
+  const char* wayland = g_getenv("WAYLAND_DISPLAY");
+  if (wayland != nullptr && wayland[0] != '\0') {
+    gchar* wl_copy = g_find_program_in_path("wl-copy");
+    if (wl_copy != nullptr) {
+      gchar* contents = nullptr;
+      gsize len = 0;
+      if (g_file_get_contents(path, &contents, &len, nullptr) &&
+          contents != nullptr && len > 0 && len <= 64 * 1024 * 1024) {
+        const char* mime = image_mime_for_path(path);
+        const gchar* argv[] = {wl_copy, "--type", mime, nullptr};
+        gint stdin_fd = -1;
+        GError* err = nullptr;
+        if (g_spawn_async_with_pipes(nullptr, const_cast<gchar**>(argv), nullptr,
+                                     G_SPAWN_DEFAULT, nullptr, nullptr, nullptr,
+                                     &stdin_fd, nullptr, nullptr, &err)) {
+          gsize written = 0;
+          while (written < len) {
+            ssize_t n = write(stdin_fd, contents + written, len - written);
+            if (n <= 0) break;
+            written += static_cast<gsize>(n);
+          }
+          close(stdin_fd);
+          ok = (written == len) || ok;
+        }
+        if (err != nullptr) g_error_free(err);
+      }
+      g_free(contents);
+      g_free(wl_copy);
+    }
+  }
+  return ok;
+}
+
 static bool write_linux_clipboard_text(const char* text) {
   if (text == nullptr || text[0] == '\0') return false;
   bool ok = false;
@@ -928,6 +992,18 @@ static void secureshare_method_call_cb(FlMethodChannel* channel,
       }
     }
     bool ok = write_linux_clipboard_text(text);
+    g_autoptr(FlValue) result = fl_value_new_bool(ok);
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+  } else if (strcmp(method, "writeClipboardImage") == 0) {
+    FlValue* args = fl_method_call_get_args(method_call);
+    const char* path = "";
+    if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
+      FlValue* p_val = fl_value_lookup_string(args, "path");
+      if (p_val != nullptr && fl_value_get_type(p_val) == FL_VALUE_TYPE_STRING) {
+        path = fl_value_get_string(p_val);
+      }
+    }
+    bool ok = write_linux_clipboard_image(path);
     g_autoptr(FlValue) result = fl_value_new_bool(ok);
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
   } else if (strcmp(method, "readRichClipboard") == 0) {

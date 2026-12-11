@@ -1522,5 +1522,23 @@
   "trustedSizeLimitQuickPresets": "Quick presets",
   "settingsNotificationsTitle": "Incoming Alerts & Notifications",
   "settingsNotificationsGranted": "Allowed — alerts for offers, pairing codes, and completed transfers",
-  "settingsNotificationsRequired": "Required on Android 13+ for incoming file offers and progress alerts"
+  "settingsNotificationsRequired": "Required on Android 13+ for incoming file offers and progress alerts",
+  "clipboardImageCopyAction": "Copy Image",
+  "clipboardImageCopiedSnack": "Image copied to clipboard.",
+  "clipboardImageCopyFailed": "Could not copy image to clipboard.",
+  "clipboardMediaSavedBadge": "Saved",
+  "clipboardMediaSavedInDownloads": "Saved in StraightSend",
+  "clipboardImageTempCacheNote": "Cached temporarily — tap Save to keep in StraightSend.",
+  "clipboardFileAlreadyInDownloads": "Saved directly in StraightSend.",
+  "clipboardMediaSavedCount": "Saved {count, plural, =1{1 item} other{{count} items}} to StraightSend",
+  "@clipboardMediaSavedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "clipboardMediaReceivedImage": "Received Clipboard Image",
+  "clipboardMediaReceivedFiles": "Received Clipboard Files",
+  "clipboardMediaReceivedFile": "Received Clipboard File"
 }

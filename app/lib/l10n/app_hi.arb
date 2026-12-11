@@ -518,5 +518,16 @@
   "trustedSizeLimitQuickPresets": "त्वरित विकल्प",
   "settingsNotificationsTitle": "आने वाले अलर्ट और सूचनाएँ",
   "settingsNotificationsGranted": "अनुमत — फ़ाइल ऑफर, पेयरिंग कोड और पूर्ण ट्रांसफर के अलर्ट",
-  "settingsNotificationsRequired": "आने वाले फ़ाइल ऑफर और प्रगति अलर्ट के लिए Android 13+ पर आवश्यक"
+  "settingsNotificationsRequired": "आने वाले फ़ाइल ऑफर और प्रगति अलर्ट के लिए Android 13+ पर आवश्यक",
+  "clipboardImageCopyAction": "छवि कॉपी करें",
+  "clipboardImageCopiedSnack": "छवि क्लिपबोर्ड में कॉपी की गई।",
+  "clipboardImageCopyFailed": "छवि क्लिपबोर्ड में कॉपी नहीं हो सकी।",
+  "clipboardMediaSavedBadge": "सहेजा गया",
+  "clipboardMediaSavedInDownloads": "StraightSend में सहेजा गया",
+  "clipboardImageTempCacheNote": "अस्थायी कैश में है — StraightSend में रखने के लिए सहेजें पर टैप करें।",
+  "clipboardFileAlreadyInDownloads": "सीधे StraightSend में सहेजा गया।",
+  "clipboardMediaSavedCount": "{count} आइटम StraightSend में सहेजे गए",
+  "clipboardMediaReceivedImage": "प्राप्त क्लिपबोर्ड छवि",
+  "clipboardMediaReceivedFiles": "प्राप्त क्लिपबोर्ड फ़ाइलें",
+  "clipboardMediaReceivedFile": "प्राप्त क्लिपबोर्ड फ़ाइल"
 }

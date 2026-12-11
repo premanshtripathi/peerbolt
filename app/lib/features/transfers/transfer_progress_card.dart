@@ -788,49 +788,89 @@ class _ControlsRow extends ConsumerWidget {
             );
           }
         } else if (media != null) {
-          actions.add(
-            FilledButton.tonalIcon(
-              icon: const Icon(Icons.download_rounded, size: 16),
-              label: Text(l10n.clipboardMediaSaveToDownloads),
-              onPressed: () async {
-                try {
-                  final saved = await engine.saveStagedClipboardFileToDownloads(
-                    sourcePath: media.filePath,
-                    preferredFileName: media.fileName,
-                  );
+          final savedMap = ref.watch(savedClipboardPathsProvider).valueOrNull;
+          final savedPath = savedMap?[session] ?? engine.savedClipboardPathForSession(session);
+          final isSaved = savedPath != null;
+          final activePath = savedPath ?? media.filePath;
+          if (media.isImage) {
+            actions.add(
+              FilledButton.tonalIcon(
+                icon: const Icon(Icons.copy_rounded, size: 16),
+                label: Text(l10n.clipboardImageCopyAction),
+                onPressed: () async {
+                  final ok = await SecureSharePlatformChannel.writeClipboardImage(activePath);
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
                         content: Text(
-                          l10n.clipboardMediaSavedTo(
-                            saved.split(Platform.pathSeparator).last,
-                          ),
+                          ok ? l10n.clipboardImageCopiedSnack : l10n.clipboardImageCopyFailed,
                         ),
+                        backgroundColor: ok ? null : Colors.red,
                       ),
                     );
                   }
-                } catch (e) {
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(l10n.clipboardMediaSaveFailed('$e')),
-                        backgroundColor: Colors.red,
-                      ),
-                    );
-                  }
-                }
-              },
-            ),
-          );
+                },
+              ),
+            );
+          }
+          if (media.isImage || !isSaved) {
+            actions.add(
+              FilledButton.icon(
+                icon: Icon(
+                  isSaved ? Icons.check_rounded : Icons.download_rounded,
+                  size: 16,
+                ),
+                label: Text(isSaved ? l10n.clipboardMediaSavedBadge : l10n.actionSave),
+                onPressed: isSaved
+                    ? null
+                    : () async {
+                        try {
+                          final saved = await engine.saveStagedClipboardFileToDownloads(
+                            sourcePath: media.filePath,
+                            preferredFileName: media.fileName,
+                            session: session,
+                          );
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  l10n.clipboardMediaSavedTo(
+                                    saved.split(Platform.pathSeparator).last,
+                                  ),
+                                ),
+                              ),
+                            );
+                          }
+                        } catch (e) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(l10n.clipboardMediaSaveFailed('$e')),
+                                backgroundColor: Colors.red,
+                              ),
+                            );
+                          }
+                        }
+                      },
+              ),
+            );
+          }
           actions.add(
             OutlinedButton.icon(
-              icon: const Icon(Icons.open_in_new_rounded, size: 16),
-              label: Text(l10n.actionOpen),
+              icon: Icon(
+                media.itemCount > 1
+                    ? Icons.folder_open_rounded
+                    : Icons.open_in_new_rounded,
+                size: 16,
+              ),
+              label: Text(
+                media.itemCount > 1 ? l10n.activityOpenFolder : l10n.actionOpen,
+              ),
               onPressed: () {
                 if (media.itemCount > 1) {
-                  unawaited(SecureSharePlatformChannel.openFolder(File(media.filePath).parent.path));
+                  unawaited(SecureSharePlatformChannel.openFolder(File(activePath).parent.path));
                 } else {
-                  unawaited(SecureSharePlatformChannel.openFile(media.filePath));
+                  unawaited(SecureSharePlatformChannel.openFile(activePath));
                 }
               },
             ),

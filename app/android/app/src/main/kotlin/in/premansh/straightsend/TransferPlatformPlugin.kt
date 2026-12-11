@@ -250,6 +250,7 @@ class TransferPlatformPlugin :
             }
             "readRichClipboard" -> readRichClipboardInternal(result)
             "writeClipboardText" -> writeClipboardTextInternal(call.argument<String>("text") ?: "", result)
+            "writeClipboardImage" -> writeClipboardImageInternal(call.argument<String>("path") ?: "", result)
             "pickDirectoryZeroCopy" -> pickDirectoryZeroCopyInternal(result)
             "clearPickerCache" -> {
                 context?.let { clearPickerFallbackCacheInternal(it) }
@@ -1422,6 +1423,35 @@ class TransferPlatformPlugin :
     private fun releaseAllStagedFdsInternal() {
         val keys = stagedFds.keys.toList()
         releaseStagedFdsInternal(keys)
+    }
+
+    private fun writeClipboardImageInternal(path: String, result: Result) {
+        val ctx = context?.applicationContext
+        if (ctx == null || path.isEmpty()) {
+            result.success(false)
+            return
+        }
+        val file = File(path)
+        if (!file.exists() || !file.isFile) {
+            result.success(false)
+            return
+        }
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            try {
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                if (cm == null) {
+                    result.success(false)
+                    return@post
+                }
+                val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+                val clip = android.content.ClipData.newUri(ctx.contentResolver, "Straight Send Image", uri)
+                cm.setPrimaryClip(clip)
+                result.success(true)
+            } catch (e: Exception) {
+                android.util.Log.w("StraightSendClip", "writeClipboardImage failed: ${e.message}")
+                result.success(false)
+            }
+        }
     }
 
     private fun writeClipboardTextInternal(text: String, result: Result) {

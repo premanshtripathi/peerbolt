@@ -457,7 +457,7 @@ class SsFfiBindings {
     }
   }
 
-  /// Parses an `ss1://j?...` QR pairing URI into structured parameters.
+  /// Parses an `stsend://j?...` QR pairing URI into structured parameters.
   FfiQrInfo parseQrUri(String uri) {
     final cstr = uri.toNativeUtf8();
     try {

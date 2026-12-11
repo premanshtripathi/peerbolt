@@ -725,6 +725,149 @@ void FlutterWindow::ShowTrayBalloonFallback(const std::string& title,
   Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 
+namespace {
+
+struct TrayCodePromptState {
+  HWND edit = nullptr;
+  std::wstring result;
+  bool accepted = false;
+  bool done = false;
+};
+
+std::string TrayWideToUtf8(const std::wstring& w) {
+  if (w.empty()) return {};
+  int needed = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()),
+                                   nullptr, 0, nullptr, nullptr);
+  if (needed <= 0) return {};
+  std::string out(static_cast<size_t>(needed), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()),
+                      out.data(), needed, nullptr, nullptr);
+  return out;
+}
+
+LRESULT CALLBACK TrayCodePromptProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+  auto* st = reinterpret_cast<TrayCodePromptState*>(
+      GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+  switch (msg) {
+    case WM_CREATE: {
+      auto* cs = reinterpret_cast<CREATESTRUCTW*>(lp);
+      SetWindowLongPtrW(hwnd, GWLP_USERDATA,
+                        reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
+      return 0;
+    }
+    case WM_COMMAND: {
+      const WORD id = LOWORD(wp);
+      if (st && id == IDOK) {
+        int len = GetWindowTextLengthW(st->edit);
+        if (len > 0) {
+          std::wstring buf(static_cast<size_t>(len + 1), L'\0');
+          GetWindowTextW(st->edit, buf.data(), len + 1);
+          buf.resize(static_cast<size_t>(len));
+          st->result = buf;
+        }
+        st->accepted = true;
+        st->done = true;
+        DestroyWindow(hwnd);
+        return 0;
+      }
+      if (st && id == IDCANCEL) {
+        st->accepted = false;
+        st->done = true;
+        DestroyWindow(hwnd);
+        return 0;
+      }
+      break;
+    }
+    case WM_CLOSE:
+      if (st) {
+        st->accepted = false;
+        st->done = true;
+      }
+      DestroyWindow(hwnd);
+      return 0;
+  }
+  return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+bool PromptTrayClipboardCodeWin32(std::string* out_utf8) {
+  static std::wstring last_code;
+  static bool registered = false;
+  constexpr wchar_t kClassName[] = L"StraightSendTrayCodePrompt";
+  HINSTANCE hinst = GetModuleHandleW(nullptr);
+  if (!registered) {
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = TrayCodePromptProc;
+    wc.hInstance = hinst;
+    wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+    wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+    wc.lpszClassName = kClassName;
+    if (RegisterClassW(&wc) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS) {
+      registered = true;
+    }
+  }
+
+  constexpr int kW = 380;
+  constexpr int kH = 152;
+  int x = (GetSystemMetrics(SM_CXSCREEN) - kW) / 2;
+  int y = (GetSystemMetrics(SM_CYSCREEN) - kH) / 2;
+
+  TrayCodePromptState st;
+  HWND dlg = CreateWindowExW(
+      WS_EX_TOPMOST | WS_EX_DLGMODALFRAME,
+      kClassName,
+      L"Send Clipboard by Code or IP",
+      WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+      x, y, kW, kH,
+      nullptr, nullptr, hinst, &st);
+  if (!dlg) return false;
+
+  HFONT font = static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
+  HWND lbl = CreateWindowExW(
+      0, L"STATIC", L"Enter 6-digit PIN, ST- code, or IP:port:",
+      WS_CHILD | WS_VISIBLE,
+      14, 14, kW - 36, 20, dlg, nullptr, hinst, nullptr);
+  st.edit = CreateWindowExW(
+      WS_EX_CLIENTEDGE, L"EDIT", last_code.c_str(),
+      WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+      14, 38, kW - 36, 24, dlg, reinterpret_cast<HMENU>(1001), hinst, nullptr);
+  HWND btn_ok = CreateWindowExW(
+      0, L"BUTTON", L"Send",
+      WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
+      kW - 186, 76, 76, 26, dlg, reinterpret_cast<HMENU>(IDOK), hinst, nullptr);
+  HWND btn_cancel = CreateWindowExW(
+      0, L"BUTTON", L"Cancel",
+      WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+      kW - 100, 76, 76, 26, dlg, reinterpret_cast<HMENU>(IDCANCEL), hinst, nullptr);
+
+  SendMessageW(lbl, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+  SendMessageW(st.edit, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+  SendMessageW(btn_ok, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+  SendMessageW(btn_cancel, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+
+  SetForegroundWindow(dlg);
+  SetFocus(st.edit);
+  SendMessageW(st.edit, EM_SETSEL, 0, -1);
+
+  MSG msg;
+  while (!st.done && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    if (!IsDialogMessageW(dlg, &msg)) {
+      TranslateMessage(&msg);
+      DispatchMessageW(&msg);
+    }
+  }
+
+  if (!st.accepted) return false;
+  auto trimmed = st.result;
+  while (!trimmed.empty() && iswspace(trimmed.front())) trimmed.erase(trimmed.begin());
+  while (!trimmed.empty() && iswspace(trimmed.back())) trimmed.pop_back();
+  if (trimmed.empty()) return false;
+  last_code = trimmed;
+  *out_utf8 = TrayWideToUtf8(trimmed);
+  return !out_utf8->empty();
+}
+
+}  // namespace
+
 void FlutterWindow::ShowTrayContextMenu(HWND hwnd) {
   HMENU menu = CreatePopupMenu();
   if (!menu) return;
@@ -734,6 +877,7 @@ void FlutterWindow::ShowTrayContextMenu(HWND hwnd) {
 
   HMENU clip_menu = CreatePopupMenu();
   if (clip_menu) {
+    constexpr UINT kTrayMenuClipboardCodeId = 41999;
     if (tray_clipboard_peers_.empty()) {
       AppendMenuW(clip_menu, MF_STRING | MF_GRAYED, 0,
                   L"No online trusted peers");
@@ -745,6 +889,9 @@ void FlutterWindow::ShowTrayContextMenu(HWND hwnd) {
                     label.c_str());
       }
     }
+    AppendMenuW(clip_menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(clip_menu, MF_STRING, kTrayMenuClipboardCodeId,
+                L"Enter Code / IP\u2026");
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(clip_menu),
                 L"Send Clipboard");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -765,6 +912,16 @@ void FlutterWindow::ShowTrayContextMenu(HWND hwnd) {
     force_quit_ = true;
     RemoveSystemTray();
     PostMessage(hwnd, WM_CLOSE, 0, 0);
+  } else if (cmd == 41999) {
+    std::string code_utf8;
+    if (PromptTrayClipboardCodeWin32(&code_utf8) && native_channel_) {
+      flutter::EncodableMap args;
+      args[flutter::EncodableValue("peerId")] =
+          flutter::EncodableValue("code:" + code_utf8);
+      native_channel_->InvokeMethod(
+          "onTraySendClipboard",
+          std::make_unique<flutter::EncodableValue>(args));
+    }
   } else if (cmd >= kTrayMenuClipboardBaseId &&
              cmd < kTrayMenuClipboardBaseId + tray_clipboard_peers_.size()) {
     size_t idx = static_cast<size_t>(cmd - kTrayMenuClipboardBaseId);

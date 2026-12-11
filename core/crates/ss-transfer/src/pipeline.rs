@@ -1827,8 +1827,17 @@ async fn flush_group_commit_if_needed(
         };
 
         if s.pending_flush.is_none() {
-            let needs_flush = s.unflushed_bytes >= 128 * 1024 * 1024
-                || s.last_flush.elapsed() >= Duration::from_secs(3);
+            #[cfg(target_os = "android")]
+            const PERIODIC_FLUSH_BYTES: usize = 16 * 1024 * 1024;
+            #[cfg(target_os = "android")]
+            const PERIODIC_FLUSH_INTERVAL: Duration = Duration::from_secs(1);
+            #[cfg(not(target_os = "android"))]
+            const PERIODIC_FLUSH_BYTES: usize = 64 * 1024 * 1024;
+            #[cfg(not(target_os = "android"))]
+            const PERIODIC_FLUSH_INTERVAL: Duration = Duration::from_secs(2);
+
+            let needs_flush = s.unflushed_bytes >= PERIODIC_FLUSH_BYTES
+                || s.last_flush.elapsed() >= PERIODIC_FLUSH_INTERVAL;
 
             if needs_flush && !(s.unflushed_bytes == 0 && s.pending_records.is_empty()) {
                 let touched_sink_arcs: Vec<SharedSink> = s

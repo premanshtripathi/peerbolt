@@ -2021,4 +2021,7 @@ class AppLocalizationsHi extends AppLocalizations {
   String notifCopiedImageTitle(String sender) {
     return '$sender से छवि कॉपी की गई';
   }
+
+  @override
+  String get transferBadgeFinalizing => 'सहेजा जा रहा…';
 }

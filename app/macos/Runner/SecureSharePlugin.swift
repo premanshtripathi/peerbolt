@@ -359,19 +359,44 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
             let empty = NSMenuItem(title: "No online trusted peers", action: nil, keyEquivalent: "")
             empty.isEnabled = false
             sub.addItem(empty)
-            return
+        } else {
+            for peer in trayClipboardPeers {
+                let item = NSMenuItem(title: peer.name, action: #selector(handleTraySendClipboard(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = peer.id
+                sub.addItem(item)
+            }
         }
-        for peer in trayClipboardPeers {
-            let item = NSMenuItem(title: peer.name, action: #selector(handleTraySendClipboard(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = peer.id
-            sub.addItem(item)
-        }
+        sub.addItem(NSMenuItem.separator())
+        let codeItem = NSMenuItem(title: "Enter Code / IP…", action: #selector(handleTraySendClipboardByCode), keyEquivalent: "")
+        codeItem.target = self
+        sub.addItem(codeItem)
     }
 
     @objc private func handleTraySendClipboard(_ sender: NSMenuItem) {
         guard let peerId = sender.representedObject as? String, !peerId.isEmpty else { return }
         channel?.invokeMethod("onTraySendClipboard", arguments: ["peerId": peerId])
+    }
+
+    @objc private func handleTraySendClipboardByCode() {
+        let alert = NSAlert()
+        alert.messageText = "Send Clipboard by Code or IP"
+        alert.informativeText = "Enter a 6-digit PIN, ST- code, stsend:// URI, or IP:port:"
+        alert.addButton(withTitle: "Send")
+        alert.addButton(withTitle: "Cancel")
+        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
+        input.placeholderString = "084-073, ST-..., or 192.168.x.x"
+        input.stringValue = UserDefaults.standard.string(forKey: "st_last_clip_code") ?? ""
+        alert.accessoryView = input
+        NSApp.activate(ignoringOtherApps: true)
+        alert.window.initialFirstResponder = input
+        if alert.runModal() == .alertFirstButtonReturn {
+            let raw = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !raw.isEmpty {
+                UserDefaults.standard.set(raw, forKey: "st_last_clip_code")
+                channel?.invokeMethod("onTraySendClipboard", arguments: ["peerId": "code:\(raw)"])
+            }
+        }
     }
 
     // MARK: - Actionable Native Notifications (Phase 2A)

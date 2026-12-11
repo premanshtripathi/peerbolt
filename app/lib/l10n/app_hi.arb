@@ -530,5 +530,6 @@
   "clipboardMediaReceivedImage": "प्राप्त क्लिपबोर्ड छवि",
   "clipboardMediaReceivedFiles": "प्राप्त क्लिपबोर्ड फ़ाइलें",
   "clipboardMediaReceivedFile": "प्राप्त क्लिपबोर्ड फ़ाइल",
-  "notifCopiedImageTitle": "{sender} से छवि कॉपी की गई"
+  "notifCopiedImageTitle": "{sender} से छवि कॉपी की गई",
+  "transferBadgeFinalizing": "सहेजा जा रहा…"
 }

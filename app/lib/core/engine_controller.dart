@@ -16,6 +16,7 @@ import 'update_checker.dart';
 import 'anonymous_stats.dart';
 import 'brand_config.dart';
 import 'diagnostics_export.dart';
+import 'pairing_code.dart';
 import 'quick_text_helper.dart';
 import 'share_intent_model.dart';
 import 'speed_units.dart';
@@ -1928,6 +1929,12 @@ class SecureShareEngineService {
           _syncTransferKeepAlive();
           break;
         case FfiSessionState.verifying:
+          // All payload bytes have transferred; stop transfer clock before final
+          // disk fdatasync/rename so Android flash flushing doesn't drag down Avg Speed.
+          _sessionEndTimes.putIfAbsent(event.session, () => DateTime.now());
+          _activeTransferSessions.add(event.session);
+          _syncTransferKeepAlive();
+          break;
         case FfiSessionState.reconnecting:
           _activeTransferSessions.add(event.session);
           _syncTransferKeepAlive();
@@ -2107,6 +2114,8 @@ class SecureShareEngineService {
           _sessionStartTimes.putIfAbsent(tick.session, () => DateTime.now());
         } else if (tick.state == FfiSessionState.manifest) {
           _sessionManifestTimes.putIfAbsent(tick.session, () => DateTime.now());
+        } else if (tick.state == FfiSessionState.verifying) {
+          _sessionEndTimes.putIfAbsent(tick.session, () => DateTime.now());
         }
         if (tick.bytesDone > 0) {
           _sessionLastBytes[tick.session] = tick.bytesDone;
@@ -2467,6 +2476,7 @@ class SecureShareEngineService {
     required PendingSharePayload payload,
     required List<String> targetAddrs,
     required String peerName,
+    String? qrUri,
     bool isClipboard = false,
   }) async {
     int? lastSession;
@@ -2475,19 +2485,21 @@ class SecureShareEngineService {
           ? await SecureSharePlatformChannel.detachStagedFds(payload.fdTokens)
           : const <FfiFdSourceItem>[];
       lastSession = sendFiles(
-        targetAddrs: targetAddrs,
+        targetAddrs: qrUri != null ? const <String>[] : targetAddrs,
         paths: payload.paths,
         fdItems: fdItems,
+        qrUri: qrUri,
         peerName: peerName,
         isClipboard: isClipboard,
       );
     } else if (payload.memoryBlobs.isNotEmpty) {
       for (final blob in payload.memoryBlobs) {
         lastSession = sendMemoryBlob(
-          targetAddrs: targetAddrs,
+          targetAddrs: qrUri != null ? const <String>[] : targetAddrs,
           name: blob.name,
           bytes: blob.bytes,
           mtimeNs: blob.mtimeNs == 0 ? null : blob.mtimeNs,
+          qrUri: qrUri,
           peerName: peerName,
           isClipboard: true,
         );
@@ -2497,9 +2509,10 @@ class SecureShareEngineService {
       final bytes = Uint8List.fromList(utf8.encode(trimmed));
       final filename = QuickTextHelper.buildTieredTextFilename(DateTime.now(), bytes.length);
       lastSession = sendMemoryBlob(
-        targetAddrs: targetAddrs,
+        targetAddrs: qrUri != null ? const <String>[] : targetAddrs,
         name: filename,
         bytes: bytes,
+        qrUri: qrUri,
         peerName: peerName,
         isClipboard: true,
       );
@@ -2507,42 +2520,101 @@ class SecureShareEngineService {
     return lastSession;
   }
 
-  Future<void> _handleQuickClipboardSend(QuickClipboardSendEvent ev) async {
-    if (ev.peerId.startsWith('addr:')) {
-      final raw = ev.peerId.substring(5).trim();
-      if (raw.isEmpty) return;
-      final colonCount = ':'.allMatches(raw).length;
-      final hasExplicitPort = raw.startsWith('[') ? raw.contains(']:') : colonCount == 1;
-      final hostForPort = (!hasExplicitPort && colonCount > 1 && !raw.startsWith('['))
-          ? '[$raw]'
-          : raw;
-      final candidateAddrs = hasExplicitPort
-          ? <String>[raw]
-          : <String>[
-              '$hostForPort:41330',
-              '$hostForPort:41331',
-              '$hostForPort:41332',
-              '$hostForPort:41333',
-            ];
-      try {
-        final probe = await probePeer(targetAddrs: candidateAddrs, timeoutMs: 3500);
-        final resolved = probe.resolvedAddr.isNotEmpty
-            ? probe.resolvedAddr
-            : candidateAddrs.first;
-        final probedName = probe.displayName?.trim() ?? '';
-        final peerName = probedName.isNotEmpty ? probedName : raw;
-        await sendPendingPayloadToAddrs(
-          payload: ev.payload,
-          targetAddrs: <String>[resolved],
-          peerName: peerName,
-          isClipboard: ev.isClipboard,
-        );
-      } catch (e) {
-        unawaited(SecureSharePlatformChannel.showNotification(
-          title: 'Clipboard send failed',
-          body: 'Could not reach $raw: ${e.toString().replaceFirst('Exception: ', '')}',
-        ));
+  Future<List<String>> _localIpv4HintsForPairingCode() async {
+    final out = <String>{};
+    try {
+      final ifaces = await NetworkInterface.list(
+        includeLoopback: false,
+        type: InternetAddressType.IPv4,
+      );
+      for (final nic in ifaces) {
+        for (final addr in nic.addresses) {
+          if (PairingCode.isUsableLanIpv4(addr.address)) {
+            out.add(addr.address);
+          }
+        }
       }
+    } catch (_) {}
+    return out.toList();
+  }
+
+  Future<void> _sendClipboardByDirectInput({
+    required String rawInput,
+    required PendingSharePayload payload,
+    required bool isClipboard,
+  }) async {
+    final raw = rawInput.trim();
+    if (raw.isEmpty) return;
+
+    final localIps = await _localIpv4HintsForPairingCode();
+    final resolvedCode = PairingCode.resolveInput(raw, localIpv4Addrs: localIps);
+
+    List<String> candidateAddrs = const <String>[];
+    String? qrUri;
+    if (resolvedCode != null) {
+      qrUri = resolvedCode.qrUri;
+      candidateAddrs = resolvedCode.targetAddrs;
+      if (candidateAddrs.isEmpty && qrUri != null) {
+        final qp = Uri.tryParse(qrUri)?.queryParameters;
+        final ip = qp?['ip']?.trim();
+        final port = qp?['port']?.trim() ?? qp?['p']?.trim() ?? '${PairingCode.basePort}';
+        if (ip != null && ip.isNotEmpty) {
+          candidateAddrs = <String>[ip.contains(':') ? '[$ip]:$port' : '$ip:$port'];
+        }
+      }
+    } else if (PairingCode.isUsableLanIpv4(raw)) {
+      candidateAddrs = <String>[
+        '$raw:41330',
+        '$raw:41331',
+        '$raw:41332',
+        '$raw:41333',
+      ];
+    } else if (raw.contains(':') && !raw.startsWith('127.')) {
+      candidateAddrs = <String>[raw];
+    }
+
+    if (candidateAddrs.isEmpty && qrUri == null) {
+      unawaited(SecureSharePlatformChannel.showNotification(
+        title: 'Invalid code or IP',
+        body: 'Enter a 6-digit PIN (e.g. 084-073), ST- code, stsend:// URI, or LAN IP:port.',
+      ));
+      return;
+    }
+
+    try {
+      String peerName = raw;
+      List<String> sendAddrs = candidateAddrs;
+      if (candidateAddrs.isNotEmpty) {
+        final probe = await probePeer(targetAddrs: candidateAddrs, timeoutMs: 3500);
+        if (probe.resolvedAddr.isNotEmpty) {
+          sendAddrs = <String>[probe.resolvedAddr];
+        }
+        final probedName = probe.displayName?.trim() ?? '';
+        if (probedName.isNotEmpty) peerName = probedName;
+      }
+      await sendPendingPayloadToAddrs(
+        payload: payload,
+        targetAddrs: sendAddrs,
+        peerName: peerName,
+        qrUri: qrUri,
+        isClipboard: isClipboard,
+      );
+    } catch (e) {
+      unawaited(SecureSharePlatformChannel.showNotification(
+        title: 'Clipboard send failed',
+        body: 'Could not reach $raw: ${e.toString().replaceFirst('Exception: ', '')}',
+      ));
+    }
+  }
+
+  Future<void> _handleQuickClipboardSend(QuickClipboardSendEvent ev) async {
+    if (ev.peerId.startsWith('code:') || ev.peerId.startsWith('addr:')) {
+      final raw = ev.peerId.substring(5).trim();
+      await _sendClipboardByDirectInput(
+        rawInput: raw,
+        payload: ev.payload,
+        isClipboard: ev.isClipboard,
+      );
       return;
     }
     String? fallbackName;
@@ -2578,6 +2650,25 @@ class SecureShareEngineService {
   }
 
   Future<void> _handleTraySendClipboard(String peerIdHex) async {
+    if (peerIdHex.startsWith('code:') || peerIdHex.startsWith('addr:')) {
+      final raw = peerIdHex.substring(5).trim();
+      if (raw.isEmpty) return;
+      final rich = await SecureSharePlatformChannel.readRichClipboard();
+      final payload = rich.toPendingSharePayload();
+      if (rich.isEmpty || payload == null || payload.isEmpty) {
+        unawaited(SecureSharePlatformChannel.showNotification(
+          title: 'Clipboard empty',
+          body: 'Copy text, an image, or files before sending from the tray.',
+        ));
+        return;
+      }
+      await _sendClipboardByDirectInput(
+        rawInput: raw,
+        payload: payload,
+        isClipboard: true,
+      );
+      return;
+    }
     final onlinePeer = findOnlinePeerById(peerIdHex);
     final cachedAddrs = _cachedTrustedAddrs[peerIdHex];
     final targetAddrs = (onlinePeer != null && onlinePeer.addresses.isNotEmpty)

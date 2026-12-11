@@ -1548,5 +1548,6 @@
         "type": "String"
       }
     }
-  }
+  },
+  "transferBadgeFinalizing": "Saving…"
 }

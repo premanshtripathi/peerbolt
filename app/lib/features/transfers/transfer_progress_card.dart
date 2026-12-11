@@ -215,6 +215,23 @@ class _HeaderRow extends ConsumerWidget {
               ),
             ),
           )
+        else if (state == FfiSessionState.verifying)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: Colors.teal.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: Colors.teal.withValues(alpha: 0.4)),
+            ),
+            child: Text(
+              l10n.transferBadgeFinalizing,
+              style: const TextStyle(
+                fontWeight: FontWeight.bold,
+                fontSize: 12,
+                color: Colors.teal,
+              ),
+            ),
+          )
         else
           const _SpeedBadge(),
       ],
@@ -412,6 +429,7 @@ class _StatsRow extends ConsumerWidget {
               formatDurationMs(outcome.durationMs),
             )
           : l10n.transferStatsCompleted,
+      FfiSessionState.verifying => l10n.transferVerifyingIntegrity,
       FfiSessionState.cancelled => l10n.transferStatsCancelled,
       FfiSessionState.failed => l10n.transferStatsFailed,
       _ => eta == null

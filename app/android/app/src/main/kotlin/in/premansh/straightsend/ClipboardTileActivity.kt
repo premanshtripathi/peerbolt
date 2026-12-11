@@ -158,8 +158,8 @@ class ClipboardTileActivity : Activity() {
         if (peers.isEmpty()) {
             builder
                 .setTitle("Send $preview")
-                .setMessage("No devices discovered via LAN multicast.\nEnter IP:port directly or open Straight Send.")
-                .setPositiveButton("Enter IP:Port") { _, _ ->
+                .setMessage("No devices discovered via LAN multicast.\nEnter a 6-digit PIN, ST- code, or IP:port directly.")
+                .setPositiveButton("Enter Code / IP") { _, _ ->
                     showDirectIpDialog(text, uris, isClipboard, preview)
                 }
                 .setNeutralButton("Open App") { _, _ ->
@@ -167,7 +167,7 @@ class ClipboardTileActivity : Activity() {
                     finish()
                 }
         } else {
-            val labels = (peers.map { it.name } + "Enter IP:Port…").toTypedArray()
+            val labels = (peers.map { it.name } + "Enter Code / IP…").toTypedArray()
             builder
                 .setTitle("Send $preview to")
                 .setItems(labels) { _, which ->
@@ -208,7 +208,7 @@ class ClipboardTileActivity : Activity() {
 
         val input = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            hint = "192.168.x.x or 192.168.x.x:41330"
+            hint = "6-digit PIN, ST- code, or IP:port"
             setSingleLine(true)
             setText(lastEndpoint)
             if (lastEndpoint.isNotEmpty()) {
@@ -222,19 +222,19 @@ class ClipboardTileActivity : Activity() {
         }
 
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Send $preview to IP")
+            .setTitle("Send $preview by Code or IP")
             .setView(container)
             .setPositiveButton("Send") { _, _ ->
                 val endpoint = input.text?.toString()?.trim() ?: ""
                 if (endpoint.isEmpty()) {
-                    Toast.makeText(applicationContext, "Enter a valid IP or IP:port", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(applicationContext, "Enter a PIN, ST- code, or IP:port", Toast.LENGTH_SHORT).show()
                     finish()
                     return@setPositiveButton
                 }
                 prefs.edit().putString("last_direct_endpoint", endpoint).apply()
                 Toast.makeText(applicationContext, "Sending to $endpoint…", Toast.LENGTH_SHORT).show()
                 TransferPlatformPlugin.dispatchQuickClipboardSend(
-                    peerId = "addr:$endpoint",
+                    peerId = "code:$endpoint",
                     text = text,
                     uris = uris,
                     isClipboard = isClipboard

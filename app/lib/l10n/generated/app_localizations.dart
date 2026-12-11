@@ -3285,6 +3285,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Copied image from {sender}'**
   String notifCopiedImageTitle(String sender);
+
+  /// No description provided for @transferBadgeFinalizing.
+  ///
+  /// In en, this message translates to:
+  /// **'Saving…'**
+  String get transferBadgeFinalizing;
 }
 
 class _AppLocalizationsDelegate

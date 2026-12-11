@@ -353,6 +353,8 @@ void show_main_window() {
 GtkWidget* g_tray_clipboard_item = nullptr;
 GtkMenu* g_tray_clipboard_submenu = nullptr;
 
+char* g_last_tray_clipboard_code = nullptr;
+
 void on_tray_send_clipboard_clicked(GtkMenuItem* item, gpointer user_data) {
   const char* peer_id =
       static_cast<const char*>(g_object_get_data(G_OBJECT(item), "peer_id"));
@@ -361,6 +363,59 @@ void on_tray_send_clipboard_clicked(GtkMenuItem* item, gpointer user_data) {
   fl_value_set_string_take(args, "peerId", fl_value_new_string(peer_id));
   fl_method_channel_invoke_method(g_native_channel, "onTraySendClipboard", args,
                                   nullptr, nullptr, nullptr);
+}
+
+void on_tray_send_clipboard_code_clicked(GtkMenuItem* item, gpointer user_data) {
+  if (g_native_channel == nullptr) return;
+  GtkWidget* dialog = gtk_dialog_new_with_buttons(
+      "Send Clipboard by Code or IP",
+      nullptr,
+      GTK_DIALOG_DESTROY_WITH_PARENT,
+      "_Cancel", GTK_RESPONSE_CANCEL,
+      "_Send", GTK_RESPONSE_ACCEPT,
+      nullptr);
+  gtk_dialog_set_default_response(GTK_DIALOG(dialog), GTK_RESPONSE_ACCEPT);
+  gtk_window_set_position(GTK_WINDOW(dialog), GTK_WIN_POS_CENTER);
+  gtk_window_set_keep_above(GTK_WINDOW(dialog), TRUE);
+  gtk_window_set_default_size(GTK_WINDOW(dialog), 360, -1);
+
+  GtkWidget* content = gtk_dialog_get_content_area(GTK_DIALOG(dialog));
+  gtk_container_set_border_width(GTK_CONTAINER(content), 12);
+  gtk_box_set_spacing(GTK_BOX(content), 8);
+
+  GtkWidget* label = gtk_label_new(
+      "Enter a 6-digit PIN, ST- code, stsend:// URI, or IP:port:");
+  gtk_widget_set_halign(label, GTK_ALIGN_START);
+  gtk_box_pack_start(GTK_BOX(content), label, FALSE, FALSE, 0);
+
+  GtkWidget* entry = gtk_entry_new();
+  gtk_entry_set_placeholder_text(GTK_ENTRY(entry), "084-073, ST-..., or 192.168.x.x");
+  gtk_entry_set_activates_default(GTK_ENTRY(entry), TRUE);
+  if (g_last_tray_clipboard_code != nullptr && g_last_tray_clipboard_code[0] != '\0') {
+    gtk_entry_set_text(GTK_ENTRY(entry), g_last_tray_clipboard_code);
+    gtk_editable_select_region(GTK_EDITABLE(entry), 0, -1);
+  }
+  gtk_box_pack_start(GTK_BOX(content), entry, FALSE, FALSE, 0);
+  gtk_widget_show_all(dialog);
+  gtk_window_present(GTK_WINDOW(dialog));
+
+  const gint resp = gtk_dialog_run(GTK_DIALOG(dialog));
+  if (resp == GTK_RESPONSE_ACCEPT) {
+    const char* raw = gtk_entry_get_text(GTK_ENTRY(entry));
+    if (raw != nullptr) {
+      g_autofree gchar* trimmed = g_strstrip(g_strdup(raw));
+      if (trimmed[0] != '\0') {
+        g_free(g_last_tray_clipboard_code);
+        g_last_tray_clipboard_code = g_strdup(trimmed);
+        g_autofree gchar* payload_id = g_strconcat("code:", trimmed, nullptr);
+        g_autoptr(FlValue) args = fl_value_new_map();
+        fl_value_set_string_take(args, "peerId", fl_value_new_string(payload_id));
+        fl_method_channel_invoke_method(g_native_channel, "onTraySendClipboard", args,
+                                        nullptr, nullptr, nullptr);
+      }
+    }
+  }
+  gtk_widget_destroy(dialog);
 }
 
 void rebuild_tray_clipboard_submenu(FlValue* peers_list) {
@@ -407,6 +462,12 @@ void rebuild_tray_clipboard_submenu(FlValue* peers_list) {
     gtk_widget_set_sensitive(empty_mi, FALSE);
     gtk_menu_shell_append(GTK_MENU_SHELL(g_tray_clipboard_submenu), empty_mi);
   }
+  gtk_menu_shell_append(GTK_MENU_SHELL(g_tray_clipboard_submenu),
+                        gtk_separator_menu_item_new());
+  GtkWidget* code_mi = gtk_menu_item_new_with_label("Enter Code / IP…");
+  g_signal_connect(code_mi, "activate",
+                   G_CALLBACK(on_tray_send_clipboard_code_clicked), nullptr);
+  gtk_menu_shell_append(GTK_MENU_SHELL(g_tray_clipboard_submenu), code_mi);
   gtk_widget_show_all(GTK_WIDGET(g_tray_clipboard_submenu));
 }
 

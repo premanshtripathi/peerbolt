@@ -2034,4 +2034,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String notifCopiedImageTitle(String sender) {
     return 'Copied image from $sender';
   }
+
+  @override
+  String get transferBadgeFinalizing => 'Saving…';
 }

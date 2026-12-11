@@ -150,7 +150,7 @@
   "trustLevelUnverified": "असत्यापित",
   "trustedEmptyTitle": "अभी तक कोई पेयर या विश्वसनीय डिवाइस नहीं है।",
   "trustedEmptyBody": "एक बार QR कोड या SAS PIN से पेयर करें, फिर अपने डिवाइसों के बीच 1-टैप ट्रांसफर के लिए यहाँ ऑटो-एक्सेप्ट चालू करें।",
-  "trustedAutoAcceptBanner": "ऑटो-एक्सेप्ट बिना ऑफर पॉपअप के 2 GiB तक के सुरक्षित ट्रांसफर शुरू कर देता है। निष्पादन योग्य फ़ाइलें और स्क्रिप्ट हमेशा पहले अनुमति माँगती हैं।",
+  "trustedAutoAcceptBanner": "ऑटो-एक्सेप्ट बिना ऑफर पॉपअप के प्रत्येक डिवाइस की निर्धारित आकार सीमा तक सुरक्षित ट्रांसफर शुरू कर देता है। निष्पादन योग्य फ़ाइलें और स्क्रिप्ट हमेशा पहले अनुमति माँगती हैं।",
   "trustedLastSeen": "आखिरी बार देखा गया: {time} • ID {id}",
   "trustedUnblockAction": "अनब्लॉक करें (सत्यापित सेट करें)",
   "trustedBlockAction": "डिवाइस ब्लॉक करें",
@@ -507,5 +507,16 @@
   "transferFilesDoneOnly": "{done} फ़ाइलें",
   "transferSymlinksSkipped": "{count} सिमलिंक छोड़े गए",
   "transferReviewOffer": "ऑफर की समीक्षा करें",
-  "bannerExecutableReviewRequired": "निष्पादन योग्य फ़ाइलें शामिल — स्वीकार करने से पहले समीक्षा करें"
+  "bannerExecutableReviewRequired": "निष्पादन योग्य फ़ाइलें शामिल — स्वीकार करने से पहले समीक्षा करें",
+  "trustedEditSizeLimit": "बदलें",
+  "trustedSizeLimitDialogTitle": "स्वतः स्वीकार अधिकतम फ़ाइल आकार",
+  "trustedSizeLimitUnlimitedToggle": "असीमित (कोई आकार सीमा नहीं)",
+  "trustedSizeLimitUnlimitedSubtitle": "इस डिवाइस से किसी भी आकार के सुरक्षित ट्रांसफर स्वतः स्वीकार करें",
+  "trustedSizeLimitValueLabel": "अधिकतम आकार",
+  "trustedSizeLimitValueHint": "उदा. 500 या 2.5",
+  "trustedSizeLimitInvalidError": "0 से बड़ी संख्या दर्ज करें (अधिकतम 10 TB)",
+  "trustedSizeLimitQuickPresets": "त्वरित विकल्प",
+  "settingsNotificationsTitle": "आने वाले अलर्ट और सूचनाएँ",
+  "settingsNotificationsGranted": "अनुमत — फ़ाइल ऑफर, पेयरिंग कोड और पूर्ण ट्रांसफर के अलर्ट",
+  "settingsNotificationsRequired": "आने वाले फ़ाइल ऑफर और प्रगति अलर्ट के लिए Android 13+ पर आवश्यक"
 }

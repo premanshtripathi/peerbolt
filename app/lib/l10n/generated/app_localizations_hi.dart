@@ -498,7 +498,7 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get trustedAutoAcceptBanner =>
-      'ऑटो-एक्सेप्ट बिना ऑफर पॉपअप के 2 GiB तक के सुरक्षित ट्रांसफर शुरू कर देता है। निष्पादन योग्य फ़ाइलें और स्क्रिप्ट हमेशा पहले अनुमति माँगती हैं।';
+      'ऑटो-एक्सेप्ट बिना ऑफर पॉपअप के प्रत्येक डिवाइस की निर्धारित आकार सीमा तक सुरक्षित ट्रांसफर शुरू कर देता है। निष्पादन योग्य फ़ाइलें और स्क्रिप्ट हमेशा पहले अनुमति माँगती हैं।';
 
   @override
   String trustedLastSeen(String time, String id) {
@@ -1942,4 +1942,41 @@ class AppLocalizationsHi extends AppLocalizations {
   @override
   String get bannerExecutableReviewRequired =>
       'निष्पादन योग्य फ़ाइलें शामिल — स्वीकार करने से पहले समीक्षा करें';
+
+  @override
+  String get trustedEditSizeLimit => 'बदलें';
+
+  @override
+  String get trustedSizeLimitDialogTitle => 'स्वतः स्वीकार अधिकतम फ़ाइल आकार';
+
+  @override
+  String get trustedSizeLimitUnlimitedToggle => 'असीमित (कोई आकार सीमा नहीं)';
+
+  @override
+  String get trustedSizeLimitUnlimitedSubtitle =>
+      'इस डिवाइस से किसी भी आकार के सुरक्षित ट्रांसफर स्वतः स्वीकार करें';
+
+  @override
+  String get trustedSizeLimitValueLabel => 'अधिकतम आकार';
+
+  @override
+  String get trustedSizeLimitValueHint => 'उदा. 500 या 2.5';
+
+  @override
+  String get trustedSizeLimitInvalidError =>
+      '0 से बड़ी संख्या दर्ज करें (अधिकतम 10 TB)';
+
+  @override
+  String get trustedSizeLimitQuickPresets => 'त्वरित विकल्प';
+
+  @override
+  String get settingsNotificationsTitle => 'आने वाले अलर्ट और सूचनाएँ';
+
+  @override
+  String get settingsNotificationsGranted =>
+      'अनुमत — फ़ाइल ऑफर, पेयरिंग कोड और पूर्ण ट्रांसफर के अलर्ट';
+
+  @override
+  String get settingsNotificationsRequired =>
+      'आने वाले फ़ाइल ऑफर और प्रगति अलर्ट के लिए Android 13+ पर आवश्यक';
 }

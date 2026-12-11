@@ -496,7 +496,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get trustedAutoAcceptBanner =>
-      'Auto-Accept starts safe transfers up to 2 GiB without an Offer popup. Executables and scripts always ask first.';
+      'Auto-Accept starts safe transfers up to each device\'s size limit without an Offer popup. Executables and scripts always ask first.';
 
   @override
   String trustedLastSeen(String time, String id) {
@@ -817,7 +817,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsSectionSpeedUnits => 'Speed Display Units';
 
   @override
-  String get settingsSectionLinkPrefs => 'Link Preferences (§4.4, §9.5)';
+  String get settingsSectionLinkPrefs => 'Link Preferences';
 
   @override
   String get settingsLinkAllTitle => 'Use all available links (Aggressive LAN)';
@@ -841,7 +841,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'Disables transfers over wireless adapters';
 
   @override
-  String get settingsSectionPrivacyLogging => 'Privacy & Logging (§9.5)';
+  String get settingsSectionPrivacyLogging => 'Privacy & Logging';
 
   @override
   String get settingsTrayTitle => 'Keep Running in System Tray';
@@ -1949,4 +1949,41 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get bannerExecutableReviewRequired =>
       'Contains executables — review before accepting';
+
+  @override
+  String get trustedEditSizeLimit => 'Edit';
+
+  @override
+  String get trustedSizeLimitDialogTitle => 'Auto-Accept Max File Size';
+
+  @override
+  String get trustedSizeLimitUnlimitedToggle => 'Unlimited (no size cap)';
+
+  @override
+  String get trustedSizeLimitUnlimitedSubtitle =>
+      'Auto-accept safe transfers of any size from this device';
+
+  @override
+  String get trustedSizeLimitValueLabel => 'Max size';
+
+  @override
+  String get trustedSizeLimitValueHint => 'e.g. 500 or 2.5';
+
+  @override
+  String get trustedSizeLimitInvalidError =>
+      'Enter a number greater than 0 (max 10 TB)';
+
+  @override
+  String get trustedSizeLimitQuickPresets => 'Quick presets';
+
+  @override
+  String get settingsNotificationsTitle => 'Incoming Alerts & Notifications';
+
+  @override
+  String get settingsNotificationsGranted =>
+      'Allowed — alerts for offers, pairing codes, and completed transfers';
+
+  @override
+  String get settingsNotificationsRequired =>
+      'Required on Android 13+ for incoming file offers and progress alerts';
 }

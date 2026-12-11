@@ -1001,7 +1001,7 @@ abstract class AppLocalizations {
   /// No description provided for @trustedAutoAcceptBanner.
   ///
   /// In en, this message translates to:
-  /// **'Auto-Accept starts safe transfers up to 2 GiB without an Offer popup. Executables and scripts always ask first.'**
+  /// **'Auto-Accept starts safe transfers up to each device\'s size limit without an Offer popup. Executables and scripts always ask first.'**
   String get trustedAutoAcceptBanner;
 
   /// No description provided for @trustedLastSeen.
@@ -1500,7 +1500,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsSectionLinkPrefs.
   ///
   /// In en, this message translates to:
-  /// **'Link Preferences (§4.4, §9.5)'**
+  /// **'Link Preferences'**
   String get settingsSectionLinkPrefs;
 
   /// No description provided for @settingsLinkAllTitle.
@@ -1542,7 +1542,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsSectionPrivacyLogging.
   ///
   /// In en, this message translates to:
-  /// **'Privacy & Logging (§9.5)'**
+  /// **'Privacy & Logging'**
   String get settingsSectionPrivacyLogging;
 
   /// No description provided for @settingsTrayTitle.
@@ -3147,6 +3147,72 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Contains executables — review before accepting'**
   String get bannerExecutableReviewRequired;
+
+  /// No description provided for @trustedEditSizeLimit.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit'**
+  String get trustedEditSizeLimit;
+
+  /// No description provided for @trustedSizeLimitDialogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-Accept Max File Size'**
+  String get trustedSizeLimitDialogTitle;
+
+  /// No description provided for @trustedSizeLimitUnlimitedToggle.
+  ///
+  /// In en, this message translates to:
+  /// **'Unlimited (no size cap)'**
+  String get trustedSizeLimitUnlimitedToggle;
+
+  /// No description provided for @trustedSizeLimitUnlimitedSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-accept safe transfers of any size from this device'**
+  String get trustedSizeLimitUnlimitedSubtitle;
+
+  /// No description provided for @trustedSizeLimitValueLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Max size'**
+  String get trustedSizeLimitValueLabel;
+
+  /// No description provided for @trustedSizeLimitValueHint.
+  ///
+  /// In en, this message translates to:
+  /// **'e.g. 500 or 2.5'**
+  String get trustedSizeLimitValueHint;
+
+  /// No description provided for @trustedSizeLimitInvalidError.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a number greater than 0 (max 10 TB)'**
+  String get trustedSizeLimitInvalidError;
+
+  /// No description provided for @trustedSizeLimitQuickPresets.
+  ///
+  /// In en, this message translates to:
+  /// **'Quick presets'**
+  String get trustedSizeLimitQuickPresets;
+
+  /// No description provided for @settingsNotificationsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Incoming Alerts & Notifications'**
+  String get settingsNotificationsTitle;
+
+  /// No description provided for @settingsNotificationsGranted.
+  ///
+  /// In en, this message translates to:
+  /// **'Allowed — alerts for offers, pairing codes, and completed transfers'**
+  String get settingsNotificationsGranted;
+
+  /// No description provided for @settingsNotificationsRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Required on Android 13+ for incoming file offers and progress alerts'**
+  String get settingsNotificationsRequired;
 }
 
 class _AppLocalizationsDelegate

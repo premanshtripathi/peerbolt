@@ -1678,7 +1678,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
 
     final scaffold = Scaffold(
       appBar: AppBar(
-        title: Text(l10n.navNearby, style: const TextStyle(fontWeight: FontWeight.bold)),
+        title: Text(l10n.navNearby),
         actions: [
           _buildVisibilityPill(context),
           if (!compactAppBar) ...[

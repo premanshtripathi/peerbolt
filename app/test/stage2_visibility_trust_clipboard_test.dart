@@ -14,12 +14,14 @@ class _PolicyCall {
   final bool autoAcceptFiles;
   final bool autoAcceptClipboard;
   final bool autoCopyClipboard;
+  final int? maxSessionBytes;
 
   const _PolicyCall({
     required this.peerId,
     required this.autoAcceptFiles,
     required this.autoAcceptClipboard,
     required this.autoCopyClipboard,
+    this.maxSessionBytes,
   });
 }
 
@@ -66,6 +68,7 @@ class _FakeTrustedPeersNotifier extends TrustedPeersNotifier {
       autoAcceptFiles: autoAcceptFiles,
       autoAcceptClipboard: autoAcceptClipboard,
       autoCopyClipboard: autoCopyClipboard,
+        maxSessionBytes: maxSessionBytes,
     ));
     state = [
       for (final p in state)
@@ -294,6 +297,57 @@ void main() {
 
       expect(fakeNotifier.policyCalls.length, 2);
       expect(fakeNotifier.policyCalls.last.autoCopyClipboard, isTrue);
+    });
+
+    testWidgets('allows entering any custom auto-accept file size limit (MB/GB/TB or Unlimited)',
+        (tester) async {
+      const peerId = '0123456789abcdef0123456789abcdef';
+      final fakeNotifier = _FakeTrustedPeersNotifier([
+        const FfiTrustedPeer(
+          peerIdHex: peerId,
+          displayName: 'My Laptop',
+          trustLevel: FfiTrustLevel.trusted,
+          lastSeenEpochMs: 1700000000000,
+          autoAcceptFiles: true,
+          autoAcceptClipboard: false,
+          autoCopyClipboard: false,
+          maxSessionBytes: 2 * 1024 * 1024 * 1024,
+        ),
+      ]);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            trustedPeersProvider.overrideWith((_) => fakeNotifier),
+          ],
+          child: const MaterialApp(home: TrustedDevicesScreen()),
+        ),
+      );
+
+      // Tap the size limit button (defaults to 2 GB)
+      await tester.tap(find.byKey(const Key('auto_accept_size_$peerId')));
+      await tester.pumpAndSettle();
+
+      // Enter custom size: 15.5 GB
+      await tester.enterText(find.byType(TextField), '15.5');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+
+      expect(fakeNotifier.policyCalls.length, 1);
+      expect(
+        fakeNotifier.policyCalls.last.maxSessionBytes,
+        (15.5 * 1024 * 1024 * 1024).round(),
+      );
+
+      // Re-open and choose Unlimited
+      await tester.tap(find.byKey(const Key('auto_accept_size_$peerId')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Unlimited').last);
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+
+      expect(fakeNotifier.policyCalls.length, 2);
+      expect(fakeNotifier.policyCalls.last.maxSessionBytes, kUnlimitedAutoAcceptBytes);
     });
   });
 }

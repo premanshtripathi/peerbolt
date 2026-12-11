@@ -232,7 +232,7 @@
   "trustLevelUnverified": "Unverified",
   "trustedEmptyTitle": "No paired or trusted devices yet.",
   "trustedEmptyBody": "Pair with a QR code or SAS PIN once, then toggle Auto-Accept here for 1-tap transfers between your own devices.",
-  "trustedAutoAcceptBanner": "Auto-Accept starts safe transfers up to 2 GiB without an Offer popup. Executables and scripts always ask first.",
+  "trustedAutoAcceptBanner": "Auto-Accept starts safe transfers up to each device's size limit without an Offer popup. Executables and scripts always ask first.",
   "trustedLastSeen": "Last seen: {time} • ID {id}",
   "@trustedLastSeen": {
     "placeholders": {
@@ -465,14 +465,14 @@
   "settingsConflictOverwriteTitle": "Overwrite existing files",
   "settingsConflictOverwriteSubtitle": "Atomically replaces existing files with the incoming version",
   "settingsSectionSpeedUnits": "Speed Display Units",
-  "settingsSectionLinkPrefs": "Link Preferences (§4.4, §9.5)",
+  "settingsSectionLinkPrefs": "Link Preferences",
   "settingsLinkAllTitle": "Use all available links (Aggressive LAN)",
   "settingsLinkAllSubtitle": "Races Thunderbolt, 2.5G/1G Ethernet, and Wi-Fi simultaneously",
   "settingsLinkPreferWiredTitle": "Prefer wired links",
   "settingsLinkPreferWiredSubtitle": "Prioritizes Thunderbolt and Ethernet over Wi-Fi",
   "settingsLinkWiredOnlyTitle": "Wired only",
   "settingsLinkWiredOnlySubtitle": "Disables transfers over wireless adapters",
-  "settingsSectionPrivacyLogging": "Privacy & Logging (§9.5)",
+  "settingsSectionPrivacyLogging": "Privacy & Logging",
   "settingsTrayTitle": "Keep Running in System Tray",
   "settingsTrayUnavailable": "AppIndicator tray is unavailable on this desktop (e.g., stock GNOME) — closing the window will exit normally.",
   "settingsTraySubtitle": "Closing the window hides Straight Send to the system tray so nearby devices can keep sending files.",
@@ -1511,5 +1511,16 @@
     }
   },
   "transferReviewOffer": "Review Offer",
-  "bannerExecutableReviewRequired": "Contains executables — review before accepting"
+  "bannerExecutableReviewRequired": "Contains executables — review before accepting",
+  "trustedEditSizeLimit": "Edit",
+  "trustedSizeLimitDialogTitle": "Auto-Accept Max File Size",
+  "trustedSizeLimitUnlimitedToggle": "Unlimited (no size cap)",
+  "trustedSizeLimitUnlimitedSubtitle": "Auto-accept safe transfers of any size from this device",
+  "trustedSizeLimitValueLabel": "Max size",
+  "trustedSizeLimitValueHint": "e.g. 500 or 2.5",
+  "trustedSizeLimitInvalidError": "Enter a number greater than 0 (max 10 TB)",
+  "trustedSizeLimitQuickPresets": "Quick presets",
+  "settingsNotificationsTitle": "Incoming Alerts & Notifications",
+  "settingsNotificationsGranted": "Allowed — alerts for offers, pairing codes, and completed transfers",
+  "settingsNotificationsRequired": "Required on Android 13+ for incoming file offers and progress alerts"
 }

@@ -32,6 +32,7 @@ class _SettingsDiagnosticsScreenState
     extends ConsumerState<SettingsDiagnosticsScreen>
     with WidgetsBindingObserver {
   bool? _hasStoragePerm;
+  bool? _hasNotifPerm;
   bool _checkingUpdates = false;
 
   @override
@@ -60,6 +61,7 @@ class _SettingsDiagnosticsScreenState
 
   Future<void> _refreshStoragePerm() async {
     final granted = await SecureSharePlatformChannel.hasStoragePermission();
+    final hasNotif = await SecureSharePlatformChannel.hasNotificationPermission();
     if (granted) {
       final migrated = await ref
           .read(engineServiceProvider)
@@ -70,7 +72,10 @@ class _SettingsDiagnosticsScreenState
       }
     }
     if (mounted) {
-      setState(() => _hasStoragePerm = granted);
+      setState(() {
+      _hasStoragePerm = granted;
+      _hasNotifPerm = hasNotif;
+    });
     }
   }
 
@@ -652,6 +657,33 @@ class _SettingsDiagnosticsScreenState
                             onPressed: () async {
                               await SecureSharePlatformChannel
                                   .requestStoragePermission();
+                              await _refreshStoragePerm();
+                            },
+                            child: Text(context.l10n.settingsGrantAction),
+                          ),
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: Icon(
+                      _hasNotifPerm == true
+                          ? Icons.notifications_active_outlined
+                          : Icons.notifications_off_outlined,
+                      color:
+                          _hasNotifPerm == true ? Colors.green : Colors.orange,
+                    ),
+                    title: Text(context.l10n.settingsNotificationsTitle),
+                    subtitle: Text(
+                      _hasNotifPerm == true
+                          ? context.l10n.settingsNotificationsGranted
+                          : context.l10n.settingsNotificationsRequired,
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    trailing: _hasNotifPerm == true
+                        ? const Icon(Icons.check, color: Colors.green)
+                        : TextButton(
+                            onPressed: () async {
+                              await SecureSharePlatformChannel
+                                  .requestNotificationPermission();
                               await _refreshStoragePerm();
                             },
                             child: Text(context.l10n.settingsGrantAction),

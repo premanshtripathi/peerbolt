@@ -1,17 +1,60 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/l10n.dart';
 import '../../bridge_generated/models.dart';
 import '../../core/engine_controller.dart';
 
+const int kUnlimitedAutoAcceptBytes = 10 * 1024 * 1024 * 1024 * 1024;
+const int _kBytesPerMB = 1024 * 1024;
+const int _kBytesPerGB = 1024 * 1024 * 1024;
+const int _kBytesPerTB = 1024 * 1024 * 1024 * 1024;
+
+enum _SizeUnit { mb, gb, tb }
+
+String formatAutoAcceptLimit(int bytes, String unlimitedLabel) {
+  if (bytes <= 0 || bytes >= kUnlimitedAutoAcceptBytes) {
+    return unlimitedLabel;
+  }
+  String trimNum(double v) {
+    final s = v.toStringAsFixed(v == v.roundToDouble() ? 0 : 2);
+    return s.contains('.') ? s.replaceFirst(RegExp(r'\.?0+$'), '') : s;
+  }
+
+  if (bytes >= _kBytesPerTB) {
+    return '${trimNum(bytes / _kBytesPerTB)} TB';
+  }
+  if (bytes >= _kBytesPerGB) {
+    return '${trimNum(bytes / _kBytesPerGB)} GB';
+  }
+  final mb = bytes / _kBytesPerMB;
+  return '${trimNum(mb < 1 ? 1 : mb)} MB';
+}
+
 /// Trusted Devices management screen (§5.6, §10.2, Phase 5 #32).
 ///
-/// Allows inspecting SAS-verified peers, toggling per-peer Auto-Accept directly
-/// (safe files up to 2 GiB; executable extensions still require manual confirmation),
+/// Allows inspecting SAS-verified peers, toggling per-peer Auto-Accept with a
+/// custom per-device max file size limit (executables/scripts always prompt),
 /// blocking devices, or forgetting/revoking keys.
-class TrustedDevicesScreen extends ConsumerWidget {
+class TrustedDevicesScreen extends ConsumerStatefulWidget {
   const TrustedDevicesScreen({super.key});
+
+  @override
+  ConsumerState<TrustedDevicesScreen> createState() => _TrustedDevicesScreenState();
+}
+
+class _TrustedDevicesScreenState extends ConsumerState<TrustedDevicesScreen> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (ref.read(trustedPeersProvider).isEmpty) {
+        ref.read(trustedPeersProvider.notifier).refresh();
+      }
+    });
+  }
 
   Color _levelColor(FfiTrustLevel level) {
     switch (level) {
@@ -39,18 +82,35 @@ class TrustedDevicesScreen extends ConsumerWidget {
     }
   }
 
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final trustedPeers = ref.watch(trustedPeersProvider);
-    if (trustedPeers.isEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        ref.read(trustedPeersProvider.notifier).refresh();
-      });
+  Future<void> _showCustomSizeLimitDialog(
+    BuildContext context,
+    FfiTrustedPeer peer,
+  ) async {
+    final chosenBytes = await showDialog<int>(
+      context: context,
+      builder: (_) => _AutoAcceptSizeLimitDialog(
+        initialMaxBytes: peer.maxSessionBytes,
+      ),
+    );
+
+    if (chosenBytes != null && mounted) {
+      ref.read(trustedPeersProvider.notifier).setPolicy(
+            peerId: peer.peerIdHex,
+            autoAcceptFiles: peer.autoAcceptFiles,
+            autoAcceptClipboard: peer.autoAcceptClipboard,
+            autoCopyClipboard: peer.autoCopyClipboard,
+            maxSessionBytes: chosenBytes,
+          );
     }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final trustedPeers = ref.watch(trustedPeersProvider);
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(context.l10n.trustedTitle, style: const TextStyle(fontWeight: FontWeight.bold)),
+        title: Text(context.l10n.trustedTitle),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
@@ -113,42 +173,40 @@ class TrustedDevicesScreen extends ConsumerWidget {
                     padding: const EdgeInsets.all(12),
                     itemCount: trustedPeers.length,
                     separatorBuilder: (_, __) => const SizedBox(height: 8),
-                    itemBuilder: (ctx, idx) {
-                      final peer = trustedPeers[idx];
-                      final lastSeenDate =
-                          DateTime.fromMillisecondsSinceEpoch(peer.lastSeenEpochMs);
+                    itemBuilder: (context, index) {
+                      final peer = trustedPeers[index];
                       final color = _levelColor(peer.trustLevel);
+                      final isTrusted = peer.trustLevel == FfiTrustLevel.trusted;
                       final isBlocked = peer.trustLevel == FfiTrustLevel.blocked;
-                      final isAutoAccept = peer.trustLevel == FfiTrustLevel.trusted;
-                      final canToggleAutoAccept =
-                          peer.trustLevel == FfiTrustLevel.verified ||
-                              peer.trustLevel == FfiTrustLevel.trusted;
+                      final lastSeenDate = DateTime.fromMillisecondsSinceEpoch(
+                        peer.lastSeenEpochMs,
+                        isUtc: true,
+                      );
                       final shortId = peer.peerIdHex.length > 12
-                          ? '${peer.peerIdHex.substring(0, 12)}…'
+                          ? peer.peerIdHex.substring(0, 12)
                           : peer.peerIdHex;
+                      final limitLabel = formatAutoAcceptLimit(
+                        peer.maxSessionBytes,
+                        context.l10n.trustedUnlimited,
+                      );
 
                       return Card(
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          side: BorderSide(
-                            color: Theme.of(ctx).colorScheme.outlineVariant,
-                          ),
-                        ),
+                        elevation: 1.5,
                         child: Padding(
-                          padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),
+                          padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
                           child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Row(
                                 children: [
                                   CircleAvatar(
-                                    backgroundColor: color.withValues(alpha: 0.16),
+                                    backgroundColor: color.withValues(alpha: 0.14),
                                     child: Icon(
                                       isBlocked
                                           ? Icons.block
-                                          : (isAutoAccept
+                                          : isTrusted
                                               ? Icons.verified_user
-                                              : Icons.devices),
+                                              : Icons.devices,
                                       color: color,
                                     ),
                                   ),
@@ -168,10 +226,9 @@ class TrustedDevicesScreen extends ConsumerWidget {
                                               Text(
                                                 peer.displayName,
                                                 style: const TextStyle(
-                                                  fontWeight: FontWeight.bold,
+                                                  fontWeight: FontWeight.w600,
                                                   fontSize: 15,
                                                 ),
-                                                overflow: TextOverflow.ellipsis,
                                               ),
                                               Container(
                                                 padding: const EdgeInsets.symmetric(
@@ -179,15 +236,18 @@ class TrustedDevicesScreen extends ConsumerWidget {
                                                   vertical: 2,
                                                 ),
                                                 decoration: BoxDecoration(
-                                                  color: color.withValues(alpha: 0.15),
-                                                  borderRadius: BorderRadius.circular(8),
+                                                  color: color.withValues(alpha: 0.12),
+                                                  borderRadius: BorderRadius.circular(6),
+                                                  border: Border.all(
+                                                    color: color.withValues(alpha: 0.35),
+                                                  ),
                                                 ),
                                                 child: Text(
                                                   _levelLabel(context, peer.trustLevel),
                                                   style: TextStyle(
-                                                    fontSize: 10,
-                                                    fontWeight: FontWeight.bold,
                                                     color: color,
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.w600,
                                                   ),
                                                 ),
                                               ),
@@ -210,25 +270,23 @@ class TrustedDevicesScreen extends ConsumerWidget {
                                   ),
                                   PopupMenuButton<String>(
                                     onSelected: (action) {
-                                      final notifier =
-                                          ref.read(trustedPeersProvider.notifier);
-                                      if (action == 'trusted') {
-                                        notifier.setTrust(
-                                          peer.peerIdHex,
-                                          FfiTrustLevel.trusted,
-                                        );
-                                      } else if (action == 'verified') {
-                                        notifier.setTrust(
-                                          peer.peerIdHex,
-                                          FfiTrustLevel.verified,
-                                        );
-                                      } else if (action == 'blocked') {
-                                        notifier.setTrust(
-                                          peer.peerIdHex,
-                                          FfiTrustLevel.blocked,
-                                        );
-                                      } else if (action == 'forget') {
-                                        notifier.forget(peer.peerIdHex);
+                                      final notifier = ref.read(trustedPeersProvider.notifier);
+                                      switch (action) {
+                                        case 'verified':
+                                          notifier.setTrust(
+                                            peer.peerIdHex,
+                                            FfiTrustLevel.verified,
+                                          );
+                                          break;
+                                        case 'blocked':
+                                          notifier.setTrust(
+                                            peer.peerIdHex,
+                                            FfiTrustLevel.blocked,
+                                          );
+                                          break;
+                                        case 'forget':
+                                          notifier.forget(peer.peerIdHex);
+                                          break;
                                       }
                                     },
                                     itemBuilder: (ctx) => [
@@ -254,7 +312,7 @@ class TrustedDevicesScreen extends ConsumerWidget {
                                   ),
                                 ],
                               ),
-                              if (canToggleAutoAccept) ...[
+                              if (!isBlocked) ...[
                                 const Divider(height: 14),
                                 Row(
                                   children: [
@@ -281,7 +339,7 @@ class TrustedDevicesScreen extends ConsumerWidget {
                                       ),
                                     ),
                                     Switch(
-                                      value: isAutoAccept,
+                                      value: isTrusted,
                                       onChanged: (enabled) {
                                         ref.read(trustedPeersProvider.notifier).setTrust(
                                               peer.peerIdHex,
@@ -293,8 +351,7 @@ class TrustedDevicesScreen extends ConsumerWidget {
                                     ),
                                   ],
                                 ),
-                                if (isAutoAccept) ...[
-                                  const SizedBox(height: 4),
+                                if (isTrusted) ...[
                                   SwitchListTile(
                                     dense: true,
                                     contentPadding: const EdgeInsets.only(left: 4, right: 0),
@@ -307,10 +364,10 @@ class TrustedDevicesScreen extends ConsumerWidget {
                                       style: const TextStyle(fontSize: 11),
                                     ),
                                     value: peer.autoAcceptFiles,
-                                    onChanged: (val) {
+                                    onChanged: (enabled) {
                                       ref.read(trustedPeersProvider.notifier).setPolicy(
                                             peerId: peer.peerIdHex,
-                                            autoAcceptFiles: val,
+                                            autoAcceptFiles: enabled,
                                             autoAcceptClipboard: peer.autoAcceptClipboard,
                                             autoCopyClipboard: peer.autoCopyClipboard,
                                             maxSessionBytes: peer.maxSessionBytes,
@@ -319,40 +376,27 @@ class TrustedDevicesScreen extends ConsumerWidget {
                                   ),
                                   if (peer.autoAcceptFiles)
                                     Padding(
-                                      padding: const EdgeInsets.only(left: 4, right: 4, bottom: 4),
+                                      padding: const EdgeInsets.only(left: 4, right: 8, bottom: 4),
                                       child: Row(
                                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                         children: [
-                                          Text(
-                                            context.l10n.trustedAutoAcceptMaxSize,
-                                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+                                          Expanded(
+                                            child: Text(
+                                              context.l10n.trustedAutoAcceptMaxSize,
+                                              style: const TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w500,
+                                              ),
+                                            ),
                                           ),
-                                          DropdownButton<int>(
-                                            isDense: true,
-                                            value: const [
-                                              2 * 1024 * 1024 * 1024,
-                                              10 * 1024 * 1024 * 1024,
-                                              50 * 1024 * 1024 * 1024,
-                                              10 * 1024 * 1024 * 1024 * 1024,
-                                            ].contains(peer.maxSessionBytes)
-                                                ? peer.maxSessionBytes
-                                                : 2 * 1024 * 1024 * 1024,
-                                            items: [
-                                              const DropdownMenuItem(value: 2 * 1024 * 1024 * 1024, child: Text('2 GiB')),
-                                              const DropdownMenuItem(value: 10 * 1024 * 1024 * 1024, child: Text('10 GiB')),
-                                              const DropdownMenuItem(value: 50 * 1024 * 1024 * 1024, child: Text('50 GiB')),
-                                              DropdownMenuItem(value: 10 * 1024 * 1024 * 1024 * 1024, child: Text(context.l10n.trustedUnlimited)),
-                                            ],
-                                            onChanged: (cap) {
-                                              if (cap == null) return;
-                                              ref.read(trustedPeersProvider.notifier).setPolicy(
-                                                    peerId: peer.peerIdHex,
-                                                    autoAcceptFiles: peer.autoAcceptFiles,
-                                                    autoAcceptClipboard: peer.autoAcceptClipboard,
-                                                    autoCopyClipboard: peer.autoCopyClipboard,
-                                                    maxSessionBytes: cap,
-                                                  );
-                                            },
+                                          TextButton.icon(
+                                            key: Key('auto_accept_size_${peer.peerIdHex}'),
+                                            icon: const Icon(Icons.edit_outlined, size: 15),
+                                            label: Text(limitLabel),
+                                            onPressed: () => _showCustomSizeLimitDialog(
+                                              context,
+                                              peer,
+                                            ),
                                           ),
                                         ],
                                       ),
@@ -369,12 +413,13 @@ class TrustedDevicesScreen extends ConsumerWidget {
                                       style: const TextStyle(fontSize: 11),
                                     ),
                                     value: peer.autoAcceptClipboard,
-                                    onChanged: (val) {
+                                    onChanged: (enabled) {
                                       ref.read(trustedPeersProvider.notifier).setPolicy(
                                             peerId: peer.peerIdHex,
                                             autoAcceptFiles: peer.autoAcceptFiles,
-                                            autoAcceptClipboard: val,
-                                            autoCopyClipboard: peer.autoCopyClipboard,
+                                            autoAcceptClipboard: enabled,
+                                            autoCopyClipboard:
+                                                enabled ? peer.autoCopyClipboard : false,
                                             maxSessionBytes: peer.maxSessionBytes,
                                           );
                                     },
@@ -390,16 +435,18 @@ class TrustedDevicesScreen extends ConsumerWidget {
                                       context.l10n.trustedAutoCopyClipboardSubtitle,
                                       style: const TextStyle(fontSize: 11),
                                     ),
-                                    value: peer.autoCopyClipboard,
-                                    onChanged: (val) {
-                                      ref.read(trustedPeersProvider.notifier).setPolicy(
-                                            peerId: peer.peerIdHex,
-                                            autoAcceptFiles: peer.autoAcceptFiles,
-                                            autoAcceptClipboard: peer.autoAcceptClipboard,
-                                            autoCopyClipboard: val,
-                                            maxSessionBytes: peer.maxSessionBytes,
-                                          );
-                                    },
+                                    value: peer.autoAcceptClipboard && peer.autoCopyClipboard,
+                                    onChanged: peer.autoAcceptClipboard
+                                        ? (enabled) {
+                                            ref.read(trustedPeersProvider.notifier).setPolicy(
+                                                  peerId: peer.peerIdHex,
+                                                  autoAcceptFiles: peer.autoAcceptFiles,
+                                                  autoAcceptClipboard: peer.autoAcceptClipboard,
+                                                  autoCopyClipboard: enabled,
+                                                  maxSessionBytes: peer.maxSessionBytes,
+                                                );
+                                          }
+                                        : null,
                                   ),
                                 ],
                               ],
@@ -412,6 +459,210 @@ class TrustedDevicesScreen extends ConsumerWidget {
                 ),
               ],
             ),
+    );
+  }
+}
+
+
+class _AutoAcceptSizeLimitDialog extends StatefulWidget {
+  final int initialMaxBytes;
+
+  const _AutoAcceptSizeLimitDialog({required this.initialMaxBytes});
+
+  @override
+  State<_AutoAcceptSizeLimitDialog> createState() =>
+      _AutoAcceptSizeLimitDialogState();
+}
+
+class _AutoAcceptSizeLimitDialogState extends State<_AutoAcceptSizeLimitDialog> {
+  late final TextEditingController _controller;
+  late bool _unlimited;
+  late _SizeUnit _unit;
+  String? _errorText;
+
+  @override
+  void initState() {
+    super.initState();
+    final bytes = widget.initialMaxBytes;
+    _unlimited = bytes >= kUnlimitedAutoAcceptBytes || bytes <= 0;
+    _unit = _SizeUnit.gb;
+    String initialValue = '2';
+
+    if (!_unlimited) {
+      String fmt(double v) {
+        final s = v.toStringAsFixed(v == v.roundToDouble() ? 0 : 2);
+        return s.contains('.') ? s.replaceFirst(RegExp(r'\.?0+$'), '') : s;
+      }
+
+      if (bytes >= _kBytesPerTB) {
+        _unit = _SizeUnit.tb;
+        initialValue = fmt(bytes / _kBytesPerTB);
+      } else if (bytes >= _kBytesPerGB) {
+        _unit = _SizeUnit.gb;
+        initialValue = fmt(bytes / _kBytesPerGB);
+      } else {
+        _unit = _SizeUnit.mb;
+        initialValue = fmt((bytes / _kBytesPerMB).clamp(1, 1024));
+      }
+    }
+
+    _controller = TextEditingController(text: initialValue);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  int? _parseBytes() {
+    if (_unlimited) return kUnlimitedAutoAcceptBytes;
+    final parsed = double.tryParse(_controller.text.trim());
+    if (parsed == null || !parsed.isFinite || parsed <= 0) return null;
+    final mult = switch (_unit) {
+      _SizeUnit.mb => _kBytesPerMB,
+      _SizeUnit.gb => _kBytesPerGB,
+      _SizeUnit.tb => _kBytesPerTB,
+    };
+    final raw = (parsed * mult).round();
+    if (raw < _kBytesPerMB || raw > kUnlimitedAutoAcceptBytes) {
+      return null;
+    }
+    return raw;
+  }
+
+  void _applyPreset(double value, _SizeUnit presetUnit) {
+    setState(() {
+      _unlimited = false;
+      _unit = presetUnit;
+      _controller.text = value == value.roundToDouble()
+          ? value.round().toString()
+          : value.toString();
+      _errorText = null;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return AlertDialog(
+      title: Text(l10n.trustedSizeLimitDialogTitle),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: Text(l10n.trustedSizeLimitUnlimitedToggle),
+              subtitle: Text(
+                l10n.trustedSizeLimitUnlimitedSubtitle,
+                style: const TextStyle(fontSize: 11.5),
+              ),
+              value: _unlimited,
+              onChanged: (val) => setState(() {
+                _unlimited = val;
+                _errorText = null;
+              }),
+            ),
+            if (!_unlimited) ...[
+              const SizedBox(height: 12),
+              TextField(
+                controller: _controller,
+                autofocus: true,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                inputFormatters: [
+                  FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+                ],
+                onChanged: (_) {
+                  if (_errorText != null) {
+                    setState(() => _errorText = null);
+                  }
+                },
+                decoration: InputDecoration(
+                  labelText: l10n.trustedSizeLimitValueLabel,
+                  hintText: l10n.trustedSizeLimitValueHint,
+                  errorText: _errorText,
+                  border: const OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 10),
+              SegmentedButton<_SizeUnit>(
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment(value: _SizeUnit.mb, label: Text('MB')),
+                  ButtonSegment(value: _SizeUnit.gb, label: Text('GB')),
+                  ButtonSegment(value: _SizeUnit.tb, label: Text('TB')),
+                ],
+                selected: {_unit},
+                onSelectionChanged: (sel) => setState(() {
+                  _unit = sel.first;
+                  _errorText = null;
+                }),
+              ),
+            ],
+            const SizedBox(height: 12),
+            Text(
+              l10n.trustedSizeLimitQuickPresets,
+              style: Theme.of(context).textTheme.labelSmall,
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                ActionChip(
+                  label: const Text('100 MB'),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => _applyPreset(100, _SizeUnit.mb),
+                ),
+                ActionChip(
+                  label: const Text('1 GB'),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => _applyPreset(1, _SizeUnit.gb),
+                ),
+                ActionChip(
+                  label: const Text('5 GB'),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => _applyPreset(5, _SizeUnit.gb),
+                ),
+                ActionChip(
+                  label: const Text('25 GB'),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => _applyPreset(25, _SizeUnit.gb),
+                ),
+                ActionChip(
+                  label: Text(l10n.trustedUnlimited),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => setState(() {
+                    _unlimited = true;
+                    _errorText = null;
+                  }),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(l10n.actionCancel),
+        ),
+        FilledButton(
+          onPressed: () {
+            final bytes = _parseBytes();
+            if (bytes == null) {
+              setState(() => _errorText = l10n.trustedSizeLimitInvalidError);
+              return;
+            }
+            Navigator.pop(context, bytes);
+          },
+          child: Text(l10n.actionSave),
+        ),
+      ],
     );
   }
 }

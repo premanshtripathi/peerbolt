@@ -460,17 +460,23 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
 
         let scheduleNotification = {
             if !parsedActions.isEmpty {
-                let ids = parsedActions.map { $0.id }
-                if let staticCat = self.staticCategoryIdentifier(for: ids) {
-                    content.categoryIdentifier = staticCat
-                    let req = UNNotificationRequest(identifier: reqId, content: content, trigger: nil)
-                    center.add(req, withCompletionHandler: nil)
-                    return
+                // Build a dynamic category using the localized labels from Dart so both English
+                // and Hindi action buttons (plus Review/Open File/Open Folder/History) render accurately.
+                let sig = parsedActions.map { "\($0.id)=\($0.label)" }.joined(separator: "|")
+                var hash: UInt64 = 14695981039346656037
+                for byte in sig.utf8 {
+                    hash ^= UInt64(byte)
+                    hash = hash &* 1099511628211
                 }
-                let catId = "ss_cat_\(notifId)"
+                let catId = "ss_dyn_\(String(hash, radix: 16))"
                 content.categoryIdentifier = catId
-                let unActions = parsedActions.map {
-                    UNNotificationAction(identifier: $0.id, title: $0.label, options: [])
+                let fgIds: Set<String> = ["review", "open_trusted", "open_partials", "open_history"]
+                let unActions = parsedActions.map { act in
+                    UNNotificationAction(
+                        identifier: act.id,
+                        title: act.label,
+                        options: fgIds.contains(act.id) ? [.foreground] : []
+                    )
                 }
                 let category = UNNotificationCategory(
                     identifier: catId,
@@ -544,6 +550,9 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
             if actionId == UNNotificationDefaultActionIdentifier {
                 self.bringWindowToFrontInternal()
             } else if actionId != UNNotificationDismissActionIdentifier {
+                if ["review", "open_trusted", "open_partials", "open_history"].contains(actionId) {
+                    self.bringWindowToFrontInternal()
+                }
                 if actionId == "copy", !copyText.isEmpty {
                     let pb = NSPasteboard.general
                     pb.clearContents()

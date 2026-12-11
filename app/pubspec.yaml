@@ -10,6 +10,9 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  intl: any
   flutter_riverpod: ^2.5.1
   ffi: ^2.1.2
   path_provider: ^2.1.2
@@ -26,4 +29,5 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  generate: true
 

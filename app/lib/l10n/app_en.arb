@@ -1,0 +1,161 @@
+{
+  "@@locale": "en",
+  "navNearby": "Nearby",
+  "navTransfers": "Transfers",
+  "navTrusted": "Trusted",
+  "navSettings": "Settings",
+  "actionCancel": "Cancel",
+  "actionSave": "Save",
+  "actionClose": "Close",
+  "actionNext": "Next",
+  "actionBack": "Back",
+  "actionSkipForNow": "Skip for now",
+  "actionStartSending": "Start Sending",
+  "actionAccept": "Accept",
+  "actionDecline": "Decline",
+  "actionUpdate": "Update",
+  "actionLater": "Later",
+  "actionReview": "Review",
+  "actionDismiss": "Dismiss",
+  "actionOk": "OK",
+  "actionCopyLink": "Copy Link",
+  "actionOpen": "Open",
+  "dragDropTitle": "Drop files or folders to share",
+  "dragDropSubtitle": "Release anywhere to stage and pick a nearby device",
+  "statsPromptTitle": "Help Improve {appName} (Optional)",
+  "@statsPromptTitle": {
+    "placeholders": {
+      "appName": {
+        "type": "String"
+      }
+    }
+  },
+  "statsPromptBody": "Offline-first P2P by default. Optional anonymous stats send only coarse metrics (app version, OS, transport type, error code, size/speed bucket) — never filenames, IPs, SSIDs, or device IDs.",
+  "statsPromptNoThanks": "No Thanks",
+  "statsPromptEnable": "Enable Anonymous Stats",
+  "stalePartialsBanner": "{count} incomplete transfer(s) older than 7 days ({size})",
+  "@stalePartialsBanner": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "incomingKindClipboard": "Clipboard",
+  "incomingKindFiles": "Incoming",
+  "incomingFromSender": "{kind} from {senderName}",
+  "@incomingFromSender": {
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      },
+      "senderName": {
+        "type": "String"
+      }
+    }
+  },
+  "itemsAndSize": "{count} item(s) · {size}",
+  "@itemsAndSize": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "quickSetupTitle": "Quick Setup ({step}/{total})",
+  "@quickSetupTitle": {
+    "placeholders": {
+      "step": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "onboardingWelcomeTitle": "Welcome to {appName}",
+  "@onboardingWelcomeTitle": {
+    "placeholders": {
+      "appName": {
+        "type": "String"
+      }
+    }
+  },
+  "onboardingWelcomeBody": "Fast, end-to-end encrypted local file sharing directly between your devices — no cloud, no accounts, no cables required.",
+  "onboardingDeviceNameLabel": "This Device's Name",
+  "onboardingDeviceNameHelper": "Shown to nearby devices on your local network",
+  "onboardingCameraPrivacyNote": "Privacy first: Camera access is never requested up front — only when you tap Scan QR.",
+  "onboardingNotificationsTitle": "Notifications",
+  "onboardingNotificationsBody": "Allow notifications so you see incoming transfer requests, pairing verification codes, and live background transfer progress.",
+  "onboardingNotificationsWhyTitle": "Why Android needs this",
+  "onboardingNotificationsWhyBody": "• Accept or decline incoming transfers right from your notification shade.\n• Keeps large foreground transfers alive when switching apps or locking your screen.",
+  "onboardingNotificationsAllow": "Allow Notifications",
+  "onboardingNotificationsEnabled": "Notifications Enabled",
+  "onboardingStatusAllowed": "Allowed",
+  "onboardingStatusNotAllowed": "Not allowed",
+  "onboardingStorageTitle": "Storage & Receive Folder",
+  "onboardingStorageAndroidBody": "Grant storage access so received files save directly to Downloads/StraightSend and appear immediately in Files & Gallery. If you skip this, files still save safely in app storage.",
+  "onboardingStorageDesktopBody": "Incoming files are saved to the folder below. Keep the default or choose another folder now.",
+  "onboardingCurrentReceiveFolder": "Current Receive Folder",
+  "onboardingStatusPublicDownloads": "Public Downloads",
+  "onboardingStatusAppFallback": "App Fallback",
+  "onboardingStorageAllow": "Allow Public Downloads Access",
+  "onboardingStorageReady": "Public Downloads Ready",
+  "onboardingChooseFolder": "Choose Folder…",
+  "onboardingNetworkAndroidTitle": "Local Network & Battery",
+  "onboardingNetworkDesktopTitle": "Local Network Ready",
+  "onboardingNearbyWifiTitle": "Nearby Wi-Fi & Local Discovery",
+  "onboardingNearbyWifiBody": "Used strictly for discovering nearby devices, reading Wi-Fi band speed, and creating offline Direct QR hotspots — never for GPS tracking.",
+  "onboardingNearbyWifiAllow": "Allow Nearby Wi-Fi",
+  "onboardingNearbyWifiEnabled": "Nearby Wi-Fi Enabled",
+  "onboardingStatusRecommended": "Recommended",
+  "onboardingBatteryTitle": "Background & Battery (Optional)",
+  "onboardingStatusUnrestricted": "Unrestricted",
+  "onboardingStatusStandard": "Standard",
+  "onboardingOpenBatterySettings": "Open Battery Settings",
+  "onboardingLanFirewallTitle": "LAN Discovery & Firewall Ports",
+  "onboardingLanFirewallSummary": "{appName} discovers peers automatically over mDNS (UDP 5353) and LAN beacons (UDP 41318), and transfers over TCP 41330–41349.",
+  "@onboardingLanFirewallSummary": {
+    "placeholders": {
+      "appName": {
+        "type": "String"
+      }
+    }
+  },
+  "onboardingAllowWindowsFirewall": "Allow Windows Firewall Rules",
+  "onboardingWindowsFirewallChecked": "Windows Firewall Checked",
+  "onboardingLinuxFirewallIntro": "If your distro runs UFW or firewalld, copy the rule below so peers can connect:",
+  "onboardingMacosLocalNetworkTip": "When macOS prompts for Local Network access on first discovery, click Allow so nearby phones and computers appear automatically.",
+  "copiedToolCommand": "Copied {toolName} command",
+  "@copiedToolCommand": {
+    "placeholders": {
+      "toolName": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsTitle": "Settings & Diagnostics",
+  "settingsLanguageTitle": "Language",
+  "settingsLanguageSystem": "System Default",
+  "settingsLanguageEnglish": "English",
+  "settingsLanguageHindi": "हिन्दी (Hindi)",
+  "settingsSetupWizardTitle": "Setup & Permissions Wizard",
+  "settingsSetupWizardSubtitle": "Review notifications, receive folder, local network & battery tips",
+  "settingsPrivacyPolicyTitle": "Privacy Policy",
+  "settingsShareAppLinkTitle": "Share App Link",
+  "settingsOpenSourceLicensesTitle": "Open-Source Licenses",
+  "settingsExportDiagnostics": "Export Sanitized Diagnostics",
+  "settingsReportIssue": "Report an Issue",
+  "nearbyTitle": "Nearby Devices",
+  "trustedTitle": "Trusted Devices",
+  "activityTitle": "Transfers & Activity",
+  "sasVerifyTitle": "Verify Security Code",
+  "sasConfirmMatch": "Codes Match",
+  "sasReject": "Reject"
+}

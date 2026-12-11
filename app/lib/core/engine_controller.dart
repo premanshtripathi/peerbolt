@@ -454,6 +454,7 @@ class SecureShareEngineService {
   bool _anonymousStatsEnabled = false;
   bool _anonymousStatsPromptDismissed = false;
   bool _onboardingCompleted = false;
+  String _localeCode = 'system';
   late final AnonymousStatsClient _statsClient = AnonymousStatsClient();
   bool _autoUpdateCheckEnabled = !BrandConfig.updateCheckCompiledOut;
   late final UpdateCheckerClient _updateChecker = UpdateCheckerClient();
@@ -979,6 +980,7 @@ class SecureShareEngineService {
         autoUpdateCheckEnabled:
             !isUpdateCheckCompiledOut && _autoUpdateCheckEnabled,
         onboardingCompleted: _onboardingCompleted,
+        localeCode: _localeCode,
       );
 
   File get _settingsFile => File('$_dataDir/settings.json');
@@ -1025,6 +1027,7 @@ class SecureShareEngineService {
         'anonymousStatsPromptDismissed': _anonymousStatsPromptDismissed,
         'autoUpdateCheckEnabled': _autoUpdateCheckEnabled,
         'onboardingCompleted': _onboardingCompleted,
+        'localeCode': _localeCode,
         'visibility': _activeVisibility.toJson(),
       });
       await _settingsFile.writeAsString(payload, flush: true);
@@ -1430,6 +1433,9 @@ class SecureShareEngineService {
     _autoUpdateCheckEnabled = !BrandConfig.updateCheckCompiledOut &&
         ((saved['autoUpdateCheckEnabled'] as bool?) ?? true);
     _onboardingCompleted = (saved['onboardingCompleted'] as bool?) ?? false;
+    _localeCode = (saved['localeCode'] as String?)?.trim().isNotEmpty == true
+        ? (saved['localeCode'] as String).trim()
+        : 'system';
     if (saved['visibility'] != null) {
       _activeVisibility = FfiVisibilityMode.fromJson(saved['visibility']);
       _visibilityController.add(_activeVisibility);
@@ -1466,6 +1472,7 @@ class SecureShareEngineService {
     bool? anonymousStatsPromptDismissed,
     bool? autoUpdateCheckEnabled,
     bool? onboardingCompleted,
+    String? localeCode,
   }) async {
     bool needsEngineRestart = false;
 
@@ -1552,6 +1559,9 @@ class SecureShareEngineService {
     }
     if (onboardingCompleted != null) {
       _onboardingCompleted = onboardingCompleted;
+    }
+    if (localeCode != null && localeCode.trim().isNotEmpty) {
+      _localeCode = localeCode.trim().toLowerCase();
     }
 
     await _writePersistedSettings();
@@ -3433,6 +3443,7 @@ class AppSettings {
   final bool anonymousStatsPromptDismissed;
   final bool autoUpdateCheckEnabled;
   final bool onboardingCompleted;
+  final String localeCode;
 
   const AppSettings({
     required this.deviceName,
@@ -3450,6 +3461,7 @@ class AppSettings {
     this.anonymousStatsPromptDismissed = true,
     this.autoUpdateCheckEnabled = true,
     this.onboardingCompleted = true,
+    this.localeCode = 'system',
   });
 }
 
@@ -3485,6 +3497,7 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
     bool? anonymousStatsPromptDismissed,
     bool? autoUpdateCheckEnabled,
     bool? onboardingCompleted,
+    String? localeCode,
   }) async {
     final appliedImmediately = await _engine.updateSettings(
       deviceName: deviceName,
@@ -3503,6 +3516,7 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
       anonymousStatsPromptDismissed: anonymousStatsPromptDismissed,
       autoUpdateCheckEnabled: autoUpdateCheckEnabled,
       onboardingCompleted: onboardingCompleted,
+      localeCode: localeCode,
     );
     state = _engine.currentSettings;
     return appliedImmediately;

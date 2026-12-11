@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/brand_config.dart';
+import '../../l10n/l10n.dart';
 import '../../core/linux_firewall_helper.dart';
 import '../../core/windows_firewall_helper.dart';
 import '../../native_channels/platform_channels.dart';
@@ -277,12 +278,14 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
             color: color.shade700,
           ),
           const SizedBox(width: 5),
-          Text(
-            granted ? grantedLabel : pendingLabel,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: color.shade800,
+          Flexible(
+            child: Text(
+              granted ? grantedLabel : pendingLabel,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: color.shade800,
+              ),
             ),
           ),
         ],
@@ -292,6 +295,7 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
 
   Widget _buildStepContent(BuildContext context, _WizardStepKind kind) {
     final theme = Theme.of(context);
+    final l10n = context.l10n;
     switch (kind) {
       case _WizardStepKind.welcome:
         return Column(
@@ -314,22 +318,22 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
             ),
             const SizedBox(height: 18),
             Text(
-              'Welcome to ${BrandConfig.appName}',
+              l10n.onboardingWelcomeTitle(BrandConfig.appName),
               style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 8),
-            const Text(
-              'Fast, end-to-end encrypted local file sharing directly between your devices — no cloud, no accounts, no cables required.',
-              style: TextStyle(fontSize: 14),
+            Text(
+              l10n.onboardingWelcomeBody,
+              style: const TextStyle(fontSize: 14),
             ),
             const SizedBox(height: 18),
             TextField(
               controller: _deviceNameCtrl,
-              decoration: const InputDecoration(
-                labelText: "This Device's Name",
-                helperText: 'Shown to nearby devices on your local network',
-                prefixIcon: Icon(Icons.devices_outlined),
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                labelText: l10n.onboardingDeviceNameLabel,
+                helperText: l10n.onboardingDeviceNameHelper,
+                prefixIcon: const Icon(Icons.devices_outlined),
+                border: const OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 16),
@@ -341,10 +345,10 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
                   children: [
                     Icon(Icons.camera_alt_outlined, size: 20, color: theme.colorScheme.primary),
                     const SizedBox(width: 10),
-                    const Expanded(
+                    Expanded(
                       child: Text(
-                        'Privacy first: Camera access is never requested up front — only when you tap Scan QR.',
-                        style: TextStyle(fontSize: 12.5),
+                        l10n.onboardingCameraPrivacyNote,
+                        style: const TextStyle(fontSize: 12.5),
                       ),
                     ),
                   ],
@@ -358,27 +362,27 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Icon(Icons.notifications_active_outlined, size: 32, color: theme.colorScheme.primary),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    'Notifications',
-                    style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
-                  ),
+                Text(
+                  l10n.onboardingNotificationsTitle,
+                  style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
                 ),
                 _statusChip(
                   granted: _status.notificationsGranted,
-                  grantedLabel: 'Allowed',
-                  pendingLabel: 'Not allowed',
+                  grantedLabel: l10n.onboardingStatusAllowed,
+                  pendingLabel: l10n.onboardingStatusNotAllowed,
                 ),
               ],
             ),
             const SizedBox(height: 12),
-            const Text(
-              'Allow notifications so you see incoming transfer requests, pairing verification codes, and live background transfer progress.',
-              style: TextStyle(fontSize: 14),
+            Text(
+              l10n.onboardingNotificationsBody,
+              style: const TextStyle(fontSize: 14),
             ),
             const SizedBox(height: 18),
             Card(
@@ -387,20 +391,23 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'Why Android needs this',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                    Text(
+                      l10n.onboardingNotificationsWhyTitle,
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                     ),
                     const SizedBox(height: 6),
-                    const Text(
-                      '• Accept or decline incoming transfers right from your notification shade.\n'
-                      '• Keeps large foreground transfers alive when switching apps or locking your screen.',
-                      style: TextStyle(fontSize: 12.5),
+                    Text(
+                      l10n.onboardingNotificationsWhyBody,
+                      style: const TextStyle(fontSize: 12.5),
                     ),
                     const SizedBox(height: 14),
                     FilledButton.icon(
                       icon: Icon(_status.notificationsGranted ? Icons.check : Icons.notifications_outlined),
-                      label: Text(_status.notificationsGranted ? 'Notifications Enabled' : 'Allow Notifications'),
+                      label: Text(
+                        _status.notificationsGranted
+                            ? l10n.onboardingNotificationsEnabled
+                            : l10n.onboardingNotificationsAllow,
+                      ),
                       onPressed: _status.notificationsGranted
                           ? null
                           : () async {
@@ -419,29 +426,29 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Icon(Icons.folder_outlined, size: 32, color: theme.colorScheme.primary),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    'Storage & Receive Folder',
-                    style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
-                  ),
+                Text(
+                  l10n.onboardingStorageTitle,
+                  style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
                 ),
                 if (widget.adapter.isAndroid)
                   _statusChip(
                     granted: _status.storageGranted,
-                    grantedLabel: 'Public Downloads',
-                    pendingLabel: 'App Fallback',
+                    grantedLabel: l10n.onboardingStatusPublicDownloads,
+                    pendingLabel: l10n.onboardingStatusAppFallback,
                   ),
               ],
             ),
             const SizedBox(height: 12),
             Text(
               widget.adapter.isAndroid
-                  ? 'Grant storage access so received files save directly to Downloads/StraightSend and appear immediately in Files & Gallery. If you skip this, files still save safely in app storage.'
-                  : 'Incoming files are saved to the folder below. Keep the default or choose another folder now.',
+                  ? l10n.onboardingStorageAndroidBody
+                  : l10n.onboardingStorageDesktopBody,
               style: const TextStyle(fontSize: 14),
             ),
             const SizedBox(height: 16),
@@ -451,9 +458,9 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'Current Receive Folder',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                    Text(
+                      l10n.onboardingCurrentReceiveFolder,
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
                     ),
                     const SizedBox(height: 6),
                     SelectableText(
@@ -466,8 +473,8 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
                         icon: Icon(_status.storageGranted ? Icons.check : Icons.folder_open),
                         label: Text(
                           _status.storageGranted
-                              ? 'Public Downloads Ready'
-                              : 'Allow Public Downloads Access',
+                              ? l10n.onboardingStorageReady
+                              : l10n.onboardingStorageAllow,
                         ),
                         onPressed: _status.storageGranted
                             ? null
@@ -479,7 +486,7 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
                     else
                       OutlinedButton.icon(
                         icon: const Icon(Icons.folder_open),
-                        label: const Text('Choose Folder…'),
+                        label: Text(l10n.onboardingChooseFolder),
                         onPressed: () async {
                           final picked = await widget.adapter.pickReceiveFolder();
                           if (picked != null && picked.isNotEmpty && mounted) {
@@ -504,7 +511,9 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    widget.adapter.isAndroid ? 'Local Network & Battery' : 'Local Network Ready',
+                    widget.adapter.isAndroid
+                        ? l10n.onboardingNetworkAndroidTitle
+                        : l10n.onboardingNetworkDesktopTitle,
                     style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
                   ),
                 ),
@@ -518,31 +527,34 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          const Expanded(
-                            child: Text(
-                              'Nearby Wi-Fi & Local Discovery',
-                              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
-                            ),
+                          Text(
+                            l10n.onboardingNearbyWifiTitle,
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
                           ),
                           _statusChip(
                             granted: _status.nearbyWifiGranted,
-                            grantedLabel: 'Allowed',
-                            pendingLabel: 'Recommended',
+                            grantedLabel: l10n.onboardingStatusAllowed,
+                            pendingLabel: l10n.onboardingStatusRecommended,
                           ),
                         ],
                       ),
                       const SizedBox(height: 6),
-                      const Text(
-                        'Used strictly for discovering nearby devices, reading Wi-Fi band speed, and creating offline Direct QR hotspots — never for GPS tracking.',
-                        style: TextStyle(fontSize: 12.5),
+                      Text(
+                        l10n.onboardingNearbyWifiBody,
+                        style: const TextStyle(fontSize: 12.5),
                       ),
                       const SizedBox(height: 10),
                       FilledButton.tonalIcon(
                         icon: Icon(_status.nearbyWifiGranted ? Icons.check : Icons.wifi_find),
                         label: Text(
-                          _status.nearbyWifiGranted ? 'Nearby Wi-Fi Enabled' : 'Allow Nearby Wi-Fi',
+                          _status.nearbyWifiGranted
+                              ? l10n.onboardingNearbyWifiEnabled
+                              : l10n.onboardingNearbyWifiAllow,
                         ),
                         onPressed: _status.nearbyWifiGranted
                             ? null
@@ -562,18 +574,19 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          const Expanded(
-                            child: Text(
-                              'Background & Battery (Optional)',
-                              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
-                            ),
+                          Text(
+                            l10n.onboardingBatteryTitle,
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
                           ),
                           _statusChip(
                             granted: _status.batteryUnrestricted,
-                            grantedLabel: 'Unrestricted',
-                            pendingLabel: 'Standard',
+                            grantedLabel: l10n.onboardingStatusUnrestricted,
+                            pendingLabel: l10n.onboardingStatusStandard,
                           ),
                         ],
                       ),
@@ -585,7 +598,7 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
                       const SizedBox(height: 10),
                       OutlinedButton.icon(
                         icon: const Icon(Icons.battery_saver_outlined),
-                        label: const Text('Open Battery Settings'),
+                        label: Text(l10n.onboardingOpenBatterySettings),
                         onPressed: () async {
                           await widget.adapter.openBatterySettings();
                         },
@@ -601,14 +614,14 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        'LAN Discovery & Firewall Ports',
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                      Text(
+                        l10n.onboardingLanFirewallTitle,
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
                       ),
                       const SizedBox(height: 6),
-                      const Text(
-                        '${BrandConfig.appName} discovers peers automatically over mDNS (UDP 5353) and LAN beacons (UDP 41318), and transfers over TCP 41330–41349.',
-                        style: TextStyle(fontSize: 12.5),
+                      Text(
+                        l10n.onboardingLanFirewallSummary(BrandConfig.appName),
+                        style: const TextStyle(fontSize: 12.5),
                       ),
                       const SizedBox(height: 12),
                       if (widget.adapter.isWindows) ...[
@@ -616,8 +629,8 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
                           icon: Icon(_firewallConfigured ? Icons.check : Icons.shield_outlined),
                           label: Text(
                             _firewallConfigured
-                                ? 'Windows Firewall Checked'
-                                : 'Allow Windows Firewall Rules',
+                                ? l10n.onboardingWindowsFirewallChecked
+                                : l10n.onboardingAllowWindowsFirewall,
                           ),
                           onPressed: () async {
                             final ok = await widget.adapter.checkWindowsFirewall();
@@ -632,9 +645,9 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
                           style: TextStyle(fontSize: 11.5, color: Colors.grey),
                         ),
                       ] else if (widget.adapter.isLinux) ...[
-                        const Text(
-                          'If your distro runs UFW or firewalld, copy the rule below so peers can connect:',
-                          style: TextStyle(fontSize: 12),
+                        Text(
+                          l10n.onboardingLinuxFirewallIntro,
+                          style: const TextStyle(fontSize: 12),
                         ),
                         const SizedBox(height: 6),
                         for (final hint in LinuxFirewallHint.allHints()) ...[
@@ -648,12 +661,12 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
                               ),
                               IconButton(
                                 icon: const Icon(Icons.copy, size: 15),
-                                tooltip: 'Copy ${hint.toolName} command',
+                                tooltip: hint.toolName,
                                 visualDensity: VisualDensity.compact,
                                 onPressed: () {
                                   Clipboard.setData(ClipboardData(text: hint.command));
                                   ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text('Copied ${hint.toolName} command')),
+                                    SnackBar(content: Text(l10n.copiedToolCommand(hint.toolName))),
                                   );
                                 },
                               ),
@@ -666,9 +679,9 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
                           const SizedBox(height: 4),
                         ],
                       ] else ...[
-                        const Text(
-                          'When macOS prompts for Local Network access on first discovery, click Allow so nearby phones and computers appear automatically.',
-                          style: TextStyle(fontSize: 12.5),
+                        Text(
+                          l10n.onboardingMacosLocalNetworkTip,
+                          style: const TextStyle(fontSize: 12.5),
                         ),
                       ],
                     ],
@@ -683,17 +696,18 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final isLastStep = _stepIndex == _steps.length - 1;
     final progress = (_stepIndex + 1) / _steps.length;
 
     return Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: false,
-        title: Text('Quick Setup (${_stepIndex + 1}/${_steps.length})'),
+        title: Text(l10n.quickSetupTitle(_stepIndex + 1, _steps.length)),
         actions: [
           TextButton(
             onPressed: _finishing ? null : () => _finish(skipped: true),
-            child: const Text('Skip for now'),
+            child: Text(l10n.actionSkipForNow),
           ),
         ],
         bottom: PreferredSize(
@@ -715,22 +729,28 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-                  child: Row(
-                    children: [
-                      if (_stepIndex > 0)
-                        OutlinedButton(
-                          onPressed: _finishing ? null : _prevStep,
-                          child: const Text('Back'),
-                        )
-                      else
-                        const SizedBox.shrink(),
-                      const Spacer(),
-                      FilledButton.icon(
-                        icon: Icon(isLastStep ? Icons.send_rounded : Icons.arrow_forward),
-                        label: Text(isLastStep ? 'Start Sending' : 'Next'),
-                        onPressed: _finishing ? null : _nextStep,
-                      ),
-                    ],
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: Wrap(
+                      alignment: _stepIndex > 0
+                          ? WrapAlignment.spaceBetween
+                          : WrapAlignment.end,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        if (_stepIndex > 0)
+                          OutlinedButton(
+                            onPressed: _finishing ? null : _prevStep,
+                            child: Text(l10n.actionBack),
+                          ),
+                        FilledButton.icon(
+                          icon: Icon(isLastStep ? Icons.send_rounded : Icons.arrow_forward),
+                          label: Text(isLastStep ? l10n.actionStartSending : l10n.actionNext),
+                          onPressed: _finishing ? null : _nextStep,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ],

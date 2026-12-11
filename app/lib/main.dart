@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'bridge_generated/models.dart';
 import 'core/brand_config.dart';
+import 'l10n/l10n.dart';
 import 'core/engine_controller.dart';
 import 'core/quick_text_helper.dart';
 import 'core/update_checker.dart';
@@ -113,9 +114,13 @@ class _SecureShareAppState extends ConsumerState<SecureShareApp>
 
   @override
   Widget build(BuildContext context) {
+    final localeCode = ref.watch(appSettingsProvider.select((s) => s.localeCode));
     return MaterialApp(
       title: BrandConfig.appName,
       debugShowCheckedModeBanner: false,
+      locale: resolveAppLocale(localeCode),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
       theme: ThemeData(
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(
@@ -898,9 +903,18 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
     final stalePartials = _dismissedStalePartialsReminder
         ? const StalePartialsSummary(count: 0, totalBytes: 0)
         : summarizeStalePartials(partials, partialsDir);
+    final l10n = context.l10n;
 
-    return Scaffold(
-      body: Stack(
+    void onNavSelected(int idx) {
+      setState(() => _currentIndex = idx);
+      if (idx == 1) {
+        ref.read(partialTransfersProvider.notifier).loadActiveDir();
+      } else if (idx == 2) {
+        ref.read(trustedPeersProvider.notifier).refresh();
+      }
+    }
+
+    final bodyStack = Stack(
         children: [
           Column(
             children: [
@@ -940,11 +954,11 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
                         ),
                         TextButton(
                           onPressed: () => _showUpdateDetailsDialog(availableUpdate),
-                          child: const Text('Update'),
+                          child: Text(l10n.actionUpdate),
                         ),
                         IconButton(
                           icon: const Icon(Icons.close, size: 16),
-                          tooltip: 'Dismiss',
+                          tooltip: l10n.actionDismiss,
                           visualDensity: VisualDensity.compact,
                           onPressed: () =>
                               ref.read(updateBannerDismissedProvider.notifier).state = true,
@@ -963,41 +977,42 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Row(
+                        Row(
                           children: [
-                            Icon(Icons.shield_outlined, size: 18),
-                            SizedBox(width: 8),
+                            const Icon(Icons.shield_outlined, size: 18),
+                            const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                'Help Improve ${BrandConfig.appName} (Optional)',
-                                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                l10n.statsPromptTitle(BrandConfig.appName),
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                               ),
                             ),
                           ],
                         ),
                         const SizedBox(height: 4),
-                        const Text(
-                          'Offline-first P2P by default. Optional anonymous stats send only coarse metrics (app version, OS, transport type, error code, size/speed bucket) — never filenames, IPs, SSIDs, or device IDs.',
-                          style: TextStyle(fontSize: 11.5),
+                        Text(
+                          l10n.statsPromptBody,
+                          style: const TextStyle(fontSize: 11.5),
                         ),
                         const SizedBox(height: 8),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
+                        Wrap(
+                          alignment: WrapAlignment.end,
+                          spacing: 8,
+                          runSpacing: 6,
                           children: [
                             TextButton(
                               onPressed: () => ref.read(appSettingsProvider.notifier).update(
                                     anonymousStatsEnabled: false,
                                     anonymousStatsPromptDismissed: true,
                                   ),
-                              child: const Text('No Thanks'),
+                              child: Text(l10n.statsPromptNoThanks),
                             ),
-                            const SizedBox(width: 8),
                             FilledButton.tonal(
                               onPressed: () => ref.read(appSettingsProvider.notifier).update(
                                     anonymousStatsEnabled: true,
                                     anonymousStatsPromptDismissed: true,
                                   ),
-                              child: const Text('Enable Anonymous Stats'),
+                              child: Text(l10n.statsPromptEnable),
                             ),
                           ],
                         ),
@@ -1020,7 +1035,10 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        '${stalePartials.count} incomplete transfer${stalePartials.count == 1 ? '' : 's'} older than 7 days (${_formatReminderBytes(stalePartials.totalBytes)})',
+                        l10n.stalePartialsBanner(
+                          stalePartials.count,
+                          _formatReminderBytes(stalePartials.totalBytes),
+                        ),
                         style: TextStyle(
                           fontSize: 12,
                           color: Theme.of(context).colorScheme.onSecondaryContainer,
@@ -1036,11 +1054,11 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
                         });
                         ref.read(partialTransfersProvider.notifier).loadActiveDir();
                       },
-                      child: const Text('Review'),
+                      child: Text(l10n.actionReview),
                     ),
                     IconButton(
                       icon: const Icon(Icons.close, size: 18),
-                      tooltip: 'Dismiss',
+                      tooltip: l10n.actionDismiss,
                       visualDensity: VisualDensity.compact,
                       onPressed: () {
                         setState(() => _dismissedStalePartialsReminder = true);
@@ -1075,12 +1093,20 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Text(
-                                  '${offer.isClipboard ? "Clipboard" : "Incoming"} from ${offer.senderName}',
+                                  l10n.incomingFromSender(
+                                    offer.isClipboard
+                                        ? l10n.incomingKindClipboard
+                                        : l10n.incomingKindFiles,
+                                    offer.senderName,
+                                  ),
                                   style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
                                   overflow: TextOverflow.ellipsis,
                                 ),
                                 Text(
-                                  '${offer.totalFiles} item(s) · ${_formatBytes(offer.totalBytes)}',
+                                  l10n.itemsAndSize(
+                                    offer.totalFiles,
+                                    _formatBytes(offer.totalBytes),
+                                  ),
                                   style: const TextStyle(fontSize: 11.5),
                                 ),
                               ],
@@ -1092,7 +1118,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
                               _dismissModalIfSessionMatches(offer.session);
                               engine.declineOffer(offer.session, blockPeer: false);
                             },
-                            child: const Text('Decline'),
+                            child: Text(l10n.actionDecline),
                           ),
                           const SizedBox(width: 4),
                           FilledButton(
@@ -1103,7 +1129,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
                               _dismissModalIfSessionMatches(offer.session);
                               engine.acceptOffer(session: offer.session, destDir: destDir);
                             },
-                            child: const Text('Accept'),
+                            child: Text(l10n.actionAccept),
                           ),
                         ],
                       ),
@@ -1142,14 +1168,14 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
                           color: Theme.of(context).colorScheme.primary,
                         ),
                         const SizedBox(height: 10),
-                        const Text(
-                          'Drop files or folders to share',
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                        Text(
+                          l10n.dragDropTitle,
+                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                         ),
                         const SizedBox(height: 4),
-                        const Text(
-                          'Release anywhere to stage and pick a nearby device',
-                          style: TextStyle(fontSize: 12, color: Colors.grey),
+                        Text(
+                          l10n.dragDropSubtitle,
+                          style: const TextStyle(fontSize: 12, color: Colors.grey),
                         ),
                       ],
                     ),
@@ -1158,48 +1184,100 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
               ),
             ),
         ],
-      ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _currentIndex,
-        onDestinationSelected: (idx) {
-          setState(() => _currentIndex = idx);
-          if (idx == 1) {
-            ref.read(partialTransfersProvider.notifier).loadActiveDir();
-          } else if (idx == 2) {
-            ref.read(trustedPeersProvider.notifier).refresh();
-          }
-        },
-        destinations: [
-          const NavigationDestination(
-            icon: Icon(Icons.radar),
-            selectedIcon: Icon(Icons.radar, color: Colors.blue),
-            label: 'Nearby',
-          ),
-          NavigationDestination(
-            icon: Badge(
-              isLabelVisible: partials.isNotEmpty,
-              label: Text('${partials.length}'),
-              child: const Icon(Icons.swap_vert_circle_outlined),
+      );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final useRail = constraints.maxWidth >= 840;
+        final extendedRail = constraints.maxWidth >= 1120;
+
+        if (useRail) {
+          return Scaffold(
+            body: Row(
+              children: [
+                NavigationRail(
+                  selectedIndex: _currentIndex,
+                  extended: extendedRail,
+                  labelType: extendedRail
+                      ? NavigationRailLabelType.none
+                      : NavigationRailLabelType.all,
+                  onDestinationSelected: onNavSelected,
+                  destinations: [
+                    NavigationRailDestination(
+                      icon: const Icon(Icons.radar),
+                      selectedIcon: const Icon(Icons.radar, color: Colors.blue),
+                      label: Text(l10n.navNearby),
+                    ),
+                    NavigationRailDestination(
+                      icon: Badge(
+                        isLabelVisible: partials.isNotEmpty,
+                        label: Text('${partials.length}'),
+                        child: const Icon(Icons.swap_vert_circle_outlined),
+                      ),
+                      selectedIcon: Badge(
+                        isLabelVisible: partials.isNotEmpty,
+                        label: Text('${partials.length}'),
+                        child: const Icon(Icons.swap_vert_circle, color: Colors.blue),
+                      ),
+                      label: Text(l10n.navTransfers),
+                    ),
+                    NavigationRailDestination(
+                      icon: const Icon(Icons.verified_user_outlined),
+                      selectedIcon: const Icon(Icons.verified_user, color: Colors.blue),
+                      label: Text(l10n.navTrusted),
+                    ),
+                    NavigationRailDestination(
+                      icon: const Icon(Icons.settings_outlined),
+                      selectedIcon: const Icon(Icons.settings, color: Colors.blue),
+                      label: Text(l10n.navSettings),
+                    ),
+                  ],
+                ),
+                const VerticalDivider(width: 1, thickness: 1),
+                Expanded(child: bodyStack),
+              ],
             ),
-            selectedIcon: Badge(
-              isLabelVisible: partials.isNotEmpty,
-              label: Text('${partials.length}'),
-              child: const Icon(Icons.swap_vert_circle, color: Colors.blue),
-            ),
-            label: 'Transfers',
+          );
+        }
+
+        return Scaffold(
+          body: bodyStack,
+          bottomNavigationBar: NavigationBar(
+            selectedIndex: _currentIndex,
+            onDestinationSelected: onNavSelected,
+            destinations: [
+              NavigationDestination(
+                icon: const Icon(Icons.radar),
+                selectedIcon: const Icon(Icons.radar, color: Colors.blue),
+                label: l10n.navNearby,
+              ),
+              NavigationDestination(
+                icon: Badge(
+                  isLabelVisible: partials.isNotEmpty,
+                  label: Text('${partials.length}'),
+                  child: const Icon(Icons.swap_vert_circle_outlined),
+                ),
+                selectedIcon: Badge(
+                  isLabelVisible: partials.isNotEmpty,
+                  label: Text('${partials.length}'),
+                  child: const Icon(Icons.swap_vert_circle, color: Colors.blue),
+                ),
+                label: l10n.navTransfers,
+              ),
+              NavigationDestination(
+                icon: const Icon(Icons.verified_user_outlined),
+                selectedIcon: const Icon(Icons.verified_user, color: Colors.blue),
+                label: l10n.navTrusted,
+              ),
+              NavigationDestination(
+                icon: const Icon(Icons.settings_outlined),
+                selectedIcon: const Icon(Icons.settings, color: Colors.blue),
+                label: l10n.navSettings,
+              ),
+            ],
           ),
-          const NavigationDestination(
-            icon: Icon(Icons.verified_user_outlined),
-            selectedIcon: Icon(Icons.verified_user, color: Colors.blue),
-            label: 'Trusted',
-          ),
-          const NavigationDestination(
-            icon: Icon(Icons.settings_outlined),
-            selectedIcon: Icon(Icons.settings, color: Colors.blue),
-            label: 'Settings',
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 }

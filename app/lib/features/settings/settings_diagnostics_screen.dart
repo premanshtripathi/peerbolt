@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../../bridge_generated/models.dart';
 import '../../core/brand_config.dart';
+import '../../l10n/l10n.dart';
 import '../onboarding/onboarding_wizard_screen.dart';
 import '../../core/update_checker.dart';
 import '../../core/diagnostics_export.dart';
@@ -909,8 +910,47 @@ class _SettingsDiagnosticsScreenState
           ),
           Card(
             child: ListTile(
+              leading: const Icon(Icons.translate_rounded, color: Colors.deepPurple),
+              title: Text(context.l10n.settingsLanguageTitle),
+              subtitle: Text(
+                switch (settings.localeCode) {
+                  'en' => context.l10n.settingsLanguageEnglish,
+                  'hi' => context.l10n.settingsLanguageHindi,
+                  _ => context.l10n.settingsLanguageSystem,
+                },
+                style: const TextStyle(fontSize: 12),
+              ),
+              trailing: DropdownButton<String>(
+                value: const {'system', 'en', 'hi'}.contains(settings.localeCode)
+                    ? settings.localeCode
+                    : 'system',
+                underline: const SizedBox.shrink(),
+                items: [
+                  DropdownMenuItem(
+                    value: 'system',
+                    child: Text(context.l10n.settingsLanguageSystem),
+                  ),
+                  DropdownMenuItem(
+                    value: 'en',
+                    child: Text(context.l10n.settingsLanguageEnglish),
+                  ),
+                  DropdownMenuItem(
+                    value: 'hi',
+                    child: Text(context.l10n.settingsLanguageHindi),
+                  ),
+                ],
+                onChanged: (val) {
+                  if (val != null) {
+                    ref.read(appSettingsProvider.notifier).update(localeCode: val);
+                  }
+                },
+              ),
+            ),
+          ),
+          Card(
+            child: ListTile(
               leading: const Icon(Icons.checklist_rtl_rounded, color: Colors.blue),
-              title: const Text('Setup & Permissions Wizard'),
+              title: Text(context.l10n.settingsSetupWizardTitle),
               subtitle: const Text(
                 'Review notifications, receive folder, local network & battery tips',
                 style: TextStyle(fontSize: 12),

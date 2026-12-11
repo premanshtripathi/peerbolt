@@ -1891,9 +1891,6 @@ class SecureShareEngineService {
       if (event.peerDeviceOs != null && event.peerDeviceOs!.isNotEmpty) {
         _sessionPeerDeviceOs[event.session] = event.peerDeviceOs!;
       }
-      if (event.state == FfiSessionState.waitingForAccept) {
-        _receiveSessions.add(event.session);
-      }
       if (event.state == FfiSessionState.manifest &&
           event.detail != null &&
           event.detail!.startsWith('{')) {

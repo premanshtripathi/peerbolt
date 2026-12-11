@@ -10,6 +10,8 @@ import '../../core/pairing_code.dart';
 import '../../core/peer_sorting.dart';
 import 'qr_scanner_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../l10n/l10n.dart';
+import '../../core/brand_config.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../../bridge_generated/models.dart';
@@ -1663,39 +1665,104 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     final mutedPeers = ref.watch(mutedOfferPeersProvider);
     final isDesktop = Platform.isLinux || Platform.isWindows || Platform.isMacOS;
 
+    final l10n = context.l10n;
+    final compactAppBar = MediaQuery.sizeOf(context).width < 480;
+
     final scaffold = Scaffold(
       appBar: AppBar(
-        title: const Text('Nearby', style: TextStyle(fontWeight: FontWeight.bold)),
+        title: Text(l10n.navNearby, style: const TextStyle(fontWeight: FontWeight.bold)),
         actions: [
           _buildVisibilityPill(context),
-          IconButton(
-            icon: const Icon(Icons.content_paste_go_rounded),
-            tooltip: isDesktop
-                ? 'Paste Clipboard (Ctrl+V / Cmd+V)'
-                : 'Paste Clipboard (Image, File, or Text)',
-            onPressed: _pasteFromClipboardAndStage,
-          ),
-          IconButton(
-            icon: const Icon(Icons.text_fields_rounded),
-            tooltip: 'Quick Text',
-            onPressed: _showQuickTextDialog,
-          ),
-          if (Platform.isAndroid)
+          if (!compactAppBar) ...[
             IconButton(
-              icon: const Icon(Icons.qr_code_scanner),
-              tooltip: 'Scan Pairing QR',
-              onPressed: _openQrScanner,
+              icon: const Icon(Icons.content_paste_go_rounded),
+              tooltip: isDesktop
+                  ? '${l10n.actionPasteClipboard} (Ctrl+V / Cmd+V)'
+                  : l10n.actionPasteClipboard,
+              onPressed: _pasteFromClipboardAndStage,
             ),
-          IconButton(
-            icon: const Icon(Icons.qr_code_2),
-            tooltip: 'Show Pairing QR',
-            onPressed: _showQrModal,
-          ),
-          IconButton(
-            icon: const Icon(Icons.add_link),
-            tooltip: 'Connect to IP',
-            onPressed: _showManualConnectDialog,
-          ),
+            IconButton(
+              icon: const Icon(Icons.text_fields_rounded),
+              tooltip: l10n.actionQuickText,
+              onPressed: _showQuickTextDialog,
+            ),
+            if (Platform.isAndroid)
+              IconButton(
+                icon: const Icon(Icons.qr_code_scanner),
+                tooltip: l10n.actionScanPairingQr,
+                onPressed: _openQrScanner,
+              ),
+            IconButton(
+              icon: const Icon(Icons.qr_code_2),
+              tooltip: l10n.actionShowPairingQr,
+              onPressed: _showQrModal,
+            ),
+            IconButton(
+              icon: const Icon(Icons.add_link),
+              tooltip: l10n.actionConnectToIp,
+              onPressed: _showManualConnectDialog,
+            ),
+          ] else ...[
+            if (Platform.isAndroid)
+              IconButton(
+                icon: const Icon(Icons.qr_code_scanner),
+                tooltip: l10n.actionScanPairingQr,
+                onPressed: _openQrScanner,
+              ),
+            PopupMenuButton<String>(
+              tooltip: l10n.actionMoreActions,
+              onSelected: (action) {
+                switch (action) {
+                  case 'paste':
+                    unawaited(_pasteFromClipboardAndStage());
+                  case 'quick_text':
+                    _showQuickTextDialog();
+                  case 'show_qr':
+                    _showQrModal();
+                  case 'connect_ip':
+                    _showManualConnectDialog();
+                }
+              },
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: 'paste',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.content_paste_go_rounded),
+                    title: Text(l10n.actionPasteClipboard),
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'quick_text',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.text_fields_rounded),
+                    title: Text(l10n.actionQuickText),
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'show_qr',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.qr_code_2),
+                    title: Text(l10n.actionShowPairingQr),
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'connect_ip',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.add_link),
+                    title: Text(l10n.actionConnectToIp),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
       body: Column(
@@ -1723,8 +1790,8 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                         Expanded(
                           child: Text(
                             _windowsFirewallStatus == WindowsFirewallStatus.blocked
-                                ? 'Windows Defender Firewall is blocking SecureShare ports'
-                                : 'Windows Defender Firewall rules missing for SecureShare',
+                                ? 'Windows Defender Firewall is blocking ${BrandConfig.appName} ports'
+                                : 'Windows Defender Firewall rules missing for ${BrandConfig.appName}',
                             style: TextStyle(
                               fontWeight: FontWeight.bold,
                               color: Theme.of(context).colorScheme.onErrorContainer,
@@ -2117,114 +2184,175 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                       final peer = peers[idx];
                       final hasStagedShare = pendingShare != null &&
                           (pendingShare.hasFiles || pendingShare.hasText);
-                      return ListTile(
-                        key: ValueKey(peer.peerIdHex),
-                        onTap: hasStagedShare
-                            ? () => _pickAndSendFiles(targetAddrs: peer.addresses)
-                            : null,
-                        leading: CircleAvatar(
-                          child: Icon(peer.deviceClass == 'phone' ? Icons.phone_android : Icons.computer),
-                        ),
-                        title: Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              peer.displayName,
-                              style: const TextStyle(fontWeight: FontWeight.bold),
-                              overflow: TextOverflow.ellipsis,
-                            ),
+                      final peerSemanticLabel =
+                          '${peer.displayName}, ${peer.isTrusted ? l10n.peerTrustedBadge : l10n.peerNearbyLabel}, '
+                          '${peer.linkClass}${peer.addresses.isNotEmpty ? ", ${peer.addresses.first}" : ""}';
+                      final actionButtons = <Widget>[
+                        if (!peer.isTrusted)
+                          IconButton(
+                            icon: const Icon(Icons.verified_user_outlined),
+                            tooltip: l10n.actionPairDevice,
+                            onPressed: peer.addresses.isEmpty
+                                ? null
+                                : () async {
+                                    try {
+                                      final session = await ref
+                                          .read(engineServiceProvider)
+                                          .pairPeer(targetAddrs: peer.addresses);
+                                      if (!context.mounted) return;
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            'Pairing with ${peer.displayName} (session #$session)...',
+                                          ),
+                                        ),
+                                      );
+                                    } catch (e) {
+                                      if (!context.mounted) return;
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          content: Text('Pairing failed: $e'),
+                                          backgroundColor: Colors.red,
+                                        ),
+                                      );
+                                    }
+                                  },
                           ),
-                          if (peer.isTrusted) ...[
-                            const SizedBox(width: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                              decoration: BoxDecoration(
-                                color: Colors.green.withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: const Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.verified_user_rounded, size: 11, color: Colors.green),
-                                  SizedBox(width: 3),
-                                  Text(
-                                    'Trusted',
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w700,
-                                      color: Colors.green,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                        subtitle: Row(
-                          children: [
-                            _buildLinkBadge(peer.linkClass),
-                            const SizedBox(width: 8),
-                            Flexible(
-                              child: Text(
-                                peer.addresses.isNotEmpty ? peer.addresses.first : '',
-                                style: const TextStyle(fontSize: 12, color: Colors.grey),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
+                        IconButton(
+                          icon: const Icon(Icons.speed_outlined),
+                          tooltip: l10n.actionTestLinkSpeed,
+                          onPressed: peer.addresses.isEmpty
+                              ? null
+                              : () => _runLinkSpeedTest(peer),
                         ),
-                        trailing: Row(
+                        IconButton(
+                          icon: const Icon(Icons.drive_folder_upload_outlined),
+                          tooltip: l10n.actionSendFolder,
+                          onPressed: () => _pickAndSendFolder(targetAddrs: peer.addresses),
+                        ),
+                        ElevatedButton.icon(
+                          icon: const Icon(Icons.send, size: 16),
+                          label: Text(l10n.actionSend),
+                          onPressed: () => _pickAndSendFiles(targetAddrs: peer.addresses),
+                        ),
+                      ];
+
+                      final peerDetails = Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            if (!peer.isTrusted)
-                              IconButton(
-                                icon: const Icon(Icons.verified_user_outlined),
-                                tooltip: 'Pair Device',
-                                onPressed: peer.addresses.isEmpty
-                                    ? null
-                                    : () async {
-                                        try {
-                                          final session = await ref
-                                              .read(engineServiceProvider)
-                                              .pairPeer(targetAddrs: peer.addresses);
-                                          if (!context.mounted) return;
-                                          ScaffoldMessenger.of(context).showSnackBar(
-                                            SnackBar(
-                                              content: Text(
-                                                'Pairing with ${peer.displayName} (session #$session)...',
-                                              ),
-                                            ),
-                                          );
-                                        } catch (e) {
-                                          if (!context.mounted) return;
-                                          ScaffoldMessenger.of(context).showSnackBar(
-                                            SnackBar(
-                                              content: Text('Pairing failed: $e'),
-                                              backgroundColor: Colors.red,
-                                            ),
-                                          );
-                                        }
-                                      },
-                              ),
-                            IconButton(
-                              icon: const Icon(Icons.speed_outlined),
-                              tooltip: 'Test Link Speed',
-                              onPressed: peer.addresses.isEmpty
-                                  ? null
-                                  : () => _runLinkSpeedTest(peer),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text(
+                                  peer.displayName,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 15,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                if (peer.isTrusted)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                                    decoration: BoxDecoration(
+                                      color: Colors.green.withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(Icons.verified_user_rounded, size: 11, color: Colors.green),
+                                        const SizedBox(width: 3),
+                                        Text(
+                                          l10n.peerTrustedBadge,
+                                          style: const TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w700,
+                                            color: Colors.green,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                              ],
                             ),
-                            IconButton(
-                              icon: const Icon(Icons.drive_folder_upload_outlined),
-                              tooltip: 'Send Folder',
-                              onPressed: () => _pickAndSendFolder(targetAddrs: peer.addresses),
-                            ),
-                            ElevatedButton.icon(
-                              icon: const Icon(Icons.send, size: 16),
-                              label: const Text('Send'),
-                              onPressed: () => _pickAndSendFiles(targetAddrs: peer.addresses),
+                            const SizedBox(height: 4),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                _buildLinkBadge(peer.linkClass),
+                                if (peer.addresses.isNotEmpty)
+                                  Text(
+                                    peer.addresses.first,
+                                    style: const TextStyle(fontSize: 12, color: Colors.grey),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                              ],
                             ),
                           ],
+                        ),
+                      );
+
+                      return Semantics(
+                        key: ValueKey(peer.peerIdHex),
+                        container: true,
+                        label: peerSemanticLabel,
+                        child: InkWell(
+                          onTap: hasStagedShare
+                              ? () => _pickAndSendFiles(targetAddrs: peer.addresses)
+                              : null,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                            child: LayoutBuilder(
+                              builder: (tileCtx, tileConstraints) {
+                                final stackActions = tileConstraints.maxWidth < 460 ||
+                                    MediaQuery.textScalerOf(tileCtx).scale(14) >= 20;
+                                final header = Row(
+                                  children: [
+                                    ExcludeSemantics(
+                                      child: CircleAvatar(
+                                        child: Icon(
+                                          peer.deviceClass == 'phone'
+                                              ? Icons.phone_android
+                                              : Icons.computer,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    peerDetails,
+                                    if (!stackActions) ...[
+                                      const SizedBox(width: 8),
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: actionButtons,
+                                      ),
+                                    ],
+                                  ],
+                                );
+                                if (!stackActions) return header;
+                                return Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    header,
+                                    const SizedBox(height: 8),
+                                    Wrap(
+                                      alignment: WrapAlignment.end,
+                                      crossAxisAlignment: WrapCrossAlignment.center,
+                                      spacing: 4,
+                                      runSpacing: 6,
+                                      children: actionButtons,
+                                    ),
+                                  ],
+                                );
+                              },
+                            ),
+                          ),
                         ),
                       );
                     },

@@ -2,6 +2,7 @@ import 'dart:async';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../l10n/l10n.dart';
 import '../../bridge_generated/models.dart';
 import '../../core/engine_controller.dart';
 import 'transfer_history_model.dart';
@@ -44,28 +45,33 @@ class TransferProgressCard extends ConsumerWidget {
     }
 
     return RepaintBoundary(
-      child: Card(
-        margin: const EdgeInsets.all(12),
-        elevation: 3,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        child: const Padding(
-          padding: EdgeInsets.all(16.0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _HeaderRow(),
-              SizedBox(height: 12),
-              _AnimatedProgressBar(),
-              SizedBox(height: 8),
-              _StatsRow(),
-              _LiveSpeedSparkline(),
-              _ConnectionDiagnosticBanner(),
-              SizedBox(height: 12),
-              _ActivePathsRow(),
-              _SmartLinkHintBanner(),
-              SizedBox(height: 8),
-              _ControlsRow(),
-            ],
+      child: Semantics(
+        container: true,
+        liveRegion: true,
+        label: context.l10n.semanticsTransferProgressCard,
+        child: Card(
+          margin: const EdgeInsets.all(12),
+          elevation: 3,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          child: const Padding(
+            padding: EdgeInsets.all(16.0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _HeaderRow(),
+                SizedBox(height: 12),
+                _AnimatedProgressBar(),
+                SizedBox(height: 8),
+                _StatsRow(),
+                _LiveSpeedSparkline(),
+                _ConnectionDiagnosticBanner(),
+                SizedBox(height: 12),
+                _ActivePathsRow(),
+                _SmartLinkHintBanner(),
+                SizedBox(height: 8),
+                _ControlsRow(),
+              ],
+            ),
           ),
         ),
       ),
@@ -90,46 +96,57 @@ class _HeaderRow extends ConsumerWidget {
     final reconnectAttempts =
         (conn != null && conn.session == session) ? conn.reconnectAttempts : 0;
 
+    final l10n = context.l10n;
     final (IconData icon, Color color, String title) = switch (state) {
-      FfiSessionState.completed => (Icons.check_circle, Colors.green, 'Transfer complete'),
-      FfiSessionState.cancelled => (Icons.cancel_outlined, Colors.orange, 'Transfer cancelled'),
-      FfiSessionState.failed => (Icons.error_outline, Colors.red, 'Transfer failed'),
-      FfiSessionState.connecting => (Icons.wifi_find, Colors.blue, 'Connecting…'),
-      FfiSessionState.handshaking => (Icons.lock_outline, Colors.blue, 'Securing connection…'),
-      FfiSessionState.waitingForSas => (Icons.verified_user_outlined, Colors.indigo, 'Verifying security code…'),
+      FfiSessionState.completed => (Icons.check_circle, Colors.green, l10n.transferCompleteTitle),
+      FfiSessionState.cancelled => (Icons.cancel_outlined, Colors.orange, l10n.transferCancelledTitle),
+      FfiSessionState.failed => (Icons.error_outline, Colors.red, l10n.transferFailedTitle),
+      FfiSessionState.connecting => (Icons.wifi_find, Colors.blue, l10n.transferConnectingTitle),
+      FfiSessionState.handshaking => (Icons.lock_outline, Colors.blue, l10n.transferHandshakingTitle),
+      FfiSessionState.waitingForSas => (Icons.verified_user_outlined, Colors.indigo, l10n.transferVerifyingSasTitle),
       FfiSessionState.waitingForAccept => (
         Icons.hourglass_top,
         Colors.amber.shade800,
         (session != null && ref.read(engineServiceProvider).isReceiveSession(session))
-            ? 'Waiting for your approval…'
-            : 'Waiting for receiver…',
+            ? l10n.transferWaitingYourApproval
+            : l10n.transferWaitingReceiver,
       ),
-      FfiSessionState.manifest => (Icons.list_alt, Colors.blue, 'Preparing files…'),
+      FfiSessionState.manifest => (Icons.list_alt, Colors.blue, l10n.transferPreparingFiles),
       FfiSessionState.reconnecting => (
           Icons.refresh,
           Colors.amber.shade800,
           reconnectAttempts > 0
-              ? 'Reconnecting (attempt #$reconnectAttempts)…'
-              : 'Reconnecting…',
+              ? l10n.transferReconnectingAttempt(reconnectAttempts)
+              : l10n.transferReconnectingTitle,
         ),
-      FfiSessionState.verifying => (Icons.verified_outlined, Colors.teal, 'Verifying integrity…'),
-      FfiSessionState.paused => (Icons.pause_circle_outline, Colors.blueGrey, 'Transfer paused'),
-      FfiSessionState.streaming => (Icons.sync, Colors.blue, 'Transferring…'),
+      FfiSessionState.verifying => (Icons.verified_outlined, Colors.teal, l10n.transferVerifyingIntegrity),
+      FfiSessionState.paused => (Icons.pause_circle_outline, Colors.blueGrey, l10n.transferPausedTitle),
+      FfiSessionState.streaming => (Icons.sync, Colors.blue, l10n.transferStreamingTitle),
     };
 
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Row(
-          children: [
-            Icon(icon, color: color, size: 20),
-            const SizedBox(width: 8),
-            Text(
-              title,
-              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+        Expanded(
+          child: Semantics(
+            header: true,
+            child: Row(
+              children: [
+                Icon(icon, color: color, size: 20),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
+        const SizedBox(width: 8),
         if (_isTerminalState(state))
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -140,10 +157,10 @@ class _HeaderRow extends ConsumerWidget {
             ),
             child: Text(
               state == FfiSessionState.completed
-                  ? 'Done'
+                  ? l10n.transferBadgeDone
                   : state == FfiSessionState.cancelled
-                      ? 'Cancelled'
-                      : 'Failed',
+                      ? l10n.transferBadgeCancelled
+                      : l10n.transferBadgeFailed,
               style: TextStyle(
                 fontWeight: FontWeight.bold,
                 fontSize: 12,
@@ -358,9 +375,13 @@ class _StatsRow extends ConsumerWidget {
           ),
         ),
         const SizedBox(width: 8),
-        Text(
-          etaText,
-          style: const TextStyle(fontSize: 12, color: Colors.grey, fontStyle: FontStyle.italic),
+        Flexible(
+          child: Text(
+            etaText,
+            textAlign: TextAlign.end,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 12, color: Colors.grey, fontStyle: FontStyle.italic),
+          ),
         ),
       ],
     );
@@ -628,15 +649,19 @@ class _ControlsRow extends ConsumerWidget {
     final state = outcome?.state ?? tickState;
     final engine = ref.read(engineServiceProvider);
 
+    final l10n = context.l10n;
     if (_isTerminalState(state)) {
-      return Row(
-        mainAxisAlignment: MainAxisAlignment.end,
-        children: [
-          TextButton(
-            onPressed: () => ref.read(dismissedSessionProvider.notifier).state = session,
-            child: const Text('Dismiss'),
-          ),
-        ],
+      return SizedBox(
+        width: double.infinity,
+        child: Wrap(
+          alignment: WrapAlignment.end,
+          children: [
+            TextButton(
+              onPressed: () => ref.read(dismissedSessionProvider.notifier).state = session,
+              child: Text(l10n.actionDismiss),
+            ),
+          ],
+        ),
       );
     }
 
@@ -653,7 +678,9 @@ class _ControlsRow extends ConsumerWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  deletePartial ? 'Cancel & Delete Transfer?' : 'Pause & Disconnect?',
+                  deletePartial
+                      ? l10n.transferCancelDeleteDialogTitle
+                      : l10n.transferPauseDialogTitle,
                 ),
               ),
             ],
@@ -666,14 +693,18 @@ class _ControlsRow extends ConsumerWidget {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Keep Transferring'),
+              child: Text(l10n.transferKeepTransferring),
             ),
             FilledButton(
               style: FilledButton.styleFrom(
                 backgroundColor: deletePartial ? Colors.red : Colors.orange.shade800,
               ),
               onPressed: () => Navigator.pop(ctx, true),
-              child: Text(deletePartial ? 'Cancel & Delete' : 'Pause & Keep Partial'),
+              child: Text(
+                deletePartial
+                    ? l10n.transferCancelDelete
+                    : l10n.transferPauseKeepPartial,
+              ),
             ),
           ],
         ),
@@ -683,19 +714,23 @@ class _ControlsRow extends ConsumerWidget {
       }
     }
 
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.end,
-      children: [
-        TextButton(
-          onPressed: () => confirmStopTransfer(deletePartial: false),
-          child: const Text('Pause / Disconnect', style: TextStyle(color: Colors.blueGrey)),
-        ),
-        const SizedBox(width: 8),
-        TextButton(
-          onPressed: () => confirmStopTransfer(deletePartial: true),
-          child: const Text('Cancel & Delete', style: TextStyle(color: Colors.red)),
-        ),
-      ],
+    return SizedBox(
+      width: double.infinity,
+      child: Wrap(
+        alignment: WrapAlignment.end,
+        spacing: 8,
+        runSpacing: 4,
+        children: [
+          TextButton(
+            onPressed: () => confirmStopTransfer(deletePartial: false),
+            child: Text(l10n.transferPauseDisconnect, style: const TextStyle(color: Colors.blueGrey)),
+          ),
+          TextButton(
+            onPressed: () => confirmStopTransfer(deletePartial: true),
+            child: Text(l10n.transferCancelDelete, style: const TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
     );
   }
 }

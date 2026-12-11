@@ -306,4 +306,147 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get sasReject => 'Reject';
+
+  @override
+  String get actionMoreActions => 'More actions';
+
+  @override
+  String get actionSend => 'Send';
+
+  @override
+  String get actionSendFolder => 'Send Folder';
+
+  @override
+  String get actionPairDevice => 'Pair Device';
+
+  @override
+  String get actionTestLinkSpeed => 'Test Link Speed';
+
+  @override
+  String get actionPasteClipboard => 'Paste Clipboard';
+
+  @override
+  String get actionQuickText => 'Quick Text';
+
+  @override
+  String get actionScanPairingQr => 'Scan Pairing QR';
+
+  @override
+  String get actionShowPairingQr => 'Show Pairing QR';
+
+  @override
+  String get actionConnectToIp => 'Connect to IP';
+
+  @override
+  String get actionBlock => 'Block';
+
+  @override
+  String get actionRefresh => 'Refresh';
+
+  @override
+  String get peerTrustedBadge => 'Trusted';
+
+  @override
+  String get peerNearbyLabel => 'Nearby device';
+
+  @override
+  String get transferCompleteTitle => 'Transfer complete';
+
+  @override
+  String get transferCancelledTitle => 'Transfer cancelled';
+
+  @override
+  String get transferFailedTitle => 'Transfer failed';
+
+  @override
+  String get transferConnectingTitle => 'Connecting…';
+
+  @override
+  String get transferHandshakingTitle => 'Securing connection…';
+
+  @override
+  String get transferVerifyingSasTitle => 'Verifying security code…';
+
+  @override
+  String get transferWaitingYourApproval => 'Waiting for your approval…';
+
+  @override
+  String get transferWaitingReceiver => 'Waiting for receiver…';
+
+  @override
+  String get transferPreparingFiles => 'Preparing files…';
+
+  @override
+  String get transferReconnectingTitle => 'Reconnecting…';
+
+  @override
+  String transferReconnectingAttempt(int attempt) {
+    return 'Reconnecting (attempt #$attempt)…';
+  }
+
+  @override
+  String get transferVerifyingIntegrity => 'Verifying integrity…';
+
+  @override
+  String get transferPausedTitle => 'Transfer paused';
+
+  @override
+  String get transferStreamingTitle => 'Transferring…';
+
+  @override
+  String get transferBadgeDone => 'Done';
+
+  @override
+  String get transferBadgeCancelled => 'Cancelled';
+
+  @override
+  String get transferBadgeFailed => 'Failed';
+
+  @override
+  String get transferPauseDisconnect => 'Pause / Disconnect';
+
+  @override
+  String get transferCancelDelete => 'Cancel & Delete';
+
+  @override
+  String get transferKeepTransferring => 'Keep Transferring';
+
+  @override
+  String get transferPauseKeepPartial => 'Pause & Keep Partial';
+
+  @override
+  String get transferCancelDeleteDialogTitle => 'Cancel & Delete Transfer?';
+
+  @override
+  String get transferPauseDialogTitle => 'Pause & Disconnect?';
+
+  @override
+  String get semanticsTransferProgressCard => 'Active transfer progress';
+
+  @override
+  String get sasReverifyTitle => 'Re-verify Changed Identity';
+
+  @override
+  String get sasVerifyConnectionTitle => 'Verify Connection Security';
+
+  @override
+  String get sasDoesNotMatchBlock => 'Doesn\'t Match (Block 10m)';
+
+  @override
+  String get sasTrustNewIdentity => 'Trust New Identity';
+
+  @override
+  String get sasCodesMatchVerify => 'Codes Match (Verify)';
+
+  @override
+  String get offerIfFileExists => 'If file exists:';
+
+  @override
+  String get tabHistory => 'History';
+
+  @override
+  String get tabReceived => 'Received';
+
+  @override
+  String get tabPartials => 'Partials';
 }

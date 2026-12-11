@@ -307,4 +307,147 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get sasReject => 'अस्वीकार करें';
+
+  @override
+  String get actionMoreActions => 'अधिक विकल्प';
+
+  @override
+  String get actionSend => 'भेजें';
+
+  @override
+  String get actionSendFolder => 'फ़ोल्डर भेजें';
+
+  @override
+  String get actionPairDevice => 'डिवाइस पेयर करें';
+
+  @override
+  String get actionTestLinkSpeed => 'लिंक स्पीड जांचें';
+
+  @override
+  String get actionPasteClipboard => 'क्लिपबोर्ड पेस्ट करें';
+
+  @override
+  String get actionQuickText => 'त्वरित टेक्स्ट';
+
+  @override
+  String get actionScanPairingQr => 'पेयरिंग QR स्कैन करें';
+
+  @override
+  String get actionShowPairingQr => 'पेयरिंग QR दिखाएं';
+
+  @override
+  String get actionConnectToIp => 'IP से कनेक्ट करें';
+
+  @override
+  String get actionBlock => 'ब्लॉक करें';
+
+  @override
+  String get actionRefresh => 'रीफ़्रेश करें';
+
+  @override
+  String get peerTrustedBadge => 'विश्वसनीय';
+
+  @override
+  String get peerNearbyLabel => 'नज़दीकी डिवाइस';
+
+  @override
+  String get transferCompleteTitle => 'ट्रांसफर पूरा हुआ';
+
+  @override
+  String get transferCancelledTitle => 'ट्रांसफर रद्द हुआ';
+
+  @override
+  String get transferFailedTitle => 'ट्रांसफर विफल हुआ';
+
+  @override
+  String get transferConnectingTitle => 'कनेक्ट हो रहा है…';
+
+  @override
+  String get transferHandshakingTitle => 'कनेक्शन सुरक्षित किया जा रहा है…';
+
+  @override
+  String get transferVerifyingSasTitle => 'सुरक्षा कोड सत्यापित हो रहा है…';
+
+  @override
+  String get transferWaitingYourApproval => 'आपकी स्वीकृति की प्रतीक्षा…';
+
+  @override
+  String get transferWaitingReceiver => 'रिसीवर की प्रतीक्षा…';
+
+  @override
+  String get transferPreparingFiles => 'फ़ाइलें तैयार की जा रही हैं…';
+
+  @override
+  String get transferReconnectingTitle => 'पुनः कनेक्ट हो रहा है…';
+
+  @override
+  String transferReconnectingAttempt(int attempt) {
+    return 'पुनः कनेक्ट हो रहा है (प्रयास #$attempt)…';
+  }
+
+  @override
+  String get transferVerifyingIntegrity => 'फ़ाइल अखंडता जांची जा रही है…';
+
+  @override
+  String get transferPausedTitle => 'ट्रांसफर रुका हुआ है';
+
+  @override
+  String get transferStreamingTitle => 'ट्रांसफर जारी है…';
+
+  @override
+  String get transferBadgeDone => 'पूर्ण';
+
+  @override
+  String get transferBadgeCancelled => 'रद्द';
+
+  @override
+  String get transferBadgeFailed => 'विफल';
+
+  @override
+  String get transferPauseDisconnect => 'रोकें / डिस्कनेक्ट';
+
+  @override
+  String get transferCancelDelete => 'रद्द करें और हटाएं';
+
+  @override
+  String get transferKeepTransferring => 'ट्रांसफर जारी रखें';
+
+  @override
+  String get transferPauseKeepPartial => 'रोकें और आंशिक रखें';
+
+  @override
+  String get transferCancelDeleteDialogTitle => 'ट्रांसफर रद्द करके हटाएं?';
+
+  @override
+  String get transferPauseDialogTitle => 'रोकें और डिस्कनेक्ट करें?';
+
+  @override
+  String get semanticsTransferProgressCard => 'सक्रिय ट्रांसफर प्रगति';
+
+  @override
+  String get sasReverifyTitle => 'बदली हुई पहचान पुनः सत्यापित करें';
+
+  @override
+  String get sasVerifyConnectionTitle => 'कनेक्शन सुरक्षा सत्यापित करें';
+
+  @override
+  String get sasDoesNotMatchBlock => 'मेल नहीं खाता (10m ब्लॉक)';
+
+  @override
+  String get sasTrustNewIdentity => 'नई पहचान पर भरोसा करें';
+
+  @override
+  String get sasCodesMatchVerify => 'कोड मेल खाते हैं (सत्यापित करें)';
+
+  @override
+  String get offerIfFileExists => 'यदि फ़ाइल मौजूद हो:';
+
+  @override
+  String get tabHistory => 'इतिहास';
+
+  @override
+  String get tabReceived => 'प्राप्त';
+
+  @override
+  String get tabPartials => 'अधूरे';
 }

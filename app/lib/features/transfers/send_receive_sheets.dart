@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../l10n/l10n.dart';
 import '../../bridge_generated/models.dart';
 import '../../core/engine_controller.dart';
 import '../../core/quick_text_helper.dart';
@@ -77,12 +78,15 @@ Future<void> showSasPairingModal(
                     ),
                   ),
 
-                Text(
-                  sasEvent.keyChanged
-                      ? 'Re-verify Changed Identity'
-                      : 'Verify Connection Security',
-                  style: Theme.of(ctx).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
-                  textAlign: TextAlign.center,
+                Semantics(
+                  header: true,
+                  child: Text(
+                    sasEvent.keyChanged
+                        ? ctx.l10n.sasReverifyTitle
+                        : ctx.l10n.sasVerifyConnectionTitle,
+                    style: Theme.of(ctx).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+                    textAlign: TextAlign.center,
+                  ),
                 ),
                 const SizedBox(height: 6),
                 Text(
@@ -107,14 +111,17 @@ Future<void> showSasPairingModal(
                       color: Theme.of(ctx).colorScheme.primaryContainer.withValues(alpha: 0.5),
                       borderRadius: BorderRadius.circular(12),
                     ),
-                    child: Text(
-                      formattedPin,
-                      style: const TextStyle(
-                        fontSize: 32,
-                        fontWeight: FontWeight.bold,
-                        letterSpacing: 4.0,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        formattedPin,
+                        style: const TextStyle(
+                          fontSize: 32,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 4.0,
+                        ),
+                        textAlign: TextAlign.center,
                       ),
-                      textAlign: TextAlign.center,
                     ),
                   ),
                 ),
@@ -396,10 +403,13 @@ Future<void> showIncomingOfferSheet(
                 const SizedBox(height: 16),
 
                 // Collision Policy Selector (§6.8, §10.3)
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 4,
                   children: [
-                    const Text('If file exists:'),
+                    Text(ctx.l10n.offerIfFileExists),
                     DropdownButton<FfiCollisionPolicy>(
                       value: selectedPolicy,
                       onChanged: (p) {
@@ -461,7 +471,7 @@ Future<void> showIncomingOfferSheet(
                               ScaffoldMessenger.of(ctx).showSnackBar(
                                 const SnackBar(
                                   content: Text(
-                                    'Allow file access to save in Downloads/SecureShare, then tap Accept again.',
+                                    'Allow file access to save in Downloads/StraightSend, then tap Accept again.',
                                   ),
                                 ),
                               );

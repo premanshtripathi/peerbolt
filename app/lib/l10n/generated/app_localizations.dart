@@ -637,6 +637,288 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Reject'**
   String get sasReject;
+
+  /// No description provided for @actionMoreActions.
+  ///
+  /// In en, this message translates to:
+  /// **'More actions'**
+  String get actionMoreActions;
+
+  /// No description provided for @actionSend.
+  ///
+  /// In en, this message translates to:
+  /// **'Send'**
+  String get actionSend;
+
+  /// No description provided for @actionSendFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Send Folder'**
+  String get actionSendFolder;
+
+  /// No description provided for @actionPairDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Pair Device'**
+  String get actionPairDevice;
+
+  /// No description provided for @actionTestLinkSpeed.
+  ///
+  /// In en, this message translates to:
+  /// **'Test Link Speed'**
+  String get actionTestLinkSpeed;
+
+  /// No description provided for @actionPasteClipboard.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste Clipboard'**
+  String get actionPasteClipboard;
+
+  /// No description provided for @actionQuickText.
+  ///
+  /// In en, this message translates to:
+  /// **'Quick Text'**
+  String get actionQuickText;
+
+  /// No description provided for @actionScanPairingQr.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan Pairing QR'**
+  String get actionScanPairingQr;
+
+  /// No description provided for @actionShowPairingQr.
+  ///
+  /// In en, this message translates to:
+  /// **'Show Pairing QR'**
+  String get actionShowPairingQr;
+
+  /// No description provided for @actionConnectToIp.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect to IP'**
+  String get actionConnectToIp;
+
+  /// No description provided for @actionBlock.
+  ///
+  /// In en, this message translates to:
+  /// **'Block'**
+  String get actionBlock;
+
+  /// No description provided for @actionRefresh.
+  ///
+  /// In en, this message translates to:
+  /// **'Refresh'**
+  String get actionRefresh;
+
+  /// No description provided for @peerTrustedBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Trusted'**
+  String get peerTrustedBadge;
+
+  /// No description provided for @peerNearbyLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Nearby device'**
+  String get peerNearbyLabel;
+
+  /// No description provided for @transferCompleteTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Transfer complete'**
+  String get transferCompleteTitle;
+
+  /// No description provided for @transferCancelledTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Transfer cancelled'**
+  String get transferCancelledTitle;
+
+  /// No description provided for @transferFailedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Transfer failed'**
+  String get transferFailedTitle;
+
+  /// No description provided for @transferConnectingTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Connecting…'**
+  String get transferConnectingTitle;
+
+  /// No description provided for @transferHandshakingTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Securing connection…'**
+  String get transferHandshakingTitle;
+
+  /// No description provided for @transferVerifyingSasTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Verifying security code…'**
+  String get transferVerifyingSasTitle;
+
+  /// No description provided for @transferWaitingYourApproval.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for your approval…'**
+  String get transferWaitingYourApproval;
+
+  /// No description provided for @transferWaitingReceiver.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for receiver…'**
+  String get transferWaitingReceiver;
+
+  /// No description provided for @transferPreparingFiles.
+  ///
+  /// In en, this message translates to:
+  /// **'Preparing files…'**
+  String get transferPreparingFiles;
+
+  /// No description provided for @transferReconnectingTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Reconnecting…'**
+  String get transferReconnectingTitle;
+
+  /// No description provided for @transferReconnectingAttempt.
+  ///
+  /// In en, this message translates to:
+  /// **'Reconnecting (attempt #{attempt})…'**
+  String transferReconnectingAttempt(int attempt);
+
+  /// No description provided for @transferVerifyingIntegrity.
+  ///
+  /// In en, this message translates to:
+  /// **'Verifying integrity…'**
+  String get transferVerifyingIntegrity;
+
+  /// No description provided for @transferPausedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Transfer paused'**
+  String get transferPausedTitle;
+
+  /// No description provided for @transferStreamingTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Transferring…'**
+  String get transferStreamingTitle;
+
+  /// No description provided for @transferBadgeDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Done'**
+  String get transferBadgeDone;
+
+  /// No description provided for @transferBadgeCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancelled'**
+  String get transferBadgeCancelled;
+
+  /// No description provided for @transferBadgeFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed'**
+  String get transferBadgeFailed;
+
+  /// No description provided for @transferPauseDisconnect.
+  ///
+  /// In en, this message translates to:
+  /// **'Pause / Disconnect'**
+  String get transferPauseDisconnect;
+
+  /// No description provided for @transferCancelDelete.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel & Delete'**
+  String get transferCancelDelete;
+
+  /// No description provided for @transferKeepTransferring.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep Transferring'**
+  String get transferKeepTransferring;
+
+  /// No description provided for @transferPauseKeepPartial.
+  ///
+  /// In en, this message translates to:
+  /// **'Pause & Keep Partial'**
+  String get transferPauseKeepPartial;
+
+  /// No description provided for @transferCancelDeleteDialogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel & Delete Transfer?'**
+  String get transferCancelDeleteDialogTitle;
+
+  /// No description provided for @transferPauseDialogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Pause & Disconnect?'**
+  String get transferPauseDialogTitle;
+
+  /// No description provided for @semanticsTransferProgressCard.
+  ///
+  /// In en, this message translates to:
+  /// **'Active transfer progress'**
+  String get semanticsTransferProgressCard;
+
+  /// No description provided for @sasReverifyTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Re-verify Changed Identity'**
+  String get sasReverifyTitle;
+
+  /// No description provided for @sasVerifyConnectionTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Verify Connection Security'**
+  String get sasVerifyConnectionTitle;
+
+  /// No description provided for @sasDoesNotMatchBlock.
+  ///
+  /// In en, this message translates to:
+  /// **'Doesn\'t Match (Block 10m)'**
+  String get sasDoesNotMatchBlock;
+
+  /// No description provided for @sasTrustNewIdentity.
+  ///
+  /// In en, this message translates to:
+  /// **'Trust New Identity'**
+  String get sasTrustNewIdentity;
+
+  /// No description provided for @sasCodesMatchVerify.
+  ///
+  /// In en, this message translates to:
+  /// **'Codes Match (Verify)'**
+  String get sasCodesMatchVerify;
+
+  /// No description provided for @offerIfFileExists.
+  ///
+  /// In en, this message translates to:
+  /// **'If file exists:'**
+  String get offerIfFileExists;
+
+  /// No description provided for @tabHistory.
+  ///
+  /// In en, this message translates to:
+  /// **'History'**
+  String get tabHistory;
+
+  /// No description provided for @tabReceived.
+  ///
+  /// In en, this message translates to:
+  /// **'Received'**
+  String get tabReceived;
+
+  /// No description provided for @tabPartials.
+  ///
+  /// In en, this message translates to:
+  /// **'Partials'**
+  String get tabPartials;
 }
 
 class _AppLocalizationsDelegate

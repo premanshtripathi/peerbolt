@@ -235,9 +235,11 @@ class SecureShareEngineService {
     final peerId = _bindings.engineInit(cfg);
     _initialized = true;
 
+    if (Platform.isAndroid || Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
+      unawaited(_loadCachedTrustedAddrs());
+    }
     if (Platform.isAndroid) {
       SecureSharePlatformChannel.ensureNativeCallbacksRegistered();
-      unawaited(_loadCachedTrustedAddrs());
       _androidNotifCancelSub?.cancel();
       _androidNotifCancelSub =
           SecureSharePlatformChannel.notificationCancelActionStream.listen(
@@ -491,6 +493,9 @@ class SecureShareEngineService {
   final Map<int, bool> _userCancelledSessions = <int, bool>{};
   final Map<int, bool> _userCancelledForHistory = <int, bool>{};
   final Map<int, DateTime> _sessionStartTimes = <int, DateTime>{};
+  final Map<int, DateTime> _sessionManifestTimes = <int, DateTime>{};
+  final Map<int, DateTime> _sessionEndTimes = <int, DateTime>{};
+  final Map<int, List<String>> _sessionTargetAddrs = <int, List<String>>{};
   final Map<int, double> _sessionPeakSpeedMBps = <int, double>{};
   final Map<int, int> _sessionLastBytes = <int, int>{};
   final Map<int, int> _sessionTotalBytes = <int, int>{};
@@ -549,6 +554,9 @@ class SecureShareEngineService {
     _userCancelledSessions.clear();
     _userCancelledForHistory.clear();
     _sessionStartTimes.clear();
+    _sessionManifestTimes.clear();
+    _sessionEndTimes.clear();
+    _sessionTargetAddrs.clear();
     _sessionPeakTrackers.clear();
     _sessionTimelines.clear();
     _sessionWifiTelemetry.clear();
@@ -582,6 +590,12 @@ class SecureShareEngineService {
     _savedClipboardPathsBySession.clear();
     _copiedClipboardImageSessions.clear();
     _savedClipboardController.add(const <int, String>{});
+    if (!_recentClipboardMediaController.isClosed) {
+      _recentClipboardMediaController.add(const <int, ReceivedClipboardMediaEvent>{});
+    }
+    if (!_recentQuickTextsController.isClosed) {
+      _recentQuickTextsController.add(const <int, ReceivedQuickTextEvent>{});
+    }
     _syncTransferKeepAlive();
     _engineRestartController.add(_engineEpoch);
   }
@@ -607,6 +621,22 @@ class SecureShareEngineService {
   }
   final StreamController<Map<int, String>> _savedClipboardController =
       StreamController<Map<int, String>>.broadcast();
+  final StreamController<Map<int, ReceivedClipboardMediaEvent>>
+      _recentClipboardMediaController =
+      StreamController<Map<int, ReceivedClipboardMediaEvent>>.broadcast();
+  final StreamController<Map<int, ReceivedQuickTextEvent>>
+      _recentQuickTextsController =
+      StreamController<Map<int, ReceivedQuickTextEvent>>.broadcast();
+
+  Stream<Map<int, ReceivedClipboardMediaEvent>> get recentClipboardMediaStream =>
+      _recentClipboardMediaController.stream;
+  Map<int, ReceivedClipboardMediaEvent> get recentClipboardMediaMap =>
+      Map<int, ReceivedClipboardMediaEvent>.unmodifiable(_recentClipboardMedia);
+
+  Stream<Map<int, ReceivedQuickTextEvent>> get recentQuickTextsStream =>
+      _recentQuickTextsController.stream;
+  Map<int, ReceivedQuickTextEvent> get recentQuickTextsMap =>
+      Map<int, ReceivedQuickTextEvent>.unmodifiable(_recentQuickTexts);
 
   Stream<Map<int, String>> get savedClipboardStream =>
       _savedClipboardController.stream;
@@ -688,10 +718,10 @@ class SecureShareEngineService {
     if (!_recordedHistorySessions.add(session)) return;
     if (_declinedSessions.contains(session)) return;
 
-    final start = _sessionStartTimes[session];
-    final wallMs = start != null
-        ? DateTime.now().difference(start).inMilliseconds
-        : 0;
+    final end = _sessionEndTimes[session] ?? DateTime.now();
+    final start = _sessionStartTimes[session] ?? _sessionManifestTimes[session];
+    final rawWallMs = start != null ? end.difference(start).inMilliseconds : 0;
+    final wallMs = rawWallMs < 0 ? 0 : rawWallMs;
     final finalDurationMs =
         (durationMs != null && durationMs > 0) ? durationMs : wallMs;
 
@@ -850,16 +880,24 @@ class SecureShareEngineService {
           _scheduleClipboardAutoClear(content, _clipboardAutoClearSeconds);
         }
       }
-      _quickTextController.add(
-        ReceivedQuickTextEvent(
-          session: record.session,
-          senderName: record.peerName,
-          text: content,
-          urls: QuickTextHelper.extractUrls(content),
-          filePath: file.path,
-          autoCopied: didAutoCopy,
-        ),
+      final qtEvent = ReceivedQuickTextEvent(
+        session: record.session,
+        senderName: record.peerName,
+        text: content,
+        urls: QuickTextHelper.extractUrls(content),
+        filePath: file.path,
+        autoCopied: didAutoCopy,
       );
+      _recentQuickTexts[record.session] = qtEvent;
+      if (_recentQuickTexts.length > 20) {
+        _recentQuickTexts.remove(_recentQuickTexts.keys.first);
+      }
+      if (!_recentQuickTextsController.isClosed) {
+        _recentQuickTextsController.add(
+          Map<int, ReceivedQuickTextEvent>.unmodifiable(_recentQuickTexts),
+        );
+      }
+      _quickTextController.add(qtEvent);
       return true;
     } catch (_) {
       // Best-effort Quick Text popup; file still remains safely in Downloads/staging
@@ -946,6 +984,11 @@ class SecureShareEngineService {
       if (_recentClipboardMedia.length > 20) {
         _recentClipboardMedia.remove(_recentClipboardMedia.keys.first);
       }
+      if (!_recentClipboardMediaController.isClosed) {
+        _recentClipboardMediaController.add(
+          Map<int, ReceivedClipboardMediaEvent>.unmodifiable(_recentClipboardMedia),
+        );
+      }
       _clipboardMediaController.add(mediaEvent);
     } catch (_) {
       // Best-effort clipboard media / non-text drop notification & preview
@@ -975,6 +1018,11 @@ class SecureShareEngineService {
       final existingMedia = _recentClipboardMedia[session];
       if (existingMedia != null) {
         _recentClipboardMedia[session] = existingMedia.copyWith(filePath: savedPath);
+        if (!_recentClipboardMediaController.isClosed) {
+          _recentClipboardMediaController.add(
+            Map<int, ReceivedClipboardMediaEvent>.unmodifiable(_recentClipboardMedia),
+          );
+        }
       }
       // If this clipboard image was already copied (auto-copied or manually copied),
       // refresh the OS clipboard with the new permanent StraightSend/ path BEFORE
@@ -1870,18 +1918,31 @@ class SecureShareEngineService {
       }
       switch (event.state) {
         case FfiSessionState.manifest:
+          _sessionManifestTimes.putIfAbsent(event.session, () => DateTime.now());
+          _activeTransferSessions.add(event.session);
+          _syncTransferKeepAlive();
+          break;
         case FfiSessionState.streaming:
-        case FfiSessionState.verifying:
-        case FfiSessionState.reconnecting:
           _sessionStartTimes.putIfAbsent(event.session, () => DateTime.now());
           _activeTransferSessions.add(event.session);
           _syncTransferKeepAlive();
           break;
+        case FfiSessionState.verifying:
+        case FfiSessionState.reconnecting:
+          _activeTransferSessions.add(event.session);
+          _syncTransferKeepAlive();
+          break;
+        case FfiSessionState.paused:
+          _activeTransferSessions.remove(event.session);
+          _syncTransferKeepAlive();
+          break;
         case FfiSessionState.completed:
+          _sessionEndTimes.putIfAbsent(event.session, () => DateTime.now());
           _activeTransferSessions.remove(event.session);
           _syncTransferKeepAlive();
           break;
         case FfiSessionState.cancelled:
+          _sessionEndTimes.putIfAbsent(event.session, () => DateTime.now());
           _activeTransferSessions.remove(event.session);
           _syncTransferKeepAlive();
           final delFlag = _userCancelledForHistory.remove(event.session);
@@ -1891,6 +1952,7 @@ class SecureShareEngineService {
           );
           break;
         case FfiSessionState.failed:
+          _sessionEndTimes.putIfAbsent(event.session, () => DateTime.now());
           _activeTransferSessions.remove(event.session);
           _syncTransferKeepAlive();
           _recordSessionHistory(
@@ -1914,8 +1976,29 @@ class SecureShareEngineService {
       if (event.bytesTotal != null && event.bytesTotal! > 0) {
         _sessionTotalBytes[event.session] = event.bytesTotal!;
       }
+      _sessionEndTimes.putIfAbsent(event.session, () => DateTime.now());
       _activeTransferSessions.remove(event.session);
       _syncTransferKeepAlive();
+      if (event.success) {
+        final targetAddrs = _sessionTargetAddrs[event.session];
+        final pid = _sessionPeerIds[event.session];
+        if (targetAddrs != null && targetAddrs.isNotEmpty) {
+          String? cacheKey = (pid != null && pid.isNotEmpty) ? pid : null;
+          if (cacheKey == null) {
+            final pName = (_sessionPeerNames[event.session] ?? '').trim().toLowerCase();
+            if (pName.isNotEmpty) {
+              try {
+                final m = listTrustedPeers()
+                    .where((p) => p.displayName.trim().toLowerCase() == pName);
+                if (m.isNotEmpty) cacheKey = m.first.peerIdHex;
+              } catch (_) {}
+            }
+          }
+          if (cacheKey != null) {
+            cachePeerAddresses(cacheKey, targetAddrs);
+          }
+        }
+      }
       _recordSessionHistory(
         session: event.session,
         status: event.success ? TransferStatus.completed : TransferStatus.failed,
@@ -2020,7 +2103,11 @@ class SecureShareEngineService {
     try {
       final tick = _bindings.latestProgressTick();
       if (tick != null) {
-        _sessionStartTimes.putIfAbsent(tick.session, () => DateTime.now());
+        if (tick.state == FfiSessionState.streaming) {
+          _sessionStartTimes.putIfAbsent(tick.session, () => DateTime.now());
+        } else if (tick.state == FfiSessionState.manifest) {
+          _sessionManifestTimes.putIfAbsent(tick.session, () => DateTime.now());
+        }
         if (tick.bytesDone > 0) {
           _sessionLastBytes[tick.session] = tick.bytesDone;
         }
@@ -2213,6 +2300,20 @@ class SecureShareEngineService {
     } catch (_) {}
   }
 
+  List<String> cachedAddrsForPeer(String peerIdHex) =>
+      List<String>.unmodifiable(_cachedTrustedAddrs[peerIdHex] ?? const <String>[]);
+
+  void cachePeerAddresses(String peerIdHex, List<String> addrs) {
+    final cleaned = addrs.where((a) => a.trim().isNotEmpty).toSet().toList();
+    if (peerIdHex.isEmpty || cleaned.isEmpty) return;
+    final prev = _cachedTrustedAddrs[peerIdHex];
+    if (prev != null && prev.join(',') == cleaned.join(',')) return;
+    _cachedTrustedAddrs[peerIdHex] = cleaned;
+    unawaited(_persistCachedTrustedAddrs());
+    _syncDesktopTray();
+    _syncAndroidTrustedPeers(force: true);
+  }
+
   void _syncDesktopTray() {
     if (!(Platform.isLinux || Platform.isWindows || Platform.isMacOS)) return;
     final trayPeers = _peersById.values
@@ -2288,15 +2389,16 @@ class SecureShareEngineService {
       final matchedOnlineKeys = <String>{};
       for (final tp in trusted) {
         final found = findOnlinePeerById(tp.peerIdHex, fallbackName: tp.displayName);
-        final online = found != null;
+        final hasCached = (_cachedTrustedAddrs[tp.peerIdHex]?.isNotEmpty == true);
+        final reachable = found != null || hasCached;
         if (found != null) matchedOnlineKeys.add(found.peerIdHex);
         payload.add(<String, Object>{
           'peerId': tp.peerIdHex,
           'name': tp.displayName,
-          'online': online,
+          'online': reachable,
           'trusted': true,
         });
-        sigParts.add('T:${tp.peerIdHex}:${tp.displayName}:$online');
+        sigParts.add('T:${tp.peerIdHex}:${tp.displayName}:$reachable');
       }
       for (final p in _peersById.values) {
         if (p.addresses.isEmpty || matchedOnlineKeys.contains(p.peerIdHex)) continue;
@@ -2359,6 +2461,50 @@ class SecureShareEngineService {
     return lastSession;
   }
 
+  Future<int?> sendPendingPayloadToAddrs({
+    required PendingSharePayload payload,
+    required List<String> targetAddrs,
+    required String peerName,
+    bool isClipboard = false,
+  }) async {
+    int? lastSession;
+    if (payload.paths.isNotEmpty || payload.fdRefs.isNotEmpty) {
+      final fdItems = payload.fdRefs.isNotEmpty
+          ? await SecureSharePlatformChannel.detachStagedFds(payload.fdTokens)
+          : const <FfiFdSourceItem>[];
+      lastSession = sendFiles(
+        targetAddrs: targetAddrs,
+        paths: payload.paths,
+        fdItems: fdItems,
+        peerName: peerName,
+        isClipboard: isClipboard,
+      );
+    } else if (payload.memoryBlobs.isNotEmpty) {
+      for (final blob in payload.memoryBlobs) {
+        lastSession = sendMemoryBlob(
+          targetAddrs: targetAddrs,
+          name: blob.name,
+          bytes: blob.bytes,
+          mtimeNs: blob.mtimeNs == 0 ? null : blob.mtimeNs,
+          peerName: peerName,
+          isClipboard: true,
+        );
+      }
+    } else if (payload.hasText) {
+      final trimmed = payload.sharedText!.trim();
+      final bytes = Uint8List.fromList(utf8.encode(trimmed));
+      final filename = QuickTextHelper.buildTieredTextFilename(DateTime.now(), bytes.length);
+      lastSession = sendMemoryBlob(
+        targetAddrs: targetAddrs,
+        name: filename,
+        bytes: bytes,
+        peerName: peerName,
+        isClipboard: true,
+      );
+    }
+    return lastSession;
+  }
+
   Future<void> _handleQuickClipboardSend(QuickClipboardSendEvent ev) async {
     String? fallbackName;
     try {
@@ -2366,7 +2512,11 @@ class SecureShareEngineService {
       if (match.isNotEmpty) fallbackName = match.first.displayName;
     } catch (_) {}
     final peer = findOnlinePeerById(ev.peerId, fallbackName: fallbackName);
-    if (peer == null) {
+    final cachedAddrs = _cachedTrustedAddrs[ev.peerId];
+    final targetAddrs = (peer != null && peer.addresses.isNotEmpty)
+        ? peer.addresses
+        : (cachedAddrs ?? const <String>[]);
+    if (targetAddrs.isEmpty) {
       unawaited(SecureSharePlatformChannel.showNotification(
         title: 'Device offline',
         body: 'Selected trusted device is no longer reachable on the local network.',
@@ -2374,7 +2524,12 @@ class SecureShareEngineService {
       return;
     }
     try {
-      await sendPendingPayloadToPeer(payload: ev.payload, peer: peer, isClipboard: ev.isClipboard);
+      await sendPendingPayloadToAddrs(
+        payload: ev.payload,
+        targetAddrs: targetAddrs,
+        peerName: peer?.displayName ?? fallbackName ?? 'Trusted Peer',
+        isClipboard: ev.isClipboard,
+      );
     } catch (e) {
       unawaited(SecureSharePlatformChannel.showNotification(
         title: 'Clipboard send failed',
@@ -2653,12 +2808,16 @@ class SecureShareEngineService {
   Future<FfiPeerProbeResult> probePeer({
     required List<String> targetAddrs,
     int timeoutMs = 3500,
-  }) {
+  }) async {
     final addrs = List<String>.from(targetAddrs);
-    return Isolate.run(() => SsFfiBindings().probePeer(
+    final res = await Isolate.run(() => SsFfiBindings().probePeer(
           targetAddrs: addrs,
           timeoutMs: timeoutMs,
         ));
+    if (res.peerIdHex.isNotEmpty && res.resolvedAddr.isNotEmpty) {
+      cachePeerAddresses(res.peerIdHex, [res.resolvedAddr]);
+    }
+    return res;
   }
 
   /// Runs an authenticated, memory-only link speed test against [targetAddrs] (#41c / B10).
@@ -2697,7 +2856,10 @@ class SecureShareEngineService {
       if (matchedPeer != null) break;
     }
 
-    _sessionStartTimes[session] = DateTime.now();
+    // Do NOT start _sessionStartTimes here — timer starts strictly on FfiSessionState.streaming.
+    if (targetAddrs.isNotEmpty) {
+      _sessionTargetAddrs[session] = List<String>.from(targetAddrs);
+    }
     _sessionPeerNames[session] = (peerName != null && peerName.trim().isNotEmpty)
         ? peerName.trim()
         : (matchedPeer != null && matchedPeer.displayName.trim().isNotEmpty
@@ -2890,7 +3052,6 @@ class SecureShareEngineService {
     FfiCollisionPolicy policy = FfiCollisionPolicy.autoRename,
   }) {
     _receiveSessions.add(session);
-    _sessionStartTimes.putIfAbsent(session, () => DateTime.now());
     _sessionCollisionPolicy[session] = policy.name;
     final names = _sessionFileNames[session] ?? const <String>[];
     final isEphemeralClipboard = _sessionIsClipboard[session] == true &&
@@ -2898,23 +3059,24 @@ class SecureShareEngineService {
         (QuickTextHelper.isQuickTextFilename(names.first) ||
             names.first.toLowerCase().endsWith('.txt') ||
             QuickTextHelper.isClipboardImageFilename(names.first));
-    String? effectiveDest = destDir;
-    if (effectiveDest == null || effectiveDest.isEmpty) {
-      if (isEphemeralClipboard) {
-        try {
-          effectiveDest = _bindings.clipboardPendingDir();
-        } catch (_) {}
-      } else if (_activeDownloadDir.isNotEmpty) {
-        effectiveDest = _activeDownloadDir;
-      }
+    // Ephemeral clipboard text (.stnote.txt) and single images MUST stage in
+    // internal clipboard_pending_dir even when manual-accept callers pass StraightSend/.
+    String? effectiveDest;
+    if (isEphemeralClipboard) {
+      try {
+        effectiveDest = _bindings.clipboardPendingDir();
+      } catch (_) {}
+    } else if (destDir != null && destDir.isNotEmpty) {
+      effectiveDest = destDir;
+    } else if (_activeDownloadDir.isNotEmpty) {
+      effectiveDest = _activeDownloadDir;
     }
     if (effectiveDest != null && effectiveDest.isNotEmpty) {
       _sessionDestDirs[session] = effectiveDest;
     }
-    destDir = isEphemeralClipboard ? null : effectiveDest;
     _bindings.acceptOffer(
       session: session,
-      destDir: destDir,
+      destDir: isEphemeralClipboard ? null : effectiveDest,
       collisionPolicy: policy,
     );
   }
@@ -3908,4 +4070,22 @@ final savedClipboardPathsProvider = StreamProvider<Map<int, String>>((ref) async
   final engine = ref.watch(engineServiceProvider);
   yield engine.savedClipboardPaths;
   yield* engine.savedClipboardStream;
+});
+
+/// Reactive map of received clipboard media events so TransferProgressCard updates
+/// immediately after async post-processing completes.
+final recentClipboardMediaProvider =
+    StreamProvider<Map<int, ReceivedClipboardMediaEvent>>((ref) async* {
+  final engine = ref.watch(engineServiceProvider);
+  yield engine.recentClipboardMediaMap;
+  yield* engine.recentClipboardMediaStream;
+});
+
+/// Reactive map of received quick-text events so TransferProgressCard updates
+/// immediately after async post-processing completes.
+final recentQuickTextsProvider =
+    StreamProvider<Map<int, ReceivedQuickTextEvent>>((ref) async* {
+  final engine = ref.watch(engineServiceProvider);
+  yield engine.recentQuickTextsMap;
+  yield* engine.recentQuickTextsStream;
 });

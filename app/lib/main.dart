@@ -329,6 +329,24 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
     }
     if (!mounted) return;
     if (peer == null) {
+      final cachedAddrs = engine.cachedAddrsForPeer(targetId);
+      if (cachedAddrs.isNotEmpty) {
+        try {
+          await engine.sendPendingPayloadToAddrs(
+            payload: payload,
+            targetAddrs: cachedAddrs,
+            peerName: fallbackName ?? context.l10n.nearbyPeerFallback,
+          );
+          if (mounted) replacePendingShare(ref, null);
+        } catch (e) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('$e')),
+            );
+          }
+        }
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(context.l10n.mainDeviceNotSeenYet)),
       );

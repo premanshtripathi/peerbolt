@@ -757,8 +757,10 @@ class _ControlsRow extends ConsumerWidget {
     if (_isTerminalState(state)) {
       final actions = <Widget>[];
       if (state == FfiSessionState.completed && isRecv) {
-        final qt = engine.recentQuickTextForSession(session);
-        final media = engine.recentClipboardMediaForSession(session);
+        final qtMap = ref.watch(recentQuickTextsProvider).valueOrNull;
+        final mediaMap = ref.watch(recentClipboardMediaProvider).valueOrNull;
+        final qt = qtMap?[session] ?? engine.recentQuickTextForSession(session);
+        final media = mediaMap?[session] ?? engine.recentClipboardMediaForSession(session);
         if (qt != null) {
           if (!qt.autoCopied) {
             actions.add(

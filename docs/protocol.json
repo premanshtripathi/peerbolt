@@ -90,7 +90,7 @@
       "exit": "All units sent",
       "failure": "Link loss -> Reconnecting",
       "active_frame": "0x10 FILE_CHUNK / 0x11 PACK_BLOCK / 0x12 SEGMENT_END / 0x15 UNIT_COMMIT",
-      "notes": "Zero .tar format. Adaptive 2-8 parallel connections pulled from single queue."
+      "notes": "Zero .tar format. Adaptive 1-8 parallel connections pulled from single queue."
     },
     {
       "id": 7,

@@ -1,10 +1,14 @@
 import 'dart:async';
+import 'dart:io';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/l10n.dart';
 import '../../bridge_generated/models.dart';
 import '../../core/engine_controller.dart';
+import '../../native_channels/platform_channels.dart';
+import 'send_receive_sheets.dart';
 import 'transfer_history_model.dart';
 import '../../core/speed_units.dart';
 import '../../core/speed_timeline.dart';
@@ -16,9 +20,6 @@ bool _isTerminalState(FfiSessionState state) =>
     state == FfiSessionState.failed;
 
 /// Decoupled 10 Hz real-time transfer progress card (§9.2, §10.2).
-///
-/// Encapsulated inside `RepaintBoundary` and uses Riverpod `.select(...)` to isolate
-/// 10 Hz UI repaints to strictly the progress bar, speed counter, and ETA widgets.
 class TransferProgressCard extends ConsumerWidget {
   const TransferProgressCard({super.key});
 
@@ -43,6 +44,9 @@ class TransferProgressCard extends ConsumerWidget {
     if (activeSession == null || activeSession == dismissedSession) {
       return const SizedBox.shrink();
     }
+    if (ref.read(engineServiceProvider).isDeclinedSession(activeSession)) {
+      return const SizedBox.shrink();
+    }
 
     return RepaintBoundary(
       child: Semantics(
@@ -65,6 +69,7 @@ class TransferProgressCard extends ConsumerWidget {
                 _StatsRow(),
                 _LiveSpeedSparkline(),
                 _ConnectionDiagnosticBanner(),
+                _FailureRemedyBanner(),
                 SizedBox(height: 12),
                 _ActivePathsRow(),
                 _SmartLinkHintBanner(),
@@ -96,7 +101,20 @@ class _HeaderRow extends ConsumerWidget {
     final reconnectAttempts =
         (conn != null && conn.session == session) ? conn.reconnectAttempts : 0;
 
+    final engine = ref.read(engineServiceProvider);
     final l10n = context.l10n;
+    final isRecv = session != null && engine.isReceiveSession(session);
+    final peerName = session != null ? engine.peerNameForSession(session) : null;
+    final policyRaw = (session != null && isRecv && !engine.isClipboardSession(session))
+        ? engine.collisionPolicyForSession(session)
+        : null;
+    final policyLabel = switch (policyRaw) {
+      'autoRename' => l10n.offerPolicyAutoRename,
+      'overwrite' => l10n.offerPolicyOverwrite,
+      'skip' => l10n.offerPolicySkip,
+      _ => null,
+    };
+
     final (IconData icon, Color color, String title) = switch (state) {
       FfiSessionState.completed => (Icons.check_circle, Colors.green, l10n.transferCompleteTitle),
       FfiSessionState.cancelled => (Icons.cancel_outlined, Colors.orange, l10n.transferCancelledTitle),
@@ -105,12 +123,10 @@ class _HeaderRow extends ConsumerWidget {
       FfiSessionState.handshaking => (Icons.lock_outline, Colors.blue, l10n.transferHandshakingTitle),
       FfiSessionState.waitingForSas => (Icons.verified_user_outlined, Colors.indigo, l10n.transferVerifyingSasTitle),
       FfiSessionState.waitingForAccept => (
-        Icons.hourglass_top,
-        Colors.amber.shade800,
-        (session != null && ref.read(engineServiceProvider).isReceiveSession(session))
-            ? l10n.transferWaitingYourApproval
-            : l10n.transferWaitingReceiver,
-      ),
+          Icons.hourglass_top,
+          Colors.amber.shade800,
+          isRecv ? l10n.transferWaitingYourApproval : l10n.transferWaitingReceiver,
+        ),
       FfiSessionState.manifest => (Icons.list_alt, Colors.blue, l10n.transferPreparingFiles),
       FfiSessionState.reconnecting => (
           Icons.refresh,
@@ -124,22 +140,53 @@ class _HeaderRow extends ConsumerWidget {
       FfiSessionState.streaming => (Icons.sync, Colors.blue, l10n.transferStreamingTitle),
     };
 
+    final subtitleParts = <String>[];
+    if (peerName != null && peerName.isNotEmpty) {
+      subtitleParts.add(
+        isRecv ? l10n.transferReceivingFrom(peerName) : l10n.transferSendingTo(peerName),
+      );
+    }
+    if (policyLabel != null) {
+      subtitleParts.add(policyLabel);
+    }
+
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(
           child: Semantics(
             header: true,
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(icon, color: color, size: 20),
+                Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: Icon(icon, color: color, size: 20),
+                ),
                 const SizedBox(width: 8),
                 Flexible(
-                  child: Text(
-                    title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                      ),
+                      if (subtitleParts.isNotEmpty)
+                        Text(
+                          subtitleParts.join(' · '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: Theme.of(context).colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                    ],
                   ),
                 ),
               ],
@@ -151,7 +198,7 @@ class _HeaderRow extends ConsumerWidget {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.12),
+              color: color.withValues(alpha: 0.14),
               borderRadius: BorderRadius.circular(8),
               border: Border.all(color: color.withValues(alpha: 0.4)),
             ),
@@ -186,20 +233,21 @@ class _SpeedBadge extends ConsumerWidget {
     final speedUnit = ref.watch(
       appSettingsProvider.select((s) => s.speedUnit),
     );
+    final cs = Theme.of(context).colorScheme;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
-        color: Colors.blue.shade50,
+        color: cs.primaryContainer,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: Colors.blue.shade200),
+        border: Border.all(color: cs.primary.withValues(alpha: 0.3)),
       ),
       child: Text(
         formatSpeedFromMBps(speedMBps, speedUnit),
         style: TextStyle(
           fontWeight: FontWeight.bold,
           fontSize: 12,
-          color: Colors.blue.shade900,
+          color: cs.onPrimaryContainer,
         ),
       ),
     );
@@ -266,20 +314,22 @@ class _AnimatedProgressBarState extends ConsumerState<_AnimatedProgressBar>
       _lastFraction = fraction;
     }
 
+    final cs = Theme.of(context).colorScheme;
     final barColor = switch (state) {
       FfiSessionState.completed => Colors.green,
       FfiSessionState.cancelled => Colors.orange,
       FfiSessionState.failed => Colors.red,
       FfiSessionState.reconnecting => Colors.amber.shade700,
-      _ => Theme.of(context).colorScheme.primary,
+      _ => cs.primary,
     };
+    final trackColor = cs.surfaceContainerHighest;
 
     if (isIndeterminate) {
       return ClipRRect(
         borderRadius: BorderRadius.circular(8),
         child: LinearProgressIndicator(
           minHeight: 10,
-          backgroundColor: Colors.grey.shade200,
+          backgroundColor: trackColor,
           valueColor: AlwaysStoppedAnimation<Color>(barColor),
         ),
       );
@@ -293,7 +343,7 @@ class _AnimatedProgressBarState extends ConsumerState<_AnimatedProgressBar>
           child: LinearProgressIndicator(
             value: _animation.value,
             minHeight: 10,
-            backgroundColor: Colors.grey.shade200,
+            backgroundColor: trackColor,
             valueColor: AlwaysStoppedAnimation<Color>(barColor),
           ),
         );
@@ -307,7 +357,7 @@ class _StatsRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final (session, bytesDone, bytesTotal, filesDone, filesTotal, eta, tickState) = ref.watch(
+    final (tickSession, bytesDone, bytesTotal, filesDone, filesTotal, eta, tickState) = ref.watch(
       progressTickProvider.select((tick) {
         return (
           tick?.session,
@@ -316,17 +366,20 @@ class _StatsRow extends ConsumerWidget {
           tick?.filesDone ?? 0,
           tick?.filesTotal ?? 0,
           tick?.etaSeconds,
-          tick?.state ?? FfiSessionState.streaming,
+          tick?.state,
         );
       }),
     );
+    final conn = ref.watch(sessionConnectionProvider);
+    final session = tickSession ?? conn?.session;
     final outcome = session == null
         ? null
         : ref.watch(sessionOutcomesProvider.select((m) => m[session]));
     final speedUnit = ref.watch(
       appSettingsProvider.select((s) => s.speedUnit),
     );
-    final state = outcome?.state ?? tickState;
+    final state = outcome?.state ?? tickState ?? conn?.state ?? FfiSessionState.streaming;
+    final l10n = context.l10n;
 
     final displayBytesDone = state == FfiSessionState.completed
         ? (outcome != null
@@ -349,19 +402,24 @@ class _StatsRow extends ConsumerWidget {
         ? '${formatTransferBytes(displayBytesDone)} / ${formatTransferBytes(displayBytesTotal)}'
         : formatTransferBytes(displayBytesDone);
     final filesText = displayFilesTotal > 0
-        ? ' ($displayFilesDone / $displayFilesTotal ${displayFilesTotal == 1 ? 'file' : 'files'})'
-        : (displayFilesDone > 0
-            ? ' ($displayFilesDone ${displayFilesDone == 1 ? 'file' : 'files'})'
-            : '');
+        ? ' (${l10n.transferFilesProgress(displayFilesDone, displayFilesTotal)})'
+        : (displayFilesDone > 0 ? ' (${l10n.transferFilesDoneOnly(displayFilesDone)})' : '');
     final etaText = switch (state) {
       FfiSessionState.completed => (outcome != null && outcome.durationMs > 0)
-          ? 'Avg ${formatSpeedValueFromMBps(outcome.avgSpeedMBps, speedUnit)} · Peak ${formatSpeedFromMBps(outcome.peakSpeedMBps, speedUnit)} · ${formatDurationMs(outcome.durationMs)}'
-          : 'Completed',
-      FfiSessionState.cancelled => 'Cancelled',
-      FfiSessionState.failed => 'Failed',
-      _ => eta == null ? 'calculating…' : '${eta ~/ 60}m ${eta % 60}s remaining',
+          ? l10n.transferStatsSummary(
+              formatSpeedValueFromMBps(outcome.avgSpeedMBps, speedUnit),
+              formatSpeedFromMBps(outcome.peakSpeedMBps, speedUnit),
+              formatDurationMs(outcome.durationMs),
+            )
+          : l10n.transferStatsCompleted,
+      FfiSessionState.cancelled => l10n.transferStatsCancelled,
+      FfiSessionState.failed => l10n.transferStatsFailed,
+      _ => eta == null
+          ? l10n.transferStatsCalculating
+          : l10n.transferStatsEtaRemaining(eta ~/ 60, eta % 60),
     };
 
+    final mutedColor = Theme.of(context).colorScheme.onSurfaceVariant;
     final skippedSymlinks =
         state == FfiSessionState.completed ? (outcome?.skippedSymlinks ?? 0) : 0;
     final footerRow = Row(
@@ -371,7 +429,7 @@ class _StatsRow extends ConsumerWidget {
           child: Text(
             '$sizeText$filesText',
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 12, color: Colors.grey),
+            style: TextStyle(fontSize: 12, color: mutedColor),
           ),
         ),
         const SizedBox(width: 8),
@@ -380,7 +438,7 @@ class _StatsRow extends ConsumerWidget {
             etaText,
             textAlign: TextAlign.end,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 12, color: Colors.grey, fontStyle: FontStyle.italic),
+            style: TextStyle(fontSize: 12, color: mutedColor, fontStyle: FontStyle.italic),
           ),
         ),
       ],
@@ -388,9 +446,6 @@ class _StatsRow extends ConsumerWidget {
     if (skippedSymlinks <= 0) {
       return footerRow;
     }
-    final symlinkLabel = skippedSymlinks == 1
-        ? '1 symlink skipped'
-        : '$skippedSymlinks symlinks skipped';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -398,19 +453,61 @@ class _StatsRow extends ConsumerWidget {
         const SizedBox(height: 4),
         Row(
           children: [
-            Icon(Icons.link_off, size: 13, color: Colors.amber.shade800),
+            Icon(Icons.link_off, size: 13, color: Colors.amber.shade700),
             const SizedBox(width: 4),
             Text(
-              symlinkLabel,
+              l10n.transferSymlinksSkipped(skippedSymlinks),
               style: TextStyle(
                 fontSize: 11,
-                color: Colors.amber.shade900,
+                color: Colors.amber.shade800,
                 fontWeight: FontWeight.w500,
               ),
             ),
           ],
         ),
       ],
+    );
+  }
+}
+
+class _FailureRemedyBanner extends ConsumerWidget {
+  const _FailureRemedyBanner();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tickSession = ref.watch(progressTickProvider.select((t) => t?.session));
+    final conn = ref.watch(sessionConnectionProvider);
+    final session = tickSession ?? conn?.session;
+    if (session == null) return const SizedBox.shrink();
+    final outcome = ref.watch(sessionOutcomesProvider.select((m) => m[session]));
+    if (outcome?.state != FfiSessionState.failed) return const SizedBox.shrink();
+
+    final err = ref.read(engineServiceProvider).errorForSession(session);
+    if (err == null) return const SizedBox.shrink();
+    final remedy = mapWireErrorToUserRemedy(err);
+    final cs = Theme.of(context).colorScheme;
+
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: cs.errorContainer.withValues(alpha: 0.7),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: cs.error.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.error_outline, size: 16, color: cs.onErrorContainer),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              remedy.shortExplanation,
+              style: TextStyle(fontSize: 12, color: cs.onErrorContainer),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -454,15 +551,11 @@ class _ConnectionDiagnosticBannerState
     if (hint == null) return const SizedBox.shrink();
 
     final isReconnecting = status?.isReconnecting == true;
-    final bgColor = isReconnecting
-        ? Colors.amber.shade50
-        : Colors.orange.shade50;
-    final borderColor = isReconnecting
-        ? Colors.amber.shade300
-        : Colors.orange.shade300;
-    final iconColor = isReconnecting
-        ? Colors.amber.shade900
-        : Colors.orange.shade900;
+    final accent = isReconnecting ? Colors.amber.shade700 : Colors.orange.shade700;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bgColor = accent.withValues(alpha: isDark ? 0.18 : 0.10);
+    final borderColor = accent.withValues(alpha: 0.45);
+    final fgColor = isDark ? Colors.amber.shade200 : Colors.orange.shade900;
 
     return Container(
       margin: const EdgeInsets.only(top: 10),
@@ -478,13 +571,13 @@ class _ConnectionDiagnosticBannerState
           Icon(
             isReconnecting ? Icons.sync_problem : Icons.info_outline,
             size: 16,
-            color: iconColor,
+            color: fgColor,
           ),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               hint,
-              style: TextStyle(fontSize: 12, color: iconColor),
+              style: TextStyle(fontSize: 12, color: fgColor),
             ),
           ),
         ],
@@ -507,6 +600,7 @@ class _ActivePathsRow extends ConsumerWidget {
     if (paths.isEmpty && wifi == null) return const SizedBox.shrink();
 
     final colorScheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final chips = <Widget>[];
 
     for (final p in paths) {
@@ -558,11 +652,14 @@ class _ActivePathsRow extends ConsumerWidget {
               style: TextStyle(
                 fontSize: 10,
                 fontWeight: FontWeight.w600,
-                color: weak ? Colors.orange.shade900 : null,
+                color: weak
+                    ? (isDark ? Colors.orange.shade200 : Colors.orange.shade900)
+                    : null,
               ),
             ),
-            backgroundColor:
-                weak ? Colors.orange.shade50 : colorScheme.surfaceContainerHigh,
+            backgroundColor: weak
+                ? Colors.orange.withValues(alpha: isDark ? 0.22 : 0.12)
+                : colorScheme.surfaceContainerHigh,
           ),
         );
       }
@@ -602,9 +699,13 @@ class _SmartLinkHintBanner extends ConsumerWidget {
     if (hint == null) return const SizedBox.shrink();
 
     final isWarn = hint.severity == SmartLinkHintSeverity.warning;
-    final bg = isWarn ? Colors.amber.shade50 : Colors.blue.shade50;
-    final border = isWarn ? Colors.amber.shade300 : Colors.blue.shade200;
-    final fg = isWarn ? Colors.amber.shade900 : Colors.blue.shade900;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final accent = isWarn ? Colors.amber.shade700 : Theme.of(context).colorScheme.primary;
+    final bg = accent.withValues(alpha: isDark ? 0.18 : 0.10);
+    final border = accent.withValues(alpha: 0.4);
+    final fg = isWarn
+        ? (isDark ? Colors.amber.shade200 : Colors.amber.shade900)
+        : (isDark ? Theme.of(context).colorScheme.primaryContainer : Theme.of(context).colorScheme.primary);
 
     return Container(
       margin: const EdgeInsets.only(top: 6),
@@ -640,29 +741,196 @@ class _ControlsRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final (session, tickState) = ref.watch(
+    final (tickSession, tickState) = ref.watch(
       progressTickProvider.select(
-        (t) => (t?.session ?? 0, t?.state ?? FfiSessionState.streaming),
+        (t) => (t?.session, t?.state),
       ),
     );
+    final conn = ref.watch(sessionConnectionProvider);
+    final session = tickSession ?? conn?.session ?? 0;
     final outcome = ref.watch(sessionOutcomesProvider.select((m) => m[session]));
-    final state = outcome?.state ?? tickState;
+    final state = outcome?.state ?? tickState ?? conn?.state ?? FfiSessionState.streaming;
     final engine = ref.read(engineServiceProvider);
-
     final l10n = context.l10n;
+    final isRecv = session > 0 && engine.isReceiveSession(session);
+
     if (_isTerminalState(state)) {
+      final actions = <Widget>[];
+      if (state == FfiSessionState.completed && isRecv) {
+        final qt = engine.recentQuickTextForSession(session);
+        final media = engine.recentClipboardMediaForSession(session);
+        if (qt != null) {
+          if (!qt.autoCopied) {
+            actions.add(
+              FilledButton.tonalIcon(
+                icon: const Icon(Icons.copy_rounded, size: 16),
+                label: Text(l10n.quickTextCopyAction),
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: qt.text));
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text(l10n.quickTextCopied)),
+                    );
+                  }
+                },
+              ),
+            );
+          }
+          if (qt.urls.isNotEmpty) {
+            actions.add(
+              OutlinedButton.icon(
+                icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                label: Text(l10n.quickTextOpenLink),
+                onPressed: () {
+                  unawaited(SecureSharePlatformChannel.openUrl(qt.urls.first));
+                },
+              ),
+            );
+          }
+        } else if (media != null) {
+          actions.add(
+            FilledButton.tonalIcon(
+              icon: const Icon(Icons.download_rounded, size: 16),
+              label: Text(l10n.clipboardMediaSaveToDownloads),
+              onPressed: () async {
+                try {
+                  final saved = await engine.saveStagedClipboardFileToDownloads(
+                    sourcePath: media.filePath,
+                    preferredFileName: media.fileName,
+                  );
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          l10n.clipboardMediaSavedTo(
+                            saved.split(Platform.pathSeparator).last,
+                          ),
+                        ),
+                      ),
+                    );
+                  }
+                } catch (e) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(l10n.clipboardMediaSaveFailed('$e')),
+                        backgroundColor: Colors.red,
+                      ),
+                    );
+                  }
+                }
+              },
+            ),
+          );
+          actions.add(
+            OutlinedButton.icon(
+              icon: const Icon(Icons.open_in_new_rounded, size: 16),
+              label: Text(l10n.actionOpen),
+              onPressed: () {
+                if (media.itemCount > 1) {
+                  unawaited(SecureSharePlatformChannel.openFolder(File(media.filePath).parent.path));
+                } else {
+                  unawaited(SecureSharePlatformChannel.openFile(media.filePath));
+                }
+              },
+            ),
+          );
+        } else {
+          final rec = engine.recordForSession(session);
+          final destDir = rec?.destDir ?? engine.destDirForSession(session) ?? engine.activeDownloadDir;
+          final fileNames = rec?.fileNames ?? engine.fileNamesForSession(session);
+          if (destDir.isNotEmpty && fileNames.length == 1 && (rec?.fileCount ?? 1) == 1) {
+            final fullPath = '$destDir${Platform.pathSeparator}${fileNames.first}';
+            actions.add(
+              FilledButton.tonalIcon(
+                icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                label: Text(l10n.notifActionOpenFile),
+                onPressed: () async {
+                  if (await File(fullPath).exists()) {
+                    unawaited(SecureSharePlatformChannel.openFile(fullPath));
+                  } else {
+                    unawaited(SecureSharePlatformChannel.openFolder(destDir));
+                  }
+                },
+              ),
+            );
+          } else if (destDir.isNotEmpty) {
+            actions.add(
+              FilledButton.tonalIcon(
+                icon: const Icon(Icons.folder_open_rounded, size: 16),
+                label: Text(l10n.activityOpenFolder),
+                onPressed: () {
+                  unawaited(SecureSharePlatformChannel.openFolder(destDir));
+                },
+              ),
+            );
+          }
+        }
+      } else if ((state == FfiSessionState.failed || state == FfiSessionState.cancelled) &&
+          isRecv) {
+        final partials = ref.watch(partialTransfersProvider);
+        if (partials.isNotEmpty) {
+          actions.add(
+            OutlinedButton.icon(
+              icon: const Icon(Icons.cleaning_services_outlined, size: 16),
+              label: Text(l10n.mainInspectPartials),
+              onPressed: () {
+                ref.read(activityTabIndexProvider.notifier).state = 2;
+                ref.read(dismissedSessionProvider.notifier).state = session;
+              },
+            ),
+          );
+        }
+      }
+
+      actions.add(
+        TextButton(
+          onPressed: () => ref.read(dismissedSessionProvider.notifier).state = session,
+          child: Text(l10n.actionDismiss),
+        ),
+      );
+
       return SizedBox(
         width: double.infinity,
         child: Wrap(
           alignment: WrapAlignment.end,
-          children: [
-            TextButton(
-              onPressed: () => ref.read(dismissedSessionProvider.notifier).state = session,
-              child: Text(l10n.actionDismiss),
-            ),
-          ],
+          spacing: 8,
+          runSpacing: 4,
+          children: actions,
         ),
       );
+    }
+
+    if (state == FfiSessionState.waitingForAccept && isRecv) {
+      final matching = ref
+          .watch(pendingOffersProvider)
+          .where((o) => o.session == session)
+          .toList();
+      if (matching.isNotEmpty) {
+        final offer = matching.first;
+        return SizedBox(
+          width: double.infinity,
+          child: Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              TextButton(
+                onPressed: () {
+                  ref.read(pendingOffersProvider.notifier).removeSession(offer.session);
+                  engine.declineOffer(offer.session, blockPeer: false);
+                },
+                child: Text(l10n.actionDecline),
+              ),
+              FilledButton.tonalIcon(
+                icon: const Icon(Icons.tune_rounded, size: 16),
+                label: Text(l10n.transferReviewOffer),
+                onPressed: () => showIncomingOfferSheet(context, ref, offer),
+              ),
+            ],
+          ),
+        );
+      }
     }
 
     Future<void> confirmStopTransfer({required bool deletePartial}) async {
@@ -687,8 +955,8 @@ class _ControlsRow extends ConsumerWidget {
           ),
           content: Text(
             deletePartial
-                ? 'Stop this transfer immediately and delete any partial files to free allocated disk space. Progress cannot be resumed.'
-                : 'Disconnect this transfer now and keep partial progress on disk so re-sending the same file resumes where it left off.',
+                ? l10n.transferCancelDeleteDialogBody
+                : l10n.transferPauseDialogBody,
           ),
           actions: [
             TextButton(
@@ -709,7 +977,7 @@ class _ControlsRow extends ConsumerWidget {
           ],
         ),
       );
-      if (confirmed == true) {
+      if (confirmed == true && session > 0) {
         engine.cancelSession(session, deletePartial: deletePartial);
       }
     }
@@ -722,11 +990,11 @@ class _ControlsRow extends ConsumerWidget {
         runSpacing: 4,
         children: [
           TextButton(
-            onPressed: () => confirmStopTransfer(deletePartial: false),
+            onPressed: session > 0 ? () => confirmStopTransfer(deletePartial: false) : null,
             child: Text(l10n.transferPauseDisconnect, style: const TextStyle(color: Colors.blueGrey)),
           ),
           TextButton(
-            onPressed: () => confirmStopTransfer(deletePartial: true),
+            onPressed: session > 0 ? () => confirmStopTransfer(deletePartial: true) : null,
             child: Text(l10n.transferCancelDelete, style: const TextStyle(color: Colors.red)),
           ),
         ],
@@ -734,7 +1002,6 @@ class _ControlsRow extends ConsumerWidget {
     );
   }
 }
-
 
 class _LiveSpeedSparkline extends ConsumerWidget {
   const _LiveSpeedSparkline();

@@ -240,7 +240,9 @@ class SecureShareEngineService {
       unawaited(_loadCachedTrustedAddrs());
       _androidNotifCancelSub?.cancel();
       _androidNotifCancelSub =
-          SecureSharePlatformChannel.notificationCancelStream.listen(_handleNotificationCancel);
+          SecureSharePlatformChannel.notificationCancelActionStream.listen(
+        (ev) => _handleNotificationCancel(ev.session, deletePartial: ev.deletePartial),
+      );
       if (_activeVisibility != FfiVisibilityMode.hidden) {
         unawaited(SecureSharePlatformChannel.startStandbyDiscoveryService());
       }
@@ -325,13 +327,13 @@ class SecureShareEngineService {
     return peerId;
   }
 
-  void _handleNotificationCancel(int session) {
+  void _handleNotificationCancel(int session, {bool deletePartial = false}) {
     if (session > 0) {
-      cancelSession(session, deletePartial: false);
+      cancelSession(session, deletePartial: deletePartial);
       return;
     }
     for (final activeSession in _activeTransferSessions.toList()) {
-      cancelSession(activeSession, deletePartial: false);
+      cancelSession(activeSession, deletePartial: deletePartial);
     }
   }
 
@@ -576,6 +578,7 @@ class SecureShareEngineService {
     _recordedHistorySessions.clear();
     _completedRecordsBySession.clear();
     _recentClipboardMedia.clear();
+    _recentQuickTexts.clear();
     _syncTransferKeepAlive();
     _engineRestartController.add(_engineEpoch);
   }
@@ -586,8 +589,21 @@ class SecureShareEngineService {
 
   List<TransferRecord> get transferHistory => _history;
   Stream<List<TransferRecord>> get historyStream => _historyController.stream;
+  final Map<int, ReceivedQuickTextEvent> _recentQuickTexts = <int, ReceivedQuickTextEvent>{};
+
   TransferRecord? recordForSession(int session) => _completedRecordsBySession[session];
   bool isClipboardSession(int session) => _sessionIsClipboard[session] == true;
+  bool isDeclinedSession(int session) => _declinedSessions.contains(session);
+  String? peerNameForSession(int session) => _sessionPeerNames[session];
+  String? destDirForSession(int session) => _sessionDestDirs[session];
+  List<String> fileNamesForSession(int session) =>
+      _sessionFileNames[session] ?? const <String>[];
+  String? collisionPolicyForSession(int session) => _sessionCollisionPolicy[session];
+  FfiCoreError? errorForSession(int session) => _sessionErrors[session] ?? _lastError;
+  ReceivedQuickTextEvent? recentQuickTextForSession(int session) =>
+      _recentQuickTexts[session];
+  ReceivedClipboardMediaEvent? recentClipboardMediaForSession(int session) =>
+      _recentClipboardMedia[session];
 
   File get _historyFile => File('$_dataDir/history.json');
 
@@ -1587,7 +1603,7 @@ class SecureShareEngineService {
   Timer? _androidFgsStartTimer;
   bool _androidFgsStarted = false;
   int _lastAndroidNotifUpdateMs = 0;
-  StreamSubscription<int>? _androidNotifCancelSub;
+  StreamSubscription<({int session, bool deletePartial})>? _androidNotifCancelSub;
 
   void _cacheDiscoveredPeer(FfiPeerInfo peer) {
     for (final addr in peer.addresses) {
@@ -2363,11 +2379,12 @@ class SecureShareEngineService {
     switch (ev.actionId) {
       case 'accept':
         if (ev.session > 0) {
-          String? destDir;
-          if (_sessionIsClipboard[ev.session] != true && _activeDownloadDir.isNotEmpty) {
-            destDir = _activeDownloadDir;
+          // Never 1-tap accept offers containing executables from a notification.
+          if (_sessionHasExecutables[ev.session] == true) break;
+          final (ok, destDir) = await prepareReceiveDir(ev.session);
+          if (ok) {
+            acceptOffer(session: ev.session, destDir: destDir, policy: _defaultCollisionPolicy);
           }
-          acceptOffer(session: ev.session, destDir: destDir, policy: _defaultCollisionPolicy);
         }
         break;
       case 'decline':
@@ -2378,6 +2395,39 @@ class SecureShareEngineService {
         break;
       case 'sas_reject':
         if (ev.session > 0) confirmSas(ev.session, false);
+        break;
+      case 'open_file':
+        if (ev.session > 0) {
+          final rec = _completedRecordsBySession[ev.session];
+          final dir = rec?.destDir ?? _sessionDestDirs[ev.session] ?? _activeDownloadDir;
+          final names = rec?.fileNames ?? _sessionFileNames[ev.session] ?? const <String>[];
+          if (dir.isNotEmpty && names.length == 1) {
+            final candidate = '$dir${Platform.pathSeparator}${names.first}';
+            if (await File(candidate).exists()) {
+              unawaited(SecureSharePlatformChannel.openFile(candidate));
+              break;
+            }
+          }
+          if (dir.isNotEmpty) {
+            unawaited(SecureSharePlatformChannel.openFolder(dir));
+          }
+        }
+        break;
+      case 'open_folder':
+        if (ev.session > 0) {
+          final rec = _completedRecordsBySession[ev.session];
+          final dir = rec?.destDir ?? _sessionDestDirs[ev.session] ?? _activeDownloadDir;
+          if (dir.isNotEmpty) {
+            unawaited(SecureSharePlatformChannel.openFolder(dir));
+          }
+        }
+        break;
+      case 'open_link':
+        final qt = _recentQuickTexts[ev.session];
+        final url = (qt != null && qt.urls.isNotEmpty) ? qt.urls.first : null;
+        if (url != null && url.isNotEmpty) {
+          unawaited(SecureSharePlatformChannel.openUrl(url));
+        }
         break;
       case 'open_clip':
         final media = _recentClipboardMedia[ev.session];
@@ -3156,6 +3206,10 @@ class SessionOutcomesNotifier extends StateNotifier<Map<int, SessionOutcome>> {
           (event.state == FfiSessionState.completed ||
               event.state == FfiSessionState.cancelled ||
               event.state == FfiSessionState.failed)) {
+        if (event.state == FfiSessionState.cancelled &&
+            _engine.isDeclinedSession(event.session)) {
+          return;
+        }
         final existing = state[event.session];
         if (existing == null || existing.state != FfiSessionState.completed) {
           state = {

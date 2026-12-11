@@ -2877,6 +2877,276 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Pairing with {peerName} (session #{session})...'**
   String nearbyPairingWithPeer(String peerName, int session);
+
+  /// No description provided for @notifIncomingTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Incoming from {sender}'**
+  String notifIncomingTitle(String sender);
+
+  /// No description provided for @notifIncomingClipboardBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Clipboard drop'**
+  String get notifIncomingClipboardBody;
+
+  /// No description provided for @notifIncomingExecutableBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Executable files · {items} ({size}) — review required'**
+  String notifIncomingExecutableBody(String items, String size);
+
+  /// No description provided for @notifIncomingWithPolicyBody.
+  ///
+  /// In en, this message translates to:
+  /// **'{items} ({size}) · {policy}'**
+  String notifIncomingWithPolicyBody(String items, String size, String policy);
+
+  /// No description provided for @notifSasTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Verify code with {peer}'**
+  String notifSasTitle(String peer);
+
+  /// No description provided for @notifSasKeyChangedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Security Alert: {peer} key changed'**
+  String notifSasKeyChangedTitle(String peer);
+
+  /// No description provided for @notifSasKeyChangedBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Identity changed — tap Review to verify before trusting.'**
+  String get notifSasKeyChangedBody;
+
+  /// No description provided for @notifSasBody.
+  ///
+  /// In en, this message translates to:
+  /// **'PIN: {digits}'**
+  String notifSasBody(String digits);
+
+  /// No description provided for @notifSasBodyWithWords.
+  ///
+  /// In en, this message translates to:
+  /// **'PIN: {digits} · {words}'**
+  String notifSasBodyWithWords(String digits, String words);
+
+  /// No description provided for @notifActionMatch.
+  ///
+  /// In en, this message translates to:
+  /// **'Match'**
+  String get notifActionMatch;
+
+  /// No description provided for @notifActionReject.
+  ///
+  /// In en, this message translates to:
+  /// **'Reject'**
+  String get notifActionReject;
+
+  /// No description provided for @notifActionCopy.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy'**
+  String get notifActionCopy;
+
+  /// No description provided for @notifActionOpenFile.
+  ///
+  /// In en, this message translates to:
+  /// **'Open File'**
+  String get notifActionOpenFile;
+
+  /// No description provided for @notifActionOpenFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Folder'**
+  String get notifActionOpenFolder;
+
+  /// No description provided for @notifActionHistory.
+  ///
+  /// In en, this message translates to:
+  /// **'History'**
+  String get notifActionHistory;
+
+  /// No description provided for @notifActionAutoAccept.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-Accept'**
+  String get notifActionAutoAccept;
+
+  /// No description provided for @notifActionInspectPartials.
+  ///
+  /// In en, this message translates to:
+  /// **'Partials'**
+  String get notifActionInspectPartials;
+
+  /// No description provided for @notifCopiedFromTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Copied from {sender}'**
+  String notifCopiedFromTitle(String sender);
+
+  /// No description provided for @notifClipboardFromTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Clipboard from {sender}'**
+  String notifClipboardFromTitle(String sender);
+
+  /// No description provided for @notifClipboardImageTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Clipboard image from {sender}'**
+  String notifClipboardImageTitle(String sender);
+
+  /// No description provided for @notifClipboardDropTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Clipboard drop from {sender}'**
+  String notifClipboardDropTitle(String sender);
+
+  /// No description provided for @notifDevicePairedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Device paired'**
+  String get notifDevicePairedTitle;
+
+  /// No description provided for @notifDevicePairedBody.
+  ///
+  /// In en, this message translates to:
+  /// **'{peer} is now trusted.'**
+  String notifDevicePairedBody(String peer);
+
+  /// No description provided for @notifReceivedFromTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Received from {peer}'**
+  String notifReceivedFromTitle(String peer);
+
+  /// No description provided for @notifSentToTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Sent to {peer}'**
+  String notifSentToTitle(String peer);
+
+  /// No description provided for @notifTransferFailedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Transfer failed'**
+  String get notifTransferFailedTitle;
+
+  /// No description provided for @notifTransferPausedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Transfer paused'**
+  String get notifTransferPausedTitle;
+
+  /// No description provided for @notifTransferFailedBody.
+  ///
+  /// In en, this message translates to:
+  /// **'{peer} · {reason}'**
+  String notifTransferFailedBody(String peer, String reason);
+
+  /// No description provided for @transferSendingTo.
+  ///
+  /// In en, this message translates to:
+  /// **'Sending to {peer}'**
+  String transferSendingTo(String peer);
+
+  /// No description provided for @transferReceivingFrom.
+  ///
+  /// In en, this message translates to:
+  /// **'Receiving from {peer}'**
+  String transferReceivingFrom(String peer);
+
+  /// No description provided for @transferCancelDeletedSnack.
+  ///
+  /// In en, this message translates to:
+  /// **'Transfer cancelled — partial files deleted.'**
+  String get transferCancelDeletedSnack;
+
+  /// No description provided for @transferPausedKeptSnack.
+  ///
+  /// In en, this message translates to:
+  /// **'Transfer paused — partial progress kept for resume.'**
+  String get transferPausedKeptSnack;
+
+  /// No description provided for @transferCancelDeleteDialogBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Stop this transfer immediately and delete any partial files to free allocated disk space. Progress cannot be resumed.'**
+  String get transferCancelDeleteDialogBody;
+
+  /// No description provided for @transferPauseDialogBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Disconnect this transfer now and keep partial progress on disk so re-sending the same file resumes where it left off.'**
+  String get transferPauseDialogBody;
+
+  /// No description provided for @transferStatsCompleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Completed'**
+  String get transferStatsCompleted;
+
+  /// No description provided for @transferStatsCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancelled'**
+  String get transferStatsCancelled;
+
+  /// No description provided for @transferStatsFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed'**
+  String get transferStatsFailed;
+
+  /// No description provided for @transferStatsCalculating.
+  ///
+  /// In en, this message translates to:
+  /// **'calculating…'**
+  String get transferStatsCalculating;
+
+  /// No description provided for @transferStatsEtaRemaining.
+  ///
+  /// In en, this message translates to:
+  /// **'{mins}m {secs}s remaining'**
+  String transferStatsEtaRemaining(int mins, int secs);
+
+  /// No description provided for @transferStatsSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Avg {avg} · Peak {peak} · {duration}'**
+  String transferStatsSummary(String avg, String peak, String duration);
+
+  /// No description provided for @transferFilesProgress.
+  ///
+  /// In en, this message translates to:
+  /// **'{done} / {total} {total, plural, =1{file} other{files}}'**
+  String transferFilesProgress(int done, int total);
+
+  /// No description provided for @transferFilesDoneOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'{done, plural, =1{1 file} other{{done} files}}'**
+  String transferFilesDoneOnly(int done);
+
+  /// No description provided for @transferSymlinksSkipped.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 symlink skipped} other{{count} symlinks skipped}}'**
+  String transferSymlinksSkipped(int count);
+
+  /// No description provided for @transferReviewOffer.
+  ///
+  /// In en, this message translates to:
+  /// **'Review Offer'**
+  String get transferReviewOffer;
+
+  /// No description provided for @bannerExecutableReviewRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Contains executables — review before accepting'**
+  String get bannerExecutableReviewRequired;
 }
 
 class _AppLocalizationsDelegate

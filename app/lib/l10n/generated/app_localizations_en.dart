@@ -1746,4 +1746,207 @@ class AppLocalizationsEn extends AppLocalizations {
   String nearbyPairingWithPeer(String peerName, int session) {
     return 'Pairing with $peerName (session #$session)...';
   }
+
+  @override
+  String notifIncomingTitle(String sender) {
+    return 'Incoming from $sender';
+  }
+
+  @override
+  String get notifIncomingClipboardBody => 'Clipboard drop';
+
+  @override
+  String notifIncomingExecutableBody(String items, String size) {
+    return 'Executable files · $items ($size) — review required';
+  }
+
+  @override
+  String notifIncomingWithPolicyBody(String items, String size, String policy) {
+    return '$items ($size) · $policy';
+  }
+
+  @override
+  String notifSasTitle(String peer) {
+    return 'Verify code with $peer';
+  }
+
+  @override
+  String notifSasKeyChangedTitle(String peer) {
+    return 'Security Alert: $peer key changed';
+  }
+
+  @override
+  String get notifSasKeyChangedBody =>
+      'Identity changed — tap Review to verify before trusting.';
+
+  @override
+  String notifSasBody(String digits) {
+    return 'PIN: $digits';
+  }
+
+  @override
+  String notifSasBodyWithWords(String digits, String words) {
+    return 'PIN: $digits · $words';
+  }
+
+  @override
+  String get notifActionMatch => 'Match';
+
+  @override
+  String get notifActionReject => 'Reject';
+
+  @override
+  String get notifActionCopy => 'Copy';
+
+  @override
+  String get notifActionOpenFile => 'Open File';
+
+  @override
+  String get notifActionOpenFolder => 'Open Folder';
+
+  @override
+  String get notifActionHistory => 'History';
+
+  @override
+  String get notifActionAutoAccept => 'Auto-Accept';
+
+  @override
+  String get notifActionInspectPartials => 'Partials';
+
+  @override
+  String notifCopiedFromTitle(String sender) {
+    return 'Copied from $sender';
+  }
+
+  @override
+  String notifClipboardFromTitle(String sender) {
+    return 'Clipboard from $sender';
+  }
+
+  @override
+  String notifClipboardImageTitle(String sender) {
+    return 'Clipboard image from $sender';
+  }
+
+  @override
+  String notifClipboardDropTitle(String sender) {
+    return 'Clipboard drop from $sender';
+  }
+
+  @override
+  String get notifDevicePairedTitle => 'Device paired';
+
+  @override
+  String notifDevicePairedBody(String peer) {
+    return '$peer is now trusted.';
+  }
+
+  @override
+  String notifReceivedFromTitle(String peer) {
+    return 'Received from $peer';
+  }
+
+  @override
+  String notifSentToTitle(String peer) {
+    return 'Sent to $peer';
+  }
+
+  @override
+  String get notifTransferFailedTitle => 'Transfer failed';
+
+  @override
+  String get notifTransferPausedTitle => 'Transfer paused';
+
+  @override
+  String notifTransferFailedBody(String peer, String reason) {
+    return '$peer · $reason';
+  }
+
+  @override
+  String transferSendingTo(String peer) {
+    return 'Sending to $peer';
+  }
+
+  @override
+  String transferReceivingFrom(String peer) {
+    return 'Receiving from $peer';
+  }
+
+  @override
+  String get transferCancelDeletedSnack =>
+      'Transfer cancelled — partial files deleted.';
+
+  @override
+  String get transferPausedKeptSnack =>
+      'Transfer paused — partial progress kept for resume.';
+
+  @override
+  String get transferCancelDeleteDialogBody =>
+      'Stop this transfer immediately and delete any partial files to free allocated disk space. Progress cannot be resumed.';
+
+  @override
+  String get transferPauseDialogBody =>
+      'Disconnect this transfer now and keep partial progress on disk so re-sending the same file resumes where it left off.';
+
+  @override
+  String get transferStatsCompleted => 'Completed';
+
+  @override
+  String get transferStatsCancelled => 'Cancelled';
+
+  @override
+  String get transferStatsFailed => 'Failed';
+
+  @override
+  String get transferStatsCalculating => 'calculating…';
+
+  @override
+  String transferStatsEtaRemaining(int mins, int secs) {
+    return '${mins}m ${secs}s remaining';
+  }
+
+  @override
+  String transferStatsSummary(String avg, String peak, String duration) {
+    return 'Avg $avg · Peak $peak · $duration';
+  }
+
+  @override
+  String transferFilesProgress(int done, int total) {
+    String _temp0 = intl.Intl.pluralLogic(
+      total,
+      locale: localeName,
+      other: 'files',
+      one: 'file',
+    );
+    return '$done / $total $_temp0';
+  }
+
+  @override
+  String transferFilesDoneOnly(int done) {
+    String _temp0 = intl.Intl.pluralLogic(
+      done,
+      locale: localeName,
+      other: '$done files',
+      one: '1 file',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String transferSymlinksSkipped(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count symlinks skipped',
+      one: '1 symlink skipped',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get transferReviewOffer => 'Review Offer';
+
+  @override
+  String get bannerExecutableReviewRequired =>
+      'Contains executables — review before accepting';
 }

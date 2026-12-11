@@ -167,11 +167,14 @@ class TransferPlatformPlugin :
             plugin.dispatchQuickClipboardSendInternal(peerId, text, uris, isClipboard, onDispatched)
         }
 
-        fun notifyNotificationCancel(sessionId: Int) {
+        fun notifyNotificationCancel(sessionId: Int, deletePartial: Boolean = false) {
             val plugin = activePluginRef?.get() ?: return
             Handler(Looper.getMainLooper()).post {
                 try {
-                    plugin.channel.invokeMethod("onNotificationCancel", mapOf("session" to sessionId))
+                    plugin.channel.invokeMethod(
+                        "onNotificationCancel",
+                        mapOf("session" to sessionId, "deletePartial" to deletePartial)
+                    )
                 } catch (_: Exception) {
                 }
             }
@@ -213,6 +216,7 @@ class TransferPlatformPlugin :
 
         setupNetworkCallback(ctx)
         clearPickerFallbackCacheInternal(ctx)
+        ensureNotificationChannelsInternal(ctx)
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
@@ -1162,7 +1166,28 @@ class TransferPlatformPlugin :
         if (intent == null) return false
         val action = intent.action ?: return false
 
-        if (action == Intent.ACTION_VIEW && "ss1".equals(intent.data?.scheme, ignoreCase = true)) {
+        if (action == NotificationActionReceiver.ACTION_NOTIFICATION) {
+            val actionId = intent.getStringExtra(NotificationActionReceiver.EXTRA_ACTION_ID)
+            val sessionId = intent.getIntExtra(NotificationActionReceiver.EXTRA_SESSION_ID, 0)
+            val notifId = intent.getIntExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_ID, 0)
+            val copyText = intent.getStringExtra(NotificationActionReceiver.EXTRA_COPY_TEXT)
+            intent.action = Intent.ACTION_MAIN
+            if (notifId != 0) {
+                context?.let { ctx ->
+                    try { NotificationManagerCompat.from(ctx).cancel(notifId) } catch (_: Exception) {}
+                }
+            }
+            if (!actionId.isNullOrEmpty()) {
+                notifyNotificationAction(actionId, sessionId, notifId, copyText)
+                return true
+            }
+            return false
+        }
+
+        if (action == Intent.ACTION_VIEW &&
+            ("stsend".equals(intent.data?.scheme, ignoreCase = true) ||
+                "ss1".equals(intent.data?.scheme, ignoreCase = true))
+        ) {
             val qrUri = intent.dataString ?: return false
             intent.action = Intent.ACTION_MAIN
             intent.data = null
@@ -1972,6 +1997,50 @@ class TransferPlatformPlugin :
         }
     }
 
+    private fun ensureNotificationChannelsInternal(ctx: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val mgr = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        // Clean up legacy pre-rebrand channel IDs so Android Settings stays tidy.
+        for (legacyId in listOf("secureshare_alerts_v2", "secureshare_info_v2", "secureshare_transfer_channel")) {
+            try {
+                if (mgr.getNotificationChannel(legacyId) != null) {
+                    mgr.deleteNotificationChannel(legacyId)
+                }
+            } catch (_: Exception) {}
+        }
+        if (mgr.getNotificationChannel("straightsend_alerts_v2") == null) {
+            val ch = NotificationChannel(
+                "straightsend_alerts_v2",
+                "Straight Send Incoming Alerts",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Incoming file offers, pairing codes, clipboard drops, and transfer failures"
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                enableVibration(true)
+                val soundUri = android.media.RingtoneManager.getDefaultUri(
+                    android.media.RingtoneManager.TYPE_NOTIFICATION
+                )
+                val attrs = android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                setSound(soundUri, attrs)
+            }
+            mgr.createNotificationChannel(ch)
+        }
+        if (mgr.getNotificationChannel("straightsend_info_v2") == null) {
+            val ch = NotificationChannel(
+                "straightsend_info_v2",
+                "Straight Send Updates",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Completed transfers, device pairing, and clipboard status"
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+            }
+            mgr.createNotificationChannel(ch)
+        }
+    }
+
     private fun showOsNotificationInternal(
         title: String,
         body: String,
@@ -1986,34 +2055,11 @@ class TransferPlatformPlugin :
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) !=
                 PackageManager.PERMISSION_GRANTED
         ) {
+            android.util.Log.w("StraightSendNotif", "Skipping notification '$title': POST_NOTIFICATIONS not granted")
             return false
         }
+        ensureNotificationChannelsInternal(ctx)
         val channelId = if (urgent) "straightsend_alerts_v2" else "straightsend_info_v2"
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val mgr = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            if (mgr != null && mgr.getNotificationChannel(channelId) == null) {
-                val ch = NotificationChannel(
-                    channelId,
-                    if (urgent) "Straight Send Incoming Alerts" else "Straight Send Updates",
-                    if (urgent) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_DEFAULT
-                ).apply {
-                    description = "Incoming offers, pairing codes, clipboard drops, and transfer status"
-                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
-                    if (urgent) {
-                        enableVibration(true)
-                        val soundUri = android.media.RingtoneManager.getDefaultUri(
-                            android.media.RingtoneManager.TYPE_NOTIFICATION
-                        )
-                        val attrs = android.media.AudioAttributes.Builder()
-                            .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
-                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build()
-                        setSound(soundUri, attrs)
-                    }
-                }
-                mgr.createNotificationChannel(ch)
-            }
-        }
         val launchIntent = Intent(ctx, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -2021,7 +2067,7 @@ class TransferPlatformPlugin :
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
         val pendingIntent = PendingIntent.getActivity(ctx, id, launchIntent, piFlags)
         val builder = NotificationCompat.Builder(ctx, channelId)
-            .setSmallIcon(R.drawable.ic_qs_clipboard)
+            .setSmallIcon(R.drawable.ic_stat_straightsend)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -2031,25 +2077,50 @@ class TransferPlatformPlugin :
             .setContentIntent(pendingIntent)
         if (urgent) {
             builder.setCategory(NotificationCompat.CATEGORY_MESSAGE)
-                .setDefaults(NotificationCompat.DEFAULT_ALL)
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                builder.setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_VIBRATE)
+            }
         }
+        val uiActions = setOf(
+            "review", "open_file", "open_folder", "open_link", "open_clip",
+            "open_trusted", "open_partials", "open_history"
+        )
         actions.forEachIndexed { idx, (actionId, label) ->
-            val actIntent = Intent(ctx, NotificationActionReceiver::class.java).apply {
-                action = NotificationActionReceiver.ACTION_NOTIFICATION
-                putExtra(NotificationActionReceiver.EXTRA_ACTION_ID, actionId)
-                putExtra(NotificationActionReceiver.EXTRA_SESSION_ID, sessionId)
-                putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_ID, id)
-                if (!copyText.isNullOrEmpty()) {
-                    putExtra(NotificationActionReceiver.EXTRA_COPY_TEXT, copyText)
+            val isUiAction = uiActions.contains(actionId)
+            val actIntent = if (isUiAction) {
+                Intent(ctx, MainActivity::class.java).apply {
+                    action = NotificationActionReceiver.ACTION_NOTIFICATION
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
+                    putExtra(NotificationActionReceiver.EXTRA_ACTION_ID, actionId)
+                    putExtra(NotificationActionReceiver.EXTRA_SESSION_ID, sessionId)
+                    putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_ID, id)
+                    if (!copyText.isNullOrEmpty()) {
+                        putExtra(NotificationActionReceiver.EXTRA_COPY_TEXT, copyText)
+                    }
+                }
+            } else {
+                Intent(ctx, NotificationActionReceiver::class.java).apply {
+                    action = NotificationActionReceiver.ACTION_NOTIFICATION
+                    putExtra(NotificationActionReceiver.EXTRA_ACTION_ID, actionId)
+                    putExtra(NotificationActionReceiver.EXTRA_SESSION_ID, sessionId)
+                    putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_ID, id)
+                    if (!copyText.isNullOrEmpty()) {
+                        putExtra(NotificationActionReceiver.EXTRA_COPY_TEXT, copyText)
+                    }
                 }
             }
-            val actPi = PendingIntent.getBroadcast(ctx, id * 10 + idx + 1, actIntent, piFlags)
+            val actPi = if (isUiAction) {
+                PendingIntent.getActivity(ctx, id * 10 + idx + 1, actIntent, piFlags)
+            } else {
+                PendingIntent.getBroadcast(ctx, id * 10 + idx + 1, actIntent, piFlags)
+            }
             builder.addAction(0, label, actPi)
         }
         return try {
             NotificationManagerCompat.from(ctx).notify(id, builder.build())
             true
-        } catch (_: SecurityException) {
+        } catch (e: SecurityException) {
+            android.util.Log.e("StraightSendNotif", "Notification post failed: ${e.message}")
             false
         }
     }

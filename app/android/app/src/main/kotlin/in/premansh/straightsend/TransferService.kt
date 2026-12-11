@@ -37,6 +37,7 @@ class TransferService : Service() {
         const val ACTION_START = "in.premansh.straightsend.action.START"
         const val ACTION_STOP = "in.premansh.straightsend.action.STOP"
         const val ACTION_START_STANDBY = "in.premansh.straightsend.action.START_STANDBY"
+        const val ACTION_PAUSE_TRANSFER = "in.premansh.straightsend.action.PAUSE_TRANSFER"
         const val ACTION_CANCEL_TRANSFER = "in.premansh.straightsend.action.CANCEL_TRANSFER"
         const val ACTION_TIMEOUT_PAUSE = "in.premansh.straightsend.action.TIMEOUT_PAUSE"
         const val ACTION_RESUME = "in.premansh.straightsend.action.RESUME"
@@ -145,6 +146,22 @@ class TransferService : Service() {
             }
 
             if (includeCancelAction) {
+                val pauseIntent = Intent(ctx, TransferService::class.java).apply {
+                    action = ACTION_PAUSE_TRANSFER
+                    putExtra(EXTRA_SESSION_ID, sessionId)
+                }
+                val pausePendingIntent = PendingIntent.getService(
+                    ctx,
+                    102,
+                    pauseIntent,
+                    pendingFlags
+                )
+                builder.addAction(
+                    android.R.drawable.ic_media_pause,
+                    "Pause",
+                    pausePendingIntent
+                )
+
                 val cancelIntent = Intent(ctx, TransferService::class.java).apply {
                     action = ACTION_CANCEL_TRANSFER
                     putExtra(EXTRA_SESSION_ID, sessionId)
@@ -332,17 +349,18 @@ class TransferService : Service() {
                 stopSelf(startId)
                 return START_NOT_STICKY
             }
-            ACTION_CANCEL_TRANSFER -> {
+            ACTION_PAUSE_TRANSFER, ACTION_CANCEL_TRANSFER -> {
+                val deletePartial = intent.action == ACTION_CANCEL_TRANSFER
                 val sessionId = intent.getIntExtra(EXTRA_SESSION_ID, 0)
-                Log.i(TAG, "Notification Cancel tapped for session=$sessionId")
+                Log.i(TAG, "Notification ${if (deletePartial) "Cancel" else "Pause"} tapped for session=$sessionId")
                 if (isForegroundStarted) {
                     val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                     manager?.notify(
                         NOTIFICATION_ID,
                         buildProgressNotification(
                             ctx = this,
-                            title = "Cancelling transfer...",
-                            content = "Saving partial progress for resume",
+                            title = if (deletePartial) "Cancelling transfer..." else "Pausing transfer...",
+                            content = if (deletePartial) "Removing incomplete partial files" else "Saving partial progress for resume",
                             progress = 0,
                             max = 0,
                             indeterminate = true,
@@ -351,10 +369,11 @@ class TransferService : Service() {
                         )
                     )
                 }
-                TransferPlatformPlugin.notifyNotificationCancel(sessionId)
+                TransferPlatformPlugin.notifyNotificationCancel(sessionId, deletePartial)
                 val cancelBroadcast = Intent(ACTION_CANCEL_TRANSFER).apply {
                     setPackage(packageName)
                     putExtra(EXTRA_SESSION_ID, sessionId)
+                    putExtra("deletePartial", deletePartial)
                 }
                 sendBroadcast(cancelBroadcast)
                 return START_NOT_STICKY

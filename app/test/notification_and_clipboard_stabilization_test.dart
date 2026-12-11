@@ -83,6 +83,18 @@ void main() {
       expect(manualActions.length, 1);
       expect(manualActions.first['id'], 'copy');
       expect(manualActions.first['label'], 'Copy');
+
+      final autoUrlActions = QuickTextHelper.buildReceivedTextNotificationActions(
+        autoCopied: true,
+        hasUrl: true,
+      );
+      expect(autoUrlActions.map((a) => a['id']).toList(), ['open_link']);
+
+      final manualUrlActions = QuickTextHelper.buildReceivedTextNotificationActions(
+        autoCopied: false,
+        hasUrl: true,
+      );
+      expect(manualUrlActions.map((a) => a['id']).toList(), ['copy', 'open_link']);
     });
 
     test('builds clipboard image and non-text drop notifications with Save/Open actions', () {

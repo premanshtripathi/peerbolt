@@ -1285,5 +1285,231 @@
         "type": "int"
       }
     }
-  }
+  },
+  "notifIncomingTitle": "Incoming from {sender}",
+  "@notifIncomingTitle": {
+    "placeholders": {
+      "sender": {
+        "type": "String"
+      }
+    }
+  },
+  "notifIncomingClipboardBody": "Clipboard drop",
+  "notifIncomingExecutableBody": "Executable files · {items} ({size}) — review required",
+  "@notifIncomingExecutableBody": {
+    "placeholders": {
+      "items": {
+        "type": "String"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "notifIncomingWithPolicyBody": "{items} ({size}) · {policy}",
+  "@notifIncomingWithPolicyBody": {
+    "placeholders": {
+      "items": {
+        "type": "String"
+      },
+      "size": {
+        "type": "String"
+      },
+      "policy": {
+        "type": "String"
+      }
+    }
+  },
+  "notifSasTitle": "Verify code with {peer}",
+  "@notifSasTitle": {
+    "placeholders": {
+      "peer": {
+        "type": "String"
+      }
+    }
+  },
+  "notifSasKeyChangedTitle": "Security Alert: {peer} key changed",
+  "@notifSasKeyChangedTitle": {
+    "placeholders": {
+      "peer": {
+        "type": "String"
+      }
+    }
+  },
+  "notifSasKeyChangedBody": "Identity changed — tap Review to verify before trusting.",
+  "notifSasBody": "PIN: {digits}",
+  "@notifSasBody": {
+    "placeholders": {
+      "digits": {
+        "type": "String"
+      }
+    }
+  },
+  "notifSasBodyWithWords": "PIN: {digits} · {words}",
+  "@notifSasBodyWithWords": {
+    "placeholders": {
+      "digits": {
+        "type": "String"
+      },
+      "words": {
+        "type": "String"
+      }
+    }
+  },
+  "notifActionMatch": "Match",
+  "notifActionReject": "Reject",
+  "notifActionCopy": "Copy",
+  "notifActionOpenFile": "Open File",
+  "notifActionOpenFolder": "Open Folder",
+  "notifActionHistory": "History",
+  "notifActionAutoAccept": "Auto-Accept",
+  "notifActionInspectPartials": "Partials",
+  "notifCopiedFromTitle": "Copied from {sender}",
+  "@notifCopiedFromTitle": {
+    "placeholders": {
+      "sender": {
+        "type": "String"
+      }
+    }
+  },
+  "notifClipboardFromTitle": "Clipboard from {sender}",
+  "@notifClipboardFromTitle": {
+    "placeholders": {
+      "sender": {
+        "type": "String"
+      }
+    }
+  },
+  "notifClipboardImageTitle": "Clipboard image from {sender}",
+  "@notifClipboardImageTitle": {
+    "placeholders": {
+      "sender": {
+        "type": "String"
+      }
+    }
+  },
+  "notifClipboardDropTitle": "Clipboard drop from {sender}",
+  "@notifClipboardDropTitle": {
+    "placeholders": {
+      "sender": {
+        "type": "String"
+      }
+    }
+  },
+  "notifDevicePairedTitle": "Device paired",
+  "notifDevicePairedBody": "{peer} is now trusted.",
+  "@notifDevicePairedBody": {
+    "placeholders": {
+      "peer": {
+        "type": "String"
+      }
+    }
+  },
+  "notifReceivedFromTitle": "Received from {peer}",
+  "@notifReceivedFromTitle": {
+    "placeholders": {
+      "peer": {
+        "type": "String"
+      }
+    }
+  },
+  "notifSentToTitle": "Sent to {peer}",
+  "@notifSentToTitle": {
+    "placeholders": {
+      "peer": {
+        "type": "String"
+      }
+    }
+  },
+  "notifTransferFailedTitle": "Transfer failed",
+  "notifTransferPausedTitle": "Transfer paused",
+  "notifTransferFailedBody": "{peer} · {reason}",
+  "@notifTransferFailedBody": {
+    "placeholders": {
+      "peer": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "transferSendingTo": "Sending to {peer}",
+  "@transferSendingTo": {
+    "placeholders": {
+      "peer": {
+        "type": "String"
+      }
+    }
+  },
+  "transferReceivingFrom": "Receiving from {peer}",
+  "@transferReceivingFrom": {
+    "placeholders": {
+      "peer": {
+        "type": "String"
+      }
+    }
+  },
+  "transferCancelDeletedSnack": "Transfer cancelled — partial files deleted.",
+  "transferPausedKeptSnack": "Transfer paused — partial progress kept for resume.",
+  "transferCancelDeleteDialogBody": "Stop this transfer immediately and delete any partial files to free allocated disk space. Progress cannot be resumed.",
+  "transferPauseDialogBody": "Disconnect this transfer now and keep partial progress on disk so re-sending the same file resumes where it left off.",
+  "transferStatsCompleted": "Completed",
+  "transferStatsCancelled": "Cancelled",
+  "transferStatsFailed": "Failed",
+  "transferStatsCalculating": "calculating…",
+  "transferStatsEtaRemaining": "{mins}m {secs}s remaining",
+  "@transferStatsEtaRemaining": {
+    "placeholders": {
+      "mins": {
+        "type": "int"
+      },
+      "secs": {
+        "type": "int"
+      }
+    }
+  },
+  "transferStatsSummary": "Avg {avg} · Peak {peak} · {duration}",
+  "@transferStatsSummary": {
+    "placeholders": {
+      "avg": {
+        "type": "String"
+      },
+      "peak": {
+        "type": "String"
+      },
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "transferFilesProgress": "{done} / {total} {total, plural, =1{file} other{files}}",
+  "@transferFilesProgress": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "transferFilesDoneOnly": "{done, plural, =1{1 file} other{{done} files}}",
+  "@transferFilesDoneOnly": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      }
+    }
+  },
+  "transferSymlinksSkipped": "{count, plural, =1{1 symlink skipped} other{{count} symlinks skipped}}",
+  "@transferSymlinksSkipped": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "transferReviewOffer": "Review Offer",
+  "bannerExecutableReviewRequired": "Contains executables — review before accepting"
 }

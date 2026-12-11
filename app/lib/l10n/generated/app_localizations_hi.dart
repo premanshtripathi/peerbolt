@@ -1757,4 +1757,189 @@ class AppLocalizationsHi extends AppLocalizations {
   String nearbyPairingWithPeer(String peerName, int session) {
     return '$peerName के साथ पेयर हो रहा है (सत्र #$session)...';
   }
+
+  @override
+  String notifIncomingTitle(String sender) {
+    return '$sender से फ़ाइल आ रही है';
+  }
+
+  @override
+  String get notifIncomingClipboardBody => 'क्लिपबोर्ड ड्रॉप';
+
+  @override
+  String notifIncomingExecutableBody(String items, String size) {
+    return 'निष्पादन योग्य फ़ाइलें · $items ($size) — समीक्षा आवश्यक';
+  }
+
+  @override
+  String notifIncomingWithPolicyBody(String items, String size, String policy) {
+    return '$items ($size) · $policy';
+  }
+
+  @override
+  String notifSasTitle(String peer) {
+    return '$peer के साथ कोड सत्यापित करें';
+  }
+
+  @override
+  String notifSasKeyChangedTitle(String peer) {
+    return 'सुरक्षा चेतावनी: $peer की कुंजी बदल गई';
+  }
+
+  @override
+  String get notifSasKeyChangedBody =>
+      'पहचान बदल गई है — विश्वास करने से पहले समीक्षा पर टैप करें।';
+
+  @override
+  String notifSasBody(String digits) {
+    return 'PIN: $digits';
+  }
+
+  @override
+  String notifSasBodyWithWords(String digits, String words) {
+    return 'PIN: $digits · $words';
+  }
+
+  @override
+  String get notifActionMatch => 'मेल खाता है';
+
+  @override
+  String get notifActionReject => 'अस्वीकार';
+
+  @override
+  String get notifActionCopy => 'कॉपी';
+
+  @override
+  String get notifActionOpenFile => 'फ़ाइल खोलें';
+
+  @override
+  String get notifActionOpenFolder => 'फ़ोल्डर खोलें';
+
+  @override
+  String get notifActionHistory => 'इतिहास';
+
+  @override
+  String get notifActionAutoAccept => 'ऑटो-एक्सेप्ट';
+
+  @override
+  String get notifActionInspectPartials => 'अधूरी फ़ाइलें';
+
+  @override
+  String notifCopiedFromTitle(String sender) {
+    return '$sender से कॉपी किया गया';
+  }
+
+  @override
+  String notifClipboardFromTitle(String sender) {
+    return '$sender से क्लिपबोर्ड';
+  }
+
+  @override
+  String notifClipboardImageTitle(String sender) {
+    return '$sender से क्लिपबोर्ड छवि';
+  }
+
+  @override
+  String notifClipboardDropTitle(String sender) {
+    return '$sender से क्लिपबोर्ड आइटम';
+  }
+
+  @override
+  String get notifDevicePairedTitle => 'डिवाइस पेयर हो गया';
+
+  @override
+  String notifDevicePairedBody(String peer) {
+    return '$peer अब विश्वसनीय है।';
+  }
+
+  @override
+  String notifReceivedFromTitle(String peer) {
+    return '$peer से प्राप्त';
+  }
+
+  @override
+  String notifSentToTitle(String peer) {
+    return '$peer को भेजा गया';
+  }
+
+  @override
+  String get notifTransferFailedTitle => 'ट्रांसफर विफल रहा';
+
+  @override
+  String get notifTransferPausedTitle => 'ट्रांसफर रोका गया';
+
+  @override
+  String notifTransferFailedBody(String peer, String reason) {
+    return '$peer · $reason';
+  }
+
+  @override
+  String transferSendingTo(String peer) {
+    return '$peer को भेजा जा रहा है';
+  }
+
+  @override
+  String transferReceivingFrom(String peer) {
+    return '$peer से प्राप्त हो रहा है';
+  }
+
+  @override
+  String get transferCancelDeletedSnack =>
+      'ट्रांसफर रद्द किया गया — अधूरी फ़ाइलें हटा दी गईं।';
+
+  @override
+  String get transferPausedKeptSnack =>
+      'ट्रांसफर रोका गया — फिर से शुरू करने के लिए अधूरी प्रगति सुरक्षित है।';
+
+  @override
+  String get transferCancelDeleteDialogBody =>
+      'इस ट्रांसफर को तुरंत रोकें और आवंटित डिस्क स्थान खाली करने के लिए अधूरी फ़ाइलें हटा दें। प्रगति फिर से शुरू नहीं हो सकेगी।';
+
+  @override
+  String get transferPauseDialogBody =>
+      'इस ट्रांसफर को अभी रोकें और डिस्क पर अधूरी प्रगति सुरक्षित रखें ताकि वही फ़ाइल दोबारा भेजने पर वहीं से आगे बढ़े।';
+
+  @override
+  String get transferStatsCompleted => 'पूर्ण';
+
+  @override
+  String get transferStatsCancelled => 'रद्द';
+
+  @override
+  String get transferStatsFailed => 'विफल';
+
+  @override
+  String get transferStatsCalculating => 'गणना हो रही है…';
+
+  @override
+  String transferStatsEtaRemaining(int mins, int secs) {
+    return '$minsमि $secsसे शेष';
+  }
+
+  @override
+  String transferStatsSummary(String avg, String peak, String duration) {
+    return 'औसत $avg · अधिकतम $peak · $duration';
+  }
+
+  @override
+  String transferFilesProgress(int done, int total) {
+    return '$done / $total फ़ाइलें';
+  }
+
+  @override
+  String transferFilesDoneOnly(int done) {
+    return '$done फ़ाइलें';
+  }
+
+  @override
+  String transferSymlinksSkipped(int count) {
+    return '$count सिमलिंक छोड़े गए';
+  }
+
+  @override
+  String get transferReviewOffer => 'ऑफर की समीक्षा करें';
+
+  @override
+  String get bannerExecutableReviewRequired =>
+      'निष्पादन योग्य फ़ाइलें शामिल — स्वीकार करने से पहले समीक्षा करें';
 }

@@ -67,6 +67,9 @@ class SecureSharePlatformChannel {
 
   static final StreamController<int> _notificationCancelController =
       StreamController<int>.broadcast();
+  static final StreamController<({int session, bool deletePartial})>
+      _notificationCancelActionController =
+      StreamController<({int session, bool deletePartial})>.broadcast();
   static final StreamController<PendingSharePayload> _sharedContentController =
       StreamController<PendingSharePayload>.broadcast();
   static final StreamController<bool> _dragHoverController =
@@ -84,9 +87,13 @@ class SecureSharePlatformChannel {
   static final StreamController<String> _traySendClipboardController =
       StreamController<String>.broadcast();
 
-  /// Fires when the user taps "Cancel" on the Android transfer notification (#29).
+  /// Fires when the user taps Pause/Cancel on the Android transfer notification (#29).
   static Stream<int> get notificationCancelStream =>
       _notificationCancelController.stream;
+
+  /// Fires with explicit `deletePartial` distinction for Android Pause vs Cancel notification actions.
+  static Stream<({int session, bool deletePartial})> get notificationCancelActionStream =>
+      _notificationCancelActionController.stream;
 
   /// Fires when Android delivers a Share Sheet / `stsend://` intent (#30) or desktop receives dropped files (#31).
   static Stream<PendingSharePayload> get sharedContentStream =>
@@ -107,7 +114,9 @@ class SecureSharePlatformChannel {
       if (call.method == 'onNotificationCancel') {
         final args = call.arguments as Map<dynamic, dynamic>?;
         final session = (args?['session'] as num?)?.toInt() ?? 0;
+        final deletePartial = (args?['deletePartial'] as bool?) ?? false;
         _notificationCancelController.add(session);
+        _notificationCancelActionController.add((session: session, deletePartial: deletePartial));
       } else if (call.method == 'onSharedContent') {
         final payload = PendingSharePayload.fromChannelMap(
           call.arguments as Map<dynamic, dynamic>?,

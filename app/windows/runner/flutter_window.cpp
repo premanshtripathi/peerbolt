@@ -694,6 +694,12 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       if (payload->action_id == "open") {
         BringToFront();
       } else {
+        if (payload->action_id == "review" ||
+            payload->action_id == "open_trusted" ||
+            payload->action_id == "open_partials" ||
+            payload->action_id == "open_history") {
+          BringToFront();
+        }
         std::string copy_text;
         auto it = notif_copy_text_.find(payload->notif_id);
         if (it != notif_copy_text_.end()) {

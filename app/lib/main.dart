@@ -19,6 +19,7 @@ import 'features/peers/trusted_devices_screen.dart';
 import 'features/settings/settings_diagnostics_screen.dart';
 import 'features/transfers/activity_hub_screen.dart';
 import 'features/transfers/partial_transfers_screen.dart';
+import 'features/transfers/transfer_history_model.dart';
 import 'features/transfers/transfer_progress_card.dart';
 import 'features/transfers/send_receive_sheets.dart';
 
@@ -153,30 +154,8 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
   int _currentIndex = 0;
   bool _dismissedStalePartialsReminder = false;
 
-  static String _formatReminderBytes(int bytes) {
-    if (bytes >= 1024 * 1024 * 1024) {
-      return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
-    }
-    if (bytes >= 1024 * 1024) {
-      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-    }
-    if (bytes >= 1024) {
-      return '${(bytes / 1024).toStringAsFixed(0)} KB';
-    }
-    return '$bytes B';
-  }
-  String _formatBytes(int bytes) {
-    if (bytes >= 1024 * 1024 * 1024) {
-      return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
-    }
-    if (bytes >= 1024 * 1024) {
-      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-    }
-    if (bytes >= 1024) {
-      return '${(bytes / 1024).toStringAsFixed(0)} KB';
-    }
-    return '$bytes B';
-  }
+  static String _formatReminderBytes(int bytes) => formatTransferBytes(bytes);
+  String _formatBytes(int bytes) => formatTransferBytes(bytes);
 
   StreamSubscription<FfiEngineEvent>? _eventSub;
   StreamSubscription<int>? _restartSub;
@@ -184,6 +163,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
   StreamSubscription<bool>? _dragHoverSub;
   StreamSubscription<ReceivedQuickTextEvent>? _quickTextSub;
   StreamSubscription<ReceivedClipboardMediaEvent>? _clipboardMediaSub;
+  StreamSubscription<NotificationActionEvent>? _uiNotifActionSub;
   bool _isDesktopDragHovering = false;
   final Set<int> _handledFailureSessions = <int>{};
   final Set<int> _shownOfferSessions = <int>{};
@@ -225,19 +205,26 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
         setState(() => _isDesktopDragHovering = dragging);
       }
     });
+    _uiNotifActionSub =
+        SecureSharePlatformChannel.notificationActionStream.listen(_handleUiNotificationAction);
     _quickTextSub = engine.quickTextStream.listen((qt) async {
       if (!mounted) return;
       final unfocused = await _isAppUnfocused();
       if (unfocused) {
+        if (!mounted) return;
+        final l10n = context.l10n;
         final preview = qt.text.replaceAll(RegExp(r'\s+'), ' ').trim();
         final shortPreview = preview.length > 90 ? '${preview.substring(0, 90)}…' : preview;
         final actions = QuickTextHelper.buildReceivedTextNotificationActions(
           autoCopied: qt.autoCopied,
+          hasUrl: qt.urls.isNotEmpty,
+          copyLabel: l10n.notifActionCopy,
+          openLinkLabel: l10n.quickTextOpenLink,
         );
         unawaited(SecureSharePlatformChannel.showNotification(
           title: qt.autoCopied
-              ? 'Copied from ${qt.senderName}'
-              : 'Clipboard from ${qt.senderName}',
+              ? l10n.notifCopiedFromTitle(qt.senderName)
+              : l10n.notifClipboardFromTitle(qt.senderName),
           body: shortPreview,
           urgent: true,
           id: 56000 + (qt.session % 500),
@@ -253,9 +240,20 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
       if (!mounted) return;
       final unfocused = await _isAppUnfocused();
       if (unfocused) {
+        if (!mounted) return;
+        final l10n = context.l10n;
+        final sizeStr = _formatBytes(media.sizeBytes);
         final spec = QuickTextHelper.buildReceivedClipboardMediaNotification(
           media,
-          _formatBytes(media.sizeBytes),
+          sizeStr,
+          titleOverride: media.isImage
+              ? l10n.notifClipboardImageTitle(media.senderName)
+              : l10n.notifClipboardDropTitle(media.senderName),
+          bodyOverride: media.itemCount > 1
+              ? l10n.itemsAndSize(media.itemCount, sizeStr)
+              : '${media.fileName} · $sizeStr',
+          saveLabel: l10n.actionSave,
+          openLabel: l10n.actionOpen,
         );
         unawaited(SecureSharePlatformChannel.showNotification(
           title: spec.title,
@@ -352,6 +350,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
     _dragHoverSub?.cancel();
     _quickTextSub?.cancel();
     _clipboardMediaSub?.cancel();
+    _uiNotifActionSub?.cancel();
     super.dispose();
   }
 
@@ -365,6 +364,55 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
   void _dismissSessionNotifications(int session) {
     unawaited(SecureSharePlatformChannel.dismissNotification(54000 + (session % 500)));
     unawaited(SecureSharePlatformChannel.dismissNotification(54500 + (session % 500)));
+  }
+
+  void _handleUiNotificationAction(NotificationActionEvent ev) {
+    if (!mounted) return;
+    switch (ev.actionId) {
+      case 'accept':
+      case 'decline':
+        if (ev.session > 0) {
+          ref.read(pendingOffersProvider.notifier).removeSession(ev.session);
+          _dismissModalIfSessionMatches(ev.session);
+        }
+        break;
+      case 'sas_confirm':
+      case 'sas_reject':
+        if (ev.session > 0) {
+          _dismissModalIfSessionMatches(ev.session);
+        }
+        break;
+      case 'review':
+        final matching = ref
+            .read(pendingOffersProvider)
+            .where((o) => o.session == ev.session)
+            .toList();
+        if (matching.isNotEmpty && !_modalShowing) {
+          _modalQueue.removeWhere(
+            (e) => e is IncomingOfferEvent && e.session == ev.session,
+          );
+          _modalQueue.insert(0, matching.first);
+        }
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _pumpModalQueue();
+        });
+        break;
+      case 'open_trusted':
+        setState(() => _currentIndex = 2);
+        ref.read(trustedPeersProvider.notifier).refresh();
+        break;
+      case 'open_partials':
+        ref.read(activityTabIndexProvider.notifier).state = 2;
+        setState(() => _currentIndex = 1);
+        ref.read(partialTransfersProvider.notifier).loadActiveDir();
+        break;
+      case 'open_history':
+        ref.read(activityTabIndexProvider.notifier).state = 0;
+        setState(() => _currentIndex = 1);
+        break;
+      default:
+        break;
+    }
   }
 
   bool _isNonResumableError(FfiCoreError? err) {
@@ -466,20 +514,41 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
       }
       if (_shownOfferSessions.add(event.session) && mounted) {
         unawaited(() async {
-          if (await _isAppUnfocused()) {
-            final kindLabel = event.isClipboard
-                ? 'Clipboard drop'
-                : '${event.totalFiles} item${event.totalFiles == 1 ? '' : 's'} (${_formatBytes(event.totalBytes)})';
+          if (await _isAppUnfocused() && mounted) {
+            final l10n = context.l10n;
+            final defaultPolicy = ref.read(appSettingsProvider).collisionPolicy;
+            final policyLabel = switch (defaultPolicy) {
+              FfiCollisionPolicy.autoRename => l10n.offerPolicyAutoRename,
+              FfiCollisionPolicy.overwrite => l10n.offerPolicyOverwrite,
+              FfiCollisionPolicy.skip => l10n.offerPolicySkip,
+            };
+            final sizeStr = _formatBytes(event.totalBytes);
+            final itemsSummary = event.roots.isNotEmpty
+                ? event.roots.take(2).join(', ') +
+                    (event.roots.length > 2 ? ' +${event.roots.length - 2}' : '')
+                : l10n.itemsAndSize(event.totalFiles, sizeStr);
+            final body = event.hasExecutables
+                ? l10n.notifIncomingExecutableBody(itemsSummary, sizeStr)
+                : (event.isClipboard
+                    ? l10n.notifIncomingClipboardBody
+                    : l10n.notifIncomingWithPolicyBody(itemsSummary, sizeStr, policyLabel));
+            final actions = event.hasExecutables
+                ? <Map<String, String>>[
+                    {'id': 'review', 'label': l10n.actionReview},
+                    {'id': 'decline', 'label': l10n.actionDecline},
+                  ]
+                : <Map<String, String>>[
+                    {'id': 'accept', 'label': l10n.actionAccept},
+                    {'id': 'review', 'label': l10n.actionReview},
+                    {'id': 'decline', 'label': l10n.actionDecline},
+                  ];
             unawaited(SecureSharePlatformChannel.showNotification(
-              title: 'Incoming from ${event.senderName}',
-              body: kindLabel,
+              title: l10n.notifIncomingTitle(event.senderName),
+              body: body,
               urgent: true,
               id: 54000 + (event.session % 500),
               session: event.session,
-              actions: const [
-                {'id': 'accept', 'label': 'Accept'},
-                {'id': 'decline', 'label': 'Decline'},
-              ],
+              actions: actions,
             ));
           }
         }());
@@ -490,17 +559,34 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
     if (event is SasReadyEvent) {
       if (_shownSasSessions.add(event.session) && mounted) {
         unawaited(() async {
-          if (await _isAppUnfocused()) {
+          if (await _isAppUnfocused() && mounted) {
+            final l10n = context.l10n;
+            final title = event.keyChanged
+                ? l10n.notifSasKeyChangedTitle(event.peerName)
+                : l10n.notifSasTitle(event.peerName);
+            final body = event.keyChanged
+                ? l10n.notifSasKeyChangedBody
+                : (event.words.isNotEmpty
+                    ? l10n.notifSasBodyWithWords(event.digits, event.words.join(' '))
+                    : l10n.notifSasBody(event.digits));
+            // Never allow 1-tap Match from OS notification when peer identity key changed!
+            final actions = event.keyChanged
+                ? <Map<String, String>>[
+                    {'id': 'review', 'label': l10n.actionReview},
+                    {'id': 'sas_reject', 'label': l10n.notifActionReject},
+                  ]
+                : <Map<String, String>>[
+                    {'id': 'sas_confirm', 'label': l10n.notifActionMatch},
+                    {'id': 'review', 'label': l10n.actionReview},
+                    {'id': 'sas_reject', 'label': l10n.notifActionReject},
+                  ];
             unawaited(SecureSharePlatformChannel.showNotification(
-              title: 'Verify code with ${event.peerName}',
-              body: 'Pairing code: ${event.digits}',
+              title: title,
+              body: body,
               urgent: true,
               id: 54500 + (event.session % 500),
               session: event.session,
-              actions: const [
-                {'id': 'sas_confirm', 'label': 'Match'},
-                {'id': 'sas_reject', 'label': 'Reject'},
-              ],
+              actions: actions,
             ));
           }
         }());
@@ -520,11 +606,16 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
       _dismissModalIfSessionMatches(event.session);
       ref.read(trustedPeersProvider.notifier).refresh();
       unawaited(() async {
-        if (await _isAppUnfocused()) {
+        if (await _isAppUnfocused() && mounted) {
+          final l10n = context.l10n;
           unawaited(SecureSharePlatformChannel.showNotification(
-            title: 'Device paired',
-            body: '${event.peerName} is now trusted.',
+            title: l10n.notifDevicePairedTitle,
+            body: l10n.notifDevicePairedBody(event.peerName),
             id: 55500 + (event.session % 500),
+            session: event.session,
+            actions: [
+              {'id': 'open_trusted', 'label': l10n.notifActionAutoAccept},
+            ],
           ));
         } else if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -545,14 +636,35 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
         if (!(engine.isReceiveSession(event.session) &&
             engine.isClipboardSession(event.session))) {
           unawaited(() async {
-            if (await _isAppUnfocused()) {
+            if (await _isAppUnfocused() && mounted) {
+              final l10n = context.l10n;
+              final isRecv = engine.isReceiveSession(event.session);
+              final peerName = engine.peerNameForSession(event.session) ?? l10n.nearbyPeerFallback;
               final skippedSuffix = event.skippedSymlinks > 0
-                  ? ' · ${event.skippedSymlinks} ${event.skippedSymlinks == 1 ? 'symlink' : 'symlinks'} skipped'
+                  ? l10n.activitySkippedSymlinksSuffix(event.skippedSymlinks)
                   : '';
+              final body =
+                  '${l10n.itemsAndSize(event.filesTransferred, _formatBytes(event.bytesTransferred))}$skippedSuffix';
+              final fileNames = engine.fileNamesForSession(event.session);
+              final actions = isRecv
+                  ? <Map<String, String>>[
+                      if (event.filesTransferred == 1 && fileNames.length == 1)
+                        {'id': 'open_file', 'label': l10n.notifActionOpenFile}
+                      else
+                        {'id': 'open_folder', 'label': l10n.notifActionOpenFolder},
+                      {'id': 'open_history', 'label': l10n.notifActionHistory},
+                    ]
+                  : <Map<String, String>>[
+                      {'id': 'open_history', 'label': l10n.notifActionHistory},
+                    ];
               unawaited(SecureSharePlatformChannel.showNotification(
-                title: 'Transfer complete',
-                body: '${event.filesTransferred} item(s) · ${_formatBytes(event.bytesTransferred)}$skippedSuffix',
+                title: isRecv
+                    ? l10n.notifReceivedFromTitle(peerName)
+                    : l10n.notifSentToTitle(peerName),
+                body: body,
                 id: 55000 + (event.session % 500),
+                session: event.session,
+                actions: actions,
               ));
             }
           }());
@@ -582,21 +694,33 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
           ref.read(partialTransfersProvider.notifier).loadActiveDir();
         }
       });
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              userDeletePartial
-                  ? 'Transfer cancelled — partial files deleted.'
-                  : 'Transfer paused — partial progress kept for resume.',
-            ),
-          ),
-        );
-      }
+      unawaited(() async {
+        final unfocused = await _isAppUnfocused();
+        if (!mounted) return;
+        final l10n = context.l10n;
+        final msg = userDeletePartial
+            ? l10n.transferCancelDeletedSnack
+            : l10n.transferPausedKeptSnack;
+        if (unfocused) {
+          unawaited(SecureSharePlatformChannel.showNotification(
+            title: userDeletePartial
+                ? l10n.transferCancelledTitle
+                : l10n.notifTransferPausedTitle,
+            body: msg,
+            id: 55200 + (session % 500),
+            session: session,
+            actions: userDeletePartial
+                ? const []
+                : [{'id': 'open_partials', 'label': l10n.notifActionInspectPartials}],
+          ));
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+        }
+      }());
       return;
     }
 
-    final err = engine.lastError;
+    final err = engine.errorForSession(session);
     final remedy = err != null ? mapWireErrorToUserRemedy(err) : null;
     final nonResumable = !cancelled && _isNonResumableError(err);
 
@@ -605,6 +729,36 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
         : const <FfiPartialTransfer>[];
 
     if (!mounted) return;
+
+    // If app is unfocused/backgrounded, post an actionable OS notification instead of
+    // popping an invisible in-app dialog.
+    unawaited(() async {
+      final unfocused = await _isAppUnfocused();
+      if (!mounted) return;
+      if (unfocused) {
+        final l10n = context.l10n;
+        final peerName = engine.peerNameForSession(session) ?? l10n.nearbyPeerFallback;
+        final reason = remedy?.shortExplanation ??
+            (cancelled ? l10n.transferCancelledTitle : l10n.transferFailedTitle);
+        final hasRecvPartials = partials.isNotEmpty && engine.isReceiveSession(session);
+        unawaited(SecureSharePlatformChannel.showNotification(
+          title: cancelled ? l10n.notifTransferPausedTitle : l10n.notifTransferFailedTitle,
+          body: l10n.notifTransferFailedBody(peerName, reason),
+          urgent: true,
+          id: 55200 + (session % 500),
+          session: session,
+          actions: hasRecvPartials
+              ? [{'id': 'open_partials', 'label': l10n.notifActionInspectPartials}]
+              : [{'id': 'open_history', 'label': l10n.notifActionHistory}],
+        ));
+      }
+    }());
+
+    // Never open a blocking AlertDialog while backgrounded on Android.
+    if (Platform.isAndroid &&
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
 
     // If this device holds allocated .part files from an interrupted receive,
     // prompt the user to either keep them for resume or immediately reclaim space.
@@ -1113,25 +1267,56 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
                               ],
                             ),
                           ),
-                          TextButton(
-                            onPressed: () {
-                              ref.read(pendingOffersProvider.notifier).removeSession(offer.session);
-                              _dismissModalIfSessionMatches(offer.session);
-                              engine.declineOffer(offer.session, blockPeer: false);
-                            },
-                            child: Text(l10n.actionDecline),
-                          ),
-                          const SizedBox(width: 4),
-                          FilledButton(
-                            onPressed: () async {
-                              final (ok, destDir) = await engine.prepareReceiveDir(offer.session);
-                              if (!ok) return;
-                              ref.read(pendingOffersProvider.notifier).removeSession(offer.session);
-                              _dismissModalIfSessionMatches(offer.session);
-                              engine.acceptOffer(session: offer.session, destDir: destDir);
-                            },
-                            child: Text(l10n.actionAccept),
-                          ),
+                          if (offer.hasExecutables) ...[
+                            TextButton(
+                              onPressed: () {
+                                ref.read(pendingOffersProvider.notifier).removeSession(offer.session);
+                                _dismissModalIfSessionMatches(offer.session);
+                                engine.declineOffer(offer.session, blockPeer: false);
+                              },
+                              child: Text(l10n.actionDecline),
+                            ),
+                            const SizedBox(width: 4),
+                            FilledButton.icon(
+                              icon: const Icon(Icons.shield_outlined, size: 16),
+                              onPressed: () {
+                                showIncomingOfferSheet(context, ref, offer);
+                              },
+                              label: Text(l10n.actionReview),
+                            ),
+                          ] else ...[
+                            IconButton(
+                              icon: const Icon(Icons.tune_rounded, size: 20),
+                              tooltip: l10n.actionReview,
+                              onPressed: () {
+                                showIncomingOfferSheet(context, ref, offer);
+                              },
+                            ),
+                            TextButton(
+                              onPressed: () {
+                                ref.read(pendingOffersProvider.notifier).removeSession(offer.session);
+                                _dismissModalIfSessionMatches(offer.session);
+                                engine.declineOffer(offer.session, blockPeer: false);
+                              },
+                              child: Text(l10n.actionDecline),
+                            ),
+                            const SizedBox(width: 4),
+                            FilledButton(
+                              onPressed: () async {
+                                final (ok, destDir) = await engine.prepareReceiveDir(offer.session);
+                                if (!ok) return;
+                                final policy = ref.read(appSettingsProvider).collisionPolicy;
+                                ref.read(pendingOffersProvider.notifier).removeSession(offer.session);
+                                _dismissModalIfSessionMatches(offer.session);
+                                engine.acceptOffer(
+                                  session: offer.session,
+                                  destDir: destDir,
+                                  policy: policy,
+                                );
+                              },
+                              child: Text(l10n.actionAccept),
+                            ),
+                          ],
                         ],
                       ),
                     ),

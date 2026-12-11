@@ -155,33 +155,44 @@ class QuickTextHelper {
   /// auto-copied to the OS clipboard.
   static List<Map<String, String>> buildReceivedTextNotificationActions({
     required bool autoCopied,
+    bool hasUrl = false,
+    String copyLabel = 'Copy',
+    String openLinkLabel = 'Open Link',
   }) {
-    if (autoCopied) {
-      return const <Map<String, String>>[];
+    final actions = <Map<String, String>>[];
+    if (!autoCopied) {
+      actions.add({'id': 'copy', 'label': copyLabel});
     }
-    return const <Map<String, String>>[
-      {'id': 'copy', 'label': 'Copy'},
-    ];
+    if (hasUrl) {
+      actions.add({'id': 'open_link', 'label': openLinkLabel});
+    }
+    return actions;
   }
 
   /// Builds OS notification title, body, and actions for a received clipboard
   /// image or non-text clipboard drop staged in `clipboard_pending/`.
   static ClipboardNotificationSpec buildReceivedClipboardMediaNotification(
     ReceivedClipboardMediaEvent media,
-    String sizeLabel,
-  ) {
-    final title = media.isImage
-        ? 'Clipboard image from ${media.senderName}'
-        : 'Clipboard drop from ${media.senderName}';
-    final body = media.itemCount > 1
-        ? '${media.itemCount} items · $sizeLabel'
-        : '${media.fileName} · $sizeLabel';
+    String sizeLabel, {
+    String? titleOverride,
+    String? bodyOverride,
+    String saveLabel = 'Save',
+    String openLabel = 'Open',
+  }) {
+    final title = titleOverride ??
+        (media.isImage
+            ? 'Clipboard image from ${media.senderName}'
+            : 'Clipboard drop from ${media.senderName}');
+    final body = bodyOverride ??
+        (media.itemCount > 1
+            ? '${media.itemCount} items · $sizeLabel'
+            : '${media.fileName} · $sizeLabel');
     return ClipboardNotificationSpec(
       title: title,
       body: body,
-      actions: const <Map<String, String>>[
-        {'id': 'save_clip', 'label': 'Save'},
-        {'id': 'open_clip', 'label': 'Open'},
+      actions: <Map<String, String>>[
+        {'id': 'save_clip', 'label': saveLabel},
+        {'id': 'open_clip', 'label': openLabel},
       ],
     );
   }

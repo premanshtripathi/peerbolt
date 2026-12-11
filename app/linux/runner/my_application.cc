@@ -503,6 +503,12 @@ static void on_linux_notification_action_invoked(GDBusConnection*, const gchar*,
     show_main_window();
     return;
   }
+  if (strcmp(action_key, "review") == 0 ||
+      strcmp(action_key, "open_trusted") == 0 ||
+      strcmp(action_key, "open_partials") == 0 ||
+      strcmp(action_key, "open_history") == 0) {
+    show_main_window();
+  }
   if (strcmp(action_key, "copy") == 0 && !meta.copy_text.empty()) {
     write_linux_clipboard_text(meta.copy_text.c_str());
   }

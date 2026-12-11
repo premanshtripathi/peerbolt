@@ -71,7 +71,7 @@ void main() {
       // Step 1: Welcome + Camera JIT notice
       expect(find.text('Quick Setup (1/4)'), findsOneWidget);
       expect(find.textContaining('Camera access is never requested up front'), findsOneWidget);
-      await tester.enterText(find.byType(TextField), 'Premansh Phone');
+      await tester.enterText(find.byType(TextField), 'My Phone');
       await tester.tap(find.text('Next'));
       await tester.pumpAndSettle();
 
@@ -108,7 +108,7 @@ void main() {
 
       await tester.tap(find.text('Start Sending'));
       await tester.pumpAndSettle();
-      expect(completedName, 'Premansh Phone');
+      expect(completedName, 'My Phone');
       expect(completedSkipped, isFalse);
     });
 

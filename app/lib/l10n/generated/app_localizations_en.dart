@@ -646,7 +646,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsDeviceNameLabel => 'Device Name';
 
   @override
-  String get settingsDeviceNameHint => 'e.g. Premansh Laptop or Galaxy M12';
+  String get settingsDeviceNameHint => 'e.g. Work Laptop or My Phone';
 
   @override
   String get settingsEnableAllFilesFirst =>
@@ -2029,4 +2029,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get clipboardMediaReceivedFile => 'Received Clipboard File';
+
+  @override
+  String notifCopiedImageTitle(String sender) {
+    return 'Copied image from $sender';
+  }
 }

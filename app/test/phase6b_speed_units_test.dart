@@ -103,5 +103,17 @@ void main() {
       // Must suppress pre-3.0s initial-fill bursts (6.1) and raw 2x8MiB deltas (16.8), tracking steady EMA (5.2).
       expect(sender.peakMBps, closeTo(5.2, 1e-6));
     });
+
+    test('PeakSpeedWindowTracker discards early warmup burst once full window opens', () {
+      final tracker = PeakSpeedWindowTracker(useSmoothedRate: true);
+      tracker.addSample(timestampMs: 0, bytesDone: 8388608, emaSpeedMBps: 16.8);
+      expect(tracker.hasFullWindow, isFalse);
+      expect(tracker.peakMBps, closeTo(16.8, 1e-6));
+
+      tracker.addSample(timestampMs: 3100, bytesDone: 16777216, emaSpeedMBps: 3.9);
+      expect(tracker.hasFullWindow, isTrue);
+      // Direct assignment from tracker.peakMBps switches cleanly from 16.8 -> 3.9.
+      expect(tracker.peakMBps, closeTo(3.9, 1e-6));
+    });
   });
 }

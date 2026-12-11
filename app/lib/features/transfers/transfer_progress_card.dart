@@ -798,7 +798,7 @@ class _ControlsRow extends ConsumerWidget {
                 icon: const Icon(Icons.copy_rounded, size: 16),
                 label: Text(l10n.clipboardImageCopyAction),
                 onPressed: () async {
-                  final ok = await SecureSharePlatformChannel.writeClipboardImage(activePath);
+                  final ok = await engine.copyClipboardImageForSession(session, activePath);
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(

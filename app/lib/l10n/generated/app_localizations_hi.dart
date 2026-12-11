@@ -652,7 +652,7 @@ class AppLocalizationsHi extends AppLocalizations {
   String get settingsDeviceNameLabel => 'डिवाइस का नाम';
 
   @override
-  String get settingsDeviceNameHint => 'उदा. Premansh Laptop या Galaxy M12';
+  String get settingsDeviceNameHint => 'उदा. मेरा लैपटॉप या फ़ोन';
 
   @override
   String get settingsEnableAllFilesFirst =>
@@ -2016,4 +2016,9 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get clipboardMediaReceivedFile => 'प्राप्त क्लिपबोर्ड फ़ाइल';
+
+  @override
+  String notifCopiedImageTitle(String sender) {
+    return '$sender से छवि कॉपी की गई';
+  }
 }

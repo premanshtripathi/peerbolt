@@ -1218,7 +1218,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsDeviceNameHint.
   ///
   /// In en, this message translates to:
-  /// **'e.g. Premansh Laptop or Galaxy M12'**
+  /// **'e.g. Work Laptop or My Phone'**
   String get settingsDeviceNameHint;
 
   /// No description provided for @settingsEnableAllFilesFirst.
@@ -3279,6 +3279,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Received Clipboard File'**
   String get clipboardMediaReceivedFile;
+
+  /// No description provided for @notifCopiedImageTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Copied image from {sender}'**
+  String notifCopiedImageTitle(String sender);
 }
 
 class _AppLocalizationsDelegate

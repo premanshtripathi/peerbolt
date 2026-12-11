@@ -7,7 +7,7 @@ void main() {
       final notif = buildTransferNotification(
         session: 7,
         isReceiving: false,
-        peerName: 'Galaxy M12',
+        peerName: 'Android Phone',
         bytesDone: 50 * 1024 * 1024,
         bytesTotal: 200 * 1024 * 1024,
         speedMBps: 25.0,
@@ -19,7 +19,7 @@ void main() {
       expect(notif.indeterminate, isFalse);
       expect(notif.max, 1000);
       expect(notif.progress, 250);
-      expect(notif.title, 'Sending to Galaxy M12 • 25%');
+      expect(notif.title, 'Sending to Android Phone • 25%');
       expect(notif.content, '50.0 MB / 200.0 MB • 25.0 MB/s • 6s left');
     });
 
@@ -80,11 +80,11 @@ void main() {
 
       final textOnly = PendingSharePayload.fromChannelMap({
         'paths': <String>[],
-        'text': 'https://premansh.in/demo',
+        'text': 'https://example.com/demo',
       });
       expect(textOnly!.hasFiles, isFalse);
       expect(textOnly.hasText, isTrue);
-      expect(textOnly.summaryLabel, 'Shared text: "https://premansh.in/demo"');
+      expect(textOnly.summaryLabel, 'Shared text: "https://example.com/demo"');
 
       final qr = PendingSharePayload.fromChannelMap({
         'paths': <String>[],

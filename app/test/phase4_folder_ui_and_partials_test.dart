@@ -29,7 +29,7 @@ void main() {
       final evt = FfiEngineEvent.fromJson({
         'IncomingOffer': {
           'session': 8,
-          'peer_name': 'Galaxy M12',
+          'peer_name': 'Android Phone',
           'root_names': ['clip.mkv'],
           'files_est': 1,
           'bytes_est': 1048576,

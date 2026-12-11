@@ -186,7 +186,7 @@
   "partialsRescanFolder": "फ़ोल्डर पुनः स्कैन करें",
   "settingsRenameDeviceTitle": "इस डिवाइस का नाम बदलें",
   "settingsDeviceNameLabel": "डिवाइस का नाम",
-  "settingsDeviceNameHint": "उदा. Premansh Laptop या Galaxy M12",
+  "settingsDeviceNameHint": "उदा. मेरा लैपटॉप या फ़ोन",
   "settingsEnableAllFilesFirst": "पहले \"सभी फ़ाइलों की अनुमति\" सक्षम करें, फिर अपना प्राप्ति फ़ोल्डर दोबारा चुनें।",
   "settingsNoFolderSelected": "कोई फ़ोल्डर नहीं चुना गया (या प्रदाता असमर्थित है)। Internal Storage या Downloads के भीतर कोई फ़ोल्डर चुनें।",
   "settingsCouldNotUseFolder": "फ़ोल्डर का उपयोग नहीं हो सका: {error}",
@@ -529,5 +529,6 @@
   "clipboardMediaSavedCount": "{count} आइटम StraightSend में सहेजे गए",
   "clipboardMediaReceivedImage": "प्राप्त क्लिपबोर्ड छवि",
   "clipboardMediaReceivedFiles": "प्राप्त क्लिपबोर्ड फ़ाइलें",
-  "clipboardMediaReceivedFile": "प्राप्त क्लिपबोर्ड फ़ाइल"
+  "clipboardMediaReceivedFile": "प्राप्त क्लिपबोर्ड फ़ाइल",
+  "notifCopiedImageTitle": "{sender} से छवि कॉपी की गई"
 }

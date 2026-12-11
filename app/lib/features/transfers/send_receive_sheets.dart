@@ -771,8 +771,14 @@ class _ReceivedClipboardMediaSheetState
     extends ConsumerState<_ReceivedClipboardMediaSheet> {
   bool _saving = false;
   bool _copying = false;
-  bool _copied = false;
+  late bool _copied;
   String? _localSavedPath;
+
+  @override
+  void initState() {
+    super.initState();
+    _copied = widget.media.autoCopied;
+  }
 
   String? _resolveSavedPath() {
     final map = ref.watch(savedClipboardPathsProvider).valueOrNull;
@@ -796,7 +802,9 @@ class _ReceivedClipboardMediaSheetState
     if (_copying) return;
     setState(() => _copying = true);
     try {
-      final ok = await SecureSharePlatformChannel.writeClipboardImage(activePath);
+      final ok = await ref
+          .read(engineServiceProvider)
+          .copyClipboardImageForSession(widget.media.session, activePath);
       if (!mounted) return;
       if (ok) {
         setState(() => _copied = true);

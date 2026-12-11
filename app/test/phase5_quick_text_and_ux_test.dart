@@ -19,10 +19,10 @@ void main() {
 
     test('extracts http/https URLs cleanly and trims trailing punctuation', () {
       final urls = QuickTextHelper.extractUrls(
-        'Check https://premansh.in/docs, and http://192.168.1.10:8080/test?a=1! Duplicate https://premansh.in/docs.',
+        'Check https://example.com/docs, and http://192.168.1.10:8080/test?a=1! Duplicate https://example.com/docs.',
       );
       expect(urls, [
-        'https://premansh.in/docs',
+        'https://example.com/docs',
         'http://192.168.1.10:8080/test?a=1',
       ]);
 

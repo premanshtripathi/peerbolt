@@ -183,14 +183,16 @@ class QuickTextHelper {
   }) {
     final title = titleOverride ??
         (media.isImage
-            ? 'Clipboard image from ${media.senderName}'
+            ? (media.autoCopied
+                ? 'Copied image from ${media.senderName}'
+                : 'Clipboard image from ${media.senderName}')
             : 'Clipboard drop from ${media.senderName}');
     final body = bodyOverride ??
         (media.itemCount > 1
             ? '${media.itemCount} items · $sizeLabel'
             : '${media.fileName} · $sizeLabel');
     final actions = <Map<String, String>>[
-      if (media.isImage) {'id': 'copy_clip', 'label': copyLabel},
+      if (media.isImage && !media.autoCopied) {'id': 'copy_clip', 'label': copyLabel},
       if (!alreadySaved) {'id': 'save_clip', 'label': saveLabel},
       {'id': 'open_clip', 'label': openLabel},
     ];
@@ -246,6 +248,7 @@ class ReceivedClipboardMediaEvent {
   final int sizeBytes;
   final bool isImage;
   final int itemCount;
+  final bool autoCopied;
 
   const ReceivedClipboardMediaEvent({
     required this.session,
@@ -255,5 +258,22 @@ class ReceivedClipboardMediaEvent {
     required this.sizeBytes,
     this.isImage = true,
     this.itemCount = 1,
+    this.autoCopied = false,
   });
+
+  ReceivedClipboardMediaEvent copyWith({
+    String? filePath,
+    bool? autoCopied,
+  }) {
+    return ReceivedClipboardMediaEvent(
+      session: session,
+      senderName: senderName,
+      fileName: fileName,
+      filePath: filePath ?? this.filePath,
+      sizeBytes: sizeBytes,
+      isImage: isImage,
+      itemCount: itemCount,
+      autoCopied: autoCopied ?? this.autoCopied,
+    );
+  }
 }

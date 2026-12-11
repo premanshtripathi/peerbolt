@@ -261,7 +261,9 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
           media,
           sizeStr,
           titleOverride: media.isImage
-              ? l10n.notifClipboardImageTitle(media.senderName)
+              ? (media.autoCopied
+                  ? l10n.notifCopiedImageTitle(media.senderName)
+                  : l10n.notifClipboardImageTitle(media.senderName))
               : l10n.notifClipboardDropTitle(media.senderName),
           bodyOverride: media.itemCount > 1
               ? l10n.itemsAndSize(media.itemCount, sizeStr)

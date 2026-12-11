@@ -123,6 +123,23 @@ void main() {
       );
       expect(savedImgSpec.actions.map((a) => a['id']).toList(), ['copy_clip', 'open_clip']);
 
+      const autoCopiedImg = ReceivedClipboardMediaEvent(
+        session: 15,
+        senderName: 'Pixel',
+        fileName: 'Clipboard_20261208.png',
+        filePath: '/tmp/clipboard_pending/Clipboard_20261208.png',
+        sizeBytes: 245760,
+        isImage: true,
+        itemCount: 1,
+        autoCopied: true,
+      );
+      final autoImgSpec = QuickTextHelper.buildReceivedClipboardMediaNotification(
+        autoCopiedImg,
+        '240 KB',
+      );
+      expect(autoImgSpec.title, 'Copied image from Pixel');
+      expect(autoImgSpec.actions.map((a) => a['id']).toList(), ['save_clip', 'open_clip']);
+
       const nonTextEvt = ReceivedClipboardMediaEvent(
         session: 12,
         senderName: 'Laptop',

@@ -356,7 +356,7 @@
   "partialsRescanFolder": "Rescan folder",
   "settingsRenameDeviceTitle": "Rename This Device",
   "settingsDeviceNameLabel": "Device Name",
-  "settingsDeviceNameHint": "e.g. Premansh Laptop or Galaxy M12",
+  "settingsDeviceNameHint": "e.g. Work Laptop or My Phone",
   "settingsEnableAllFilesFirst": "Enable \"All files access\" first, then pick your receive folder again.",
   "settingsNoFolderSelected": "No folder selected (or provider unsupported). Pick a folder inside Internal Storage or Downloads.",
   "settingsCouldNotUseFolder": "Could not use folder: {error}",
@@ -1540,5 +1540,13 @@
   },
   "clipboardMediaReceivedImage": "Received Clipboard Image",
   "clipboardMediaReceivedFiles": "Received Clipboard Files",
-  "clipboardMediaReceivedFile": "Received Clipboard File"
+  "clipboardMediaReceivedFile": "Received Clipboard File",
+  "notifCopiedImageTitle": "Copied image from {sender}",
+  "@notifCopiedImageTitle": {
+    "placeholders": {
+      "sender": {
+        "type": "String"
+      }
+    }
+  }
 }

@@ -40,10 +40,10 @@ void main() {
     test('parses plain text and treats blank or unknown payloads as empty', () {
       final textClip = RichClipboardPayload.fromChannelMap({
         'kind': 'text',
-        'text': 'https://premansh.in',
+        'text': 'https://example.com',
       });
       expect(textClip.kind, RichClipboardKind.text);
-      expect(textClip.toPendingSharePayload()?.sharedText, 'https://premansh.in');
+      expect(textClip.toPendingSharePayload()?.sharedText, 'https://example.com');
 
       expect(RichClipboardPayload.fromChannelMap({'kind': 'text', 'text': '   '}).isEmpty, isTrue);
       expect(RichClipboardPayload.fromChannelMap({'kind': 'empty'}).isEmpty, isTrue);

@@ -580,6 +580,7 @@ class SecureShareEngineService {
     _recentClipboardMedia.clear();
     _recentQuickTexts.clear();
     _savedClipboardPathsBySession.clear();
+    _copiedClipboardImageSessions.clear();
     _savedClipboardController.add(const <int, String>{});
     _syncTransferKeepAlive();
     _engineRestartController.add(_engineEpoch);
@@ -593,6 +594,17 @@ class SecureShareEngineService {
   Stream<List<TransferRecord>> get historyStream => _historyController.stream;
   final Map<int, ReceivedQuickTextEvent> _recentQuickTexts = <int, ReceivedQuickTextEvent>{};
   final Map<int, String> _savedClipboardPathsBySession = <int, String>{};
+  final Set<int> _copiedClipboardImageSessions = <int>{};
+
+  Future<bool> copyClipboardImageForSession(int session, String fallbackPath) async {
+    final targetPath = _savedClipboardPathsBySession[session] ?? fallbackPath;
+    if (targetPath.isEmpty || !await File(targetPath).exists()) return false;
+    final ok = await SecureSharePlatformChannel.writeClipboardImage(targetPath);
+    if (ok) {
+      _copiedClipboardImageSessions.add(session);
+    }
+    return ok;
+  }
   final StreamController<Map<int, String>> _savedClipboardController =
       StreamController<Map<int, String>>.broadcast();
 
@@ -889,6 +901,37 @@ class SecureShareEngineService {
       if (!isStagedInPending) {
         markClipboardSessionSaved(record.session, fullPath);
       }
+      var didAutoCopyImage = false;
+      if (isImage) {
+        final engineFlag = _sessionAutoCopyClipboard[record.session];
+        var peerTrusted = false;
+        var peerAutoCopy = false;
+        if (engineFlag == null) {
+          final pid = _sessionPeerIds[record.session];
+          if (pid != null && pid.isNotEmpty) {
+            try {
+              final match = listTrustedPeers().where((p) => p.peerIdHex == pid);
+              if (match.isNotEmpty) {
+                peerTrusted = match.first.trustLevel == FfiTrustLevel.trusted;
+                peerAutoCopy = match.first.autoCopyClipboard;
+              }
+            } catch (_) {}
+          }
+        }
+        final shouldAutoCopy = QuickTextHelper.shouldAutoCopyReceivedClipboard(
+          engineAutoCopyFlag: engineFlag,
+          isClipboardSession: true,
+          peerIsTrusted: peerTrusted,
+          peerAutoCopyClipboard: peerAutoCopy,
+        );
+        if (shouldAutoCopy) {
+          didAutoCopyImage =
+              await SecureSharePlatformChannel.writeClipboardImage(fullPath);
+          if (didAutoCopyImage) {
+            _copiedClipboardImageSessions.add(record.session);
+          }
+        }
+      }
       final mediaEvent = ReceivedClipboardMediaEvent(
         session: record.session,
         senderName: record.peerName,
@@ -897,6 +940,7 @@ class SecureShareEngineService {
         sizeBytes: sizeBytes,
         isImage: isImage,
         itemCount: record.fileNames.length,
+        autoCopied: didAutoCopyImage,
       );
       _recentClipboardMedia[record.session] = mediaEvent;
       if (_recentClipboardMedia.length > 20) {
@@ -928,6 +972,18 @@ class SecureShareEngineService {
     );
     if (session != null) {
       markClipboardSessionSaved(session, savedPath);
+      final existingMedia = _recentClipboardMedia[session];
+      if (existingMedia != null) {
+        _recentClipboardMedia[session] = existingMedia.copyWith(filePath: savedPath);
+      }
+      // If this clipboard image was already copied (auto-copied or manually copied),
+      // refresh the OS clipboard with the new permanent StraightSend/ path BEFORE
+      // deleting the temporary cached file so Android FileProvider URIs stay valid.
+      final shouldRefreshClipboard = _copiedClipboardImageSessions.contains(session) ||
+          (existingMedia?.isImage == true && existingMedia?.autoCopied == true);
+      if (shouldRefreshClipboard) {
+        await SecureSharePlatformChannel.writeClipboardImage(savedPath);
+      }
     }
     // Remove temporary staged copy inside clipboard_pending once moved to StraightSend/.
     try {
@@ -1984,9 +2040,7 @@ class SecureShareEngineService {
         }
         final tracker = _sessionPeakTrackers.putIfAbsent(
           tick.session,
-          () => PeakSpeedWindowTracker(
-            useSmoothedRate: !_receiveSessions.contains(tick.session),
-          ),
+          () => PeakSpeedWindowTracker(useSmoothedRate: true),
         );
         if (tick.state == FfiSessionState.streaming && tick.bytesDone > 0) {
           tracker.addSample(
@@ -1994,11 +2048,9 @@ class SecureShareEngineService {
             bytesDone: tick.bytesDone,
             emaSpeedMBps: spd,
           );
-          final trackedPeak = tracker.peakMBps;
-          final prevPeak = _sessionPeakSpeedMBps[tick.session] ?? 0.0;
-          if (trackedPeak > prevPeak) {
-            _sessionPeakSpeedMBps[tick.session] = trackedPeak;
-          }
+          // Assign directly (never max-latch against pre-warmup fallbacks) so once
+          // the 3.0 s warmup completes, early TCP-buffer bursts are cleanly discarded.
+          _sessionPeakSpeedMBps[tick.session] = tracker.peakMBps;
         }
         if (_sessionTimelines.length > 32 &&
             !_sessionTimelines.containsKey(tick.session)) {
@@ -2489,10 +2541,7 @@ class SecureShareEngineService {
       case 'copy_clip':
         final media = _recentClipboardMedia[ev.session];
         if (media != null && media.isImage) {
-          final targetPath = _savedClipboardPathsBySession[ev.session] ?? media.filePath;
-          if (await File(targetPath).exists()) {
-            unawaited(SecureSharePlatformChannel.writeClipboardImage(targetPath));
-          }
+          unawaited(copyClipboardImageForSession(ev.session, media.filePath));
         }
         break;
       case 'open_clip':

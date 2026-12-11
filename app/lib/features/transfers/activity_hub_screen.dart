@@ -299,6 +299,23 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                         ref.read(appSettingsProvider).speedUnit,
                       ),
                     ),
+                    if (rec.transferSpeedMBps != null && rec.transferSpeedMBps! > 0)
+                      _MetricPill(
+                        label: ctx.l10n.metricNetworkSpeed,
+                        value: formatSpeedFromMBps(
+                          rec.transferSpeedMBps!,
+                          ref.read(appSettingsProvider).speedUnit,
+                        ),
+                      ),
+                    if (rec.transferDurationMs != null &&
+                        rec.transferDurationMs! > 0 &&
+                        rec.finalizeDurationMs != null &&
+                        rec.finalizeDurationMs! > 0)
+                      _MetricPill(
+                        label: ctx.l10n.metricTransferSaving,
+                        value:
+                            '${formatDurationMs(rec.transferDurationMs!)} / ${formatDurationMs(rec.finalizeDurationMs!)}',
+                      ),
                     _MetricPill(label: ctx.l10n.metricFiles, value: filesLabel),
                     if (rec.skippedSymlinks > 0)
                       _MetricPill(

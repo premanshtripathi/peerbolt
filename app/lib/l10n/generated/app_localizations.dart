@@ -3291,6 +3291,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Saving…'**
   String get transferBadgeFinalizing;
+
+  /// No description provided for @metricNetworkSpeed.
+  ///
+  /// In en, this message translates to:
+  /// **'Network Speed'**
+  String get metricNetworkSpeed;
+
+  /// No description provided for @metricTransferSaving.
+  ///
+  /// In en, this message translates to:
+  /// **'Transfer / Saving'**
+  String get metricTransferSaving;
 }
 
 class _AppLocalizationsDelegate

@@ -1549,5 +1549,7 @@
       }
     }
   },
-  "transferBadgeFinalizing": "Saving…"
+  "transferBadgeFinalizing": "Saving…",
+  "metricNetworkSpeed": "Network Speed",
+  "metricTransferSaving": "Transfer / Saving"
 }

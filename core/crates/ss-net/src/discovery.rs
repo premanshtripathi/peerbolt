@@ -20,6 +20,31 @@ use crate::interfaces::{scan_interfaces, InterfaceFilterPolicy};
 
 const BASE32_ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
+
+/// Returns true if any resolved peer address matches one of this host's own
+/// interface IPs on the same TCP listen port (prevents stale mDNS/UDP echoes
+/// after an engine restart from showing this device as a remote peer).
+fn is_local_self_endpoint(addrs: &[SocketAddr], peer_port: u16, own_port: u16) -> bool {
+    if peer_port == 0 || peer_port != own_port {
+        return false;
+    }
+    let ifaces = scan_interfaces(&InterfaceFilterPolicy::default());
+    for addr in addrs {
+        let ip = addr.ip();
+        if ip.is_loopback() {
+            return true;
+        }
+        for iface in &ifaces {
+            if iface.ipv4.iter().any(|v| IpAddr::V4(v.addr) == ip)
+                || iface.ipv6.iter().any(|v| IpAddr::V6(v.addr) == ip)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Encodes binary data into RFC 4648 Base32 without padding (§4.3).
 pub fn encode_base32(data: &[u8]) -> String {
     let mut out = String::new();
@@ -533,6 +558,7 @@ impl DiscoveryEngine {
                             let lifecycle_clone = lifecycle_tx.clone();
                             let mut mdns_cancel_rx = cancel_tx.subscribe();
                             let own_token = config.token;
+                            let own_port = config.tcp_port;
 
                             tokio::spawn(async move {
                                 let mut fullname_to_token: HashMap<String, [u8; 16]> =
@@ -627,6 +653,11 @@ impl DiscoveryEngine {
                                                 contacts_only,
                                                 last_seen: SystemTime::now(),
                                             };
+
+                                            if is_local_self_endpoint(&peer.addresses, peer.tcp_port, own_port) {
+                                                trace!("Ignoring mDNS self-echo on own IP:port ({:?})", peer.addresses);
+                                                continue;
+                                            }
 
                                             let (updated, _, evicted) = table_clone
                                                 .write()
@@ -793,6 +824,10 @@ impl DiscoveryEngine {
                                     }
 
                                     let target_addr = SocketAddr::new(src.ip(), beacon.tcp_port);
+                                    if is_local_self_endpoint(&[target_addr], beacon.tcp_port, config_clone.tcp_port) {
+                                        trace!("Ignoring UDP beacon self-echo from {}", target_addr);
+                                        continue;
+                                    }
                                     let peer = DiscoveredPeer {
                                         token: beacon.token,
                                         display_name: if beacon.display_name.is_empty() {

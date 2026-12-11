@@ -2037,4 +2037,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get transferBadgeFinalizing => 'Saving…';
+
+  @override
+  String get metricNetworkSpeed => 'Network Speed';
+
+  @override
+  String get metricTransferSaving => 'Transfer / Saving';
 }

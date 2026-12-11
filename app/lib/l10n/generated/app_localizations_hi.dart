@@ -2024,4 +2024,10 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get transferBadgeFinalizing => 'सहेजा जा रहा…';
+
+  @override
+  String get metricNetworkSpeed => 'नेटवर्क गति';
+
+  @override
+  String get metricTransferSaving => 'ट्रांसफ़र / सहेजना';
 }

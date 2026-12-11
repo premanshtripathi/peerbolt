@@ -50,6 +50,9 @@ class TransferRecord {
   final int durationMs;
   final double avgSpeedMBps;
   final double peakSpeedMBps;
+  final int? transferDurationMs;
+  final double? transferSpeedMBps;
+  final int? finalizeDurationMs;
   final String? destDir;
   final DateTime timestamp;
 
@@ -101,6 +104,9 @@ class TransferRecord {
     required this.durationMs,
     required this.avgSpeedMBps,
     required this.peakSpeedMBps,
+    this.transferDurationMs,
+    this.transferSpeedMBps,
+    this.finalizeDurationMs,
     this.destDir,
     required this.timestamp,
     this.transferMethod,
@@ -191,6 +197,10 @@ class TransferRecord {
         'durationMs': durationMs,
         'avgSpeedMBps': double.parse(avgSpeedMBps.toStringAsFixed(3)),
         'peakSpeedMBps': double.parse(peakSpeedMBps.toStringAsFixed(3)),
+        if (transferDurationMs != null) 'transferDurationMs': transferDurationMs,
+        if (transferSpeedMBps != null)
+          'transferSpeedMBps': double.parse(transferSpeedMBps!.toStringAsFixed(3)),
+        if (finalizeDurationMs != null) 'finalizeDurationMs': finalizeDurationMs,
         'destDir': destDir,
         'timestamp': timestamp.toIso8601String(),
         if (transferMethod != null) 'transferMethod': transferMethod,
@@ -286,6 +296,10 @@ class TransferRecord {
       'durationMs': durationMs,
       'avgSpeedMBps': double.parse(avgSpeedMBps.toStringAsFixed(3)),
       'peakSpeedMBps': double.parse(peakSpeedMBps.toStringAsFixed(3)),
+      if (transferDurationMs != null) 'transferDurationMs': transferDurationMs,
+      if (transferSpeedMBps != null)
+        'transferSpeedMBps': double.parse(transferSpeedMBps!.toStringAsFixed(3)),
+      if (finalizeDurationMs != null) 'finalizeDurationMs': finalizeDurationMs,
       if (stageAttribution != null) 'stageAttribution': stageAttribution,
       if (tcpStats != null) 'tcpStats': tcpStats,
       if (speedTimeline.isNotEmpty) 'speedTimeline': encodeSpeedTimeline(speedTimeline),
@@ -319,6 +333,9 @@ class TransferRecord {
       durationMs: (json['durationMs'] as num?)?.toInt() ?? 0,
       avgSpeedMBps: (json['avgSpeedMBps'] as num?)?.toDouble() ?? 0.0,
       peakSpeedMBps: (json['peakSpeedMBps'] as num?)?.toDouble() ?? 0.0,
+      transferDurationMs: (json['transferDurationMs'] as num?)?.toInt(),
+      transferSpeedMBps: (json['transferSpeedMBps'] as num?)?.toDouble(),
+      finalizeDurationMs: (json['finalizeDurationMs'] as num?)?.toInt(),
       destDir: json['destDir'] as String?,
       timestamp: DateTime.tryParse((json['timestamp'] as String?) ?? '') ?? DateTime.now(),
       transferMethod: json['transferMethod'] as String?,

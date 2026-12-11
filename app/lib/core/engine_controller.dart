@@ -234,6 +234,7 @@ class SecureShareEngineService {
 
     final cfg = config ?? const FfiEngineConfig();
     final peerId = _bindings.engineInit(cfg);
+    _localPeerIdHex = peerId;
     _initialized = true;
 
     if (Platform.isAndroid || Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
@@ -493,8 +494,10 @@ class SecureShareEngineService {
   final Set<int> _declinedSessions = <int>{};
   final Map<int, bool> _userCancelledSessions = <int, bool>{};
   final Map<int, bool> _userCancelledForHistory = <int, bool>{};
+  String? _localPeerIdHex;
   final Map<int, DateTime> _sessionStartTimes = <int, DateTime>{};
   final Map<int, DateTime> _sessionManifestTimes = <int, DateTime>{};
+  final Map<int, DateTime> _sessionVerifyTimes = <int, DateTime>{};
   final Map<int, DateTime> _sessionEndTimes = <int, DateTime>{};
   final Map<int, List<String>> _sessionTargetAddrs = <int, List<String>>{};
   final Map<int, double> _sessionPeakSpeedMBps = <int, double>{};
@@ -556,6 +559,7 @@ class SecureShareEngineService {
     _userCancelledForHistory.clear();
     _sessionStartTimes.clear();
     _sessionManifestTimes.clear();
+    _sessionVerifyTimes.clear();
     _sessionEndTimes.clear();
     _sessionTargetAddrs.clear();
     _sessionPeakTrackers.clear();
@@ -726,6 +730,20 @@ class SecureShareEngineService {
     final finalDurationMs =
         (durationMs != null && durationMs > 0) ? durationMs : wallMs;
 
+    final verifyAt = _sessionVerifyTimes[session];
+    int? transferDurationMs;
+    int? finalizeDurationMs;
+    if (start != null && verifyAt != null) {
+      final rawTransfer = verifyAt.difference(start).inMilliseconds;
+      final rawFinalize = end.difference(verifyAt).inMilliseconds;
+      if (rawTransfer > 0) {
+        transferDurationMs = rawTransfer > finalDurationMs ? finalDurationMs : rawTransfer;
+      }
+      if (rawFinalize > 0) {
+        finalizeDurationMs = rawFinalize;
+      }
+    }
+
     final bytes = bytesTransferred ?? (_sessionLastBytes[session] ?? 0);
     final totalBytes = _sessionTotalBytes[session] ?? bytes;
     final filesDone = filesTransferred ?? (_sessionFilesDone[session] ?? 0);
@@ -766,6 +784,11 @@ class SecureShareEngineService {
       durationMs: finalDurationMs,
       avgSpeedMBps: avgMBps,
       peakSpeedMBps: peakMBps,
+      transferDurationMs: transferDurationMs,
+      transferSpeedMBps: (transferDurationMs != null && transferDurationMs > 0 && (bytes) > 0)
+          ? ((bytes) / (transferDurationMs / 1000.0)) / 1000000.0
+          : null,
+      finalizeDurationMs: finalizeDurationMs,
       destDir: isRecv ? (_sessionDestDirs[session] ?? _activeDownloadDir) : null,
       timestamp: DateTime.now(),
       transferMethod: method,
@@ -1929,9 +1952,9 @@ class SecureShareEngineService {
           _syncTransferKeepAlive();
           break;
         case FfiSessionState.verifying:
-          // All payload bytes have transferred; stop transfer clock before final
-          // disk fdatasync/rename so Android flash flushing doesn't drag down Avg Speed.
-          _sessionEndTimes.putIfAbsent(event.session, () => DateTime.now());
+          // Mark end of pure wire streaming so History records both honest end-to-end
+          // Avg Speed (durationMs) and pure Network Speed (transferDurationMs) + Saving time.
+          _sessionVerifyTimes.putIfAbsent(event.session, () => DateTime.now());
           _activeTransferSessions.add(event.session);
           _syncTransferKeepAlive();
           break;
@@ -2092,11 +2115,46 @@ class SecureShareEngineService {
     }
   }
 
+  bool _isSelfDiscoveredPeer(FfiPeerInfo peer) {
+    if (_localPeerIdHex != null && _localPeerIdHex!.isNotEmpty) {
+      if (peer.peerIdHex == _localPeerIdHex ||
+          peer.trustedPeerIdHex == _localPeerIdHex) {
+        return true;
+      }
+    }
+    final ownPort = localPort;
+    if (ownPort > 0 && peer.addresses.isNotEmpty) {
+      try {
+        final ownIps = <String>{};
+        for (final iface in scanInterfaces()) {
+          for (final ip in iface.ipAddresses) {
+            ownIps.add(ip.split('/').first);
+          }
+          for (final cidr in iface.ipv4Cidrs) {
+            ownIps.add(cidr.split('/').first);
+          }
+        }
+        for (final addr in peer.addresses) {
+          final lastColon = addr.lastIndexOf(':');
+          if (lastColon <= 0) continue;
+          final host = addr.substring(0, lastColon).replaceAll('[', '').replaceAll(']', '');
+          final port = int.tryParse(addr.substring(lastColon + 1));
+          if (port == ownPort && (host == '127.0.0.1' || host == '::1' || ownIps.contains(host))) {
+            return true;
+          }
+        }
+      } catch (_) {}
+    }
+    return false;
+  }
+
   void _pollEngineEvents() {
     while (true) {
       try {
         final event = _bindings.pollNextEvent();
         if (event == null) break;
+        if (event is PeerFoundEvent && _isSelfDiscoveredPeer(event.peer)) continue;
+        if (event is PeerUpdatedEvent && _isSelfDiscoveredPeer(event.peer)) continue;
         _handleTransferLifecycle(event);
         _engineEventsController.add(event);
       } catch (e, st) {
@@ -2115,7 +2173,7 @@ class SecureShareEngineService {
         } else if (tick.state == FfiSessionState.manifest) {
           _sessionManifestTimes.putIfAbsent(tick.session, () => DateTime.now());
         } else if (tick.state == FfiSessionState.verifying) {
-          _sessionEndTimes.putIfAbsent(tick.session, () => DateTime.now());
+          _sessionVerifyTimes.putIfAbsent(tick.session, () => DateTime.now());
         }
         if (tick.bytesDone > 0) {
           _sessionLastBytes[tick.session] = tick.bytesDone;
@@ -2521,7 +2579,21 @@ class SecureShareEngineService {
   }
 
   Future<List<String>> _localIpv4HintsForPairingCode() async {
-    final out = <String>{};
+    final out = <String>[];
+    final seenIps = <String>{};
+    try {
+      for (final iface in scanInterfaces()) {
+        if (iface.isExcluded) continue;
+        final source = iface.ipv4Cidrs.isNotEmpty ? iface.ipv4Cidrs : iface.ipAddresses;
+        for (final entry in source) {
+          final ipOnly = entry.split('/').first;
+          if (PairingCode.isUsableLanIpv4(ipOnly) && seenIps.add(ipOnly)) {
+            out.add(entry);
+          }
+        }
+      }
+    } catch (_) {}
+    if (out.isNotEmpty) return out;
     try {
       final ifaces = await NetworkInterface.list(
         includeLoopback: false,
@@ -2529,13 +2601,13 @@ class SecureShareEngineService {
       );
       for (final nic in ifaces) {
         for (final addr in nic.addresses) {
-          if (PairingCode.isUsableLanIpv4(addr.address)) {
+          if (PairingCode.isUsableLanIpv4(addr.address) && seenIps.add(addr.address)) {
             out.add(addr.address);
           }
         }
       }
     } catch (_) {}
-    return out.toList();
+    return out;
   }
 
   Future<void> _sendClipboardByDirectInput({

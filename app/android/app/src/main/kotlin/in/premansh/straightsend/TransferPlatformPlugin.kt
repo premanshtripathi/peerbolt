@@ -1988,7 +1988,7 @@ class TransferPlatformPlugin :
         ) {
             return false
         }
-        val channelId = if (urgent) "secureshare_alerts_v2" else "secureshare_info_v2"
+        val channelId = if (urgent) "straightsend_alerts_v2" else "straightsend_info_v2"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val mgr = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             if (mgr != null && mgr.getNotificationChannel(channelId) == null) {

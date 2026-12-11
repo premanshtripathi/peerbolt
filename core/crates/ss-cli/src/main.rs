@@ -32,7 +32,7 @@ use ss_testkit::corpus::{generate_large_file, generate_small_file_tree, verify_d
 #[derive(Parser, Debug)]
 #[command(
     name = "stsend",
-    about = "SecureShare CLI — Secure, high-speed device-to-device file transfer",
+    about = "Straight Send CLI — Secure, high-speed device-to-device file transfer",
     version
 )]
 struct Cli {
@@ -215,7 +215,7 @@ async fn cmd_send(
     };
 
     let config = EngineConfig {
-        display_name: "SecureShare CLI Sender".to_string(),
+        display_name: "Straight Send CLI Sender".to_string(),
         listen_port: 0,
         bind_addr: std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
         default_dest_dir: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
@@ -224,7 +224,7 @@ async fn cmd_send(
         durability: ss_core::DurabilityMode::Safe,
     };
 
-    println!("Starting SecureShare Engine...");
+    println!("Starting Straight Send Engine...");
     let _ = std::io::stdout().flush();
     let engine = SecureShareEngine::start(config).await?;
     let mut events = engine.subscribe_events();
@@ -358,7 +358,7 @@ async fn cmd_recv(
     std::fs::create_dir_all(&dest_dir)?;
 
     let config = EngineConfig {
-        display_name: "SecureShare CLI Receiver".to_string(),
+        display_name: "Straight Send CLI Receiver".to_string(),
         listen_port: port,
         bind_addr: std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
         default_dest_dir: dest_dir.clone(),
@@ -369,7 +369,7 @@ async fn cmd_recv(
 
     let engine = SecureShareEngine::start(config).await?;
     let local_port = engine.local_port();
-    println!("SecureShare Receiver listening on port {}", local_port);
+    println!("Straight Send Receiver listening on port {}", local_port);
     println!("Saving incoming files to: {:?}", dest_dir);
     let _ = std::io::stdout().flush();
 
@@ -385,7 +385,7 @@ async fn cmd_recv(
         }
 
         let qr_payload = engine.generate_pairing_qr(
-            "SecureShare",
+            "Straight Send",
             "pairing_psk",
             ss_crypto::qr::WifiSecurity::Wpa2,
             bind_ip,
@@ -397,7 +397,7 @@ async fn cmd_recv(
 
     // Start discovery engine in background
     let disc_config = ss_net::discovery::DiscoveryConfig {
-        display_name: "SecureShare CLI".to_string(),
+        display_name: "Straight Send CLI".to_string(),
         tcp_port: local_port,
         token: engine.peer_id().0,
         ..Default::default()
@@ -714,7 +714,7 @@ async fn cmd_bench(
     connections: usize,
 ) -> Result<(), Box<dyn std::error::Error>> {
     println!("============================================================");
-    println!("        SecureShare Automated Localhost Benchmark           ");
+    println!("       Straight Send Automated Localhost Benchmark          ");
     println!("============================================================");
 
     // 1. Micro-benchmark (B2)

@@ -99,10 +99,10 @@ pub struct EngineConfig {
 impl Default for EngineConfig {
     fn default() -> Self {
         Self {
-            display_name: "SecureShare Device".to_string(),
+            display_name: "Straight Send Device".to_string(),
             listen_port: 0,
             bind_addr: IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0)),
-            default_dest_dir: std::env::temp_dir().join("SecureShareReceived"),
+            default_dest_dir: std::env::temp_dir().join("StraightSendReceived"),
             default_collision_policy: CollisionPolicy::AutoRename,
             num_data_connections: 0,
             durability: ss_storage::sink::DurabilityMode::Safe,
@@ -310,7 +310,7 @@ impl SecureShareEngine {
         diagnostics.record(
             DiagnosticLevel::Info,
             None,
-            format!("SecureShare engine initialized on port {}", local_port),
+            format!("Straight Send engine initialized on port {}", local_port),
             None,
         );
 

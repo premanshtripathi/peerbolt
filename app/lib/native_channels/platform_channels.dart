@@ -362,7 +362,7 @@ class SecureSharePlatformChannel {
   /// Generates XDG autostart `.desktop` file content for Linux (#41f / F3).
   static String buildLinuxAutostartDesktopEntry({
     required String execPath,
-    String appName = 'SecureShare',
+    String appName = 'Straight Send',
   }) {
     final escapedExec = execPath.contains(' ') ? '"$execPath"' : execPath;
     return '[Desktop Entry]\n'
@@ -567,7 +567,7 @@ class SecureSharePlatformChannel {
 
   /// Starts the Android foreground transfer service (`dataSync|connectedDevice`).
   static Future<bool> startForegroundTransferService({
-    String title = 'SecureShare Active',
+    String title = 'Straight Send Active',
     String content = 'Transferring files...',
     int session = 0,
   }) async {

@@ -101,8 +101,8 @@ impl FfiEngine {
     ) -> Result<Self, FfiCoreError> {
         if config.download_dir.trim().is_empty() || config.download_dir == "./Downloads" {
             let fallback_dl = std::env::var("HOME")
-                .map(|h| PathBuf::from(h).join("Downloads").join("SecureShare"))
-                .unwrap_or_else(|_| std::env::temp_dir().join("SecureShareReceived"));
+                .map(|h| PathBuf::from(h).join("Downloads").join("StraightSend"))
+                .unwrap_or_else(|_| std::env::temp_dir().join("StraightSendReceived"));
             config.download_dir = fallback_dl.to_string_lossy().into_owned();
         }
         let data_dir = if config.temp_dir.trim().is_empty() || config.temp_dir == "./tmp" {
@@ -111,9 +111,9 @@ impl FfiEngine {
                     PathBuf::from(h)
                         .join(".local")
                         .join("share")
-                        .join("secureshare")
+                        .join("straightsend")
                 })
-                .unwrap_or_else(|_| std::env::temp_dir().join("SecureShareData"))
+                .unwrap_or_else(|_| std::env::temp_dir().join("StraightSendData"))
         } else {
             PathBuf::from(&config.temp_dir)
         };
@@ -494,8 +494,11 @@ impl FfiEngine {
                 // 1) Graceful close / Visibility Off -> instant (<300 ms) via mDNS ServiceRemoved.
                 // 2) Hard crash / out-of-range -> 10 s for UDP-beaconing peers (2 s interval,
                 //    absorbs dropped Wi-Fi beacons + jitter) or 30 s fallback for mDNS-only peers.
-                const UDP_STALE_TIMEOUT: Duration = Duration::from_secs(10);
-                const MDNS_ONLY_STALE_TIMEOUT: Duration = Duration::from_secs(30);
+                // Safety-net fallback ceilings; active 5 s TCP liveness probing in `ss-net`
+                // handles fast eviction (5 s on TCP RST / 7-8 s on timeout) and emits
+                // `PeerUpserted` when alive so live peers never flap.
+                const UDP_STALE_TIMEOUT: Duration = Duration::from_secs(14);
+                const MDNS_ONLY_STALE_TIMEOUT: Duration = Duration::from_secs(16);
 
                 struct SeenPeerState {
                     token: [u8; 16],

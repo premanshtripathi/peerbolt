@@ -102,7 +102,7 @@ void main() {
           destDir: tmp.path,
           now: DateTime.utc(2026, 12, 8, 12, 30, 0),
         );
-        expect(saved.endsWith('secureshare-diagnostics-20261208_123000.json'), isTrue);
+        expect(saved.endsWith('straightsend-diagnostics-20261208_123000.json'), isTrue);
         final decoded = jsonDecode(await File(saved).readAsString()) as Map<String, dynamic>;
         expect(decoded['schema_version'], 1);
       } finally {

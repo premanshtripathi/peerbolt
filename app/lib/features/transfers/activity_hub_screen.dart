@@ -947,7 +947,7 @@ class _ReceivedFilesTabState extends ConsumerState<_ReceivedFilesTab> {
               in Directory(e.path).list(recursive: true, followLinks: false)) {
             if (child is File) {
               final base = child.path.split(Platform.pathSeparator).last;
-              if (base.endsWith('.part') || base == '.secureshare.journal') continue;
+              if (base.endsWith('.part') || base == '.straightsend.journal' || base == '.secureshare.journal') continue;
               filePaths.add(child.path);
             }
           }

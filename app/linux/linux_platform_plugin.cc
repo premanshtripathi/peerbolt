@@ -217,7 +217,7 @@ std::string GetIdentityKeyFilePath() {
         }
     }
 
-    std::string ss_dir = base_dir + "/secureshare";
+    std::string ss_dir = base_dir + "/straightsend";
     // Ensure directory and all parents exist with 0700 permissions
     EnsureDirExists(ss_dir, 0700);
 

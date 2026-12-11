@@ -141,7 +141,7 @@ class PendingSharePayload {
       return 'Shared text: "${cleaned.substring(0, 45)}..."';
     }
     if (hasQrUri) {
-      return 'SecureShare pairing link';
+      return 'Straight Send pairing link';
     }
     return '';
   }

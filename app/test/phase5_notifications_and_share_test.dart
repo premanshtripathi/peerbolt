@@ -91,7 +91,7 @@ void main() {
         'qrUri': 'stsend://j?v=1&ip=192.168.1.42&p=41330',
       });
       expect(qr!.hasQrUri, isTrue);
-      expect(qr.summaryLabel, 'SecureShare pairing link');
+      expect(qr.summaryLabel, 'Straight Send pairing link');
 
       expect(PendingSharePayload.fromChannelMap({'paths': <String>[]}), isNull);
     });

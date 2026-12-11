@@ -76,16 +76,23 @@ String formatSpeedFromBps(
   );
 }
 
-/// Tracks peak transfer throughput as the highest >= 1.0 s sliding window of raw
-/// `UnitCommit`-confirmed (sender) / verified decoded (receiver) goodput (#41b).
+/// Tracks peak transfer throughput over a >= 1.0 s window (#41b).
 ///
-/// For ultra-fast transfers finishing in under 1.0 s, falls back to the highest
-/// observed EMA tick speed.
+/// - Smooth receivers (`useSmoothedRate: false`) compute the highest >= 1.0 s
+///   sliding window of verified decoded bytes.
+/// - `UnitCommit`-quantized senders (`useSmoothedRate: true`) track the engine's
+///   per-stream time-normalized EMA after a >= 1.0 s warmup so batched 8 MiB
+///   commits never artificially inflate peak speed.
+/// - Ultra-fast transfers finishing in under 1.0 s fall back to peak EMA speed.
 class PeakSpeedWindowTracker {
+  final bool useSmoothedRate;
   final List<({int ms, int bytes})> _samples = <({int ms, int bytes})>[];
+  int? _firstSampleMs;
   double _peakWindowMBps = 0.0;
   double _peakEmaMBps = 0.0;
   bool _hasFullWindow = false;
+
+  PeakSpeedWindowTracker({this.useSmoothedRate = false});
 
   /// Records a progress observation at [timestampMs] (monotonic/epoch ms).
   void addSample({
@@ -93,8 +100,19 @@ class PeakSpeedWindowTracker {
     required int bytesDone,
     required double emaSpeedMBps,
   }) {
+    _firstSampleMs ??= timestampMs;
     if (emaSpeedMBps > _peakEmaMBps && emaSpeedMBps.isFinite) {
       _peakEmaMBps = emaSpeedMBps;
+    }
+
+    if (useSmoothedRate) {
+      if ((timestampMs - _firstSampleMs!) >= 1000) {
+        _hasFullWindow = true;
+        if (emaSpeedMBps > _peakWindowMBps && emaSpeedMBps.isFinite) {
+          _peakWindowMBps = emaSpeedMBps;
+        }
+      }
+      return;
     }
 
     if (_samples.isNotEmpty) {

@@ -162,7 +162,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
                         color: Colors.black54,
                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                         child: const Text(
-                          'Point the camera at a SecureShare pairing QR code',
+                          'Point the camera at a Straight Send pairing QR code',
                           textAlign: TextAlign.center,
                           style: TextStyle(color: Colors.white),
                         ),

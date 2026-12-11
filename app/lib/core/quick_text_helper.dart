@@ -40,7 +40,7 @@ class QuickTextHelper {
     String two(int v) => v.toString().padLeft(2, '0');
     final stamp =
         '${now.year}${two(now.month)}${two(now.day)}_${two(now.hour)}${two(now.minute)}${two(now.second)}';
-    return 'SecureShare_Text_$stamp.txt';
+    return 'StraightSend_Text_$stamp.txt';
   }
 
   /// Extracts unique `http://` and `https://` URLs from received text, stripping trailing punctuation.

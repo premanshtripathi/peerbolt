@@ -386,7 +386,7 @@ class FfiEngineConfig {
 
   const FfiEngineConfig({
     this.listenPort = 0,
-    this.deviceName = 'SecureShare Device',
+    this.deviceName = 'Straight Send Device',
     this.deviceClass = 'desktop',
     this.downloadDir = '',
     this.tempDir = '',
@@ -413,7 +413,7 @@ class FfiEngineConfig {
   factory FfiEngineConfig.fromJson(Map<String, dynamic> json) {
     return FfiEngineConfig(
       listenPort: (json['listen_port'] as num?)?.toInt() ?? 0,
-      deviceName: json['device_name'] as String? ?? 'SecureShare Device',
+      deviceName: json['device_name'] as String? ?? 'Straight Send Device',
       deviceClass: json['device_class'] as String? ?? 'desktop',
       downloadDir: json['download_dir'] as String? ?? '',
       tempDir: json['temp_dir'] as String? ?? '',

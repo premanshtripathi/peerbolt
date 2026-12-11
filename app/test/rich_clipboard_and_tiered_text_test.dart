@@ -65,7 +65,7 @@ void main() {
         now,
         QuickTextHelper.inlineAutoPopupMaxBytes + 1,
       );
-      expect(largeName, 'SecureShare_Text_20261204_045012.txt');
+      expect(largeName, 'StraightSend_Text_20261204_045012.txt');
       expect(QuickTextHelper.isQuickTextFilename(largeName), isFalse);
     });
   });

@@ -24,7 +24,7 @@ namespace secureshare::windows {
 namespace {
 
 constexpr wchar_t kAppUserModelId[] = L"in.premansh.straightsend";
-constexpr wchar_t kToastGroup[] = L"secureshare";
+constexpr wchar_t kToastGroup[] = L"straightsend";
 
 std::wstring Utf8ToWideLocal(const std::string& utf8) {
   if (utf8.empty()) return std::wstring();

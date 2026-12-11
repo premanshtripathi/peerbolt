@@ -157,7 +157,7 @@ UserRemedy mapWireErrorToUserRemedy(FfiCoreError error) {
   } else if (code.contains('LOCAL_NETWORK_PERMISSION') || code.contains('PERMISSION_DENIED')) {
     return const UserRemedy(
       title: 'Local Network Access is Off',
-      shortExplanation: 'SecureShare requires Local Network permissions to find peers.',
+      shortExplanation: 'Straight Send requires Local Network permissions to find peers.',
       actionLabel: 'Open Settings',
     );
   } else if (code.contains('CODE_MISMATCH') || code.contains('SAS_MISMATCH')) {
@@ -193,7 +193,7 @@ UserRemedy mapWireErrorToUserRemedy(FfiCoreError error) {
   } else if (code.contains('BACKGROUNDED') || code.contains('IOS_SUSPENDED')) {
     return const UserRemedy(
       title: 'Transfer Paused',
-      shortExplanation: 'Paused because SecureShare left the screen. Return to continue.',
+      shortExplanation: 'Paused because Straight Send left the screen. Return to continue.',
       actionLabel: 'Resume',
     );
   }
@@ -385,6 +385,7 @@ class SecureShareEngineService {
     return normalized.contains('/Android/data/') ||
         normalized.startsWith('/data/user/') ||
         normalized.startsWith('/data/data/') ||
+        normalized.contains('/cache/StraightSendReceived') ||
         normalized.contains('/cache/SecureShareReceived');
   }
 
@@ -416,7 +417,7 @@ class SecureShareEngineService {
   static const String localAppVersion = '0.0.1-dev';
   String? _identityKeyHex;
   String? _localOsVersion;
-  String _activeDeviceName = 'SecureShare Device';
+  String _activeDeviceName = 'Straight Send Device';
   String _linkPreference = 'all';
   SpeedUnit _speedUnit = SpeedUnit.mbPerSec;
   final Map<int, PeakSpeedWindowTracker> _sessionPeakTrackers =
@@ -892,7 +893,7 @@ class SecureShareEngineService {
               in Directory(full).list(recursive: true, followLinks: false)) {
             if (child is File) {
               final base = child.path.split(Platform.pathSeparator).last;
-              if (base.endsWith('.part') || base == '.secureshare.journal') continue;
+              if (base.endsWith('.part') || base == '.straightsend.journal' || base == '.secureshare.journal') continue;
               pathsToScan.add(child.path);
             }
           }
@@ -1079,7 +1080,7 @@ class SecureShareEngineService {
       return cleanDir;
     } catch (_) {
       final fallback =
-          normalizeDirPath('${Directory.systemTemp.path}${sep}SecureShareReceived');
+          normalizeDirPath('${Directory.systemTemp.path}${sep}StraightSendReceived');
       await Directory(fallback).create(recursive: true);
       return fallback;
     }
@@ -1250,7 +1251,7 @@ class SecureShareEngineService {
         return host;
       }
     } catch (_) {}
-    return Platform.isAndroid ? 'Android Device' : 'SecureShare Device';
+    return Platform.isAndroid ? 'Android Device' : 'Straight Send Device';
   }
 
   bool get isTelemetryCompiledOut {
@@ -1907,7 +1908,9 @@ class SecureShareEngineService {
         }
         final tracker = _sessionPeakTrackers.putIfAbsent(
           tick.session,
-          PeakSpeedWindowTracker.new,
+          () => PeakSpeedWindowTracker(
+            useSmoothedRate: !_receiveSessions.contains(tick.session),
+          ),
         );
         tracker.addSample(
           timestampMs: DateTime.now().millisecondsSinceEpoch,
@@ -2038,11 +2041,11 @@ class SecureShareEngineService {
   String _trayStatusLabelForVisibility(FfiVisibilityMode mode) {
     switch (mode) {
       case FfiVisibilityMode.everyone:
-        return 'SecureShare — Visible (Everyone)';
+        return 'Straight Send — Visible (Everyone)';
       case FfiVisibilityMode.contacts:
-        return 'SecureShare — Trusted Only';
+        return 'Straight Send — Trusted Only';
       case FfiVisibilityMode.hidden:
-        return 'SecureShare — Hidden';
+        return 'Straight Send — Hidden';
     }
   }
 

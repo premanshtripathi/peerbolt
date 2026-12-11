@@ -31,7 +31,7 @@ class TransferService : Service() {
 
     companion object {
         private const val TAG = "StraightSendFGS"
-        const val CHANNEL_ID = "secureshare_transfer_channel"
+        const val CHANNEL_ID = "straightsend_transfer_channel"
         const val NOTIFICATION_ID = 41330
         const val TIMEOUT_NOTIFICATION_ID = 53331
         const val ACTION_START = "in.premansh.straightsend.action.START"

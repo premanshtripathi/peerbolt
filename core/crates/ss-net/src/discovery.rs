@@ -357,6 +357,34 @@ impl PeerTable {
         }
     }
 
+    /// Refreshes `last_seen` and returns a clone of the updated peer so downstream
+    /// listeners (such as `ss-ffi`) reset their own staleness timers.
+    pub fn touch_and_clone(&mut self, token: &[u8; 16]) -> Option<DiscoveredPeer> {
+        let peer = self.peers.get_mut(token)?;
+        peer.last_seen = SystemTime::now();
+        Some(peer.clone())
+    }
+
+    /// Removes a peer only if its `last_seen` timestamp is still older than `max_age`,
+    /// preventing a slow probe from evicting a peer that sent a fresh beacon mid-probe.
+    pub fn remove_if_stale(
+        &mut self,
+        token: &[u8; 16],
+        max_age: Duration,
+    ) -> Option<DiscoveredPeer> {
+        let is_stale = self
+            .peers
+            .get(token)
+            .and_then(|peer| SystemTime::now().duration_since(peer.last_seen).ok())
+            .map(|age| age > max_age)
+            .unwrap_or(false);
+        if is_stale {
+            self.peers.remove(token)
+        } else {
+            None
+        }
+    }
+
     /// Removes peers whose `last_seen` timestamp is older than `max_age`.
     pub fn prune_stale(&mut self, max_age: Duration) -> Vec<[u8; 16]> {
         let now = SystemTime::now();
@@ -845,14 +873,19 @@ impl DiscoveryEngine {
             });
         }
 
-        // Periodic stale-peer pruner: probe silent peers (>8 s) via TCP before evicting
+        // Periodic stale-peer pruner: probe silent peers (>5 s) across all known addresses.
+        // - Live TCP connect refreshes `last_seen` AND emits `PeerUpserted` so `ss-ffi` resets its
+        //   timer (zero live-peer flapping).
+        // - Immediate `ConnectionRefused` (TCP RST) across all addresses evicts immediately (~5 s).
+        // - Transient timeouts (Wi-Fi power-save) get one retry before eviction (~7-8 s).
         {
             let table_prune = Arc::clone(&peer_table);
             let lifecycle_prune = lifecycle_tx.clone();
             let mut cancel_prune = cancel_tx.subscribe();
-            let stale_ttl = config.sweep_timeout.max(Duration::from_secs(8));
+            let stale_ttl = config.sweep_timeout.min(Duration::from_secs(5));
             tokio::spawn(async move {
-                let mut interval = tokio::time::interval(Duration::from_secs(2));
+                let mut interval = tokio::time::interval(Duration::from_millis(1500));
+                let mut probe_timeouts: HashMap<[u8; 16], u8> = HashMap::new();
                 interval.tick().await;
                 loop {
                     tokio::select! {
@@ -863,24 +896,68 @@ impl DiscoveryEngine {
                         }
                         _ = interval.tick() => {
                             let candidates = table_prune.read().await.stale_candidates(stale_ttl);
-                            for (tok, addrs) in candidates {
+                            let active_stale: std::collections::HashSet<[u8; 16]> =
+                                candidates.iter().map(|(tok, _)| *tok).collect();
+                            probe_timeouts.retain(|tok, _| active_stale.contains(tok));
+
+                            for (tok, mut addrs) in candidates {
+                                addrs.sort_by_key(|a| if a.is_ipv4() { 0u8 } else { 1u8 });
+                                addrs.truncate(4);
+
                                 let mut alive = false;
-                                if let Some(addr) = addrs.first().copied() {
-                                    if matches!(
-                                        tokio::time::timeout(
-                                            Duration::from_millis(1200),
-                                            tokio::net::TcpStream::connect(addr),
-                                        )
-                                        .await,
-                                        Ok(Ok(_))
-                                    ) {
-                                        alive = true;
+                                let mut saw_refused = false;
+                                let mut saw_timeout = false;
+
+                                for addr in addrs {
+                                    match tokio::time::timeout(
+                                        Duration::from_millis(900),
+                                        tokio::net::TcpStream::connect(addr),
+                                    )
+                                    .await
+                                    {
+                                        Ok(Ok(_)) => {
+                                            alive = true;
+                                            break;
+                                        }
+                                        Ok(Err(e))
+                                            if e.kind() == std::io::ErrorKind::ConnectionRefused =>
+                                        {
+                                            saw_refused = true;
+                                        }
+                                        Ok(Err(_)) | Err(_) => {
+                                            saw_timeout = true;
+                                        }
                                     }
                                 }
+
                                 if alive {
-                                    table_prune.write().await.touch(&tok);
-                                } else if table_prune.write().await.remove(&tok).is_some() {
-                                    let _ = lifecycle_prune.send(DiscoveryEvent::PeerRemoved { token: tok });
+                                    probe_timeouts.remove(&tok);
+                                    if let Some(refreshed) =
+                                        table_prune.write().await.touch_and_clone(&tok)
+                                    {
+                                        let _ = lifecycle_prune
+                                            .send(DiscoveryEvent::PeerUpserted(refreshed));
+                                    }
+                                } else {
+                                    let evict_now = if saw_refused && !saw_timeout {
+                                        true
+                                    } else {
+                                        let fails = probe_timeouts.entry(tok).or_insert(0);
+                                        *fails = fails.saturating_add(1);
+                                        *fails >= 2
+                                    };
+                                    if evict_now {
+                                        probe_timeouts.remove(&tok);
+                                        if table_prune
+                                            .write()
+                                            .await
+                                            .remove_if_stale(&tok, stale_ttl)
+                                            .is_some()
+                                        {
+                                            let _ = lifecycle_prune
+                                                .send(DiscoveryEvent::PeerRemoved { token: tok });
+                                        }
+                                    }
                                 }
                             }
                         }

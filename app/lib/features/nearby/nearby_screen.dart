@@ -99,7 +99,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
       SnackBar(
         content: Text(
           ok && status == WindowsFirewallStatus.allowed
-              ? 'Windows Defender Firewall rules added for SecureShare.'
+              ? 'Windows Defender Firewall rules added for Straight Send.'
               : 'Could not verify firewall rules. Try copying the netsh command into an Administrator prompt.',
         ),
       ),
@@ -281,8 +281,8 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     String buildQrForIp(String ip) {
       try {
         return engine.generateQrUri(
-          ssid: 'SecureShare_Direct',
-          psk: 'secureshare_pass',
+          ssid: 'StraightSend_Direct',
+          psk: 'straightsend_pass',
           sec: 'wpa2',
           ip: ip,
           ttlSecs: 300,
@@ -453,7 +453,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                         segments: const [
                           ButtonSegment<bool>(
                             value: false,
-                            label: Text('SecureShare QR', style: TextStyle(fontSize: 11)),
+                            label: Text('Straight Send QR', style: TextStyle(fontSize: 11)),
                           ),
                           ButtonSegment<bool>(
                             value: true,
@@ -697,7 +697,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     if (resolved == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Unrecognized QR code. Scan a SecureShare pairing QR.'),
+          content: Text('Unrecognized QR code. Scan a Straight Send pairing QR.'),
           backgroundColor: Colors.red,
         ),
       );
@@ -705,7 +705,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     }
 
     final targetLabel = resolved.qrUri != null
-        ? 'SecureShare Pairing QR'
+        ? 'Straight Send Pairing QR'
         : resolved.targetAddrs.join(', ');
 
     List<String> qrProbeAddrs = resolved.targetAddrs;

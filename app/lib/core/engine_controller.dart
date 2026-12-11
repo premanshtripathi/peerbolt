@@ -579,6 +579,8 @@ class SecureShareEngineService {
     _completedRecordsBySession.clear();
     _recentClipboardMedia.clear();
     _recentQuickTexts.clear();
+    _savedClipboardPathsBySession.clear();
+    _savedClipboardController.add(const <int, String>{});
     _syncTransferKeepAlive();
     _engineRestartController.add(_engineEpoch);
   }
@@ -590,6 +592,23 @@ class SecureShareEngineService {
   List<TransferRecord> get transferHistory => _history;
   Stream<List<TransferRecord>> get historyStream => _historyController.stream;
   final Map<int, ReceivedQuickTextEvent> _recentQuickTexts = <int, ReceivedQuickTextEvent>{};
+  final Map<int, String> _savedClipboardPathsBySession = <int, String>{};
+  final StreamController<Map<int, String>> _savedClipboardController =
+      StreamController<Map<int, String>>.broadcast();
+
+  Stream<Map<int, String>> get savedClipboardStream =>
+      _savedClipboardController.stream;
+  Map<int, String> get savedClipboardPaths =>
+      Map<int, String>.unmodifiable(_savedClipboardPathsBySession);
+  String? savedClipboardPathForSession(int session) =>
+      _savedClipboardPathsBySession[session];
+
+  void markClipboardSessionSaved(int session, String savedPath) {
+    _savedClipboardPathsBySession[session] = savedPath;
+    if (!_savedClipboardController.isClosed) {
+      _savedClipboardController.add(Map<int, String>.unmodifiable(_savedClipboardPathsBySession));
+    }
+  }
 
   TransferRecord? recordForSession(int session) => _completedRecordsBySession[session];
   bool isClipboardSession(int session) => _sessionIsClipboard[session] == true;
@@ -785,6 +804,12 @@ class SecureShareEngineService {
       }
       final content = await file.readAsString();
       if (content.trim().isEmpty) return false;
+      // Delete temporary .stnote.txt immediately after reading so no temp text files linger.
+      if (QuickTextHelper.isQuickTextFilename(name)) {
+        try {
+          await file.delete();
+        } catch (_) {}
+      }
       final engineFlag = _sessionAutoCopyClipboard[record.session];
       var peerTrusted = false;
       var peerAutoCopy = false;
@@ -854,6 +879,16 @@ class SecureShareEngineService {
             ? record.bytesTransferred
             : record.totalBytes;
       }
+      // If non-image clipboard file(s) landed zero-copy directly in StraightSend/,
+      // mark the session as already saved so UI/notifications never duplicate-save it.
+      bool isStagedInPending = false;
+      try {
+        final pendingDir = _bindings.clipboardPendingDir();
+        isStagedInPending = pendingDir.isNotEmpty && dest.startsWith(pendingDir);
+      } catch (_) {}
+      if (!isStagedInPending) {
+        markClipboardSessionSaved(record.session, fullPath);
+      }
       final mediaEvent = ReceivedClipboardMediaEvent(
         session: record.session,
         senderName: record.peerName,
@@ -878,12 +913,34 @@ class SecureShareEngineService {
   Future<String> saveStagedClipboardFileToDownloads({
     required String sourcePath,
     String? preferredFileName,
+    int? session,
   }) async {
+    if (session != null) {
+      final existing = _savedClipboardPathsBySession[session];
+      if (existing != null && await File(existing).exists()) {
+        return existing;
+      }
+    }
     final savedPath = await QuickTextHelper.saveStagedFileToDirectory(
       sourcePath: sourcePath,
       destDir: _activeDownloadDir,
       preferredFileName: preferredFileName,
     );
+    if (session != null) {
+      markClipboardSessionSaved(session, savedPath);
+    }
+    // Remove temporary staged copy inside clipboard_pending once moved to StraightSend/.
+    try {
+      final pendingDir = _bindings.clipboardPendingDir();
+      if (pendingDir.isNotEmpty &&
+          sourcePath.startsWith(pendingDir) &&
+          sourcePath != savedPath) {
+        final staged = File(sourcePath);
+        if (await staged.exists()) {
+          await staged.delete();
+        }
+      }
+    } catch (_) {}
     if (Platform.isAndroid) {
       unawaited(SecureSharePlatformChannel.scanMediaFiles([savedPath]));
     }
@@ -2432,12 +2489,13 @@ class SecureShareEngineService {
       case 'open_clip':
         final media = _recentClipboardMedia[ev.session];
         if (media != null) {
+          final targetPath = _savedClipboardPathsBySession[ev.session] ?? media.filePath;
           if (media.itemCount > 1) {
-            unawaited(SecureSharePlatformChannel.openFolder(File(media.filePath).parent.path));
-          } else if (await Directory(media.filePath).exists()) {
-            unawaited(SecureSharePlatformChannel.openFolder(media.filePath));
+            unawaited(SecureSharePlatformChannel.openFolder(File(targetPath).parent.path));
+          } else if (await Directory(targetPath).exists()) {
+            unawaited(SecureSharePlatformChannel.openFolder(targetPath));
           } else {
-            unawaited(SecureSharePlatformChannel.openFile(media.filePath));
+            unawaited(SecureSharePlatformChannel.openFile(targetPath));
           }
         }
         break;
@@ -2445,10 +2503,15 @@ class SecureShareEngineService {
         final media = _recentClipboardMedia[ev.session];
         if (media != null) {
           try {
+            final alreadySaved = _savedClipboardPathsBySession[ev.session];
+            if (alreadySaved != null && await File(alreadySaved).exists()) {
+              break;
+            }
             if (media.itemCount == 1 && await File(media.filePath).exists()) {
               final saved = await saveStagedClipboardFileToDownloads(
                 sourcePath: media.filePath,
                 preferredFileName: media.fileName,
+                session: ev.session,
               );
               final savedName = saved.split(Platform.pathSeparator).last;
               unawaited(SecureSharePlatformChannel.showNotification(
@@ -2771,13 +2834,26 @@ class SecureShareEngineService {
     _receiveSessions.add(session);
     _sessionStartTimes.putIfAbsent(session, () => DateTime.now());
     _sessionCollisionPolicy[session] = policy.name;
-    if (destDir != null && destDir.isNotEmpty) {
-      _sessionDestDirs[session] = destDir;
-    } else if (_sessionIsClipboard[session] == true) {
-      try {
-        _sessionDestDirs[session] = _bindings.clipboardPendingDir();
-      } catch (_) {}
+    final names = _sessionFileNames[session] ?? const <String>[];
+    final isEphemeralClipboard = _sessionIsClipboard[session] == true &&
+        names.length == 1 &&
+        (QuickTextHelper.isQuickTextFilename(names.first) ||
+            names.first.toLowerCase().endsWith('.txt') ||
+            QuickTextHelper.isClipboardImageFilename(names.first));
+    String? effectiveDest = destDir;
+    if (effectiveDest == null || effectiveDest.isEmpty) {
+      if (isEphemeralClipboard) {
+        try {
+          effectiveDest = _bindings.clipboardPendingDir();
+        } catch (_) {}
+      } else if (_activeDownloadDir.isNotEmpty) {
+        effectiveDest = _activeDownloadDir;
+      }
     }
+    if (effectiveDest != null && effectiveDest.isNotEmpty) {
+      _sessionDestDirs[session] = effectiveDest;
+    }
+    destDir = isEphemeralClipboard ? null : effectiveDest;
     _bindings.acceptOffer(
       session: session,
       destDir: destDir,
@@ -3766,4 +3842,12 @@ final liveSpeedTimelineProvider =
 final liveWifiTelemetryProvider = StreamProvider<WifiLinkTelemetry?>((ref) {
   final engine = ref.watch(engineServiceProvider);
   return engine.wifiTelemetryStream;
+});
+
+
+/// Tracks clipboard sessions already saved to `StraightSend/` so duplicate saves are prevented.
+final savedClipboardPathsProvider = StreamProvider<Map<int, String>>((ref) async* {
+  final engine = ref.watch(engineServiceProvider);
+  yield engine.savedClipboardPaths;
+  yield* engine.savedClipboardStream;
 });

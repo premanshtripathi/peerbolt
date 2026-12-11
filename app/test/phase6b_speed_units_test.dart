@@ -92,15 +92,16 @@ void main() {
 
     test('PeakSpeedWindowTracker(useSmoothedRate: true) prevents 2x8MiB sender commit spikes', () {
       final sender = PeakSpeedWindowTracker(useSmoothedRate: true);
-      // Simulate 3.4 MB/s link where two 8 MiB UnitCommits land within 200 ms of each other.
+      // Simulate 3.4-5.2 MB/s link where an early 2x8 MiB TCP-buffer burst lands at 2.4 s (< 3.0 s warmup).
       sender.addSample(timestampMs: 0, bytesDone: 0, emaSpeedMBps: 0.0);
       sender.addSample(timestampMs: 2200, bytesDone: 8388608, emaSpeedMBps: 3.8);
       sender.addSample(timestampMs: 2400, bytesDone: 16777216, emaSpeedMBps: 6.1);
-      sender.addSample(timestampMs: 4800, bytesDone: 25165824, emaSpeedMBps: 4.9);
+      sender.addSample(timestampMs: 3600, bytesDone: 25165824, emaSpeedMBps: 4.9);
+      sender.addSample(timestampMs: 4800, bytesDone: 33554432, emaSpeedMBps: 5.2);
 
       expect(sender.hasFullWindow, isTrue);
-      // Must track time-normalized EMA (~6.1 MB/s), NOT 16.8 MB/s from 2x8MiB raw delta.
-      expect(sender.peakMBps, closeTo(6.1, 1e-6));
+      // Must suppress pre-3.0s initial-fill bursts (6.1) and raw 2x8MiB deltas (16.8), tracking steady EMA (5.2).
+      expect(sender.peakMBps, closeTo(5.2, 1e-6));
     });
   });
 }

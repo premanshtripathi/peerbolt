@@ -470,14 +470,19 @@ impl TransferTelemetry {
                 let (anchor_tick, anchor_bytes) =
                     ema.history.get(anchor_idx).copied().unwrap_or((0, 0));
 
-                let window_dt_secs = tick_now.saturating_sub(anchor_tick).max(1) as f64 * 0.1;
+                let raw_window_dt = tick_now.saturating_sub(anchor_tick).max(1) as f64 * 0.1;
+                // Coarse 8 MiB UnitCommit senders can receive the first 1-2 ACKs early while
+                // TCP buffers fill; floor the initial-fill divisor at 2.0 s to prevent spikes.
+                let window_dt_secs = if is_coarse && anchor_tick == 0 {
+                    raw_window_dt.max(2.0)
+                } else {
+                    raw_window_dt
+                };
                 let window_dbytes = current_bytes.saturating_sub(anchor_bytes);
                 let window_bps = (window_dbytes as f64) * 8.0 / window_dt_secs;
 
                 let step_dt_secs = ema.ticks_since_progress.max(1) as f64 * 0.1;
                 if !ema.has_progress || anchor_tick == 0 {
-                    // During initial fill before the window slides past Stream start, `window_bps`
-                    // is already the exact cumulative average over `[0..tick_now]`.
                     ema.instant_bps = window_bps;
                     ema.eta_bps = window_bps;
                     ema.has_progress = true;

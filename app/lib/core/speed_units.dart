@@ -106,7 +106,7 @@ class PeakSpeedWindowTracker {
     }
 
     if (useSmoothedRate) {
-      if ((timestampMs - _firstSampleMs!) >= 2000) {
+      if ((timestampMs - _firstSampleMs!) >= 3000) {
         _hasFullWindow = true;
         if (emaSpeedMBps > _peakWindowMBps && emaSpeedMBps.isFinite) {
           _peakWindowMBps = emaSpeedMBps;

@@ -672,6 +672,23 @@ impl SessionContext {
     }
 }
 
+/// Returns true if a clipboard offer should stage in the internal ephemeral cache
+/// (Quick Text `.stnote.txt` or a single clipboard image). Non-image clipboard files
+/// and multi-file drops route directly to the user's download folder (zero-copy).
+fn is_ephemeral_clipboard_cache_offer(is_clipboard: bool, root_names: &[String]) -> bool {
+    if !is_clipboard || root_names.len() != 1 {
+        return false;
+    }
+    let lower = root_names[0].to_ascii_lowercase();
+    if lower.ends_with(".stnote.txt") || lower.ends_with(".txt") {
+        return true;
+    }
+    matches!(
+        lower.rsplit('.').next(),
+        Some("png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "heic" | "heif")
+    )
+}
+
 /// Coordinates and executes a full transfer session with decoupled transport and data roles (§6.6).
 #[allow(clippy::too_many_arguments)]
 pub async fn execute_session(
@@ -1533,7 +1550,10 @@ pub async fn execute_session(
                                     (remote_peer_id, offer.offer_id),
                                     Instant::now() + Duration::from_secs(120),
                                 );
-                                let target_dest = if is_clipboard {
+                                let target_dest = if is_ephemeral_clipboard_cache_offer(
+                                    is_clipboard,
+                                    &offer.summary.root_names,
+                                ) {
                                     let _ = std::fs::create_dir_all(&clipboard_pending_dir);
                                     *effective_dest_slot.lock().unwrap() =
                                         clipboard_pending_dir.clone();
@@ -1584,7 +1604,11 @@ pub async fn execute_session(
                                 if decision.accept {
                                     let active_guard = limiter.promote_to_active(pending_guard)?;
                                     *active_guard_slot.lock().unwrap() = Some(active_guard);
-                                    if is_clipboard && decision.dest_dir.is_none() {
+                                    if is_ephemeral_clipboard_cache_offer(
+                                        is_clipboard,
+                                        &offer.summary.root_names,
+                                    ) && decision.dest_dir.is_none()
+                                    {
                                         let _ = std::fs::create_dir_all(&clipboard_pending_dir);
                                         decision.dest_dir = Some(clipboard_pending_dir.clone());
                                     }

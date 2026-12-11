@@ -315,7 +315,7 @@ impl SecureShareEngine {
         );
 
         let clipboard_pending_dir = Arc::new(Mutex::new(
-            config.default_dest_dir.join(".clipboard_pending"),
+            std::env::temp_dir().join("straightsend_clipboard_pending"),
         ));
         let inner = Arc::new(EngineInner {
             identity,

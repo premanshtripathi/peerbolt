@@ -1,0 +1,38 @@
+[package]
+name = "pb-ffi"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Thin FFI bridge, hot-restart-safe engine singleton, and platform bridge adapters for Peerbolt"
+
+[lib]
+name = "peerbolt_ffi"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[features]
+default = []
+disable-telemetry = ["pb-core/disable-telemetry"]
+
+[dependencies]
+pb-proto = { path = "../pb-proto" }
+pb-crypto = { path = "../pb-crypto" }
+pb-storage = { path = "../pb-storage" }
+pb-net = { path = "../pb-net" }
+pb-transfer = { path = "../pb-transfer" }
+pb-core = { path = "../pb-core" }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time", "io-util", "macros"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "=1.0.154"
+thiserror = "2.0"
+tracing = "0.1"
+rand = "=0.10.3"
+subtle = "2.6"
+zeroize = "1"
+
+[target.'cfg(target_os = "android")'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+

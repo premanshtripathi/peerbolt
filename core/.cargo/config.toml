@@ -1,4 +1,4 @@
-# SecureShare Cargo Configuration per docs/PLAN_V2.md §8.2, §13.2 & F-40
+# Peerbolt Cargo Configuration per docs/PLAN_V2.md §8.2, §13.2 & F-40
 # Enforces 16 KB (0x4000) ELF LOAD segment page-alignment for shared libraries
 
 [target.aarch64-linux-android]

@@ -968,6 +968,177 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
 
 [[package]]
+name = "pb-cli"
+version = "0.0.1-dev"
+dependencies = [
+ "blake3",
+ "clap",
+ "data-encoding",
+ "pb-core",
+ "pb-crypto",
+ "pb-net",
+ "pb-proto",
+ "pb-storage",
+ "pb-testkit",
+ "pb-transfer",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "pb-core"
+version = "0.0.1-dev"
+dependencies = [
+ "blake3",
+ "bytes",
+ "futures-util",
+ "pb-crypto",
+ "pb-net",
+ "pb-proto",
+ "pb-storage",
+ "pb-testkit",
+ "pb-transfer",
+ "rand",
+ "serde",
+ "serde_json",
+ "socket2 0.5.10",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "zeroize",
+]
+
+[[package]]
+name = "pb-crypto"
+version = "0.0.1-dev"
+dependencies = [
+ "blake3",
+ "ciborium",
+ "data-encoding",
+ "pb-proto",
+ "proptest",
+ "rand",
+ "serde",
+ "snow",
+ "subtle",
+ "thiserror 2.0.21",
+ "zeroize",
+]
+
+[[package]]
+name = "pb-ffi"
+version = "0.0.1-dev"
+dependencies = [
+ "libc",
+ "pb-core",
+ "pb-crypto",
+ "pb-net",
+ "pb-proto",
+ "pb-storage",
+ "pb-transfer",
+ "rand",
+ "serde",
+ "serde_json",
+ "subtle",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "zeroize",
+]
+
+[[package]]
+name = "pb-net"
+version = "0.0.1-dev"
+dependencies = [
+ "if-addrs",
+ "libc",
+ "mdns-sd",
+ "netdev",
+ "pb-crypto",
+ "pb-proto",
+ "proptest",
+ "serde",
+ "socket2 0.5.10",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-test",
+ "tracing",
+]
+
+[[package]]
+name = "pb-proto"
+version = "0.0.1-dev"
+dependencies = [
+ "ciborium",
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "pb-storage"
+version = "0.0.1-dev"
+dependencies = [
+ "blake3",
+ "cap-std",
+ "crc32c",
+ "filetime",
+ "fs2",
+ "libc",
+ "pb-crypto",
+ "pb-proto",
+ "proptest",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.21",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "pb-testkit"
+version = "0.0.1-dev"
+dependencies = [
+ "blake3",
+ "bytes",
+ "data-encoding",
+ "pb-core",
+ "pb-crypto",
+ "pb-net",
+ "pb-proto",
+ "pb-storage",
+ "pb-transfer",
+ "rand",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "pb-transfer"
+version = "0.0.1-dev"
+dependencies = [
+ "blake3",
+ "bytes",
+ "crossbeam-utils",
+ "futures-util",
+ "pb-crypto",
+ "pb-proto",
+ "pb-storage",
+ "proptest",
+ "serde",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+ "zstd",
+]
+
+[[package]]
 name = "pin-project-lite"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1307,177 +1478,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3763264f6b73151db08c50ff20d7d8a0b8796e021cdea7ceedad07b80155fa0e"
 dependencies = [
  "lock_api",
-]
-
-[[package]]
-name = "ss-cli"
-version = "0.0.1-dev"
-dependencies = [
- "blake3",
- "clap",
- "data-encoding",
- "ss-core",
- "ss-crypto",
- "ss-net",
- "ss-proto",
- "ss-storage",
- "ss-testkit",
- "ss-transfer",
- "tempfile",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "ss-core"
-version = "0.0.1-dev"
-dependencies = [
- "blake3",
- "bytes",
- "futures-util",
- "rand",
- "serde",
- "serde_json",
- "socket2 0.5.10",
- "ss-crypto",
- "ss-net",
- "ss-proto",
- "ss-storage",
- "ss-testkit",
- "ss-transfer",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tracing",
- "zeroize",
-]
-
-[[package]]
-name = "ss-crypto"
-version = "0.0.1-dev"
-dependencies = [
- "blake3",
- "ciborium",
- "data-encoding",
- "proptest",
- "rand",
- "serde",
- "snow",
- "ss-proto",
- "subtle",
- "thiserror 2.0.21",
- "zeroize",
-]
-
-[[package]]
-name = "ss-ffi"
-version = "0.0.1-dev"
-dependencies = [
- "libc",
- "rand",
- "serde",
- "serde_json",
- "ss-core",
- "ss-crypto",
- "ss-net",
- "ss-proto",
- "ss-storage",
- "ss-transfer",
- "subtle",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "zeroize",
-]
-
-[[package]]
-name = "ss-net"
-version = "0.0.1-dev"
-dependencies = [
- "if-addrs",
- "libc",
- "mdns-sd",
- "netdev",
- "proptest",
- "serde",
- "socket2 0.5.10",
- "ss-crypto",
- "ss-proto",
- "thiserror 2.0.21",
- "tokio",
- "tokio-test",
- "tracing",
-]
-
-[[package]]
-name = "ss-proto"
-version = "0.0.1-dev"
-dependencies = [
- "ciborium",
- "proptest",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "ss-storage"
-version = "0.0.1-dev"
-dependencies = [
- "blake3",
- "cap-std",
- "crc32c",
- "filetime",
- "fs2",
- "libc",
- "proptest",
- "serde",
- "ss-crypto",
- "ss-proto",
- "tempfile",
- "thiserror 2.0.21",
- "unicode-normalization",
-]
-
-[[package]]
-name = "ss-testkit"
-version = "0.0.1-dev"
-dependencies = [
- "blake3",
- "bytes",
- "data-encoding",
- "rand",
- "ss-core",
- "ss-crypto",
- "ss-net",
- "ss-proto",
- "ss-storage",
- "ss-transfer",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
-]
-
-[[package]]
-name = "ss-transfer"
-version = "0.0.1-dev"
-dependencies = [
- "blake3",
- "bytes",
- "crossbeam-utils",
- "futures-util",
- "proptest",
- "serde",
- "ss-crypto",
- "ss-proto",
- "ss-storage",
- "tempfile",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
- "zstd",
 ]
 
 [[package]]

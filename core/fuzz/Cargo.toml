@@ -1,5 +1,5 @@
 [package]
-name = "secureshare-fuzz"
+name = "peerbolt-fuzz"
 version = "0.0.0"
 publish = false
 edition = "2021"
@@ -9,10 +9,10 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-ss-proto = { path = "../crates/ss-proto" }
-ss-crypto = { path = "../crates/ss-crypto" }
-ss-transfer = { path = "../crates/ss-transfer" }
-ss-storage = { path = "../crates/ss-storage" }
+pb-proto = { path = "../crates/pb-proto" }
+pb-crypto = { path = "../crates/pb-crypto" }
+pb-transfer = { path = "../crates/pb-transfer" }
+pb-storage = { path = "../crates/pb-storage" }
 
 [[bin]]
 name = "fuzz_zstd_decompress"

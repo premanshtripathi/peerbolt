@@ -1,0 +1,24 @@
+[package]
+name = "pb-testkit"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Test harness, fault injection streams, and corpus generators for Peerbolt"
+
+[dependencies]
+pb-proto = { path = "../pb-proto" }
+pb-crypto = { path = "../pb-crypto" }
+pb-storage = { path = "../pb-storage" }
+pb-net = { path = "../pb-net" }
+tokio = { version = "1", features = ["io-util", "time", "sync", "net", "rt-multi-thread", "macros"] }
+rand = "=0.10.3"
+thiserror = "2.0"
+blake3 = "1"
+bytes = "1"
+data-encoding = "2.11"
+
+[dev-dependencies]
+pb-core = { path = "../pb-core" }
+pb-transfer = { path = "../pb-transfer" }
+tempfile = "3"

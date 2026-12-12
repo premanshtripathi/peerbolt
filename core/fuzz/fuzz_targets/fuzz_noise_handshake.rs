@@ -1,9 +1,9 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use ss_crypto::identity::IdentityKeyPair;
-use ss_crypto::noise::{ControlListenerHandshake, DataListenerHandshake};
-use ss_proto::hello::CipherSuite;
+use pb_crypto::identity::IdentityKeyPair;
+use pb_crypto::noise::{ControlListenerHandshake, DataListenerHandshake};
+use pb_proto::hello::CipherSuite;
 
 fuzz_target!(|data: &[u8]| {
     if let Ok(id) = IdentityKeyPair::from_secret_bytes([0x24u8; 32]) {

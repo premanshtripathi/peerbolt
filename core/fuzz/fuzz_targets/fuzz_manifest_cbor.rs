@@ -1,9 +1,9 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use ss_proto::decode_cbor;
-use ss_proto::frame::FrameHeader;
-use ss_proto::messages::{
+use pb_proto::decode_cbor;
+use pb_proto::frame::FrameHeader;
+use pb_proto::messages::{
     ControlMessage, ManifestAckPayload, ManifestPagePayload, Offer, OfferReply,
 };
 

@@ -1,7 +1,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use ss_transfer::compress::decompress_bounded;
+use pb_transfer::compress::decompress_bounded;
 
 fuzz_target!(|data: &[u8]| {
     if data.len() < 4 {

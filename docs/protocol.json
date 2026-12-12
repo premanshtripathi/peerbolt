@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Straight Send Protocol Specification v1 (Frozen)",
+  "title": "Peerbolt Protocol Specification v1 (Frozen)",
   "proto_version": 1,
-  "hello_magic": "STH1",
+  "hello_magic": "PBH1",
   "hello_len": 64,
-  "beacon_magic": "STB1",
+  "beacon_magic": "PBB1",
   "max_beacon_len": 128,
   "default_tcp_port": 41330,
   "beacon_udp_port": 41318,

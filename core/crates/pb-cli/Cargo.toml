@@ -1,0 +1,27 @@
+[package]
+name = "pb-cli"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Command-line interface and benchmark harness for Peerbolt"
+
+[[bin]]
+name = "peerbolt"
+path = "src/main.rs"
+
+[dependencies]
+pb-proto = { path = "../pb-proto" }
+pb-crypto = { path = "../pb-crypto" }
+pb-storage = { path = "../pb-storage" }
+pb-net = { path = "../pb-net" }
+pb-transfer = { path = "../pb-transfer" }
+pb-core = { path = "../pb-core" }
+pb-testkit = { path = "../pb-testkit" }
+tokio = { version = "1", features = ["full"] }
+clap = { version = "4", features = ["derive"] }
+tracing = "0.1"
+tempfile = "3"
+data-encoding = "2.11"
+blake3 = "1"
+

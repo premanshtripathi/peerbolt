@@ -1,20 +1,20 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/ss-proto",
-    "crates/ss-crypto",
-    "crates/ss-storage",
-    "crates/ss-net",
-    "crates/ss-transfer",
-    "crates/ss-core",
-    "crates/ss-testkit",
-    "crates/ss-cli",
-    "crates/ss-ffi",
+    "crates/pb-proto",
+    "crates/pb-crypto",
+    "crates/pb-storage",
+    "crates/pb-net",
+    "crates/pb-transfer",
+    "crates/pb-core",
+    "crates/pb-testkit",
+    "crates/pb-cli",
+    "crates/pb-ffi",
 ]
 
 [workspace.package]
 version = "0.0.1-dev"
 edition = "2021"
-authors = ["SecureShare Contributors"]
+authors = ["Peerbolt Contributors"]
 license = "GPL-3.0-only"
 

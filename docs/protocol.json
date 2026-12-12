@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Peerbolt Protocol Specification v1 (Frozen)",
+  "title": "PeerBolt Protocol Specification v1 (Frozen)",
   "proto_version": 1,
   "hello_magic": "PBH1",
   "hello_len": 64,

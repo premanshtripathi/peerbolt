@@ -1,8 +1,8 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use ss_proto::path::validate_wire_path;
-use ss_storage::sanitize::{SafeRelativePath, TargetOsProfile};
+use pb_proto::path::validate_wire_path;
+use pb_storage::sanitize::{SafeRelativePath, TargetOsProfile};
 
 fuzz_target!(|data: &[u8]| {
     if let Ok(s) = std::str::from_utf8(data) {

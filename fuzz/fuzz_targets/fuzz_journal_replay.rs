@@ -1,7 +1,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use ss_storage::journal::Journal;
+use pb_storage::journal::Journal;
 use std::io::Write;
 use tempfile::NamedTempFile;
 

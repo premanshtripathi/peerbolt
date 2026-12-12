@@ -1,5 +1,5 @@
 [package]
-name = "secureshare-fuzz"
+name = "peerbolt-fuzz"
 version = "0.1.0"
 edition = "2021"
 publish = false
@@ -9,8 +9,8 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-ss-proto = { path = "../core/crates/ss-proto" }
-ss-storage = { path = "../core/crates/ss-storage" }
+pb-proto = { path = "../core/crates/pb-proto" }
+pb-storage = { path = "../core/crates/pb-storage" }
 tempfile = "3"
 
 [[bin]]

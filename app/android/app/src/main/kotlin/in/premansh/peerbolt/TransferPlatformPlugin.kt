@@ -125,6 +125,7 @@ class TransferPlatformPlugin :
     private var localOnlyHotspotReservation: WifiManager.LocalOnlyHotspotReservation? = null
     private lateinit var channel: MethodChannel
     private var context: Context? = null
+    private var pendingQrScanResult: Result? = null
     private var multicastLock: WifiManager.MulticastLock? = null
     private var wifiP2pManager: WifiP2pManager? = null
     private var wifiP2pChannel: WifiP2pManager.Channel? = null
@@ -142,6 +143,7 @@ class TransferPlatformPlugin :
         private const val KEYWRAP_ALIAS = "PeerBoltIdentityKeyWrap"
         private const val REQ_CODE_POST_NOTIFICATIONS = 9004
         private const val REQ_CODE_NEARBY_WIFI = 9005
+        private const val REQ_CODE_SCAN_QR = 9006
 
         @Volatile
         private var activePluginRef: java.lang.ref.WeakReference<TransferPlatformPlugin>? = null
@@ -234,6 +236,12 @@ class TransferPlatformPlugin :
     override fun onMethodCall(call: MethodCall, result: Result) {
         when (call.method) {
             "acquireMulticastLock" -> acquireMulticastLockInternal(result)
+            "isAllFilesAccessBuildEnabled" -> result.success(BuildConfig.ALL_FILES_ACCESS_ENABLED)
+            "scanQrCode" -> scanQrCodeInternal(
+                title = call.argument<String>("title"),
+                hint = call.argument<String>("hint"),
+                result = result,
+            )
             "hasStoragePermission" -> result.success(hasStoragePermissionInternal())
             "requestStoragePermission" -> requestStoragePermissionInternal(result)
             "getPublicDownloadsDir" -> result.success(getPublicDownloadsDirInternal())
@@ -1638,7 +1646,32 @@ class TransferPlatformPlugin :
         return resolved
     }
 
+    private fun scanQrCodeInternal(title: String?, hint: String?, result: Result) {
+        val act = activity
+        if (act == null) {
+            result.error("NO_ACTIVITY", "Activity is not attached", null)
+            return
+        }
+        pendingQrScanResult?.success(null)
+        pendingQrScanResult = result
+        val intent = Intent(act, QrScannerActivity::class.java).apply {
+            if (!title.isNullOrBlank()) putExtra(QrScannerActivity.EXTRA_TITLE, title)
+            if (!hint.isNullOrBlank()) putExtra(QrScannerActivity.EXTRA_HINT, hint)
+        }
+        act.startActivityForResult(intent, REQ_CODE_SCAN_QR)
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        if (requestCode == REQ_CODE_SCAN_QR) {
+            val res = pendingQrScanResult ?: return true
+            pendingQrScanResult = null
+            if (resultCode == Activity.RESULT_OK) {
+                res.success(data?.getStringExtra(QrScannerActivity.EXTRA_QR_RESULT))
+            } else {
+                res.success(null)
+            }
+            return true
+        }
         if (requestCode == 9003) {
             val res = pendingDirPickResult ?: return true
             pendingDirPickResult = null
@@ -1972,7 +2005,7 @@ class TransferPlatformPlugin :
     private fun hasStoragePermissionInternal(): Boolean {
         val ctx = context ?: return false
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Environment.isExternalStorageManager()
+            BuildConfig.ALL_FILES_ACCESS_ENABLED && Environment.isExternalStorageManager()
         } else {
             ContextCompat.checkSelfPermission(
                 ctx,
@@ -1992,6 +2025,11 @@ class TransferPlatformPlugin :
             return
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (!BuildConfig.ALL_FILES_ACCESS_ENABLED) {
+                // Standardized Play/GitHub/F-Droid builds use Scoped Storage (zero MANAGE_EXTERNAL_STORAGE).
+                result.success(false)
+                return
+            }
             try {
                 val intent = Intent(
                     Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,

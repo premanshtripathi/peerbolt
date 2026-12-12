@@ -255,6 +255,33 @@ class PeerBoltPlatformChannel {
     }
   }
 
+  /// Returns true only when Android was explicitly built with the opt-in
+  /// `ORG_GRADLE_PROJECT_peerboltAllFilesAccess=true` flag (false on all standardized releases).
+  static Future<bool> isAllFilesAccessBuildEnabled() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      final res = await _channel.invokeMethod<bool>('isAllFilesAccessBuildEnabled');
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Launches the native pure-FOSS CameraX + ZXing QR scanner on Android and returns the raw payload.
+  static Future<String?> scanQrCode({String? title, String? hint}) async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final res = await _channel.invokeMethod<String>('scanQrCode', {
+        if (title != null && title.isNotEmpty) 'title': title,
+        if (hint != null && hint.isNotEmpty) 'hint': hint,
+      });
+      final clean = res?.trim();
+      return (clean != null && clean.isNotEmpty) ? clean : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Returns true if Android has permission to write to public Downloads/PeerBolt.
   static Future<bool> hasStoragePermission() async {
     try {

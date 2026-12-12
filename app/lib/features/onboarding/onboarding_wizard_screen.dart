@@ -14,6 +14,7 @@ import '../../native_channels/platform_channels.dart';
 class OnboardingStatusSnapshot {
   final bool notificationsGranted;
   final bool storageGranted;
+  final bool allFilesAccessBuildEnabled;
   final bool nearbyWifiGranted;
   final bool batteryUnrestricted;
   final String manufacturer;
@@ -21,6 +22,7 @@ class OnboardingStatusSnapshot {
   const OnboardingStatusSnapshot({
     this.notificationsGranted = false,
     this.storageGranted = false,
+    this.allFilesAccessBuildEnabled = true,
     this.nearbyWifiGranted = false,
     this.batteryUnrestricted = false,
     this.manufacturer = '',
@@ -79,10 +81,13 @@ class OnboardingPlatformAdapter {
           PeerBoltPlatformChannel.hasNearbyWifiPermission(),
           PeerBoltPlatformChannel.isIgnoringBatteryOptimizations(),
           PeerBoltPlatformChannel.getDeviceManufacturer(),
+          PeerBoltPlatformChannel.isAllFilesAccessBuildEnabled(),
         ]);
+        final allFilesBuild = results[5] as bool;
         return OnboardingStatusSnapshot(
           notificationsGranted: results[0] as bool,
-          storageGranted: results[1] as bool,
+          storageGranted: allFilesBuild ? (results[1] as bool) : true,
+          allFilesAccessBuildEnabled: allFilesBuild,
           nearbyWifiGranted: results[2] as bool,
           batteryUnrestricted: results[3] as bool,
           manufacturer: results[4] as String,
@@ -468,7 +473,7 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
                       style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
                     ),
                     const SizedBox(height: 14),
-                    if (widget.adapter.isAndroid)
+                    if (widget.adapter.isAndroid && _status.allFilesAccessBuildEnabled)
                       FilledButton.icon(
                         icon: Icon(_status.storageGranted ? Icons.check : Icons.folder_open),
                         label: Text(
@@ -482,6 +487,19 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
                                 await widget.adapter.requestStorage();
                                 await _refreshStatus(alsoRefreshAndroidDir: true);
                               },
+                      )
+                    else if (widget.adapter.isAndroid)
+                      Row(
+                        children: [
+                          const Icon(Icons.verified_user_outlined, color: Colors.green, size: 18),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Uses Android Scoped Storage (Downloads/PeerBolt) — no broad file permission required.',
+                              style: theme.textTheme.bodySmall,
+                            ),
+                          ),
+                        ],
                       )
                     else
                       OutlinedButton.icon(

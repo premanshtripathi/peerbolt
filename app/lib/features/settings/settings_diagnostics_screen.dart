@@ -59,9 +59,13 @@ class _SettingsDiagnosticsScreenState
     }
   }
 
+  bool _allFilesAccessBuildEnabled = false;
+
   Future<void> _refreshStoragePerm() async {
+    final allFilesBuild = await PeerBoltPlatformChannel.isAllFilesAccessBuildEnabled();
     final granted = await PeerBoltPlatformChannel.hasStoragePermission();
     final hasNotif = await PeerBoltPlatformChannel.hasNotificationPermission();
+    _allFilesAccessBuildEnabled = allFilesBuild;
     if (granted) {
       final migrated = await ref
           .read(engineServiceProvider)
@@ -127,7 +131,7 @@ class _SettingsDiagnosticsScreenState
   }
 
   Future<void> _pickReceiveFolder() async {
-    if (Platform.isAndroid) {
+    if (Platform.isAndroid && _allFilesAccessBuildEnabled) {
       final hasPerm = await PeerBoltPlatformChannel.hasStoragePermission();
       if (!hasPerm) {
         await PeerBoltPlatformChannel.requestStoragePermission();
@@ -635,33 +639,35 @@ class _SettingsDiagnosticsScreenState
                     ),
                   ),
                 if (Platform.isAndroid) ...[
-                  const Divider(height: 1),
-                  ListTile(
-                    leading: Icon(
-                      _hasStoragePerm == true
-                          ? Icons.verified_user_outlined
-                          : Icons.warning_amber_rounded,
-                      color:
-                          _hasStoragePerm == true ? Colors.green : Colors.orange,
+                  if (_allFilesAccessBuildEnabled) ...[
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: Icon(
+                        _hasStoragePerm == true
+                            ? Icons.verified_user_outlined
+                            : Icons.warning_amber_rounded,
+                        color:
+                            _hasStoragePerm == true ? Colors.green : Colors.orange,
+                      ),
+                      title: Text(context.l10n.settingsAllFilesAccessTitle),
+                      subtitle: Text(
+                        _hasStoragePerm == true
+                            ? context.l10n.settingsAllFilesGranted
+                            : context.l10n.settingsAllFilesRequired,
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      trailing: _hasStoragePerm == true
+                          ? const Icon(Icons.check, color: Colors.green)
+                          : TextButton(
+                              onPressed: () async {
+                                await PeerBoltPlatformChannel
+                                    .requestStoragePermission();
+                                await _refreshStoragePerm();
+                              },
+                              child: Text(context.l10n.settingsGrantAction),
+                            ),
                     ),
-                    title: Text(context.l10n.settingsAllFilesAccessTitle),
-                    subtitle: Text(
-                      _hasStoragePerm == true
-                          ? context.l10n.settingsAllFilesGranted
-                          : context.l10n.settingsAllFilesRequired,
-                      style: const TextStyle(fontSize: 12),
-                    ),
-                    trailing: _hasStoragePerm == true
-                        ? const Icon(Icons.check, color: Colors.green)
-                        : TextButton(
-                            onPressed: () async {
-                              await PeerBoltPlatformChannel
-                                  .requestStoragePermission();
-                              await _refreshStoragePerm();
-                            },
-                            child: Text(context.l10n.settingsGrantAction),
-                          ),
-                  ),
+                  ],
                   const Divider(height: 1),
                   ListTile(
                     leading: Icon(

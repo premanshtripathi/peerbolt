@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 pb-proto = { path = "../pb-proto" }
 snow = { version = "0.9", features = ["ring-accelerated"] }
+ring = "0.17"
 blake3 = "1.8"
 zeroize = { version = "1.9", features = ["derive", "serde"] }
 subtle = "2.6"

@@ -291,3 +291,36 @@ fn test_c_api_error_and_null_safety() {
     let reg_res = unsafe { pb_ffi_register_keywrap_callbacks(None, None) };
     assert_eq!(reg_res, 0);
 }
+
+#[test]
+fn test_c_api_verify_manifest_ed25519() {
+    use std::ffi::CString;
+
+    let seed = pb_crypto::generate_manifest_signing_seed().expect("seed");
+    let pk = pb_crypto::manifest_public_key_from_seed(&seed).expect("pk");
+    let payload = r#"{"latest_version":"1.0.0"}"#;
+    let sig = pb_crypto::sign_manifest_payload(&seed, payload.as_bytes()).expect("sig");
+
+    let c_pk = CString::new(pb_crypto::encode_key_hex(&pk)).unwrap();
+    let c_payload = CString::new(payload).unwrap();
+    let c_sig = CString::new(pb_crypto::encode_signature_b64(&sig)).unwrap();
+    let c_bad = CString::new(r#"{"latest_version":"9.9.9"}"#).unwrap();
+
+    unsafe {
+        assert!(peerbolt_ffi::pb_ffi_verify_manifest_ed25519(
+            c_pk.as_ptr(),
+            c_payload.as_ptr(),
+            c_sig.as_ptr()
+        ));
+        assert!(!peerbolt_ffi::pb_ffi_verify_manifest_ed25519(
+            c_pk.as_ptr(),
+            c_bad.as_ptr(),
+            c_sig.as_ptr()
+        ));
+        assert!(!peerbolt_ffi::pb_ffi_verify_manifest_ed25519(
+            std::ptr::null(),
+            c_payload.as_ptr(),
+            c_sig.as_ptr()
+        ));
+    }
+}

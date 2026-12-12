@@ -1,7 +1,5 @@
-import 'dart:convert';
-import 'dart:io';
-
 import 'brand_config.dart';
+import 'safe_http.dart';
 
 /// Strict zero-PII coarse-bucket analytics event (#40).
 ///
@@ -9,6 +7,44 @@ import 'brand_config.dart';
 /// `app_ver`, `os`, `event`, `error_code`, `transport`, `size_bucket`, `speed_bucket`.
 /// Zero filenames, file paths, IP addresses, SSIDs, or device/peer identifiers.
 class AnonymousStatsEvent {
+  static const int maxFieldLength = 48;
+
+  static const Set<String> allowedEvents = <String>{
+    'transfer_completed',
+    'transfer_failed',
+    'transfer_cancelled',
+  };
+
+  static const Set<String> allowedTransports = <String>{
+    'thunderbolt',
+    'ethernet_2_5g_plus',
+    'ethernet_1g',
+    'usb_tether',
+    'hotspot_p2p',
+    'wifi_5_6ghz',
+    'wifi_2_4ghz',
+    'unknown',
+  };
+
+  static const Set<String> allowedSizeBuckets = <String>{
+    '0',
+    '<1MB',
+    '1MB-10MB',
+    '10MB-100MB',
+    '100MB-1GB',
+    '1GB-10GB',
+    '>10GB',
+  };
+
+  static const Set<String> allowedSpeedBuckets = <String>{
+    'n/a',
+    '<5MBps',
+    '5-25MBps',
+    '25-75MBps',
+    '75-150MBps',
+    '>150MBps',
+  };
+
   final String appVer;
   final String os;
   final String event;
@@ -37,14 +73,20 @@ class AnonymousStatsEvent {
     'speed_bucket',
   };
 
+  static String _clampToken(String raw, {required String fallback, int maxLen = maxFieldLength}) {
+    final clean = raw.trim().replaceAll(RegExp(r'[^A-Za-z0-9_.<>+/:-]'), '');
+    if (clean.isEmpty) return fallback;
+    return clean.length > maxLen ? clean.substring(0, maxLen) : clean;
+  }
+
   Map<String, String> toJson() => <String, String>{
-        'app_ver': appVer,
-        'os': os,
-        'event': event,
-        'error_code': errorCode,
-        'transport': transport,
-        'size_bucket': sizeBucket,
-        'speed_bucket': speedBucket,
+        'app_ver': _clampToken(appVer, fallback: 'unknown', maxLen: 32),
+        'os': _clampToken(os.toLowerCase(), fallback: 'unknown', maxLen: 24),
+        'event': allowedEvents.contains(event) ? event : 'transfer_failed',
+        'error_code': sanitizeErrorCode(errorCode, null),
+        'transport': allowedTransports.contains(transport) ? transport : 'unknown',
+        'size_bucket': allowedSizeBuckets.contains(sizeBucket) ? sizeBucket : '0',
+        'speed_bucket': allowedSpeedBuckets.contains(speedBucket) ? speedBucket : 'n/a',
       };
 
   static String bucketSizeBytes(int bytes) {
@@ -111,13 +153,14 @@ class AnonymousStatsEvent {
 
 typedef StatsHttpPoster = Future<bool> Function(Uri uri, Map<String, String> body);
 
-/// Opt-in, default-OFF zero-PII stats client (#39, #40).
+/// Opt-in, default-OFF zero-PII stats client (#39, #40, Phase 8 Step B1).
 ///
 /// Guarantees:
 /// - Immediate no-op when compiled out via `--dart-define=DISABLE_TELEMETRY=true`
 ///   or Rust Cargo feature `disable-telemetry`.
 /// - Immediate no-op when user has not explicitly opted in (`enabled == false`).
-/// - Clean silent no-op when `endpointUrl` is empty or not `https://`.
+/// - Clean silent no-op when `endpointUrl` is empty or fails strict public-HTTPS validation.
+/// - Follows only method-preserving `307`/`308` public-HTTPS redirects (max 2 hops).
 class AnonymousStatsClient {
   final bool compiledOutOverride;
   final String endpointUrl;
@@ -133,45 +176,40 @@ class AnonymousStatsClient {
 
   bool get isCompiledOut => compiledOutOverride;
 
-  bool get hasConfiguredEndpoint {
-    if (endpointUrl.isEmpty) return false;
-    final uri = Uri.tryParse(endpointUrl);
-    return uri != null && uri.scheme == 'https' && uri.host.isNotEmpty;
+  static bool isValidEndpointUrl(String url) {
+    final trimmed = url.trim();
+    if (trimmed.isEmpty) return false;
+    return SafeHttp.isPublicHttpsUri(Uri.tryParse(trimmed));
   }
 
+  bool get hasConfiguredEndpoint => isValidEndpointUrl(endpointUrl);
+
   /// Sends a single strict-schema stats event if and only if compiled in,
-  /// explicitly opted in by the user, and configured with an HTTPS endpoint.
+  /// explicitly opted in by the user, and configured with a public HTTPS endpoint.
   Future<bool> sendIfAllowed({
     required bool userOptedIn,
     required AnonymousStatsEvent event,
+    String? endpointUrlOverride,
   }) async {
-    if (isCompiledOut || !userOptedIn || !hasConfiguredEndpoint) {
+    final target = (endpointUrlOverride != null && endpointUrlOverride.trim().isNotEmpty)
+        ? endpointUrlOverride.trim()
+        : endpointUrl;
+    if (isCompiledOut || !userOptedIn || !isValidEndpointUrl(target)) {
       return false;
     }
-    final uri = Uri.parse(endpointUrl);
+    final uri = Uri.parse(target);
     final payload = event.toJson();
     try {
       if (_poster != null) {
         return await _poster(uri, payload);
       }
-      return await _defaultPost(uri, payload);
+      return await SafeHttp.postJson(
+        uri,
+        payload,
+        userAgent: '${BrandConfig.appName}/${BrandConfig.appVersion}',
+      );
     } catch (_) {
       return false;
-    }
-  }
-
-  static Future<bool> _defaultPost(Uri uri, Map<String, String> payload) async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
-    try {
-      final req = await client.postUrl(uri).timeout(const Duration(seconds: 4));
-      req.headers.contentType = ContentType.json;
-      req.headers.set('User-Agent', '${BrandConfig.appName}/${BrandConfig.appVersion}');
-      req.write(jsonEncode(payload));
-      final resp = await req.close().timeout(const Duration(seconds: 4));
-      await resp.drain<void>();
-      return resp.statusCode >= 200 && resp.statusCode < 300;
-    } finally {
-      client.close(force: true);
     }
   }
 }

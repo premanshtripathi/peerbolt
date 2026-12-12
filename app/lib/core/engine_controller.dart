@@ -12,6 +12,7 @@ import '../bridge_generated/pb_ffi_bindings.dart';
 import '../native_channels/platform_channels.dart';
 import '../features/transfers/transfer_history_model.dart';
 import 'persisted_formats.dart';
+import 'safe_http.dart';
 import 'update_checker.dart';
 import 'anonymous_stats.dart';
 import 'brand_config.dart';
@@ -463,18 +464,80 @@ class PeerBoltEngineService {
   String _localeCode = 'system';
   late final AnonymousStatsClient _statsClient = AnonymousStatsClient();
   bool _autoUpdateCheckEnabled = !BrandConfig.updateCheckCompiledOut;
-  late final UpdateCheckerClient _updateChecker = UpdateCheckerClient();
+  DateTime? _lastUpdateCheckUtc;
+  String? _lastUpdateManifestEtag;
+  String? _verifiedCanonicalSiteUrl;
+  String? _verifiedIssueTrackerUrl;
+  String? _verifiedStatsEndpointUrl;
+
+  late final UpdateCheckerClient _updateChecker = UpdateCheckerClient(
+    signatureVerifier: (pubkeyHex, payloadJson, sigB64) {
+      try {
+        return _bindings.verifyManifestEd25519(
+          pubkeyHex: pubkeyHex,
+          payloadUtf8: payloadJson,
+          sigB64: sigB64,
+        );
+      } catch (_) {
+        return false;
+      }
+    },
+  );
   UpdateCheckResult? _lastUpdateCheck;
 
   bool get isUpdateCheckCompiledOut => BrandConfig.updateCheckCompiledOut;
   UpdateCheckResult? get lastUpdateCheck => _lastUpdateCheck;
 
+  String get effectiveWebsiteUrl =>
+      _verifiedCanonicalSiteUrl ?? BrandConfig.websiteUrl;
+  String get effectiveDownloadsUrl => _verifiedCanonicalSiteUrl != null
+      ? '$_verifiedCanonicalSiteUrl/downloads'
+      : BrandConfig.downloadsUrl;
+  String get effectivePrivacyPolicyUrl => _verifiedCanonicalSiteUrl != null
+      ? '$_verifiedCanonicalSiteUrl/privacy'
+      : BrandConfig.privacyPolicyUrl;
+  String get effectiveIssueTrackerUrl =>
+      _verifiedIssueTrackerUrl ?? BrandConfig.issueTrackerUrl;
+  String get effectiveStatsEndpointUrl =>
+      _verifiedStatsEndpointUrl ?? BrandConfig.statsEndpointUrl;
+
   Future<UpdateCheckResult> checkForUpdates({bool manual = false}) async {
+    final primaryOverride = _verifiedCanonicalSiteUrl != null
+        ? '$_verifiedCanonicalSiteUrl/updates.json'
+        : null;
     final result = await _updateChecker.check(
       enabled: _autoUpdateCheckEnabled,
       isManual: manual,
+      lastCheckedAt: _lastUpdateCheckUtc,
+      cachedEtag: _lastUpdateManifestEtag,
+      primaryManifestUrlOverride: primaryOverride,
     );
     _lastUpdateCheck = result;
+
+    if (!result.skippedByCooldown &&
+        (result.status == UpdateCheckStatus.upToDate ||
+            result.status == UpdateCheckStatus.updateAvailable)) {
+      var persistNeeded = true;
+      _lastUpdateCheckUtc = DateTime.now().toUtc();
+      if (result.etag != null && result.etag!.trim().isNotEmpty) {
+        _lastUpdateManifestEtag = result.etag!.trim();
+      }
+      final m = result.manifest;
+      if (result.signatureVerified && m != null) {
+        if (m.canonicalSiteUrl != null) {
+          _verifiedCanonicalSiteUrl = m.canonicalSiteUrl;
+        }
+        if (m.issueTrackerUrl != null) {
+          _verifiedIssueTrackerUrl = m.issueTrackerUrl;
+        }
+        if (m.statsEndpointUrl != null) {
+          _verifiedStatsEndpointUrl = m.statsEndpointUrl;
+        }
+      }
+      if (persistNeeded && _dataDir.isNotEmpty) {
+        await _writePersistedSettings();
+      }
+    }
     return result;
   }
   FfiVisibilityMode _activeVisibility = FfiVisibilityMode.everyone;
@@ -1230,6 +1293,16 @@ class PeerBoltEngineService {
         'anonymousStatsEnabled': _anonymousStatsEnabled,
         'anonymousStatsPromptDismissed': _anonymousStatsPromptDismissed,
         'autoUpdateCheckEnabled': _autoUpdateCheckEnabled,
+        if (_lastUpdateCheckUtc != null)
+          'lastUpdateCheckUtc': _lastUpdateCheckUtc!.toIso8601String(),
+        if (_lastUpdateManifestEtag != null && _lastUpdateManifestEtag!.isNotEmpty)
+          'lastUpdateManifestEtag': _lastUpdateManifestEtag,
+        if (_verifiedCanonicalSiteUrl != null)
+          'verifiedCanonicalSiteUrl': _verifiedCanonicalSiteUrl,
+        if (_verifiedIssueTrackerUrl != null)
+          'verifiedIssueTrackerUrl': _verifiedIssueTrackerUrl,
+        if (_verifiedStatsEndpointUrl != null)
+          'verifiedStatsEndpointUrl': _verifiedStatsEndpointUrl,
         'onboardingCompleted': _onboardingCompleted,
         'localeCode': _localeCode,
         'visibility': _activeVisibility.toJson(),
@@ -1525,6 +1598,7 @@ class PeerBoltEngineService {
     unawaited(_statsClient.sendIfAllowed(
       userOptedIn: _anonymousStatsEnabled,
       event: evt,
+      endpointUrlOverride: effectiveStatsEndpointUrl,
     ));
   }
 
@@ -1636,6 +1710,20 @@ class PeerBoltEngineService {
         ((saved['anonymousStatsPromptDismissed'] as bool?) ?? false);
     _autoUpdateCheckEnabled = !BrandConfig.updateCheckCompiledOut &&
         ((saved['autoUpdateCheckEnabled'] as bool?) ?? true);
+    final rawLastCheck = (saved['lastUpdateCheckUtc'] as String?)?.trim();
+    if (rawLastCheck != null && rawLastCheck.isNotEmpty) {
+      _lastUpdateCheckUtc = DateTime.tryParse(rawLastCheck)?.toUtc();
+    }
+    final rawEtag = (saved['lastUpdateManifestEtag'] as String?)?.trim();
+    if (rawEtag != null && rawEtag.isNotEmpty) {
+      _lastUpdateManifestEtag = rawEtag;
+    }
+    _verifiedCanonicalSiteUrl =
+        SafeHttp.sanitizePublicHttpsOrigin(saved['verifiedCanonicalSiteUrl']);
+    _verifiedIssueTrackerUrl =
+        SafeHttp.sanitizePublicHttpsUrl(saved['verifiedIssueTrackerUrl']);
+    _verifiedStatsEndpointUrl =
+        SafeHttp.sanitizePublicHttpsUrl(saved['verifiedStatsEndpointUrl']);
     _onboardingCompleted = (saved['onboardingCompleted'] as bool?) ?? false;
     _localeCode = (saved['localeCode'] as String?)?.trim().isNotEmpty == true
         ? (saved['localeCode'] as String).trim()

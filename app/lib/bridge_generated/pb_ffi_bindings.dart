@@ -124,6 +124,11 @@ typedef _DartAppendLog = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _NativeIsTelemetryCompiledOut = Bool Function();
 typedef _DartIsTelemetryCompiledOut = bool Function();
 
+typedef _NativeVerifyManifestEd25519 = Bool Function(
+    Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>);
+typedef _DartVerifyManifestEd25519 = bool Function(
+    Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>);
+
 /// Low-level C-ABI FFI bindings for PeerBolt (`libpeerbolt_ffi`).
 ///
 /// Binds all 24 `pb_ffi_*` exported C functions, marshals UTF-8 C-strings safely,
@@ -170,6 +175,7 @@ class PbFfiBindings {
   _DartSetThermalState? _setThermalState;
   late final _DartAppendLog _appendLog;
   late final _DartIsTelemetryCompiledOut _isTelemetryCompiledOut;
+  _DartVerifyManifestEd25519? _verifyManifestEd25519;
 
   PbFfiBindings([DynamicLibrary? lib]) : _lib = lib ?? _loadLibrary() {
     _freeString = _lib.lookupFunction<_NativeFreeString, _DartFreeString>('pb_ffi_free_string');
@@ -215,6 +221,11 @@ class PbFfiBindings {
     }
     _appendLog = _lib.lookupFunction<_NativeAppendLog, _DartAppendLog>('pb_ffi_append_log');
     _isTelemetryCompiledOut = _lib.lookupFunction<_NativeIsTelemetryCompiledOut, _DartIsTelemetryCompiledOut>('pb_ffi_is_telemetry_compiled_out');
+    try {
+      _verifyManifestEd25519 = _lib.lookupFunction<_NativeVerifyManifestEd25519, _DartVerifyManifestEd25519>('pb_ffi_verify_manifest_ed25519');
+    } catch (_) {
+      _verifyManifestEd25519 = null;
+    }
   }
 
   static DynamicLibrary _loadLibrary() {
@@ -712,5 +723,25 @@ class PbFfiBindings {
 
   /// Returns `true` when `libpeerbolt_ffi` was built with `--features disable-telemetry` (#39).
   bool isTelemetryCompiledOut() => _isTelemetryCompiledOut();
+
+  /// Verifies a domain-separated Ed25519 signature over an `updates.json` payload (Phase 8 Step B1).
+  bool verifyManifestEd25519({
+    required String pubkeyHex,
+    required String payloadUtf8,
+    required String sigB64,
+  }) {
+    final fn = _verifyManifestEd25519;
+    if (fn == null) return false;
+    final pkPtr = pubkeyHex.toNativeUtf8();
+    final payloadPtr = payloadUtf8.toNativeUtf8();
+    final sigPtr = sigB64.toNativeUtf8();
+    try {
+      return fn(pkPtr, payloadPtr, sigPtr);
+    } finally {
+      calloc.free(pkPtr);
+      calloc.free(payloadPtr);
+      calloc.free(sigPtr);
+    }
+  }
 }
 

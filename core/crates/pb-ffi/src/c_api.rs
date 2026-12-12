@@ -1377,3 +1377,32 @@ pub unsafe extern "C" fn pb_ffi_set_thermal_state(level: u8) {
         crate::api::set_thermal_pressure_level(level);
     });
 }
+
+/// Verifies a domain-separated Ed25519 signature over an `updates.json` `payload_json` string.
+///
+/// # Safety
+///
+/// All pointers must either be null (returns `false`) or valid NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn pb_ffi_verify_manifest_ed25519(
+    pubkey_hex: *const c_char,
+    payload_utf8: *const c_char,
+    sig_b64: *const c_char,
+) -> bool {
+    if pubkey_hex.is_null() || payload_utf8.is_null() || sig_b64.is_null() {
+        return false;
+    }
+    let res = std::panic::catch_unwind(|| {
+        let Ok(pk) = unsafe { CStr::from_ptr(pubkey_hex) }.to_str() else {
+            return false;
+        };
+        let Ok(payload) = unsafe { CStr::from_ptr(payload_utf8) }.to_str() else {
+            return false;
+        };
+        let Ok(sig) = unsafe { CStr::from_ptr(sig_b64) }.to_str() else {
+            return false;
+        };
+        crate::api::verify_manifest_ed25519(pk, payload, sig)
+    });
+    res.unwrap_or(false)
+}

@@ -1783,3 +1783,9 @@ pub const fn is_telemetry_compiled_out() -> bool {
 pub fn set_thermal_pressure_level(level: u8) {
     pb_core::set_thermal_pressure_level(level);
 }
+
+/// Verifies a domain-separated Ed25519 signature over an `updates.json` payload (Phase 8 Step B1).
+#[must_use]
+pub fn verify_manifest_ed25519(pubkey_hex: &str, payload_utf8: &str, sig_b64: &str) -> bool {
+    pb_crypto::verify_manifest_signature_encoded(pubkey_hex, payload_utf8, sig_b64)
+}

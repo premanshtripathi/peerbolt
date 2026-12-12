@@ -103,6 +103,39 @@ enum Commands {
         #[arg(short, long, default_value_t = 4)]
         connections: usize,
     },
+
+    /// Offline Ed25519 keygen, signing, and verification for updates.json manifests
+    Manifest {
+        #[command(subcommand)]
+        action: ManifestAction,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum ManifestAction {
+    /// Generate a new Ed25519 manifest signing seed (keep offline!) and public key
+    Keygen,
+    /// Sign a JSON payload file into a signed updates.json envelope
+    Sign {
+        /// Path to a file containing the 64-char hex Ed25519 seed
+        #[arg(long)]
+        seed_file: PathBuf,
+        /// Input JSON payload file
+        #[arg(short, long)]
+        input: PathBuf,
+        /// Output signed updates.json path
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Verify a signed updates.json envelope against a 64-char hex public key
+    Verify {
+        /// 64-char lowercase hex Ed25519 public key
+        #[arg(long)]
+        pubkey: String,
+        /// Path to the signed updates.json file
+        #[arg(short, long)]
+        input: PathBuf,
+    },
 }
 
 #[tokio::main]
@@ -133,6 +166,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             connections,
         } => {
             cmd_bench(large_mb, small_count, connections).await?;
+        }
+        Commands::Manifest { action } => {
+            cmd_manifest(action)?;
         }
     }
 
@@ -1083,4 +1119,60 @@ async fn bench_small_files(
     };
 
     Ok((goodput, files_sec, elapsed))
+}
+
+fn cmd_manifest(action: ManifestAction) -> Result<(), Box<dyn std::error::Error>> {
+    match action {
+        ManifestAction::Keygen => {
+            let seed =
+                pb_crypto::generate_manifest_signing_seed().map_err(std::io::Error::other)?;
+            let pubkey =
+                pb_crypto::manifest_public_key_from_seed(&seed).map_err(std::io::Error::other)?;
+            println!("PRIVATE_SEED_HEX={}", pb_crypto::encode_key_hex(&seed));
+            println!("PUBLIC_KEY_HEX={}", pb_crypto::encode_key_hex(&pubkey));
+        }
+        ManifestAction::Sign {
+            seed_file,
+            input,
+            output,
+        } => {
+            let seed_raw = std::fs::read_to_string(&seed_file)?;
+            let seed = pb_crypto::decode_key_hex(&seed_raw)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+            let payload_raw = std::fs::read_to_string(&input)?;
+            // Validate JSON and minify cleanly for deterministic payload_json storage
+            let parsed: serde_json::Value = serde_json::from_str(&payload_raw)?;
+            let payload_json = serde_json::to_string(&parsed)?;
+            let sig = pb_crypto::sign_manifest_payload(&seed, payload_json.as_bytes())
+                .map_err(std::io::Error::other)?;
+            let envelope = serde_json::json!({
+                "schema_version": 1,
+                "payload_json": payload_json,
+                "signature_b64": pb_crypto::encode_signature_b64(&sig),
+            });
+            std::fs::write(&output, serde_json::to_string_pretty(&envelope)? + "\n")?;
+            println!("Signed manifest written to {}", output.display());
+        }
+        ManifestAction::Verify { pubkey, input } => {
+            let raw = std::fs::read_to_string(&input)?;
+            let env: serde_json::Value = serde_json::from_str(&raw)?;
+            let payload_json = env
+                .get("payload_json")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| {
+                    std::io::Error::new(std::io::ErrorKind::InvalidData, "missing payload_json")
+                })?;
+            let sig_b64 = env
+                .get("signature_b64")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| {
+                    std::io::Error::new(std::io::ErrorKind::InvalidData, "missing signature_b64")
+                })?;
+            if !pb_crypto::verify_manifest_signature_encoded(&pubkey, payload_json, sig_b64) {
+                return Err("manifest Ed25519 signature verification FAILED".into());
+            }
+            println!("PASS: manifest Ed25519 signature verified.");
+        }
+    }
+    Ok(())
 }

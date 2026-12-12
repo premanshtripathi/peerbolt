@@ -17,6 +17,7 @@ pub mod error;
 pub mod hash;
 pub mod identity;
 pub mod kdf;
+pub mod manifest_sig;
 pub mod noise;
 pub mod qr;
 pub mod sas;
@@ -31,6 +32,11 @@ pub use kdf::{
     current_discovery_epoch, data_psk, derive_pair_secret, discovery_token,
     matches_discovery_token, matches_trusted_discovery_token, trusted_discovery_token,
     CTX_DATA_CONN_PSK, CTX_PAIR, CTX_SAFETY, CTX_SAS, CTX_SAS_COMMIT,
+};
+pub use manifest_sig::{
+    decode_key_hex, encode_key_hex, encode_signature_b64, generate_manifest_signing_seed,
+    manifest_public_key_from_seed, sign_manifest_payload, verify_manifest_signature,
+    verify_manifest_signature_encoded, MANIFEST_SIG_DOMAIN,
 };
 pub use noise::{
     active_crypto_backend_info, control_prologue, data_prologue, has_hw_aes, local_cipher_caps,

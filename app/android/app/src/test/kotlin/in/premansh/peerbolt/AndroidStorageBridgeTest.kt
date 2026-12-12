@@ -34,4 +34,19 @@ class AndroidStorageBridgeTest {
         assertEquals("movie.mp4", ScopedStorageHelper.stripPartSuffix("movie.mp4.part"))
         assertEquals("movie.mp4", ScopedStorageHelper.stripPartSuffix("movie.mp4.pbpart"))
     }
+
+    @Test
+    fun buildsMediaStoreFolderDocumentIdsAndDetectsContentUris() {
+        assertEquals(
+            "primary:Download/PeerBolt",
+            ScopedStorageHelper.mediaStoreFolderDocumentId(ScopedStorageHelper.DEFAULT_MEDIASTORE_ROOT),
+        )
+        assertEquals(
+            "primary:Download/PeerBolt/Photos",
+            ScopedStorageHelper.mediaStoreFolderDocumentId("mediastore://Download/PeerBolt/Photos"),
+        )
+        assertNull(ScopedStorageHelper.mediaStoreFolderDocumentId("mediastore://../escape"))
+        assertTrue(ScopedStorageHelper.isContentUri("content://media/external/downloads/42"))
+        assertFalse(ScopedStorageHelper.isContentUri("/storage/emulated/0/Download/PeerBolt/a.txt"))
+    }
 }

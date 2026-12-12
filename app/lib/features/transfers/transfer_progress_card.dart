@@ -906,7 +906,18 @@ class _ControlsRow extends ConsumerWidget {
                 icon: const Icon(Icons.open_in_new_rounded, size: 16),
                 label: Text(l10n.notifActionOpenFile),
                 onPressed: () async {
-                  if (await File(fullPath).exists()) {
+                  if (PeerBoltEngineService.isAndroidScopedStorageUri(destDir)) {
+                    final firstName =
+                        (rec != null && rec.fileNames.isNotEmpty) ? rec.fileNames.first : '';
+                    final opened = firstName.isNotEmpty &&
+                        await PeerBoltPlatformChannel.openScopedFile(
+                          rootUri: destDir,
+                          relativePath: firstName,
+                        );
+                    if (!opened) {
+                      unawaited(PeerBoltPlatformChannel.openFolder(destDir));
+                    }
+                  } else if (await File(fullPath).exists()) {
                     unawaited(PeerBoltPlatformChannel.openFile(fullPath));
                   } else {
                     unawaited(PeerBoltPlatformChannel.openFolder(destDir));

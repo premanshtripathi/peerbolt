@@ -67,22 +67,47 @@ jobs:
       - name: Verify Android 16 KB ELF Page-Alignment
         run: bash tools/check_16kb_alignment.sh app/android/app/src/main/jniLibs/arm64-v8a/libpeerbolt_ffi.so
 
-      - name: Build Android Release APK (arm64-v8a)
+      - name: Configure Optional Android Release Signing
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEY_PROPERTIES: ${{ secrets.ANDROID_KEY_PROPERTIES }}
+        run: |
+          if [[ -n "${ANDROID_KEYSTORE_B64:-}" && -n "${ANDROID_KEY_PROPERTIES:-}" ]]; then
+            echo "${ANDROID_KEYSTORE_B64}" | base64 -d > app/android/app/upload-keystore.jks
+            printf '%s\n' "${ANDROID_KEY_PROPERTIES}" > app/android/key.properties
+            echo "ORG_GRADLE_PROJECT_requireReleaseSigning=true" >> "${GITHUB_ENV}"
+          fi
+
+      - name: Verify Android Unit Tests & Zero-MANAGE_EXTERNAL_STORAGE Manifest
+        run: |
+          (cd app/android && ./gradlew :app:testDebugUnitTest :app:processReleaseMainManifest)
+          REL_MANIFEST="$(find app/build/app/intermediates -path '*release*processReleaseMainManifest*/AndroidManifest.xml' | head -n 1)"
+          test -n "${REL_MANIFEST}" && test -f "${REL_MANIFEST}"
+          if grep -q "MANAGE_EXTERNAL_STORAGE" "${REL_MANIFEST}"; then
+            echo "ERROR: MANAGE_EXTERNAL_STORAGE leaked into standardized release manifest!" >&2
+            exit 1
+          fi
+
+      - name: Build Standardized Pure-FOSS Android APK & Play AAB (arm64-v8a)
         working-directory: app
         run: |
           flutter pub get
           flutter build apk --release --target-platform android-arm64
+          flutter build appbundle --release --target-platform android-arm64
 
-      - name: Stage Artifact
+      - name: Stage Artifacts
         run: |
           mkdir -p release-artifacts
           cp app/build/app/outputs/flutter-apk/app-release.apk release-artifacts/peerbolt-android-arm64.apk
+          cp app/build/app/outputs/bundle/release/app-release.aab release-artifacts/peerbolt-android-arm64.aab
 
-      - name: Upload Android Artifact
+      - name: Upload Android Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: artifact-android-arm64
-          path: release-artifacts/peerbolt-android-arm64.apk
+          path: |
+            release-artifacts/peerbolt-android-arm64.apk
+            release-artifacts/peerbolt-android-arm64.aab
           if-no-files-found: error
 
   build-linux:
@@ -314,6 +339,7 @@ jobs:
         run: |
           sha256sum \
             peerbolt-android-arm64.apk \
+            peerbolt-android-arm64.aab \
             peerbolt-linux-x64.tar.gz \
             peerbolt-windows-x64.zip \
             peerbolt-macos-arm64.zip \
@@ -357,6 +383,7 @@ jobs:
           generate_release_notes: true
           files: |
             dist/peerbolt-android-arm64.apk
+            dist/peerbolt-android-arm64.aab
             dist/peerbolt-linux-x64.tar.gz
             dist/peerbolt-windows-x64.zip
             dist/peerbolt-macos-arm64.zip

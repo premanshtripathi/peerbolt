@@ -65,6 +65,16 @@ jobs:
         working-directory: app
         run: flutter test
 
+      - name: Android Kotlin Compile, Unit Tests & Zero-MANAGE_EXTERNAL_STORAGE Guard
+        run: |
+          (cd app/android && ./gradlew :app:compileReleaseKotlin :app:testDebugUnitTest :app:processDebugMainManifest)
+          STD_MANIFEST="$(find app/build/app/intermediates -path '*debug*processDebugMainManifest*/AndroidManifest.xml' | head -n 1)"
+          test -n "${STD_MANIFEST}" && test -f "${STD_MANIFEST}"
+          if grep -q "MANAGE_EXTERNAL_STORAGE" "${STD_MANIFEST}"; then
+            echo "ERROR: MANAGE_EXTERNAL_STORAGE leaked into standardized Android manifest!" >&2
+            exit 1
+          fi
+
   alignment-and-release-build:
     name: 16 KB ELF Alignment (Linux + Android NDK arm64-v8a)
     runs-on: ubuntu-latest

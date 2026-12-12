@@ -61,6 +61,8 @@ class LocalOnlyHotspotInfo {
   }
 }
 
+typedef ScopedFileMap = Map<String, dynamic>;
+
 class PeerBoltPlatformChannel {
   static const MethodChannel _channel = MethodChannel('in.premansh.peerbolt/native');
   static bool _callbacksRegistered = false;
@@ -914,6 +916,77 @@ class PeerBoltPlatformChannel {
       return false;
     } catch (_) {
       return false;
+    }
+  }
+
+  /// Resolves and opens a received file inside an Android Scoped Storage root
+  /// (`mediastore://...` or SAF `content://.../tree/...`).
+  static Future<bool> openScopedFile({
+    required String rootUri,
+    required String relativePath,
+  }) async {
+    if (!Platform.isAndroid || rootUri.isEmpty || relativePath.isEmpty) return false;
+    try {
+      final res = await _channel.invokeMethod<bool>('openScopedFile', {
+        'rootUri': rootUri,
+        'relativePath': relativePath,
+      });
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Lists completed received files and folders under an Android Scoped Storage root.
+  static Future<List<ScopedFileMap>> listScopedReceivedFiles(String rootUri) async {
+    if (!Platform.isAndroid || rootUri.isEmpty) return const <ScopedFileMap>[];
+    try {
+      final raw = await _channel.invokeListMethod<dynamic>(
+        'listScopedReceivedFiles',
+        {'rootUri': rootUri},
+      );
+      if (raw == null) return const <ScopedFileMap>[];
+      final out = <ScopedFileMap>[];
+      for (final item in raw) {
+        if (item is Map) {
+          out.add(item.map((k, v) => MapEntry(k.toString(), v)));
+        }
+      }
+      return out;
+    } catch (_) {
+      return const <ScopedFileMap>[];
+    }
+  }
+
+  /// Deletes a completed MediaStore or SAF document URI (or `mediastore://` subfolder).
+  static Future<bool> deleteScopedEntry(String uri) async {
+    if (!Platform.isAndroid || uri.isEmpty) return false;
+    try {
+      final res = await _channel.invokeMethod<bool>('deleteScopedEntry', {'uri': uri});
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Copies a staged app-private clipboard file into an Android Scoped Storage root
+  /// (`MediaStore.Downloads` or SAF tree) and returns the saved `content://` URI.
+  static Future<String?> saveStagedFileToScopedStorage({
+    required String sourcePath,
+    required String rootUri,
+    String? preferredFileName,
+  }) async {
+    if (!Platform.isAndroid || sourcePath.isEmpty || rootUri.isEmpty) return null;
+    try {
+      final res = await _channel.invokeMethod<String>('saveStagedFileToScopedStorage', {
+        'sourcePath': sourcePath,
+        'rootUri': rootUri,
+        'preferredFileName': preferredFileName,
+      });
+      final clean = res?.trim();
+      return (clean != null && clean.isNotEmpty) ? clean : null;
+    } catch (_) {
+      return null;
     }
   }
 

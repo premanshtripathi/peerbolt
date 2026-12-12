@@ -388,6 +388,25 @@ class TransferPlatformPlugin :
                 val path = call.argument<String>("path") ?: ""
                 openFolderInternal(path, result)
             }
+            "openScopedFile" -> {
+                val rootUri = call.argument<String>("rootUri") ?: ""
+                val relativePath = call.argument<String>("relativePath") ?: ""
+                openScopedFileInternal(rootUri, relativePath, result)
+            }
+            "listScopedReceivedFiles" -> {
+                val rootUri = call.argument<String>("rootUri") ?: ""
+                listScopedReceivedFilesInternal(rootUri, result)
+            }
+            "deleteScopedEntry" -> {
+                val uri = call.argument<String>("uri") ?: ""
+                deleteScopedEntryInternal(uri, result)
+            }
+            "saveStagedFileToScopedStorage" -> {
+                val sourcePath = call.argument<String>("sourcePath") ?: ""
+                val rootUri = call.argument<String>("rootUri") ?: ""
+                val preferredFileName = call.argument<String>("preferredFileName")
+                saveStagedFileToScopedStorageInternal(sourcePath, rootUri, preferredFileName, result)
+            }
             "openUrl" -> {
                 val url = call.argument<String>("url") ?: ""
                 openUrlInternal(url, result)
@@ -548,15 +567,22 @@ class TransferPlatformPlugin :
             result.success(false)
             return
         }
-        val file = File(path)
-        if (!file.exists()) {
-            result.success(false)
-            return
-        }
         try {
-            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
-            val ext = file.extension.lowercase()
-            val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
+            val uri: Uri
+            val mime: String
+            if (ScopedStorageHelper.isContentUri(path)) {
+                uri = Uri.parse(path)
+                mime = ctx.contentResolver.getType(uri) ?: "*/*"
+            } else {
+                val file = File(path)
+                if (!file.exists()) {
+                    result.success(false)
+                    return
+                }
+                uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+                val ext = file.extension.lowercase()
+                mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
+            }
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, mime)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -580,6 +606,67 @@ class TransferPlatformPlugin :
         }
     }
 
+    private fun openScopedFileInternal(rootUri: String, relativePath: String, result: Result) {
+        val ctx = context ?: run {
+            result.success(false)
+            return
+        }
+        pluginScope.launch(Dispatchers.IO) {
+            val uri = AndroidStorageBridge.get(ctx).resolveCompletedUri(rootUri, relativePath)
+            withContext(Dispatchers.Main) {
+                if (uri != null) {
+                    openFileInternal(uri.toString(), result)
+                } else {
+                    result.success(false)
+                }
+            }
+        }
+    }
+
+    private fun listScopedReceivedFilesInternal(rootUri: String, result: Result) {
+        val ctx = context ?: run {
+            result.success(emptyList<ScopedFileMap>())
+            return
+        }
+        pluginScope.launch(Dispatchers.IO) {
+            val entries = AndroidStorageBridge.get(ctx).listReceivedFiles(rootUri)
+            withContext(Dispatchers.Main) {
+                result.success(entries)
+            }
+        }
+    }
+
+    private fun deleteScopedEntryInternal(uri: String, result: Result) {
+        val ctx = context ?: run {
+            result.success(false)
+            return
+        }
+        pluginScope.launch(Dispatchers.IO) {
+            val deleted = AndroidStorageBridge.get(ctx).deleteScopedEntry(uri)
+            withContext(Dispatchers.Main) {
+                result.success(deleted)
+            }
+        }
+    }
+
+    private fun saveStagedFileToScopedStorageInternal(
+        sourcePath: String,
+        rootUri: String,
+        preferredFileName: String?,
+        result: Result,
+    ) {
+        val ctx = context ?: run {
+            result.success(null)
+            return
+        }
+        pluginScope.launch(Dispatchers.IO) {
+            val savedUri = AndroidStorageBridge.get(ctx).saveStagedFile(sourcePath, rootUri, preferredFileName)
+            withContext(Dispatchers.Main) {
+                result.success(savedUri)
+            }
+        }
+    }
+
     private fun openFolderInternal(path: String, result: Result) {
         val ctx = context ?: run {
             result.success(false)
@@ -587,14 +674,37 @@ class TransferPlatformPlugin :
         }
         try {
             val extRoot = Environment.getExternalStorageDirectory().absolutePath
-            val docUri = if (path.startsWith(extRoot)) {
-                val rel = path.removePrefix(extRoot).trimStart('/')
-                DocumentsContract.buildDocumentUri(
-                    "com.android.externalstorage.documents",
-                    "primary:$rel"
-                )
-            } else {
-                Uri.parse("content://com.android.externalstorage.documents/document/primary:Download")
+            val docUri = when {
+                ScopedStorageHelper.isMediaStoreRoot(path) -> {
+                    val docId = ScopedStorageHelper.mediaStoreFolderDocumentId(path)
+                        ?: "primary:Download/PeerBolt"
+                    DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", docId)
+                }
+                ScopedStorageHelper.isSafTreeRoot(path) -> {
+                    val parsed = Uri.parse(path)
+                    if (DocumentsContract.isTreeUri(parsed)) {
+                        try {
+                            DocumentsContract.buildDocumentUriUsingTree(
+                                parsed,
+                                DocumentsContract.getTreeDocumentId(parsed),
+                            )
+                        } catch (_: Exception) {
+                            parsed
+                        }
+                    } else {
+                        parsed
+                    }
+                }
+                path.startsWith(extRoot) -> {
+                    val rel = path.removePrefix(extRoot).trimStart('/')
+                    DocumentsContract.buildDocumentUri(
+                        "com.android.externalstorage.documents",
+                        "primary:$rel"
+                    )
+                }
+                else -> {
+                    Uri.parse("content://com.android.externalstorage.documents/document/primary:Download")
+                }
             }
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(docUri, DocumentsContract.Document.MIME_TYPE_DIR)

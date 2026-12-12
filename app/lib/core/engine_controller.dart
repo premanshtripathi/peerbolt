@@ -1140,11 +1140,27 @@ class PeerBoltEngineService {
         return existing;
       }
     }
-    final savedPath = await QuickTextHelper.saveStagedFileToDirectory(
-      sourcePath: sourcePath,
-      destDir: _activeDownloadDir,
-      preferredFileName: preferredFileName,
-    );
+    final bool savingToScopedAndroid =
+        Platform.isAndroid && isAndroidScopedStorageUri(_activeDownloadDir);
+    final String savedPath;
+    if (savingToScopedAndroid) {
+      final scopedUri = await PeerBoltPlatformChannel.saveStagedFileToScopedStorage(
+        sourcePath: sourcePath,
+        rootUri: _activeDownloadDir,
+        preferredFileName: preferredFileName,
+      );
+      if (scopedUri == null || scopedUri.isEmpty) {
+        throw StateError('Failed saving staged clipboard file to Android Scoped Storage');
+      }
+      savedPath = scopedUri;
+    } else {
+      savedPath = await QuickTextHelper.saveStagedFileToDirectory(
+        sourcePath: sourcePath,
+        destDir: _activeDownloadDir,
+        preferredFileName: preferredFileName,
+      );
+    }
+    var keepStagedForClipboardUri = false;
     if (session != null) {
       markClipboardSessionSaved(session, savedPath);
       final existingMedia = _recentClipboardMedia[session];
@@ -1162,22 +1178,29 @@ class PeerBoltEngineService {
       final shouldRefreshClipboard = _copiedClipboardImageSessions.contains(session) ||
           (existingMedia?.isImage == true && existingMedia?.autoCopied == true);
       if (shouldRefreshClipboard) {
-        await PeerBoltPlatformChannel.writeClipboardImage(savedPath);
+        if (isAndroidScopedStorageUri(savedPath)) {
+          // Keep the app-private FileProvider backing file until TTL expiry so clipboard paste stays valid.
+          keepStagedForClipboardUri = true;
+        } else {
+          await PeerBoltPlatformChannel.writeClipboardImage(savedPath);
+        }
       }
     }
     // Remove temporary staged copy inside clipboard_pending once moved to PeerBolt/.
-    try {
-      final pendingDir = _bindings.clipboardPendingDir();
-      if (pendingDir.isNotEmpty &&
-          sourcePath.startsWith(pendingDir) &&
-          sourcePath != savedPath) {
-        final staged = File(sourcePath);
-        if (await staged.exists()) {
-          await staged.delete();
+    if (!keepStagedForClipboardUri) {
+      try {
+        final pendingDir = _bindings.clipboardPendingDir();
+        if (pendingDir.isNotEmpty &&
+            sourcePath.startsWith(pendingDir) &&
+            sourcePath != savedPath) {
+          final staged = File(sourcePath);
+          if (await staged.exists()) {
+            await staged.delete();
+          }
         }
-      }
-    } catch (_) {}
-    if (Platform.isAndroid) {
+      } catch (_) {}
+    }
+    if (Platform.isAndroid && !isAndroidScopedStorageUri(savedPath)) {
       unawaited(PeerBoltPlatformChannel.scanMediaFiles([savedPath]));
     }
     return savedPath;
@@ -1185,7 +1208,7 @@ class PeerBoltEngineService {
 
   Future<void> _indexReceivedMediaFiles(int session, String? destDir) async {
     final dirPath = (destDir != null && destDir.isNotEmpty) ? destDir : _activeDownloadDir;
-    if (dirPath.isEmpty) return;
+    if (dirPath.isEmpty || isAndroidScopedStorageUri(dirPath)) return;
     try {
       final dir = Directory(dirPath);
       if (!await dir.exists()) return;
@@ -3006,10 +3029,18 @@ class PeerBoltEngineService {
           final dir = rec?.destDir ?? _sessionDestDirs[ev.session] ?? _activeDownloadDir;
           final names = rec?.fileNames ?? _sessionFileNames[ev.session] ?? const <String>[];
           if (dir.isNotEmpty && names.length == 1) {
-            final candidate = '$dir${Platform.pathSeparator}${names.first}';
-            if (await File(candidate).exists()) {
-              unawaited(PeerBoltPlatformChannel.openFile(candidate));
-              break;
+            if (Platform.isAndroid && isAndroidScopedStorageUri(dir)) {
+              final opened = await PeerBoltPlatformChannel.openScopedFile(
+                rootUri: dir,
+                relativePath: names.first,
+              );
+              if (opened) break;
+            } else {
+              final candidate = '$dir${Platform.pathSeparator}${names.first}';
+              if (await File(candidate).exists()) {
+                unawaited(PeerBoltPlatformChannel.openFile(candidate));
+                break;
+              }
             }
           }
           if (dir.isNotEmpty) {

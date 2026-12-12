@@ -1,7 +1,9 @@
 package `in`.premansh.peerbolt
 
 import android.content.ContentResolver
+import android.content.ContentUris
 import android.content.ContentValues
+import android.webkit.MimeTypeMap
 import android.content.Context
 import android.net.Uri
 import android.os.Build
@@ -19,6 +21,8 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * Pure-Kotlin URI/path validation helpers for Scoped Storage (100% JVM unit-testable).
  */
+typealias ScopedFileMap = Map<String, Any>
+
 object ScopedStorageHelper {
     const val DEFAULT_MEDIASTORE_ROOT = "mediastore://Download/PeerBolt"
     const val MEDIASTORE_PREFIX = "mediastore://"
@@ -32,6 +36,17 @@ object ScopedStorageHelper {
     fun isMediaStoreRoot(rootUri: String): Boolean = rootUri.trim().startsWith(MEDIASTORE_PREFIX)
 
     fun isSafTreeRoot(rootUri: String): Boolean = rootUri.trim().startsWith(CONTENT_PREFIX)
+
+    fun isContentUri(path: String): Boolean = path.trim().startsWith(CONTENT_PREFIX)
+
+    /**
+     * Maps a `mediastore://Download/PeerBolt` virtual URI to the Android external-storage
+     * DocumentsUI document ID (`primary:Download/PeerBolt`) for opening the folder directly.
+     */
+    fun mediaStoreFolderDocumentId(rootUri: String): String? {
+        val baseRel = parseMediaStoreBaseRelativePath(rootUri) ?: return null
+        return "primary:$baseRel"
+    }
 
     /**
      * Validates that a SAF tree URI belongs to a local seekable storage provider
@@ -135,6 +150,8 @@ class AndroidStorageBridge private constructor(private val appContext: Context) 
 
         @JvmStatic
         private external fun nativeRegisterBridge(bridge: AndroidStorageBridge)
+
+        fun get(context: Context): AndroidStorageBridge = register(context)
 
         fun register(context: Context): AndroidStorageBridge {
             val existing = instance
@@ -357,6 +374,288 @@ class AndroidStorageBridge private constructor(private val appContext: Context) 
         } catch (e: Exception) {
             Log.w(TAG, "deletePartial($partName) warning: ${e.message}")
             true
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Post-receive UX helpers (open file, list received files, delete, save clip)
+    // -----------------------------------------------------------------------
+
+    fun resolveCompletedUri(rootUri: String, relativePath: String): Uri? {
+        return try {
+            val (parents, fileName) = ScopedStorageHelper.splitRelativePath(relativePath) ?: return null
+            if (ScopedStorageHelper.isMediaStoreRoot(rootUri)) {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+                val baseRel = ScopedStorageHelper.parseMediaStoreBaseRelativePath(rootUri) ?: return null
+                val relDir = ScopedStorageHelper.buildMediaStoreRelativePath(baseRel, parents)
+                val relDirSlash = if (relDir.endsWith("/")) relDir else "$relDir/"
+                val selection =
+                    "${MediaStore.Downloads.DISPLAY_NAME} = ? AND (${MediaStore.Downloads.RELATIVE_PATH} = ? OR ${MediaStore.Downloads.RELATIVE_PATH} = ?) AND ${MediaStore.Downloads.IS_PENDING} = 0"
+                val args = arrayOf(fileName, relDirSlash, relDir)
+                appContext.contentResolver.query(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    arrayOf(MediaStore.Downloads._ID),
+                    selection,
+                    args,
+                    "${MediaStore.Downloads.DATE_MODIFIED} DESC",
+                )?.use { c ->
+                    if (c.moveToFirst()) {
+                        return ContentUris.withAppendedId(
+                            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                            c.getLong(0),
+                        )
+                    }
+                }
+                return null
+            }
+            if (ScopedStorageHelper.isSafTreeRoot(rootUri)) {
+                val treeUri = Uri.parse(rootUri)
+                if (!ScopedStorageHelper.isSupportedSafAuthority(treeUri.authority)) return null
+                val parentDocId = resolveSafDirDocIdIfExists(treeUri, parents) ?: return null
+                val childDocId = findChildDocumentId(treeUri, parentDocId, fileName) ?: return null
+                return DocumentsContract.buildDocumentUriUsingTree(treeUri, childDocId)
+            }
+            null
+        } catch (e: Exception) {
+            Log.w(TAG, "resolveCompletedUri($rootUri, $relativePath) failed: ${e.message}")
+            null
+        }
+    }
+
+    fun listReceivedFiles(rootUri: String): List<ScopedFileMap> {
+        return try {
+            if (ScopedStorageHelper.isMediaStoreRoot(rootUri)) {
+                listMediaStoreReceivedFiles(rootUri)
+            } else if (ScopedStorageHelper.isSafTreeRoot(rootUri)) {
+                listSafReceivedFiles(Uri.parse(rootUri))
+            } else {
+                emptyList()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "listReceivedFiles($rootUri) failed: ${e.message}")
+            emptyList()
+        }
+    }
+
+    private fun listMediaStoreReceivedFiles(rootUri: String): List<ScopedFileMap> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return emptyList()
+        val baseRel = ScopedStorageHelper.parseMediaStoreBaseRelativePath(rootUri) ?: return emptyList()
+        val baseSlash = "$baseRel/"
+        val projection = arrayOf(
+            MediaStore.Downloads._ID,
+            MediaStore.Downloads.DISPLAY_NAME,
+            MediaStore.Downloads.RELATIVE_PATH,
+            MediaStore.Downloads.SIZE,
+            MediaStore.Downloads.DATE_MODIFIED,
+        )
+        val selection =
+            "${MediaStore.Downloads.IS_PENDING} = 0 AND (${MediaStore.Downloads.RELATIVE_PATH} = ? OR ${MediaStore.Downloads.RELATIVE_PATH} = ? OR ${MediaStore.Downloads.RELATIVE_PATH} LIKE ?)"
+        val args = arrayOf(baseSlash, baseRel, "$baseSlash%")
+
+        val items = mutableListOf<ScopedFileMap>()
+        val topFolders = mutableMapOf<String, Long>()
+
+        appContext.contentResolver.query(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            projection,
+            selection,
+            args,
+            "${MediaStore.Downloads.DATE_MODIFIED} DESC",
+        )?.use { c ->
+            while (c.moveToNext()) {
+                val id = c.getLong(0)
+                val name = c.getString(1) ?: continue
+                if (name.endsWith(".part") || name.endsWith(".pbpart") || name == ".peerbolt.journal") {
+                    continue
+                }
+                val relPath = (c.getString(2) ?: "").trim('/')
+                val size = c.getLong(3).coerceAtLeast(0L)
+                val modifiedMs = (c.getLong(4).coerceAtLeast(0L)) * 1000L
+
+                if (relPath == baseRel) {
+                    val uri = ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id)
+                    items.add(
+                        mapOf(
+                            "name" to name,
+                            "path" to uri.toString(),
+                            "isDir" to false,
+                            "sizeBytes" to size,
+                            "modifiedMs" to modifiedMs,
+                        ),
+                    )
+                } else if (relPath.startsWith(baseSlash)) {
+                    val sub = relPath.removePrefix(baseSlash)
+                    val topFolder = sub.substringBefore('/')
+                    if (topFolder.isNotEmpty()) {
+                        val prev = topFolders[topFolder] ?: 0L
+                        if (modifiedMs > prev) topFolders[topFolder] = modifiedMs
+                    }
+                }
+            }
+        }
+
+        for ((folderName, modifiedMs) in topFolders) {
+            items.add(
+                mapOf(
+                    "name" to folderName,
+                    "path" to "${rootUri.trimEnd('/')}/$folderName",
+                    "isDir" to true,
+                    "sizeBytes" to 0L,
+                    "modifiedMs" to modifiedMs,
+                ),
+            )
+        }
+        return items.sortedByDescending { (it["modifiedMs"] as? Long) ?: 0L }
+    }
+
+    private fun listSafReceivedFiles(treeUri: Uri): List<ScopedFileMap> {
+        if (!ScopedStorageHelper.isSupportedSafAuthority(treeUri.authority)) return emptyList()
+        val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, rootDocId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+        )
+        val items = mutableListOf<ScopedFileMap>()
+        appContext.contentResolver.query(childrenUri, projection, null, null, null)?.use { c ->
+            while (c.moveToNext()) {
+                val docId = c.getString(0) ?: continue
+                val name = c.getString(1) ?: continue
+                if (name.endsWith(".part") || name.endsWith(".pbpart") || name == ".peerbolt.journal") {
+                    continue
+                }
+                val mime = c.getString(2) ?: ""
+                val isDir = mime == DocumentsContract.Document.MIME_TYPE_DIR
+                val size = if (isDir) 0L else c.getLong(3).coerceAtLeast(0L)
+                val modifiedMs = c.getLong(4).coerceAtLeast(0L)
+                val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                items.add(
+                    mapOf(
+                        "name" to name,
+                        "path" to docUri.toString(),
+                        "isDir" to isDir,
+                        "sizeBytes" to size,
+                        "modifiedMs" to modifiedMs,
+                    ),
+                )
+            }
+        }
+        return items.sortedByDescending { (it["modifiedMs"] as? Long) ?: 0L }
+    }
+
+    fun deleteScopedEntry(uriOrScopedPath: String): Boolean {
+        return try {
+            val trimmed = uriOrScopedPath.trim()
+            if (ScopedStorageHelper.isMediaStoreRoot(trimmed)) {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+                val rel = ScopedStorageHelper.parseMediaStoreBaseRelativePath(trimmed) ?: return false
+                val relSlash = "$rel/"
+                val selection =
+                    "${MediaStore.Downloads.RELATIVE_PATH} = ? OR ${MediaStore.Downloads.RELATIVE_PATH} = ? OR ${MediaStore.Downloads.RELATIVE_PATH} LIKE ?"
+                val args = arrayOf(relSlash, rel, "$relSlash%")
+                appContext.contentResolver.delete(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    selection,
+                    args,
+                ) >= 0
+            } else if (ScopedStorageHelper.isContentUri(trimmed)) {
+                val uri = Uri.parse(trimmed)
+                if (uri.authority == MediaStore.AUTHORITY) {
+                    appContext.contentResolver.delete(uri, null, null) > 0
+                } else {
+                    DocumentsContract.deleteDocument(appContext.contentResolver, uri)
+                }
+            } else {
+                false
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "deleteScopedEntry($uriOrScopedPath) failed: ${e.message}")
+            false
+        }
+    }
+
+    fun saveStagedFile(sourcePath: String, rootUri: String, preferredFileName: String?): String? {
+        return try {
+            val srcFile = File(sourcePath)
+            if (!srcFile.exists() || !srcFile.isFile) return null
+            val rawName = (preferredFileName?.takeIf { it.isNotBlank() } ?: srcFile.name)
+                .replace('/', '_')
+                .replace('\\', '_')
+                .trim()
+                .ifEmpty { "clipboard_item" }
+
+            val dot = rawName.lastIndexOf('.')
+            val stem = if (dot > 0) rawName.substring(0, dot) else rawName
+            val ext = if (dot > 0) rawName.substring(dot) else ""
+            var finalName = rawName
+            var suffix = 1
+            while (fileMetadata(rootUri, finalName) != null && suffix <= 500) {
+                finalName = "$stem ($suffix)$ext"
+                suffix++
+            }
+
+            val extNoDot = ext.removePrefix(".").lowercase()
+            val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extNoDot)
+                ?: "application/octet-stream"
+            val resolver = appContext.contentResolver
+
+            if (ScopedStorageHelper.isMediaStoreRoot(rootUri)) {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+                val baseRel = ScopedStorageHelper.parseMediaStoreBaseRelativePath(rootUri) ?: return null
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, finalName)
+                    put(MediaStore.Downloads.RELATIVE_PATH, baseRel)
+                    put(MediaStore.Downloads.MIME_TYPE, mime)
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
+                try {
+                    resolver.openOutputStream(uri)?.use { out ->
+                        srcFile.inputStream().use { inp -> inp.copyTo(out, 256 * 1024) }
+                    } ?: run {
+                        resolver.delete(uri, null, null)
+                        return null
+                    }
+                    val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+                    resolver.update(uri, done, null, null)
+                    return uri.toString()
+                } catch (e: Exception) {
+                    try {
+                        resolver.delete(uri, null, null)
+                    } catch (_: Exception) {
+                    }
+                    throw e
+                }
+            } else if (ScopedStorageHelper.isSafTreeRoot(rootUri)) {
+                val treeUri = Uri.parse(rootUri)
+                if (!ScopedStorageHelper.isSupportedSafAuthority(treeUri.authority)) return null
+                val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+                val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId)
+                val docUri = DocumentsContract.createDocument(resolver, parentUri, mime, finalName)
+                    ?: return null
+                try {
+                    resolver.openOutputStream(docUri)?.use { out ->
+                        srcFile.inputStream().use { inp -> inp.copyTo(out, 256 * 1024) }
+                    } ?: run {
+                        DocumentsContract.deleteDocument(resolver, docUri)
+                        return null
+                    }
+                    return docUri.toString()
+                } catch (e: Exception) {
+                    try {
+                        DocumentsContract.deleteDocument(resolver, docUri)
+                    } catch (_: Exception) {
+                    }
+                    throw e
+                }
+            }
+            null
+        } catch (e: Exception) {
+            Log.e(TAG, "saveStagedFile($sourcePath -> $rootUri) failed", e)
+            null
         }
     }
 

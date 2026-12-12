@@ -864,23 +864,45 @@ class _ReceivedFilesTabState extends ConsumerState<_ReceivedFilesTab> {
     if (mounted) setState(() => _loading = true);
     final items = <_ReceivedEntry>[];
     try {
-      final dir = Directory(dirPath);
-      if (await dir.exists()) {
-        await for (final entity in dir.list(followLinks: false)) {
-          final name = entity.path.split(Platform.pathSeparator).last;
-          if (name.startsWith('.') || name.endsWith('.part')) continue;
-          final stat = await entity.stat();
+      if (PeerBoltEngineService.isAndroidScopedStorageUri(dirPath)) {
+        final scopedEntries = await PeerBoltPlatformChannel.listScopedReceivedFiles(dirPath);
+        for (final entry in scopedEntries) {
+          final name = (entry['name'] as String?) ?? '';
+          final path = (entry['path'] as String?) ?? '';
+          if (name.isEmpty || path.isEmpty) continue;
+          final isDir = entry['isDir'] == true;
+          final sizeBytes = (entry['sizeBytes'] as num?)?.toInt() ?? 0;
+          final modifiedMs = (entry['modifiedMs'] as num?)?.toInt() ?? 0;
           items.add(
             _ReceivedEntry(
-              path: entity.path,
+              path: path,
               name: name,
-              isDir: entity is Directory,
-              sizeBytes: stat.size,
-              modified: stat.modified,
+              isDir: isDir,
+              sizeBytes: sizeBytes,
+              modified: DateTime.fromMillisecondsSinceEpoch(modifiedMs),
             ),
           );
         }
         items.sort((a, b) => b.modified.compareTo(a.modified));
+      } else {
+        final dir = Directory(dirPath);
+        if (await dir.exists()) {
+          await for (final entity in dir.list(followLinks: false)) {
+            final name = entity.path.split(Platform.pathSeparator).last;
+            if (name.startsWith('.') || name.endsWith('.part')) continue;
+            final stat = await entity.stat();
+            items.add(
+              _ReceivedEntry(
+                path: entity.path,
+                name: name,
+                isDir: entity is Directory,
+                sizeBytes: stat.size,
+                modified: stat.modified,
+              ),
+            );
+          }
+          items.sort((a, b) => b.modified.compareTo(a.modified));
+        }
       }
     } catch (e) {
       debugPrint('Failed listing received files in $dirPath: $e');
@@ -960,7 +982,12 @@ class _ReceivedFilesTabState extends ConsumerState<_ReceivedFilesTab> {
     if (ok != true) return;
 
     try {
-      if (entry.isDir) {
+      if (PeerBoltEngineService.isAndroidScopedStorageUri(entry.path)) {
+        final deleted = await PeerBoltPlatformChannel.deleteScopedEntry(entry.path);
+        if (!deleted) {
+          throw StateError('Unable to delete item in Android Scoped Storage');
+        }
+      } else if (entry.isDir) {
         await Directory(entry.path).delete(recursive: true);
       } else {
         await File(entry.path).delete();
@@ -1033,7 +1060,9 @@ class _ReceivedFilesTabState extends ConsumerState<_ReceivedFilesTab> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          _loadedDir.isNotEmpty ? _loadedDir : 'Receive folder',
+                          _loadedDir.isNotEmpty
+                              ? PeerBoltEngineService.formatDisplayDownloadDir(_loadedDir)
+                              : 'Receive folder',
                           style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
@@ -1060,7 +1089,9 @@ class _ReceivedFilesTabState extends ConsumerState<_ReceivedFilesTab> {
                         ),
                       ),
                       const Spacer(),
-                      if (Platform.isAndroid && _entries.isNotEmpty)
+                      if (Platform.isAndroid &&
+                          _entries.isNotEmpty &&
+                          !PeerBoltEngineService.isAndroidScopedStorageUri(_loadedDir))
                         TextButton.icon(
                           icon: const Icon(Icons.photo_library_outlined, size: 16),
                           label: Text(context.l10n.activityScanGallery),

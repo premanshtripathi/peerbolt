@@ -8,6 +8,7 @@
     </linearGradient>
   </defs>
   <rect x="4" y="4" width="100" height="100" rx="22" fill="url(#bg)"/>
-  <polygon points="27,40 37,40 47,54 37,68 27,68 37,54" fill="#FFFFFF" fill-opacity="0.72"/>
-  <polygon points="43,35 81,54 43,73 52,54" fill="#FFFFFF"/>
+  <circle cx="35" cy="36" r="5.5" fill="#FFFFFF" fill-opacity="0.72"/>
+  <circle cx="73" cy="72" r="5.5" fill="#FFFFFF" fill-opacity="0.72"/>
+  <polygon points="60,24 35,57 52,57 48,84 73,51 56,51" fill="#FFFFFF"/>
 </svg>

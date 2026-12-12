@@ -16,8 +16,9 @@ SVG_MASTER = """<?xml version="1.0" encoding="UTF-8"?>
     </linearGradient>
   </defs>
   <rect x="4" y="4" width="100" height="100" rx="22" fill="url(#bg)"/>
-  <polygon points="27,40 37,40 47,54 37,68 27,68 37,54" fill="#FFFFFF" fill-opacity="0.72"/>
-  <polygon points="43,35 81,54 43,73 52,54" fill="#FFFFFF"/>
+  <circle cx="35" cy="36" r="5.5" fill="#FFFFFF" fill-opacity="0.72"/>
+  <circle cx="73" cy="72" r="5.5" fill="#FFFFFF" fill-opacity="0.72"/>
+  <polygon points="60,24 35,57 52,57 48,84 73,51 56,51" fill="#FFFFFF"/>
 </svg>
 """
 
@@ -61,10 +62,10 @@ ANDROID_FG_XML = """<?xml version="1.0" encoding="utf-8"?>
     android:viewportHeight="108">
     <path
         android:fillColor="#B8FFFFFF"
-        android:pathData="M27,40 L37,40 L47,54 L37,68 L27,68 L37,54 Z" />
+        android:pathData="M29.5,36 A5.5,5.5 0 1,0 40.5,36 A5.5,5.5 0 1,0 29.5,36 Z M67.5,72 A5.5,5.5 0 1,0 78.5,72 A5.5,5.5 0 1,0 67.5,72 Z" />
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M43,35 L81,54 L43,73 L52,54 Z" />
+        android:pathData="M60,24 L35,57 L52,57 L48,84 L73,51 L56,51 Z" />
 </vector>
 """
 
@@ -76,7 +77,7 @@ ANDROID_MONO_XML = """<?xml version="1.0" encoding="utf-8"?>
     android:viewportHeight="108">
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M27,40 L37,40 L47,54 L37,68 L27,68 L37,54 Z M43,35 L81,54 L43,73 L52,54 Z" />
+        android:pathData="M29.5,36 A5.5,5.5 0 1,0 40.5,36 A5.5,5.5 0 1,0 29.5,36 Z M67.5,72 A5.5,5.5 0 1,0 78.5,72 A5.5,5.5 0 1,0 67.5,72 Z M60,24 L35,57 L52,57 L48,84 L73,51 L56,51 Z" />
 </vector>
 """
 
@@ -88,7 +89,7 @@ ANDROID_STAT_NOTIF_XML = """<?xml version="1.0" encoding="utf-8"?>
     android:viewportHeight="24">
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M2.5,6.8 L6.1,6.8 L9.6,12 L6.1,17.2 L2.5,17.2 L6.0,12 Z M8.5,5.0 L22.0,12 L8.5,19.0 L11.7,12 Z" />
+        android:pathData="M4.5,6.5 A1.7,1.7 0 1,0 7.9,6.5 A1.7,1.7 0 1,0 4.5,6.5 Z M16.1,17.5 A1.7,1.7 0 1,0 19.5,17.5 A1.7,1.7 0 1,0 16.1,17.5 Z M13.8,2.9 L6.2,12.9 L11.4,12.9 L10.2,21.1 L17.8,11.1 L12.6,11.1 Z" />
 </vector>
 """
 
@@ -140,16 +141,21 @@ def render_icon(size: int, margin_frac: float = 0.04, radius_frac: float = 0.22)
     def pt(vx: float, vy: float) -> tuple[float, float]:
         return (ox + vx * scale, oy + vy * scale)
 
+    def circle_box(cx: float, cy: float, r: float) -> list[float]:
+        x0, y0 = pt(cx - r, cy - r)
+        x1, y1 = pt(cx + r, cy + r)
+        return [x0, y0, x1, y1]
+
     overlay = Image.new("RGBA", (ss, ss), (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
 
-    # Rear speed chevron (72% white)
-    rear = [pt(27, 40), pt(37, 40), pt(47, 54), pt(37, 68), pt(27, 68), pt(37, 54)]
-    draw.polygon(rear, fill=(255, 255, 255, 184))
+    # Two opposing peer nodes (72% white)
+    draw.ellipse(circle_box(35, 36, 5.5), fill=(255, 255, 255, 184))
+    draw.ellipse(circle_box(73, 72, 5.5), fill=(255, 255, 255, 184))
 
-    # Front forward-send arrow (100% white)
-    front = [pt(43, 35), pt(81, 54), pt(43, 73), pt(52, 54)]
-    draw.polygon(front, fill=(255, 255, 255, 255))
+    # Central PeerBolt lightning emblem (100% white)
+    bolt = [pt(60, 24), pt(35, 57), pt(52, 57), pt(48, 84), pt(73, 51), pt(56, 51)]
+    draw.polygon(bolt, fill=(255, 255, 255, 255))
 
     composed = Image.alpha_composite(canvas, overlay)
     return composed.resize((size, size), Image.Resampling.LANCZOS)

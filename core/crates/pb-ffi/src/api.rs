@@ -1114,6 +1114,78 @@ impl FfiEngine {
         dest_dir: String,
     ) -> Result<Vec<FfiPartialTransfer>, FfiCoreError> {
         let dest_path = Path::new(&dest_dir);
+        if pb_storage::is_scoped_storage_root(dest_path) {
+            let Some(backend) = pb_storage::active_scoped_storage_backend() else {
+                return Ok(Vec::new());
+            };
+            let entries = backend.list_partials(&dest_dir).map_err(|e| FfiCoreError {
+                code: "STORAGE_ERR".into(),
+                wire_code: None,
+                retryable: false,
+                message_key: "error.storage".into(),
+                detail: Some(e.to_string()),
+            })?;
+            let journal_path =
+                pb_core::engine::resolve_journal_path(dest_path, &self.data_dir.join("journals"));
+            let journal_state = if journal_path.exists() {
+                Journal::replay(&journal_path).ok()
+            } else {
+                None
+            };
+            let mut out: Vec<FfiPartialTransfer> = entries
+                .into_iter()
+                .map(|e| {
+                    let orig_name = e
+                        .file_name
+                        .strip_suffix(".part")
+                        .or_else(|| e.file_name.strip_suffix(".pbpart"))
+                        .unwrap_or(&e.file_name)
+                        .to_string();
+                    let bytes_total = e.bytes_on_disk;
+                    let total_segments = if bytes_total == 0 {
+                        0
+                    } else {
+                        bytes_total.div_ceil(SEGMENT_LEN) as u32
+                    };
+                    let mut completed_segments = 0;
+                    let mut file_key_hex = String::new();
+
+                    #[cfg(unix)]
+                    if let Some(ref jstate) = journal_state {
+                        if let Ok(Some(fd)) = backend.open_existing_part_fd(&dest_dir, &e.file_name)
+                        {
+                            if fd >= 0 {
+                                use std::os::unix::io::FromRawFd;
+                                // SAFETY: `open_existing_part_fd` transfers exclusive ownership of `fd`.
+                                let part_file = unsafe { std::fs::File::from_raw_fd(fd) };
+                                if let Some((k, count)) =
+                                    jstate.match_part_file(&part_file, bytes_total)
+                                {
+                                    completed_segments = count.min(total_segments);
+                                    file_key_hex = to_hex(&k);
+                                }
+                            }
+                        }
+                    }
+
+                    if file_key_hex.is_empty() {
+                        let key = compute_file_key(&[0u8; 16], &orig_name, bytes_total, 0);
+                        file_key_hex = to_hex(&key);
+                    }
+
+                    FfiPartialTransfer {
+                        file_key_hex,
+                        file_name: orig_name,
+                        part_path: e.file_name,
+                        completed_segments,
+                        total_segments,
+                        bytes_total,
+                    }
+                })
+                .collect();
+            out.sort_by(|a, b| a.file_name.cmp(&b.file_name));
+            return Ok(out);
+        }
         if !dest_path.exists() || !dest_path.is_dir() {
             return Ok(Vec::new());
         }
@@ -1219,6 +1291,37 @@ impl FfiEngine {
         dest_dir: String,
         part_file_name: String,
     ) -> Result<(), FfiCoreError> {
+        let dest_path = Path::new(&dest_dir);
+        if pb_storage::is_scoped_storage_root(dest_path) {
+            let backend =
+                pb_storage::active_scoped_storage_backend().ok_or_else(|| FfiCoreError {
+                    code: "STORAGE_ERR".into(),
+                    wire_code: None,
+                    retryable: false,
+                    message_key: "error.storage".into(),
+                    detail: Some("Android Scoped Storage bridge is not registered".into()),
+                })?;
+            backend
+                .delete_partial(&dest_dir, &part_file_name)
+                .map_err(|e| FfiCoreError {
+                    code: "STORAGE_ERR".into(),
+                    wire_code: None,
+                    retryable: false,
+                    message_key: "error.storage".into(),
+                    detail: Some(e.to_string()),
+                })?;
+            let remaining = backend.list_partials(&dest_dir).unwrap_or_default();
+            if remaining.is_empty() {
+                let journal_path = pb_core::engine::resolve_journal_path(
+                    dest_path,
+                    &self.data_dir.join("journals"),
+                );
+                if journal_path.exists() {
+                    let _ = std::fs::remove_file(&journal_path);
+                }
+            }
+            return Ok(());
+        }
         let invalid_err = || FfiCoreError {
             code: "INVALID_PATH".into(),
             wire_code: None,

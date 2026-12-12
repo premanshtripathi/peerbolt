@@ -2403,12 +2403,57 @@ fn has_any_part_files_recursive(dir: &std::path::Path, depth: usize) -> bool {
     false
 }
 
+/// Resolves the transfer resume journal path for `dest_dir`.
+///
+/// For virtual Android Scoped Storage roots (`mediastore://...` / `content://...`),
+/// stores the journal in app-private `scoped_journal_dir` so public folders never get
+/// hidden `.peerbolt.journal` files.
+pub fn resolve_journal_path(
+    dest_dir: &std::path::Path,
+    scoped_journal_dir: &std::path::Path,
+) -> PathBuf {
+    if pb_storage::is_scoped_storage_root(dest_dir) {
+        let _ = std::fs::create_dir_all(scoped_journal_dir);
+        let hash = blake3::hash(dest_dir.to_string_lossy().as_bytes());
+        let hex_prefix = &hash.to_hex()[..16];
+        scoped_journal_dir.join(format!("scoped_{hex_prefix}.peerbolt.journal"))
+    } else {
+        dest_dir.join(".peerbolt.journal")
+    }
+}
+
 /// Removes `.peerbolt.journal` from `dest_dir` when zero `.part` files remain recursively.
 pub(crate) fn cleanup_orphan_journal_if_no_parts(dest_dir: &std::path::Path) {
+    if pb_storage::is_scoped_storage_root(dest_dir) {
+        return;
+    }
     if !has_any_part_files_recursive(dest_dir, 0) {
         let journal_path = dest_dir.join(".peerbolt.journal");
         if journal_path.exists() {
             let _ = std::fs::remove_file(&journal_path);
+        }
+    }
+}
+
+/// Removes an app-private scoped journal file when zero partial transfers remain under `dest_dir`.
+pub(crate) fn cleanup_orphan_scoped_journal(
+    dest_dir: &std::path::Path,
+    scoped_journal_dir: &std::path::Path,
+) {
+    if !pb_storage::is_scoped_storage_root(dest_dir) {
+        cleanup_orphan_journal_if_no_parts(dest_dir);
+        return;
+    }
+    let Some(uri) = dest_dir.to_str() else {
+        return;
+    };
+    let has_parts = pb_storage::active_scoped_storage_backend()
+        .and_then(|b| b.list_partials(uri).ok())
+        .is_some_and(|list| !list.is_empty());
+    if !has_parts {
+        let jpath = resolve_journal_path(dest_dir, scoped_journal_dir);
+        if jpath.exists() {
+            let _ = std::fs::remove_file(&jpath);
         }
     }
 }

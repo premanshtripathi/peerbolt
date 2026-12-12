@@ -383,6 +383,44 @@ class PeerBoltEngineService {
     return trimmed.replaceFirst(RegExp(r'[/\\]+$'), '');
   }
 
+  /// Returns true when [path] is a virtual Android Scoped Storage root URI
+  /// (`mediastore://...` or persistent SAF `content://...`).
+  static bool isAndroidScopedStorageUri(String path) {
+    final trimmed = path.trim();
+    return trimmed.startsWith('mediastore://') || trimmed.startsWith('content://');
+  }
+
+  /// Formats a raw download destination (POSIX path, `mediastore://`, or SAF `content://` URI)
+  /// into a clean user-facing folder label for Settings and Onboarding.
+  static String formatDisplayDownloadDir(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return 'Loading...';
+    if (trimmed.startsWith('mediastore://')) {
+      final rest = trimmed.substring('mediastore://'.length).replaceFirst(RegExp(r'^/+'), '');
+      if (rest.startsWith('Download/')) {
+        return 'Downloads/${rest.substring('Download/'.length)}';
+      }
+      return rest.isNotEmpty ? rest : 'Downloads/PeerBolt';
+    }
+    if (trimmed.startsWith('content://')) {
+      final idx = trimmed.indexOf('/tree/');
+      if (idx >= 0) {
+        final encoded = trimmed.substring(idx + '/tree/'.length);
+        final decoded = Uri.decodeComponent(encoded);
+        final colon = decoded.indexOf(':');
+        if (colon >= 0) {
+          final vol = decoded.substring(0, colon);
+          final rel = decoded.substring(colon + 1);
+          final prefix = vol.toLowerCase() == 'primary' ? 'Internal Storage' : vol;
+          return rel.isEmpty ? prefix : '$prefix/$rel';
+        }
+        return decoded;
+      }
+      return 'Selected Android Folder';
+    }
+    return trimmed;
+  }
+
   /// Returns true when [path] points to an Android app-private or temp fallback
   /// directory that should migrate to `/storage/emulated/0/Download/PeerBolt`
   /// once public storage access is granted.
@@ -411,6 +449,14 @@ class PeerBoltEngineService {
     final isStaleAndroidPrivate = isAndroid &&
         isAndroidAppPrivatePath(cleanSaved) &&
         !isAndroidAppPrivatePath(cleanDefault);
+    // Standardized Android 10+ builds use Scoped Storage (`mediastore://` / `content://`);
+    // migrate legacy POSIX paths saved from earlier dev installs to `mediastore://Download/PeerBolt`.
+    final isLegacyPosixOnScopedAndroid = isAndroid &&
+        isAndroidScopedStorageUri(cleanDefault) &&
+        !isAndroidScopedStorageUri(cleanSaved);
+    if (isLegacyPosixOnScopedAndroid) {
+      return cleanDefault;
+    }
     final isStaleMacSandbox = isMacOS &&
         cleanSaved.contains('/Library/Containers/') &&
         !cleanDefault.contains('/Library/Containers/');
@@ -1318,6 +1364,10 @@ class PeerBoltEngineService {
     try {
       String dir;
       if (Platform.isAndroid) {
+        final scopedDefault = await PeerBoltPlatformChannel.getDefaultScopedDownloadUri();
+        if (scopedDefault != null && scopedDefault.isNotEmpty) {
+          return scopedDefault;
+        }
         final hasPerm = await PeerBoltPlatformChannel.hasStoragePermission();
         final publicDir = await PeerBoltPlatformChannel.getPublicDownloadsDir();
         if (hasPerm && publicDir != null && publicDir.isNotEmpty) {
@@ -1665,12 +1715,16 @@ class PeerBoltEngineService {
     );
 
     if (targetDir != _defaultDownloadDir) {
-      try {
-        await Directory(targetDir).create(recursive: true);
+      if (isAndroidScopedStorageUri(targetDir)) {
         _activeDownloadDir = targetDir;
-      } catch (_) {
-        _activeDownloadDir = _defaultDownloadDir;
-        _downloadDirBookmark = null;
+      } else {
+        try {
+          await Directory(targetDir).create(recursive: true);
+          _activeDownloadDir = targetDir;
+        } catch (_) {
+          _activeDownloadDir = _defaultDownloadDir;
+          _downloadDirBookmark = null;
+        }
       }
     } else {
       _activeDownloadDir = _defaultDownloadDir;
@@ -3295,6 +3349,17 @@ class PeerBoltEngineService {
         await Directory(dir).create(recursive: true);
       }
       return (true, dir);
+    }
+    if (isAndroidScopedStorageUri(_activeDownloadDir)) {
+      return (true, _activeDownloadDir);
+    }
+    final scopedDefault = await PeerBoltPlatformChannel.getDefaultScopedDownloadUri();
+    if (scopedDefault != null && scopedDefault.isNotEmpty) {
+      _defaultDownloadDir = scopedDefault;
+      if (!isAndroidScopedStorageUri(_activeDownloadDir)) {
+        _activeDownloadDir = scopedDefault;
+      }
+      return (true, _activeDownloadDir);
     }
     if (await PeerBoltPlatformChannel.hasStoragePermission()) {
       final publicRaw = await PeerBoltPlatformChannel.getPublicDownloadsDir();

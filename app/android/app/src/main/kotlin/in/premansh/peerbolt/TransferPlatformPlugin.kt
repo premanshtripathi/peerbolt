@@ -219,6 +219,7 @@ class TransferPlatformPlugin :
         setupNetworkCallback(ctx)
         clearPickerFallbackCacheInternal(ctx)
         ensureNotificationChannelsInternal(ctx)
+        AndroidStorageBridge.register(ctx)
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
@@ -237,6 +238,13 @@ class TransferPlatformPlugin :
         when (call.method) {
             "acquireMulticastLock" -> acquireMulticastLockInternal(result)
             "isAllFilesAccessBuildEnabled" -> result.success(BuildConfig.ALL_FILES_ACCESS_ENABLED)
+            "getDefaultScopedDownloadUri" -> {
+                if (!BuildConfig.ALL_FILES_ACCESS_ENABLED && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    result.success(ScopedStorageHelper.DEFAULT_MEDIASTORE_ROOT)
+                } else {
+                    result.success(null)
+                }
+            }
             "scanQrCode" -> scanQrCodeInternal(
                 title = call.argument<String>("title"),
                 hint = call.argument<String>("hint"),
@@ -1597,7 +1605,12 @@ class TransferPlatformPlugin :
         pendingDirPickResult = result
 
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+            )
         }
         act.startActivityForResult(intent, 9003)
     }
@@ -1675,11 +1688,27 @@ class TransferPlatformPlugin :
         if (requestCode == 9003) {
             val res = pendingDirPickResult ?: return true
             pendingDirPickResult = null
-            if (resultCode != Activity.RESULT_OK || data?.data == null) {
+            val treeUri = data?.data
+            if (resultCode != Activity.RESULT_OK || treeUri == null) {
                 res.success(null)
                 return true
             }
-            res.success(resolveTreeUriToPath(data.data!!))
+            if (!BuildConfig.ALL_FILES_ACCESS_ENABLED && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                if (!ScopedStorageHelper.isSupportedSafAuthority(treeUri.authority)) {
+                    android.util.Log.w("PeerBoltPicker", "Rejected non-local SAF authority: ${treeUri.authority}")
+                    res.success(null)
+                    return true
+                }
+                try {
+                    val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    context?.contentResolver?.takePersistableUriPermission(treeUri, flags)
+                } catch (e: Exception) {
+                    android.util.Log.w("PeerBoltPicker", "takePersistableUriPermission failed: ${e.message}")
+                }
+                res.success(treeUri.toString())
+                return true
+            }
+            res.success(resolveTreeUriToPath(treeUri))
             return true
         }
         if (requestCode == 9005) {

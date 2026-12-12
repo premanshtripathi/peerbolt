@@ -228,12 +228,123 @@ impl FileSink for LocalFileSink {
     }
 }
 
-/// Raw file descriptor sink for Android `MediaStore` (Appendix B.1, §8.2).
+/// Lightweight, filesystem-agnostic metadata for collision & idempotency checks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileMetadataLite {
+    /// `true` if the entry is a regular file (not a directory or symlink).
+    pub is_file: bool,
+    /// File length in bytes.
+    pub len: u64,
+    /// Last modification timestamp, when available.
+    pub modified: Option<std::time::SystemTime>,
+}
+
+impl FileMetadataLite {
+    /// Returns `true` if this entry is a regular file.
+    #[must_use]
+    pub fn is_file(&self) -> bool {
+        self.is_file
+    }
+
+    /// Returns the entry length in bytes.
+    #[must_use]
+    pub fn len(&self) -> u64 {
+        self.len
+    }
+
+    /// Returns `true` if the entry has zero bytes.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Returns the entry modification time, or `NotFound` if unavailable.
+    ///
+    /// # Errors
+    /// Returns `std::io::ErrorKind::Unsupported` if the backend does not supply mtime.
+    pub fn modified(&self) -> std::io::Result<std::time::SystemTime> {
+        self.modified.ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::Unsupported, "mtime unavailable")
+        })
+    }
+}
+
+/// Platform-neutral destination storage provider used by the receiver pipeline (§7.6, §8.2).
+///
+/// Implemented by [`LocalDirStorageProvider`] (POSIX / Windows `cap-std` directories) and
+/// [`crate::scoped::ScopedStorageProvider`] (Android `MediaStore.Downloads` & SAF tree URIs).
+pub trait StorageProvider: Send + Sync {
+    /// Destination filesystem capabilities (§7.6).
+    fn fs_caps(&self) -> FsCaps;
+
+    /// Returns available free space in bytes at the destination root.
+    ///
+    /// # Errors
+    /// Returns `StorageError::Io` on probe failure.
+    fn free_space(&self) -> Result<u64, StorageError>;
+
+    /// Returns total volume capacity in bytes at the destination root.
+    ///
+    /// # Errors
+    /// Returns `StorageError::Io` on probe failure.
+    fn total_space(&self) -> Result<u64, StorageError>;
+
+    /// Recursively ensures `rel` directory exists within the destination root.
+    ///
+    /// # Errors
+    /// Returns `StorageError::Io` if directory creation fails.
+    fn create_dir_all(&self, rel: &Path) -> Result<(), StorageError>;
+
+    /// Rejects any symlink component along `rel` inside the destination root.
+    ///
+    /// # Errors
+    /// Returns `StorageError::Io` with `PermissionDenied` if a symlink is encountered.
+    fn reject_symlink_components(&self, rel: &Path) -> Result<(), StorageError>;
+
+    /// Returns `true` if a completed entry already exists at `rel`.
+    fn path_exists(&self, rel: &Path) -> bool;
+
+    /// Returns metadata for an existing entry at `rel`.
+    ///
+    /// # Errors
+    /// Returns `std::io::Error` if the entry does not exist or cannot be queried.
+    fn file_metadata(&self, rel: &Path) -> std::io::Result<FileMetadataLite>;
+
+    /// Opens an existing regular file (e.g. a `.part` file during crash resume) for reading.
+    ///
+    /// # Errors
+    /// Returns `std::io::Error` if the file cannot be opened.
+    fn open_existing_file(&self, rel: &Path) -> std::io::Result<File>;
+
+    /// Creates or re-opens a positional [`FileSink`] for `safe_rel_path`.
+    ///
+    /// # Errors
+    /// Returns `StorageError::Io` on allocation or open failure.
+    fn create_sink(
+        &self,
+        safe_rel_path: &SafeRelativePath,
+        size: u64,
+        resume: bool,
+        durability: DurabilityMode,
+    ) -> Result<Box<dyn FileSink>, StorageError>;
+}
+
+/// Callback invoked when a [`RawFdFileSink`] finalizes with optional mtime restoration.
+#[cfg(unix)]
+pub type RawFdFinalizeCb =
+    Box<dyn FnOnce(Option<i64>) -> Result<PathBuf, StorageError> + Send + Sync>;
+
+/// Callback invoked when a [`RawFdFileSink`] aborts (`keep_partial` controls retention).
+#[cfg(unix)]
+pub type RawFdAbortCb = Box<dyn FnOnce(bool) -> Result<(), StorageError> + Send + Sync>;
+
+/// Raw file descriptor sink for Android `MediaStore` and SAF documents (Appendix B.1, §8.2).
 #[cfg(unix)]
 pub struct RawFdFileSink {
     file: File,
     durability: DurabilityMode,
-    finalize_cb: Option<Box<dyn FnOnce() -> Result<PathBuf, StorageError> + Send + Sync>>,
+    finalize_cb: Option<RawFdFinalizeCb>,
+    abort_cb: Option<RawFdAbortCb>,
 }
 
 #[cfg(unix)]
@@ -248,6 +359,28 @@ impl RawFdFileSink {
         durability: DurabilityMode,
         finalize_cb: Box<dyn FnOnce() -> Result<PathBuf, StorageError> + Send + Sync>,
     ) -> Self {
+        // SAFETY: Upheld by caller.
+        unsafe {
+            Self::from_raw_fd_with_callbacks(
+                fd,
+                durability,
+                Box::new(move |_mtime_ns| finalize_cb()),
+                None,
+            )
+        }
+    }
+
+    /// Creates a sink from an owned raw file descriptor with explicit finalize and abort hooks.
+    ///
+    /// # Safety
+    /// The caller must ensure that `fd` is a valid, open file descriptor,
+    /// and grants exclusive ownership to `RawFdFileSink`.
+    pub unsafe fn from_raw_fd_with_callbacks(
+        fd: std::os::unix::io::RawFd,
+        durability: DurabilityMode,
+        finalize_cb: RawFdFinalizeCb,
+        abort_cb: Option<RawFdAbortCb>,
+    ) -> Self {
         use std::os::unix::io::FromRawFd;
         // SAFETY: The caller guarantees exclusive ownership of the valid file descriptor `fd`.
         let file = unsafe { File::from_raw_fd(fd) };
@@ -255,6 +388,7 @@ impl RawFdFileSink {
             file,
             durability,
             finalize_cb: Some(finalize_cb),
+            abort_cb,
         }
     }
 }
@@ -291,7 +425,7 @@ impl FileSink for RawFdFileSink {
 
     fn finalize(
         mut self: Box<Self>,
-        _mtime_ns: Option<i64>,
+        mtime_ns: Option<i64>,
         _untrusted_quarantine: bool,
     ) -> Result<PathBuf, StorageError> {
         if self.durability != DurabilityMode::Fast {
@@ -300,14 +434,17 @@ impl FileSink for RawFdFileSink {
         drop(self.file);
 
         if let Some(cb) = self.finalize_cb.take() {
-            cb()
+            cb(mtime_ns)
         } else {
             Ok(PathBuf::new())
         }
     }
 
-    fn abort(self: Box<Self>, _keep_partial: bool) -> Result<(), StorageError> {
+    fn abort(mut self: Box<Self>, keep_partial: bool) -> Result<(), StorageError> {
         drop(self.file);
+        if let Some(cb) = self.abort_cb.take() {
+            cb(keep_partial)?;
+        }
         Ok(())
     }
 }
@@ -511,6 +648,59 @@ impl LocalDirStorageProvider {
             case_sensitive,
             normalization_insensitive,
         }
+    }
+}
+
+impl StorageProvider for LocalDirStorageProvider {
+    fn fs_caps(&self) -> FsCaps {
+        LocalDirStorageProvider::fs_caps(self)
+    }
+
+    fn free_space(&self) -> Result<u64, StorageError> {
+        LocalDirStorageProvider::free_space(self)
+    }
+
+    fn total_space(&self) -> Result<u64, StorageError> {
+        LocalDirStorageProvider::total_space(self)
+    }
+
+    fn create_dir_all(&self, rel: &Path) -> Result<(), StorageError> {
+        self.root_dir.create_dir_all(rel).map_err(StorageError::Io)
+    }
+
+    fn reject_symlink_components(&self, rel: &Path) -> Result<(), StorageError> {
+        LocalDirStorageProvider::reject_symlink_components(self, rel)
+    }
+
+    fn path_exists(&self, rel: &Path) -> bool {
+        LocalDirStorageProvider::path_exists(self, rel)
+    }
+
+    fn file_metadata(&self, rel: &Path) -> std::io::Result<FileMetadataLite> {
+        let meta = LocalDirStorageProvider::symlink_metadata(self, rel)?;
+        let modified = meta
+            .modified()
+            .ok()
+            .map(cap_std::time::SystemTime::into_std);
+        Ok(FileMetadataLite {
+            is_file: meta.is_file(),
+            len: meta.len(),
+            modified,
+        })
+    }
+
+    fn open_existing_file(&self, rel: &Path) -> std::io::Result<File> {
+        LocalDirStorageProvider::open_existing_file(self, rel)
+    }
+
+    fn create_sink(
+        &self,
+        safe_rel_path: &SafeRelativePath,
+        size: u64,
+        resume: bool,
+        durability: DurabilityMode,
+    ) -> Result<Box<dyn FileSink>, StorageError> {
+        LocalDirStorageProvider::create_sink(self, safe_rel_path, size, resume, durability)
     }
 }
 

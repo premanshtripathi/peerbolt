@@ -1,0 +1,37 @@
+package `in`.premansh.peerbolt
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AndroidStorageBridgeTest {
+    @Test
+    fun validatesMediaStoreAndSafRoots() {
+        assertTrue(ScopedStorageHelper.isMediaStoreRoot(ScopedStorageHelper.DEFAULT_MEDIASTORE_ROOT))
+        assertEquals(
+            "Download/PeerBolt",
+            ScopedStorageHelper.parseMediaStoreBaseRelativePath(ScopedStorageHelper.DEFAULT_MEDIASTORE_ROOT),
+        )
+        assertNull(ScopedStorageHelper.parseMediaStoreBaseRelativePath("mediastore://../etc/passwd"))
+        assertTrue(ScopedStorageHelper.isSafTreeRoot("content://com.android.externalstorage.documents/tree/primary%3ADocuments"))
+        assertTrue(ScopedStorageHelper.isSupportedSafAuthority("com.android.externalstorage.documents"))
+        assertTrue(ScopedStorageHelper.isSupportedSafAuthority("com.android.providers.downloads.documents"))
+        assertFalse(ScopedStorageHelper.isSupportedSafAuthority("com.google.android.apps.docs.storage"))
+    }
+
+    @Test
+    fun splitsAndBuildsMediaStoreRelativePathsSafely() {
+        val (parents, name) = ScopedStorageHelper.splitRelativePath("Vacation/Day1/photo.jpg")!!
+        assertEquals(listOf("Vacation", "Day1"), parents)
+        assertEquals("photo.jpg", name)
+        assertEquals(
+            "Download/PeerBolt/Vacation/Day1",
+            ScopedStorageHelper.buildMediaStoreRelativePath("Download/PeerBolt", parents),
+        )
+        assertNull(ScopedStorageHelper.splitRelativePath("../escape.txt"))
+        assertEquals("movie.mp4", ScopedStorageHelper.stripPartSuffix("movie.mp4.part"))
+        assertEquals("movie.mp4", ScopedStorageHelper.stripPartSuffix("movie.mp4.pbpart"))
+    }
+}

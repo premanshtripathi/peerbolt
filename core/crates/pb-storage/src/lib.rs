@@ -12,6 +12,7 @@
 pub mod error;
 pub mod journal;
 pub mod sanitize;
+pub mod scoped;
 pub mod sink;
 pub mod source;
 
@@ -25,9 +26,18 @@ pub use sanitize::{
     format_extended_win32_str, to_extended_win32_path, CollisionResolver, SafeRelativePath,
     TargetOsProfile,
 };
+pub use scoped::{
+    active_scoped_storage_backend, clear_scoped_storage_backend, is_scoped_storage_root,
+    is_scoped_storage_uri_str, open_storage_provider, register_scoped_storage_backend,
+    ScopedOpenedSink, ScopedPartialEntry, ScopedStorageBackend, ScopedStorageProvider,
+    CONTENT_URI_SCHEME_PREFIX, MEDIASTORE_SCHEME_PREFIX,
+};
 #[cfg(unix)]
 pub use sink::RawFdFileSink;
-pub use sink::{DurabilityMode, FileSink, LocalDirStorageProvider, LocalFileSink};
+pub use sink::{
+    DurabilityMode, FileMetadataLite, FileSink, LocalDirStorageProvider, LocalFileSink,
+    StorageProvider,
+};
 pub use source::{
     get_mtime_ns, is_ignored_filename, sanitize_virtual_filename, PackReadOutcome, SourceBacking,
     SourceInput, SourceReader, SourceScanResult, SourceScanner, DEFAULT_IGNORE_NAMES,

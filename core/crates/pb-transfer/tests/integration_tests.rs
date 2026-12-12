@@ -1193,3 +1193,222 @@ async fn test_receiver_rejects_manifest_exceeding_final_offer_bytes_e2() {
         "expected WireErrorCode::Limit on manifest byte inflation, got: {err:?}"
     );
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn test_end_to_end_scoped_storage_provider_zero_copy_transfer() {
+    use pb_storage::scoped::{
+        ScopedOpenedSink, ScopedPartialEntry, ScopedStorageBackend, ScopedStorageProvider,
+    };
+    use pb_storage::sink::{FileMetadataLite, StorageProvider};
+    use std::collections::HashMap;
+    use std::os::unix::io::IntoRawFd;
+    use std::path::PathBuf;
+    use std::sync::Mutex as StdMutex;
+
+    struct TempScopedBackend {
+        root: PathBuf,
+        tokens: StdMutex<HashMap<String, (PathBuf, PathBuf)>>,
+        next_id: StdMutex<u64>,
+    }
+
+    impl ScopedStorageBackend for TempScopedBackend {
+        fn free_space(&self, _root_uri: &str) -> Result<u64, pb_storage::StorageError> {
+            Ok(16 * 1024 * 1024 * 1024)
+        }
+        fn total_space(&self, _root_uri: &str) -> Result<u64, pb_storage::StorageError> {
+            Ok(64 * 1024 * 1024 * 1024)
+        }
+        fn ensure_dir(
+            &self,
+            _root_uri: &str,
+            rel_dir: &str,
+        ) -> Result<(), pb_storage::StorageError> {
+            std::fs::create_dir_all(self.root.join(rel_dir))?;
+            Ok(())
+        }
+        fn file_metadata(
+            &self,
+            _root_uri: &str,
+            rel_path: &str,
+        ) -> Result<Option<FileMetadataLite>, pb_storage::StorageError> {
+            match std::fs::metadata(self.root.join(rel_path)) {
+                Ok(m) => Ok(Some(FileMetadataLite {
+                    is_file: m.is_file(),
+                    len: m.len(),
+                    modified: m.modified().ok(),
+                })),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(pb_storage::StorageError::Io(e)),
+            }
+        }
+        fn open_existing_part_fd(
+            &self,
+            _root_uri: &str,
+            rel_part_path: &str,
+        ) -> Result<Option<i32>, pb_storage::StorageError> {
+            match std::fs::File::open(self.root.join(rel_part_path)) {
+                Ok(f) => Ok(Some(f.into_raw_fd())),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(pb_storage::StorageError::Io(e)),
+            }
+        }
+        fn open_sink_fd(
+            &self,
+            _root_uri: &str,
+            rel_path: &str,
+            size: u64,
+            resume: bool,
+        ) -> Result<ScopedOpenedSink, pb_storage::StorageError> {
+            let final_p = self.root.join(rel_path);
+            let part_p = self.root.join(format!("{rel_path}.pbpart"));
+            if let Some(parent) = part_p.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let mut opts = std::fs::OpenOptions::new();
+            opts.read(true).write(true).create(true);
+            if !resume {
+                opts.truncate(true);
+            }
+            let file = opts.open(&part_p)?;
+            if !resume && size > 0 {
+                let _ = file.set_len(size);
+            }
+            let fd = file.into_raw_fd();
+            let mut g = self.next_id.lock().unwrap();
+            let tok = format!("scoped-tok-{}", *g);
+            *g += 1;
+            self.tokens
+                .lock()
+                .unwrap()
+                .insert(tok.clone(), (part_p, final_p));
+            Ok(ScopedOpenedSink { fd, token: tok })
+        }
+        fn finalize_sink(
+            &self,
+            token: &str,
+            _mtime_ns: Option<i64>,
+        ) -> Result<String, pb_storage::StorageError> {
+            let (part_p, final_p) =
+                self.tokens.lock().unwrap().remove(token).ok_or_else(|| {
+                    pb_storage::StorageError::Io(std::io::Error::other("bad token"))
+                })?;
+            std::fs::rename(&part_p, &final_p)?;
+            Ok(final_p.to_string_lossy().into_owned())
+        }
+        fn abort_sink(
+            &self,
+            token: &str,
+            keep_partial: bool,
+        ) -> Result<(), pb_storage::StorageError> {
+            if let Some((part_p, _)) = self.tokens.lock().unwrap().remove(token) {
+                if !keep_partial {
+                    let _ = std::fs::remove_file(part_p);
+                }
+            }
+            Ok(())
+        }
+        fn list_partials(
+            &self,
+            _root_uri: &str,
+        ) -> Result<Vec<ScopedPartialEntry>, pb_storage::StorageError> {
+            Ok(Vec::new())
+        }
+        fn delete_partial(
+            &self,
+            _root_uri: &str,
+            _part_name: &str,
+        ) -> Result<(), pb_storage::StorageError> {
+            Ok(())
+        }
+    }
+
+    let make_pair = || {
+        let (a, b) = duplex(1024 * 1024);
+        let (sa, sb) = create_record_session_pair();
+        (
+            FramedRecordStream::new(a, sa),
+            FramedRecordStream::new(b, sb),
+        )
+    };
+
+    let src_dir = tempfile::tempdir().unwrap();
+    let dst_dir = tempfile::tempdir().unwrap();
+    let journal_dir = tempfile::tempdir().unwrap();
+
+    // Mixed large file (5 MiB, multi-segment) + nested small files (pack lane)
+    let large_data: Vec<u8> = (0..(5 * 1024 * 1024))
+        .map(|i| ((i * 31) & 0xFF) as u8)
+        .collect();
+    std::fs::write(src_dir.path().join("video.bin"), &large_data).unwrap();
+    std::fs::create_dir_all(src_dir.path().join("docs/notes")).unwrap();
+    std::fs::write(src_dir.path().join("docs/notes/a.txt"), b"scoped-small-a").unwrap();
+    std::fs::write(src_dir.path().join("docs/notes/b.txt"), b"scoped-small-b").unwrap();
+
+    let scan = SourceScanner::scan(&[
+        src_dir.path().join("video.bin"),
+        src_dir.path().join("docs"),
+    ])
+    .unwrap();
+    let reader = Arc::new(SourceReader::new(&scan));
+
+    let (s_ctrl, r_ctrl) = make_pair();
+    let (s_d1, r_d1) = make_pair();
+    let (s_d2, r_d2) = make_pair();
+
+    let backend = Arc::new(TempScopedBackend {
+        root: dst_dir.path().to_path_buf(),
+        tokens: StdMutex::new(HashMap::new()),
+        next_id: StdMutex::new(1),
+    });
+    let provider: Arc<dyn StorageProvider> = Arc::new(ScopedStorageProvider::new(
+        "mediastore://Download/PeerBolt".to_string(),
+        backend,
+    ));
+    let journal = Arc::new(Mutex::new(
+        Journal::open_or_create(&journal_dir.path().join("scoped.peerbolt.journal")).unwrap(),
+    ));
+
+    let s_telem = Arc::new(TransferTelemetry::new());
+    let r_telem = Arc::new(TransferTelemetry::new());
+
+    let sender_task = tokio::spawn(run_sender_session(
+        s_ctrl,
+        vec![s_d1, s_d2],
+        scan,
+        reader,
+        [0x42; 16],
+        s_telem,
+        SenderConfig::default(),
+    ));
+    let receiver_task = tokio::spawn(run_receiver_session(
+        r_ctrl,
+        vec![r_d1, r_d2],
+        provider,
+        journal,
+        PathBuf::from("mediastore://Download/PeerBolt"),
+        [0x55; 16],
+        r_telem,
+        ReceiverConfig::default(),
+    ));
+
+    let (s_out, r_out) = tokio::try_join!(sender_task, receiver_task).unwrap();
+    let _ = s_out.unwrap();
+    let r_out = r_out.unwrap();
+
+    assert_eq!(r_out.failures, 0);
+    assert_eq!(
+        std::fs::read(dst_dir.path().join("video.bin")).unwrap(),
+        large_data
+    );
+    assert_eq!(
+        std::fs::read(dst_dir.path().join("docs/notes/a.txt")).unwrap(),
+        b"scoped-small-a"
+    );
+    assert_eq!(
+        std::fs::read(dst_dir.path().join("docs/notes/b.txt")).unwrap(),
+        b"scoped-small-b"
+    );
+    // Ensure .peerbolt.journal never leaked into the public MediaStore directory
+    assert!(!dst_dir.path().join(".peerbolt.journal").exists());
+}

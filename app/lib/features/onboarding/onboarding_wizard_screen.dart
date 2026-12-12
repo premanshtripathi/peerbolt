@@ -8,6 +8,7 @@ import '../../core/brand_config.dart';
 import '../../l10n/l10n.dart';
 import '../../core/linux_firewall_helper.dart';
 import '../../core/windows_firewall_helper.dart';
+import '../../core/engine_controller.dart';
 import '../../native_channels/platform_channels.dart';
 
 /// Snapshot of runtime permission/setup statuses shown in the onboarding wizard (#42b).
@@ -469,7 +470,9 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
                     ),
                     const SizedBox(height: 6),
                     SelectableText(
-                      _downloadDir.isNotEmpty ? _downloadDir : 'Downloads/PeerBolt',
+                      _downloadDir.isNotEmpty
+                          ? PeerBoltEngineService.formatDisplayDownloadDir(_downloadDir)
+                          : 'Downloads/PeerBolt',
                       style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
                     ),
                     const SizedBox(height: 14),

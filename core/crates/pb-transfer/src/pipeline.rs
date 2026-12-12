@@ -22,7 +22,8 @@ use pb_storage::journal::{
     JournalRecordType,
 };
 use pb_storage::sanitize::{CollisionResolver, SafeRelativePath, TargetOsProfile};
-use pb_storage::sink::{DurabilityMode, FileSink, LocalDirStorageProvider};
+use pb_storage::scoped::open_storage_provider;
+use pb_storage::sink::{DurabilityMode, FileSink, StorageProvider};
 use pb_storage::source::{SourceReader, SourceScanResult};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Mutex, RwLock};
@@ -1894,7 +1895,7 @@ async fn flush_group_commit_if_needed(
 pub async fn run_receiver_session<S>(
     control_stream: FramedRecordStream<S>,
     data_streams: Vec<FramedRecordStream<S>>,
-    storage_provider: Arc<LocalDirStorageProvider>,
+    storage_provider: Arc<dyn StorageProvider>,
     journal: Arc<Mutex<Journal>>,
     destination_root: PathBuf,
     sender_peer_id: [u8; 16],
@@ -1923,7 +1924,7 @@ where
 pub async fn run_receiver_session_adaptive<S>(
     mut control_stream: FramedRecordStream<S>,
     mut data_streams: Vec<FramedRecordStream<S>>,
-    storage_provider: Arc<LocalDirStorageProvider>,
+    storage_provider: Arc<dyn StorageProvider>,
     journal: Arc<Mutex<Journal>>,
     destination_root: PathBuf,
     sender_peer_id: [u8; 16],
@@ -2007,10 +2008,8 @@ where
             return Err(TransferError::OfferRejected(Some(WireErrorCode::Rejected)));
         }
         if let Some(new_dest) = decision.dest_dir {
-            storage_provider = Arc::new(
-                LocalDirStorageProvider::open(&new_dest)
-                    .map_err(|e| TransferError::Protocol(e.to_string()))?,
-            );
+            storage_provider = open_storage_provider(&new_dest)
+                .map_err(|e| TransferError::Protocol(e.to_string()))?;
             _destination_root = new_dest;
         }
         config.collision_policy = decision.collision_policy;
@@ -2243,12 +2242,7 @@ where
                         } else {
                             prov_batch
                                 .reject_symlink_components(&dir_path)
-                                .and_then(|()| {
-                                    prov_batch
-                                        .root_dir()
-                                        .create_dir_all(&dir_path)
-                                        .map_err(pb_storage::StorageError::Io)
-                                })
+                                .and_then(|()| prov_batch.create_dir_all(&dir_path))
                         };
                         match create_res {
                             Ok(()) => {
@@ -2305,7 +2299,7 @@ where
                     if collision_policy != CollisionPolicy::Overwrite
                         && journal_guard.state().completed_files.contains(&file_key)
                     {
-                        if let Ok(meta) = prov_batch.symlink_metadata(safe_path.as_path()) {
+                        if let Ok(meta) = prov_batch.file_metadata(safe_path.as_path()) {
                             if meta.is_file() && meta.len() == entry.size {
                                 dispositions.push(PerEntryDisposition {
                                     entry_id: entry.id,
@@ -2325,10 +2319,10 @@ where
                         Ok(p) => p,
                         Err(pb_storage::StorageError::CollisionSkip(_)) => {
                             let mut reason = SkipReason::Exists;
-                            if let Ok(meta) = prov_batch.symlink_metadata(safe_path.as_path()) {
+                            if let Ok(meta) = prov_batch.file_metadata(safe_path.as_path()) {
                                 if meta.is_file() && meta.len() == entry.size {
                                     if let Ok(modified) = meta.modified() {
-                                        let std_sys = modified.into_std();
+                                        let std_sys = modified;
                                         if let Ok(dur) =
                                             std_sys.duration_since(std::time::UNIX_EPOCH)
                                         {
@@ -2524,7 +2518,7 @@ where
         mut data_stream: FramedRecordStream<S>,
         shared: Arc<Mutex<ReceiverSharedState>>,
         journal: Arc<Mutex<Journal>>,
-        prov: Arc<LocalDirStorageProvider>,
+        prov: Arc<dyn StorageProvider>,
         telem: Arc<TransferTelemetry>,
         durability: DurabilityMode,
         abort_cap: Option<usize>,

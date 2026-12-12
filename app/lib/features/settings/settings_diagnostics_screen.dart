@@ -611,7 +611,7 @@ class _SettingsDiagnosticsScreenState
                   title: Text(context.l10n.settingsReceiveFolderTitle),
                   subtitle: Text(
                     settings.downloadDir.isNotEmpty
-                        ? settings.downloadDir
+                        ? PeerBoltEngineService.formatDisplayDownloadDir(settings.downloadDir)
                         : 'Loading...',
                     style: const TextStyle(fontSize: 12),
                   ),

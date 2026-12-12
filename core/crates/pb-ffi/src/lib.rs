@@ -11,6 +11,8 @@
 #![deny(missing_docs)]
 
 pub mod android_bridge;
+#[cfg(target_os = "android")]
+pub mod android_storage_bridge;
 pub mod api;
 pub mod c_api;
 pub mod keywrap_bridge;

@@ -30,7 +30,7 @@ use pb_proto::hello::{
 use pb_proto::limits::HELLO_LEN;
 use pb_proto::messages::{decode_cbor, encode_cbor, CollisionPolicy, Offer, SessionEndPayload};
 use pb_storage::journal::Journal;
-use pb_storage::sink::LocalDirStorageProvider;
+use pb_storage::scoped::open_storage_provider;
 use pb_storage::source::{SourceInput, SourceReader, SourceScanner};
 use pb_transfer::pipeline::{
     run_receiver_session_adaptive, run_sender_session_adaptive, ActiveConnsChangedFn,
@@ -1629,12 +1629,18 @@ pub async fn execute_session(
             );
 
             let dest_dir = default_dest_dir.clone();
-            std::fs::create_dir_all(&dest_dir).map_err(|e| CoreError::Storage(e.to_string()))?;
-            let storage_provider = Arc::new(
-                LocalDirStorageProvider::open(&dest_dir)
-                    .map_err(|e| CoreError::Storage(e.to_string()))?,
-            );
-            let journal_path = dest_dir.join(".peerbolt.journal");
+            let scoped_journal_dir = ctx
+                .clipboard_pending_dir
+                .parent()
+                .map(|p| p.join("journals"))
+                .unwrap_or_else(|| std::env::temp_dir().join("peerbolt_journals"));
+            if !pb_storage::is_scoped_storage_root(&dest_dir) {
+                std::fs::create_dir_all(&dest_dir)
+                    .map_err(|e| CoreError::Storage(e.to_string()))?;
+            }
+            let storage_provider =
+                open_storage_provider(&dest_dir).map_err(|e| CoreError::Storage(e.to_string()))?;
+            let journal_path = crate::engine::resolve_journal_path(&dest_dir, &scoped_journal_dir);
             let journal = Arc::new(tokio::sync::Mutex::new(
                 Journal::open_or_create(&journal_path)
                     .map_err(|e| CoreError::Storage(e.to_string()))?,
@@ -1713,7 +1719,7 @@ pub async fn execute_session(
             // Remove orphan .peerbolt.journal when clean completion leaves no .part files
             if outcome.failures == 0 {
                 let final_dest = effective_dest_slot.lock().unwrap().clone();
-                crate::engine::cleanup_orphan_journal_if_no_parts(&final_dest);
+                crate::engine::cleanup_orphan_scoped_journal(&final_dest, &scoped_journal_dir);
             }
 
             {

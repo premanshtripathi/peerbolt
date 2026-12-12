@@ -267,6 +267,19 @@ class PeerBoltPlatformChannel {
     }
   }
 
+  /// Returns the virtual Android Scoped Storage default root (`mediastore://Download/PeerBolt`)
+  /// on standardized Android 10+ builds, or `null` on legacy All Files builds / desktop.
+  static Future<String?> getDefaultScopedDownloadUri() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final res = await _channel.invokeMethod<String>('getDefaultScopedDownloadUri');
+      final clean = res?.trim();
+      return (clean != null && clean.isNotEmpty) ? clean : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Launches the native pure-FOSS CameraX + ZXing QR scanner on Android and returns the raw payload.
   static Future<String?> scanQrCode({String? title, String? hint}) async {
     if (!Platform.isAndroid) return null;

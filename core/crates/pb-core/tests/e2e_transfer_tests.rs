@@ -870,7 +870,7 @@ async fn test_clipboard_policy_staging_and_ttl_sweeper() {
 
     // 1. With auto_accept_clipboard = false, clipboard payload must prompt IncomingOffer { is_clipboard: true }
     let clip_input = vec![SourceInput::Memory {
-        name: "clip.ssnote.txt".into(),
+        name: "clip.pbnote.txt".into(),
         data: Arc::from(&b"https://peerbolt.example"[..]),
         mtime_ns: 0,
     }];
@@ -933,7 +933,7 @@ async fn test_clipboard_policy_staging_and_ttl_sweeper() {
     }
 
     let clip_input2 = vec![SourceInput::Memory {
-        name: "clip2.ssnote.txt".into(),
+        name: "clip2.pbnote.txt".into(),
         data: Arc::from(&b"copied payload"[..]),
         mtime_ns: 0,
     }];
@@ -969,11 +969,11 @@ async fn test_clipboard_policy_staging_and_ttl_sweeper() {
         "Expected auto_copy metadata on Manifest state"
     );
     assert!(
-        rx_clip_pending.join("clip2.ssnote.txt").exists(),
+        rx_clip_pending.join("clip2.pbnote.txt").exists(),
         "Clipboard file must land in private clipboard_pending/ dir"
     );
     assert!(
-        !rx_downloads.join("clip2.ssnote.txt").exists(),
+        !rx_downloads.join("clip2.pbnote.txt").exists(),
         "Clipboard file must not clutter user Downloads dir"
     );
 
@@ -981,7 +981,7 @@ async fn test_clipboard_policy_staging_and_ttl_sweeper() {
     let removed =
         PeerboltEngine::sweep_expired_clipboard_pending(&rx_clip_pending, Duration::from_secs(0));
     assert!(removed >= 1);
-    assert!(!rx_clip_pending.join("clip2.ssnote.txt").exists());
+    assert!(!rx_clip_pending.join("clip2.pbnote.txt").exists());
 
     tx_engine.shutdown();
     rx_engine.shutdown();

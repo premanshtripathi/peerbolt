@@ -37,12 +37,12 @@ fn test_memory_source_pack_and_multisegment_and_dedup() {
 
     let inputs = vec![
         SourceInput::Memory {
-            name: "note.ssnote.txt".into(),
+            name: "note.pbnote.txt".into(),
             data: Arc::clone(&small_a),
             mtime_ns: 1_700_000_000_000_000_000,
         },
         SourceInput::Memory {
-            name: "note.ssnote.txt".into(),
+            name: "note.pbnote.txt".into(),
             data: Arc::clone(&small_b),
             mtime_ns: 1_700_000_000_000_000_001,
         },
@@ -55,8 +55,8 @@ fn test_memory_source_pack_and_multisegment_and_dedup() {
 
     let scan = SourceScanner::scan_inputs(&inputs).expect("scan memory inputs");
     assert_eq!(scan.entries.len(), 3);
-    assert_eq!(scan.entries[0].path, "note.ssnote.txt");
-    assert_eq!(scan.entries[1].path, "note.ssnote (1).txt");
+    assert_eq!(scan.entries[0].path, "note.pbnote.txt");
+    assert_eq!(scan.entries[1].path, "note.pbnote (1).txt");
     assert_eq!(scan.entries[2].path, "screenshot.png");
     assert_eq!(scan.packs.len(), 1);
     assert_eq!(scan.packs[0].members, vec![0, 1]);

@@ -673,14 +673,14 @@ impl SessionContext {
 }
 
 /// Returns true if a clipboard offer should stage in the internal ephemeral cache
-/// (Quick Text `.stnote.txt` or a single clipboard image). Non-image clipboard files
+/// (Quick Text `.pbnote.txt` or a single clipboard image). Non-image clipboard files
 /// and multi-file drops route directly to the user's download folder (zero-copy).
 fn is_ephemeral_clipboard_cache_offer(is_clipboard: bool, root_names: &[String]) -> bool {
     if !is_clipboard || root_names.len() != 1 {
         return false;
     }
     let lower = root_names[0].to_ascii_lowercase();
-    if lower.ends_with(".stnote.txt") || lower.ends_with(".txt") {
+    if lower.ends_with(".pbnote.txt") || lower.ends_with(".txt") {
         return true;
     }
     matches!(
@@ -1525,7 +1525,7 @@ pub async fn execute_session(
 
                         let is_clipboard = offer.features.clipboard
                             || (offer.summary.root_names.len() == 1
-                                && offer.summary.root_names[0].ends_with(".ssnote.txt"));
+                                && offer.summary.root_names[0].ends_with(".pbnote.txt"));
 
                         if trust_level == TrustLevel::Trusted && !offer.summary.has_executables_hint
                         {

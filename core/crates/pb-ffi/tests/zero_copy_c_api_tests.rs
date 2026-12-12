@@ -13,7 +13,7 @@ unsafe fn take_json(ptr: *mut std::os::raw::c_char) -> serde_json::Value {
 #[test]
 fn test_send_memory_blob_rejects_null_data_ptr_with_nonzero_len() {
     let meta =
-        CString::new(r#"{"target_addrs":["127.0.0.1:41330"],"name":"note.stnote.txt"}"#).unwrap();
+        CString::new(r#"{"target_addrs":["127.0.0.1:41330"],"name":"note.pbnote.txt"}"#).unwrap();
     let val = unsafe { take_json(pb_ffi_send_memory_blob(meta.as_ptr(), std::ptr::null(), 16)) };
     assert_eq!(val["err"]["code"], "NULL_DATA_PTR");
 }

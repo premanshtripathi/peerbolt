@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "in.premansh.straightsend" "\0"
-            VALUE "FileDescription", "Straight Send" "\0"
+            VALUE "CompanyName", "in.premansh.peerbolt" "\0"
+            VALUE "FileDescription", "PeerBolt" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "Straight Send" "\0"
+            VALUE "InternalName", "PeerBolt" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 Premansh Tripathi. All rights reserved." "\0"
-            VALUE "OriginalFilename", "straightsend.exe" "\0"
-            VALUE "ProductName", "Straight Send" "\0"
+            VALUE "OriginalFilename", "peerbolt.exe" "\0"
+            VALUE "ProductName", "PeerBolt" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

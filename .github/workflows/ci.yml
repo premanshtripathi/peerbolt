@@ -1,4 +1,4 @@
-name: Straight Send Continuous Integration
+name: PeerBolt Continuous Integration
 
 on:
   push:
@@ -91,17 +91,17 @@ jobs:
 
       - name: Build Host Release FFI and CLI
         working-directory: core
-        run: cargo build --release -p ss-ffi -p ss-cli
+        run: cargo build --release -p pb-ffi -p pb-cli
 
       - name: Verify Linux Host 16 KB ELF Page-Alignment
-        run: bash tools/check_16kb_alignment.sh core/target/release/libstsend_ffi.so
+        run: bash tools/check_16kb_alignment.sh core/target/release/libpeerbolt_ffi.so
 
       - name: Build Android arm64-v8a Release FFI (API 26)
         working-directory: core
-        run: cargo ndk -t arm64-v8a -P 26 build --release -p ss-ffi
+        run: cargo ndk -t arm64-v8a -P 26 build --release -p pb-ffi
 
       - name: Verify Android arm64-v8a 16 KB ELF Page-Alignment
-        run: bash tools/check_16kb_alignment.sh core/target/aarch64-linux-android/release/libstsend_ffi.so
+        run: bash tools/check_16kb_alignment.sh core/target/aarch64-linux-android/release/libpeerbolt_ffi.so
 
   cross-platform-matrix:
     name: Full Workspace Test Matrix (${{ matrix.os }})

@@ -1,6 +1,6 @@
 //
-//  SecureSharePlugin.swift (iOS)
-//  SecureShare Native Platform Plugin for iOS & iPadOS (§4.2, §4.8, §5.1, §8.1).
+//  PeerBoltPlugin.swift (iOS)
+//  PeerBolt Native Platform Plugin for iOS & iPadOS (§4.2, §4.8, §5.1, §8.1).
 //
 
 import Flutter
@@ -12,7 +12,7 @@ import Security
 import BackgroundTasks
 import UserNotifications
 
-public class SecureSharePlugin: NSObject, FlutterPlugin {
+public class PeerBoltPlugin: NSObject, FlutterPlugin {
     private var channel: FlutterMethodChannel?
     private var nwBrowser: NWBrowser?
     private var nwListener: NWListener?
@@ -20,12 +20,12 @@ public class SecureSharePlugin: NSObject, FlutterPlugin {
     private var bgTaskId: UIBackgroundTaskIdentifier = .invalid
     private var warningTimer: Timer?
 
-    private static let keyWrapService = "dev.secureshare.keywrap"
+    private static let keyWrapService = "in.premansh.peerbolt.keywrap"
     private static let keyWrapAccount = "identity_master_key"
 
     public static func register(with registrar: FlutterPluginRegistrar) {
-        let channel = FlutterMethodChannel(name: "dev.secureshare/native", binaryMessenger: registrar.messenger())
-        let instance = SecureSharePlugin()
+        let channel = FlutterMethodChannel(name: "in.premansh.peerbolt/native", binaryMessenger: registrar.messenger())
+        let instance = PeerBoltPlugin()
         instance.channel = channel
         registrar.addMethodCallDelegate(instance, channel: channel)
     }
@@ -103,7 +103,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin {
 
             listener.service = NWListener.Service(
                 name: serviceName.isEmpty ? nil : serviceName,
-                type: "_secureshare._tcp",
+                type: "_peerbolt._tcp",
                 domain: "local.",
                 txtRecord: txtRecord
             )
@@ -112,7 +112,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin {
                 case .ready:
                     break
                 case .failed(let err):
-                    print("[SecureSharePlugin] NWListener failed: \(err)")
+                    print("[PeerBoltPlugin] NWListener failed: \(err)")
                 default:
                     break
                 }
@@ -125,7 +125,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin {
         }
 
         // 2. Browse via NWBrowser
-        let descriptor = NWBrowser.Descriptor.bonjour(type: "_secureshare._tcp", domain: "local.")
+        let descriptor = NWBrowser.Descriptor.bonjour(type: "_peerbolt._tcp", domain: "local.")
         let browser = NWBrowser(for: descriptor, using: parameters)
         browser.browseResultsChangedHandler = { [weak self] results, changes in
             guard let self = self else { return }
@@ -227,7 +227,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin {
             UIApplication.shared.endBackgroundTask(bgTaskId)
         }
 
-        bgTaskId = UIApplication.shared.beginBackgroundTask(withName: "SecureShareTransfer") { [weak self] in
+        bgTaskId = UIApplication.shared.beginBackgroundTask(withName: "PeerBoltTransfer") { [weak self] in
             guard let self = self else { return }
             self.warningTimer?.invalidate()
             self.warningTimer = nil
@@ -239,8 +239,8 @@ public class SecureSharePlugin: NSObject, FlutterPlugin {
         warningTimer?.invalidate()
         warningTimer = Timer.scheduledTimer(withTimeInterval: 10.0, repeats: false) { _ in
             let content = UNMutableNotificationContent()
-            content.title = "SecureShare Transfer"
-            content.body = "Transfer will be paused by background time limit — tap to return to SecureShare"
+            content.title = "PeerBolt Transfer"
+            content.body = "Transfer will be paused by background time limit — tap to return to PeerBolt"
             content.sound = .default
             let request = UNNotificationRequest(identifier: "transfer_warning", content: content, trigger: nil)
             UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
@@ -248,12 +248,12 @@ public class SecureSharePlugin: NSObject, FlutterPlugin {
 
         // 2. iOS 26+ Continued Processing Task Hook (§8.1)
         if #available(iOS 26.0, *) {
-            let request = BGContinuedProcessingTaskRequest(identifier: "dev.secureshare.transfer")
-            request.title = "SecureShare File Transfer"
+            let request = BGContinuedProcessingTaskRequest(identifier: "in.premansh.peerbolt.transfer")
+            request.title = "PeerBolt File Transfer"
             do {
                 try BGTaskScheduler.shared.submit(request)
             } catch {
-                print("[SecureSharePlugin] BGContinuedProcessingTask submission note: \(error)")
+                print("[PeerBoltPlugin] BGContinuedProcessingTask submission note: \(error)")
             }
         }
 
@@ -265,8 +265,8 @@ public class SecureSharePlugin: NSObject, FlutterPlugin {
     private func getOrCreateWrappingKey() throws -> SymmetricKey {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: SecureSharePlugin.keyWrapService,
-            kSecAttrAccount as String: SecureSharePlugin.keyWrapAccount,
+            kSecAttrService as String: PeerBoltPlugin.keyWrapService,
+            kSecAttrAccount as String: PeerBoltPlugin.keyWrapAccount,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
@@ -283,15 +283,15 @@ public class SecureSharePlugin: NSObject, FlutterPlugin {
 
         let addQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: SecureSharePlugin.keyWrapService,
-            kSecAttrAccount as String: SecureSharePlugin.keyWrapAccount,
+            kSecAttrService as String: PeerBoltPlugin.keyWrapService,
+            kSecAttrAccount as String: PeerBoltPlugin.keyWrapAccount,
             kSecValueData as String: keyData,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         ]
 
         let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
         guard addStatus == errSecSuccess || addStatus == errSecDuplicateItem else {
-            throw NSError(domain: "SecureShareKeychain", code: Int(addStatus), userInfo: [NSLocalizedDescriptionKey: "SecItemAdd failed: \(addStatus)"])
+            throw NSError(domain: "PeerBoltKeychain", code: Int(addStatus), userInfo: [NSLocalizedDescriptionKey: "SecItemAdd failed: \(addStatus)"])
         }
 
         return newKey
@@ -340,7 +340,7 @@ public class SwiftLoopbackBridge {
     private let authToken: Data
     private var loopbackConn: NWConnection?
     private var p2pConn: NWConnection?
-    private let queue = DispatchQueue(label: "dev.secureshare.loopback", qos: .userInteractive)
+    private let queue = DispatchQueue(label: "in.premansh.peerbolt.loopback", qos: .userInteractive)
     private var isTerminated = false
 
     public init(rustPort: UInt16, authToken: Data) {

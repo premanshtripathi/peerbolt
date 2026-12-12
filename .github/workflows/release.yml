@@ -1,4 +1,4 @@
-name: Straight Send Release Pipeline
+name: PeerBolt Release Pipeline
 
 on:
   push:
@@ -58,14 +58,14 @@ jobs:
           fi
           echo "ANDROID_NDK_HOME=${NDK_DIR}" >> "${GITHUB_ENV}"
 
-      - name: Build Android arm64-v8a libstsend_ffi.so
+      - name: Build Android arm64-v8a libpeerbolt_ffi.so
         working-directory: core
         run: |
           mkdir -p ../app/android/app/src/main/jniLibs/arm64-v8a
-          cargo ndk -t arm64-v8a -P 26 -o ../app/android/app/src/main/jniLibs build --release -p ss-ffi
+          cargo ndk -t arm64-v8a -P 26 -o ../app/android/app/src/main/jniLibs build --release -p pb-ffi
 
       - name: Verify Android 16 KB ELF Page-Alignment
-        run: bash tools/check_16kb_alignment.sh app/android/app/src/main/jniLibs/arm64-v8a/libstsend_ffi.so
+        run: bash tools/check_16kb_alignment.sh app/android/app/src/main/jniLibs/arm64-v8a/libpeerbolt_ffi.so
 
       - name: Build Android Release APK (arm64-v8a)
         working-directory: app
@@ -76,13 +76,13 @@ jobs:
       - name: Stage Artifact
         run: |
           mkdir -p release-artifacts
-          cp app/build/app/outputs/flutter-apk/app-release.apk release-artifacts/straightsend-android-arm64.apk
+          cp app/build/app/outputs/flutter-apk/app-release.apk release-artifacts/peerbolt-android-arm64.apk
 
       - name: Upload Android Artifact
         uses: actions/upload-artifact@v4
         with:
           name: artifact-android-arm64
-          path: release-artifacts/straightsend-android-arm64.apk
+          path: release-artifacts/peerbolt-android-arm64.apk
           if-no-files-found: error
 
   build-linux:
@@ -110,14 +110,14 @@ jobs:
 
       - name: Build Linux Release FFI & CLI
         working-directory: core
-        run: cargo build --release -p ss-ffi -p ss-cli
+        run: cargo build --release -p pb-ffi -p pb-cli
 
       - name: Verify Linux 16 KB Alignment & GLIBC <= 2.35 Ceiling
         run: |
-          bash tools/check_16kb_alignment.sh core/target/release/libstsend_ffi.so
+          bash tools/check_16kb_alignment.sh core/target/release/libpeerbolt_ffi.so
           python3 - <<'GLIBC_CHECK_PY'
           import re, subprocess, sys
-          for bin_path in ["core/target/release/libstsend_ffi.so", "core/target/release/stsend"]:
+          for bin_path in ["core/target/release/libpeerbolt_ffi.so", "core/target/release/peerbolt"]:
               out = subprocess.check_output(["objdump", "-T", bin_path], text=True)
               vers = [tuple(int(x) for x in m.split(".")) for m in re.findall(r"GLIBC_(\d+\.\d+)", out)]
               max_v = max(vers) if vers else (0, 0)
@@ -134,18 +134,18 @@ jobs:
 
       - name: Package Portable Linux Tarball
         run: |
-          mkdir -p release-artifacts/straightsend-linux-x64/packaging
-          cp -a app/build/linux/x64/release/bundle/. release-artifacts/straightsend-linux-x64/
-          cp core/target/release/libstsend_ffi.so release-artifacts/straightsend-linux-x64/lib/
-          cp core/target/release/stsend release-artifacts/straightsend-linux-x64/stsend
-          cp -a tools/packaging/linux/. release-artifacts/straightsend-linux-x64/packaging/
-          tar -C release-artifacts -czf release-artifacts/straightsend-linux-x64.tar.gz straightsend-linux-x64
+          mkdir -p release-artifacts/peerbolt-linux-x64/packaging
+          cp -a app/build/linux/x64/release/bundle/. release-artifacts/peerbolt-linux-x64/
+          cp core/target/release/libpeerbolt_ffi.so release-artifacts/peerbolt-linux-x64/lib/
+          cp core/target/release/peerbolt release-artifacts/peerbolt-linux-x64/peerbolt
+          cp -a tools/packaging/linux/. release-artifacts/peerbolt-linux-x64/packaging/
+          tar -C release-artifacts -czf release-artifacts/peerbolt-linux-x64.tar.gz peerbolt-linux-x64
 
       - name: Upload Linux Artifact
         uses: actions/upload-artifact@v4
         with:
           name: artifact-linux-x64
-          path: release-artifacts/straightsend-linux-x64.tar.gz
+          path: release-artifacts/peerbolt-linux-x64.tar.gz
           if-no-files-found: error
 
   build-windows:
@@ -166,7 +166,7 @@ jobs:
 
       - name: Build Windows Release FFI & CLI
         working-directory: core
-        run: cargo build --release -p ss-ffi -p ss-cli
+        run: cargo build --release -p pb-ffi -p pb-cli
 
       - name: Build Flutter Windows Release
         working-directory: app
@@ -177,19 +177,19 @@ jobs:
       - name: Package Windows Portable Zip
         shell: pwsh
         run: |
-          $stage = "release-artifacts\straightsend-windows-x64"
+          $stage = "release-artifacts\peerbolt-windows-x64"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item -Recurse -Force "app\build\windows\x64\runner\Release\*" $stage
-          Copy-Item -Force "core\target\release\stsend_ffi.dll" $stage
-          Copy-Item -Force "core\target\release\stsend.exe" (Join-Path $stage "stsend.exe")
+          Copy-Item -Force "core\target\release\peerbolt_ffi.dll" $stage
+          Copy-Item -Force "core\target\release\peerbolt.exe" (Join-Path $stage "peerbolt.exe")
           Copy-Item -Force "tools\packaging\windows\setup_firewall.bat" $stage
-          Compress-Archive -Path "$stage\*" -DestinationPath "release-artifacts\straightsend-windows-x64.zip" -Force
+          Compress-Archive -Path "$stage\*" -DestinationPath "release-artifacts\peerbolt-windows-x64.zip" -Force
 
       - name: Upload Windows Artifact
         uses: actions/upload-artifact@v4
         with:
           name: artifact-windows-x64
-          path: release-artifacts/straightsend-windows-x64.zip
+          path: release-artifacts/peerbolt-windows-x64.zip
           if-no-files-found: error
 
   build-macos:
@@ -210,7 +210,7 @@ jobs:
 
       - name: Build macOS Release FFI & CLI
         working-directory: core
-        run: cargo build --release -p ss-ffi -p ss-cli
+        run: cargo build --release -p pb-ffi -p pb-cli
 
       - name: Build Flutter macOS Release
         working-directory: app
@@ -218,21 +218,21 @@ jobs:
           flutter pub get
           flutter build macos --release
 
-      - name: Embed libstsend_ffi.dylib, Ad-Hoc Sign & Archive via ditto
+      - name: Embed libpeerbolt_ffi.dylib, Ad-Hoc Sign & Archive via ditto
         run: |
-          APP_BUNDLE="app/build/macos/Build/Products/Release/straightsend.app"
+          APP_BUNDLE="app/build/macos/Build/Products/Release/peerbolt.app"
           mkdir -p "${APP_BUNDLE}/Contents/Frameworks" release-artifacts
-          cp core/target/release/libstsend_ffi.dylib "${APP_BUNDLE}/Contents/Frameworks/libstsend_ffi.dylib"
-          /usr/bin/install_name_tool -id "@rpath/libstsend_ffi.dylib" "${APP_BUNDLE}/Contents/Frameworks/libstsend_ffi.dylib"
+          cp core/target/release/libpeerbolt_ffi.dylib "${APP_BUNDLE}/Contents/Frameworks/libpeerbolt_ffi.dylib"
+          /usr/bin/install_name_tool -id "@rpath/libpeerbolt_ffi.dylib" "${APP_BUNDLE}/Contents/Frameworks/libpeerbolt_ffi.dylib"
           codesign --force --deep --sign - --entitlements app/macos/Runner/Release.entitlements "${APP_BUNDLE}"
           codesign --verify --deep --strict "${APP_BUNDLE}"
-          ditto -c -k --sequesterRsrc --keepParent "${APP_BUNDLE}" release-artifacts/straightsend-macos-arm64.zip
+          ditto -c -k --sequesterRsrc --keepParent "${APP_BUNDLE}" release-artifacts/peerbolt-macos-arm64.zip
 
       - name: Upload macOS Artifact
         uses: actions/upload-artifact@v4
         with:
           name: artifact-macos-arm64
-          path: release-artifacts/straightsend-macos-arm64.zip
+          path: release-artifacts/peerbolt-macos-arm64.zip
           if-no-files-found: error
 
   sbom-sign-and-release:
@@ -263,9 +263,9 @@ jobs:
 
       - name: Generate CycloneDX SBOMs (Rust Workspace + Flutter/Dart)
         run: |
-          cargo cyclonedx --manifest-path core/Cargo.toml --format json --override-filename straightsend-rust-sbom
-          RUST_SBOM="$(find core -maxdepth 1 -name 'straightsend-rust-sbom*.json' | head -n 1)"
-          cp "${RUST_SBOM}" dist/straightsend-rust-sbom.cdx.json
+          cargo cyclonedx --manifest-path core/Cargo.toml --format json --override-filename peerbolt-rust-sbom
+          RUST_SBOM="$(find core -maxdepth 1 -name 'peerbolt-rust-sbom*.json' | head -n 1)"
+          cp "${RUST_SBOM}" dist/peerbolt-rust-sbom.cdx.json
 
           python3 - <<'FLUTTER_SBOM_PY'
           import datetime, json, re
@@ -298,27 +298,27 @@ jobs:
                   "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                   "component": {
                       "type": "application",
-                      "name": "straightsend-app",
+                      "name": "peerbolt-app",
                   },
               },
               "components": components,
           }
-          Path("dist/straightsend-flutter-sbom.cdx.json").write_text(
+          Path("dist/peerbolt-flutter-sbom.cdx.json").write_text(
               json.dumps(sbom, indent=2) + "\n", encoding="utf-8"
           )
-          print(f"Generated dist/straightsend-flutter-sbom.cdx.json with {len(components)} Dart/Flutter packages.")
+          print(f"Generated dist/peerbolt-flutter-sbom.cdx.json with {len(components)} Dart/Flutter packages.")
           FLUTTER_SBOM_PY
 
       - name: Generate SHA256SUMS.txt
         working-directory: dist
         run: |
           sha256sum \
-            straightsend-android-arm64.apk \
-            straightsend-linux-x64.tar.gz \
-            straightsend-windows-x64.zip \
-            straightsend-macos-arm64.zip \
-            straightsend-rust-sbom.cdx.json \
-            straightsend-flutter-sbom.cdx.json \
+            peerbolt-android-arm64.apk \
+            peerbolt-linux-x64.tar.gz \
+            peerbolt-windows-x64.zip \
+            peerbolt-macos-arm64.zip \
+            peerbolt-rust-sbom.cdx.json \
+            peerbolt-flutter-sbom.cdx.json \
             > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
@@ -346,7 +346,7 @@ jobs:
       - name: Upload Complete Release Bundle Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: straightsend-release-bundle
+          name: peerbolt-release-bundle
           path: dist/
 
       - name: Publish GitHub Release (Tag Events Only)
@@ -356,10 +356,10 @@ jobs:
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
           files: |
-            dist/straightsend-android-arm64.apk
-            dist/straightsend-linux-x64.tar.gz
-            dist/straightsend-windows-x64.zip
-            dist/straightsend-macos-arm64.zip
-            dist/straightsend-rust-sbom.cdx.json
-            dist/straightsend-flutter-sbom.cdx.json
+            dist/peerbolt-android-arm64.apk
+            dist/peerbolt-linux-x64.tar.gz
+            dist/peerbolt-windows-x64.zip
+            dist/peerbolt-macos-arm64.zip
+            dist/peerbolt-rust-sbom.cdx.json
+            dist/peerbolt-flutter-sbom.cdx.json
             dist/SHA256SUMS.txt*

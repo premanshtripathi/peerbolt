@@ -1,6 +1,6 @@
 //
 //  linux_platform_plugin.cc
-//  Straight Send Linux Native Platform Helper (§5.1, §8.5 & Appendix C.5).
+//  PeerBolt Linux Native Platform Helper (§5.1, §8.5 & Appendix C.5).
 //
 
 #include "linux_platform_plugin.h"
@@ -16,7 +16,7 @@
 #include <iomanip>
 #include <iostream>
 
-namespace secureshare {
+namespace peerbolt {
 namespace linux_platform {
 
 namespace {
@@ -217,11 +217,11 @@ std::string GetIdentityKeyFilePath() {
         }
     }
 
-    std::string ss_dir = base_dir + "/straightsend";
+    std::string pb_dir = base_dir + "/peerbolt";
     // Ensure directory and all parents exist with 0700 permissions
-    EnsureDirExists(ss_dir, 0700);
+    EnsureDirExists(pb_dir, 0700);
 
-    return ss_dir + "/identity.key";
+    return pb_dir + "/identity.key";
 }
 
 bool SaveIdentityKey0600(const uint8_t* raw_key, size_t len) {
@@ -266,7 +266,7 @@ bool LoadIdentityKey0600(std::vector<uint8_t>& out_key) {
     // Verify file permissions: warn/reject if permissions allow group or other access
     mode_t permissions = st.st_mode & 0777;
     if ((permissions & 0077) != 0) {
-        std::cerr << "[Straight Send] Warning: identity.key permissions ("
+        std::cerr << "[PeerBolt] Warning: identity.key permissions ("
                   << std::oct << permissions << std::dec
                   << ") are too loose, fixing to 0600" << std::endl;
         fchmod(fd, 0600);
@@ -297,28 +297,28 @@ std::string LoadIdentityKeyHex() {
 }
 
 } // namespace linux_platform
-} // namespace secureshare
+} // namespace peerbolt
 
 // MARK: - C-ABI Exports for FFI Integration
 
 extern "C" {
 
 int linux_inhibit_sleep() {
-    return secureshare::linux_platform::InhibitSleep("Straight Send", "File transfer in progress");
+    return peerbolt::linux_platform::InhibitSleep("PeerBolt", "File transfer in progress");
 }
 
 void linux_release_sleep_inhibit(int fd) {
-    secureshare::linux_platform::ReleaseSleepInhibit(fd);
+    peerbolt::linux_platform::ReleaseSleepInhibit(fd);
 }
 
 int linux_activate_hotspot(const char* ssid, const char* psk) {
     if (!ssid || !psk) return -1;
-    return secureshare::linux_platform::ActivateNmHotspot(ssid, psk, "a") ? 0 : -1;
+    return peerbolt::linux_platform::ActivateNmHotspot(ssid, psk, "a") ? 0 : -1;
 }
 
 char* linux_save_identity_key(const char* hex_key) {
     if (!hex_key) return nullptr;
-    std::string res = secureshare::linux_platform::SaveIdentityKeyHex(hex_key);
+    std::string res = peerbolt::linux_platform::SaveIdentityKeyHex(hex_key);
     if (res.empty()) return nullptr;
     char* out = static_cast<char*>(malloc(res.length() + 1));
     if (out) {
@@ -328,7 +328,7 @@ char* linux_save_identity_key(const char* hex_key) {
 }
 
 char* linux_load_identity_key() {
-    std::string res = secureshare::linux_platform::LoadIdentityKeyHex();
+    std::string res = peerbolt::linux_platform::LoadIdentityKeyHex();
     if (res.empty()) return nullptr;
     char* out = static_cast<char*>(malloc(res.length() + 1));
     if (out) {

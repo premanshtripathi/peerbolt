@@ -1,4 +1,4 @@
-package `in`.premansh.straightsend
+package `in`.premansh.peerbolt
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -76,7 +76,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Android Native Platform Plugin for Straight Send (§5.1, §8.2, §9.4 & Appendix C.2).
+ * Android Native Platform Plugin for PeerBolt (§5.1, §8.2, §9.4 & Appendix C.2).
  *
  * Implements:
  * 1. Android Keystore AES-256-GCM hardware-backed KeyWrap (StrongBox with TEE fallback).
@@ -137,9 +137,9 @@ class TransferPlatformPlugin :
     private val tierBPrecreateDispatcher = Dispatchers.IO.limitedParallelism(8)
 
     companion object {
-        const val CHANNEL_NAME = "in.premansh.straightsend/native"
+        const val CHANNEL_NAME = "in.premansh.peerbolt/native"
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
-        private const val KEYWRAP_ALIAS = "StraightSendIdentityKeyWrap"
+        private const val KEYWRAP_ALIAS = "PeerBoltIdentityKeyWrap"
         private const val REQ_CODE_POST_NOTIFICATIONS = 9004
         private const val REQ_CODE_NEARBY_WIFI = 9005
 
@@ -260,13 +260,13 @@ class TransferPlatformPlugin :
             "getOsVersion" -> result.success(getOsVersionInternal())
             "releaseMulticastLock" -> releaseMulticastLockInternal(result)
             "startForegroundTransferService" -> {
-                val title = call.argument<String>("title") ?: "Straight Send Active"
+                val title = call.argument<String>("title") ?: "PeerBolt Active"
                 val content = call.argument<String>("content") ?: "Transferring files..."
                 val sessionId = (call.argument<Number>("session"))?.toInt() ?: 0
                 startForegroundService(title, content, sessionId, result)
             }
             "updateForegroundTransferNotification" -> {
-                val title = call.argument<String>("title") ?: "Straight Send Active"
+                val title = call.argument<String>("title") ?: "PeerBolt Active"
                 val content = call.argument<String>("content") ?: "Transferring files..."
                 val progress = (call.argument<Number>("progress"))?.toInt() ?: 0
                 val max = (call.argument<Number>("max"))?.toInt() ?: 0
@@ -286,7 +286,7 @@ class TransferPlatformPlugin :
                 result.success(updated)
             }
             "showNotification" -> {
-                val title = call.argument<String>("title") ?: "Straight Send"
+                val title = call.argument<String>("title") ?: "PeerBolt"
                 val body = call.argument<String>("body") ?: ""
                 val urgent = call.argument<Boolean>("urgent") ?: false
                 val id = (call.argument<Number>("id"))?.toInt()
@@ -559,7 +559,7 @@ class TransferPlatformPlugin :
                 result.success(true)
             }
         } catch (e: Exception) {
-            android.util.Log.e("StraightSendOpen", "Failed opening $path", e)
+            android.util.Log.e("PeerBoltOpen", "Failed opening $path", e)
             result.success(false)
         }
     }
@@ -596,7 +596,7 @@ class TransferPlatformPlugin :
             ctx.startActivity(dlIntent)
             result.success(true)
         } catch (e: Exception) {
-            android.util.Log.e("StraightSendOpen", "Failed opening folder $path", e)
+            android.util.Log.e("PeerBoltOpen", "Failed opening folder $path", e)
             result.success(false)
         }
     }
@@ -649,9 +649,9 @@ class TransferPlatformPlugin :
         }
         try {
             val relativePath = if (subdir.isEmpty()) {
-                "Download/StraightSend"
+                "Download/PeerBolt"
             } else {
-                "Download/StraightSend/$subdir"
+                "Download/PeerBolt/$subdir"
             }
 
             val values = ContentValues().apply {
@@ -694,7 +694,7 @@ class TransferPlatformPlugin :
                     async(tierBPrecreateDispatcher) {
                         val displayName = item["displayName"] ?: "file.part"
                         val subdir = item["subdir"] ?: ""
-                        val relativePath = if (subdir.isEmpty()) "Download/StraightSend" else "Download/StraightSend/$subdir"
+                        val relativePath = if (subdir.isEmpty()) "Download/PeerBolt" else "Download/PeerBolt/$subdir"
 
                         val values = ContentValues().apply {
                             put(MediaStore.Downloads.DISPLAY_NAME, displayName)
@@ -846,7 +846,7 @@ class TransferPlatformPlugin :
         try {
             if (multicastLock == null) {
                 val wifi = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-                multicastLock = wifi.createMulticastLock("StraightSendMulticastLock").apply {
+                multicastLock = wifi.createMulticastLock("PeerBoltMulticastLock").apply {
                     setReferenceCounted(true)
                 }
             }
@@ -1186,8 +1186,7 @@ class TransferPlatformPlugin :
         }
 
         if (action == Intent.ACTION_VIEW &&
-            ("stsend".equals(intent.data?.scheme, ignoreCase = true) ||
-                "ss1".equals(intent.data?.scheme, ignoreCase = true))
+            "peerbolt".equals(intent.data?.scheme, ignoreCase = true)
         ) {
             val qrUri = intent.dataString ?: return false
             intent.action = Intent.ACTION_MAIN
@@ -1444,11 +1443,11 @@ class TransferPlatformPlugin :
                     return@post
                 }
                 val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
-                val clip = android.content.ClipData.newUri(ctx.contentResolver, "Straight Send Image", uri)
+                val clip = android.content.ClipData.newUri(ctx.contentResolver, "PeerBolt Image", uri)
                 cm.setPrimaryClip(clip)
                 result.success(true)
             } catch (e: Exception) {
-                android.util.Log.w("StraightSendClip", "writeClipboardImage failed: ${e.message}")
+                android.util.Log.w("PeerBoltClip", "writeClipboardImage failed: ${e.message}")
                 result.success(false)
             }
         }
@@ -1466,7 +1465,7 @@ class TransferPlatformPlugin :
                 if (cm == null) {
                     result.success(false)
                 } else {
-                    cm.setPrimaryClip(android.content.ClipData.newPlainText("Straight Send", text))
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("PeerBolt", text))
                     result.success(true)
                 }
             } catch (_: Exception) {
@@ -1596,13 +1595,13 @@ class TransferPlatformPlugin :
     }
 
     private fun resolveTreeUriToPath(uri: Uri): String? {
-        android.util.Log.d("StraightSendPicker", "Tree URI selected: $uri (authority=${uri.authority})")
+        android.util.Log.d("PeerBoltPicker", "Tree URI selected: $uri (authority=${uri.authority})")
         val docId = try {
             DocumentsContract.getTreeDocumentId(uri)
         } catch (_: Exception) {
             null
         }
-        android.util.Log.d("StraightSendPicker", "Tree docId: $docId")
+        android.util.Log.d("PeerBoltPicker", "Tree docId: $docId")
 
         if ("com.android.providers.downloads.documents" == uri.authority) {
             if (docId != null && docId.startsWith("raw:")) {
@@ -1635,7 +1634,7 @@ class TransferPlatformPlugin :
             dir.mkdirs()
         }
         val resolved = if (dir.exists() && dir.isDirectory) dir.absolutePath else null
-        android.util.Log.d("StraightSendPicker", "Resolved tree path: $resolved")
+        android.util.Log.d("PeerBoltPicker", "Resolved tree path: $resolved")
         return resolved
     }
 
@@ -1944,7 +1943,7 @@ class TransferPlatformPlugin :
                     }
                 }
             }
-            val dir = File(ctx.cacheDir, "ss_picker_fallback").apply { mkdirs() }
+            val dir = File(ctx.cacheDir, "pb_picker_fallback").apply { mkdirs() }
             val outFile = File(dir, name)
             ctx.contentResolver.openInputStream(uri)?.use { input ->
                 outFile.outputStream().use { output ->
@@ -1962,7 +1961,7 @@ class TransferPlatformPlugin :
 
     private fun clearPickerFallbackCacheInternal(ctx: Context) {
         try {
-            val dir = File(ctx.cacheDir, "ss_picker_fallback")
+            val dir = File(ctx.cacheDir, "pb_picker_fallback")
             if (dir.exists()) {
                 dir.deleteRecursively()
             }
@@ -2030,18 +2029,11 @@ class TransferPlatformPlugin :
     private fun ensureNotificationChannelsInternal(ctx: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val mgr = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        // Clean up legacy pre-rebrand channel IDs so Android Settings stays tidy.
-        for (legacyId in listOf("secureshare_alerts_v2", "secureshare_info_v2", "secureshare_transfer_channel")) {
-            try {
-                if (mgr.getNotificationChannel(legacyId) != null) {
-                    mgr.deleteNotificationChannel(legacyId)
-                }
-            } catch (_: Exception) {}
-        }
-        if (mgr.getNotificationChannel("straightsend_alerts_v2") == null) {
+
+        if (mgr.getNotificationChannel("peerbolt_alerts_v2") == null) {
             val ch = NotificationChannel(
-                "straightsend_alerts_v2",
-                "Straight Send Incoming Alerts",
+                "peerbolt_alerts_v2",
+                "PeerBolt Incoming Alerts",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = "Incoming file offers, pairing codes, clipboard drops, and transfer failures"
@@ -2058,10 +2050,10 @@ class TransferPlatformPlugin :
             }
             mgr.createNotificationChannel(ch)
         }
-        if (mgr.getNotificationChannel("straightsend_info_v2") == null) {
+        if (mgr.getNotificationChannel("peerbolt_info_v2") == null) {
             val ch = NotificationChannel(
-                "straightsend_info_v2",
-                "Straight Send Updates",
+                "peerbolt_info_v2",
+                "PeerBolt Updates",
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
                 description = "Completed transfers, device pairing, and clipboard status"
@@ -2085,11 +2077,11 @@ class TransferPlatformPlugin :
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) !=
                 PackageManager.PERMISSION_GRANTED
         ) {
-            android.util.Log.w("StraightSendNotif", "Skipping notification '$title': POST_NOTIFICATIONS not granted")
+            android.util.Log.w("PeerBoltNotif", "Skipping notification '$title': POST_NOTIFICATIONS not granted")
             return false
         }
         ensureNotificationChannelsInternal(ctx)
-        val channelId = if (urgent) "straightsend_alerts_v2" else "straightsend_info_v2"
+        val channelId = if (urgent) "peerbolt_alerts_v2" else "peerbolt_info_v2"
         val launchIntent = Intent(ctx, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -2097,7 +2089,7 @@ class TransferPlatformPlugin :
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
         val pendingIntent = PendingIntent.getActivity(ctx, id, launchIntent, piFlags)
         val builder = NotificationCompat.Builder(ctx, channelId)
-            .setSmallIcon(R.drawable.ic_stat_straightsend)
+            .setSmallIcon(R.drawable.ic_stat_peerbolt)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -2150,7 +2142,7 @@ class TransferPlatformPlugin :
             NotificationManagerCompat.from(ctx).notify(id, builder.build())
             true
         } catch (e: SecurityException) {
-            android.util.Log.e("StraightSendNotif", "Notification post failed: ${e.message}")
+            android.util.Log.e("PeerBoltNotif", "Notification post failed: ${e.message}")
             false
         }
     }
@@ -2274,7 +2266,7 @@ class TransferPlatformPlugin :
 
     private fun getPublicDownloadsDirInternal(): String {
         val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        return File(downloads, "StraightSend").absolutePath
+        return File(downloads, "PeerBolt").absolutePath
     }
 
 
@@ -2395,7 +2387,7 @@ class TransferPlatformPlugin :
 
     /**
      * Starts an Android `LocalOnlyHotspot` (API 26+) and reads back its real SSID, passphrase,
-     * security type, band, and IPv4 address for dual `stsend://` + `WIFI:` QR pairing (#41d / C7-Android).
+     * security type, band, and IPv4 address for dual `peerbolt://` + `WIFI:` QR pairing (#41d / C7-Android).
      */
     private fun startLocalOnlyHotspotInternal(result: Result) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {

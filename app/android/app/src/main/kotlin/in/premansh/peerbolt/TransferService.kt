@@ -1,4 +1,4 @@
-package `in`.premansh.straightsend
+package `in`.premansh.peerbolt
 
 import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
@@ -18,7 +18,7 @@ import androidx.core.app.NotificationCompat
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Android Foreground Service for Straight Send (§8.2, §9.4, Phase 5 #29 & Appendix C.2).
+ * Android Foreground Service for PeerBolt (§8.2, §9.4, Phase 5 #29 & Appendix C.2).
  *
  * - Declares `dataSync|connectedDevice` foregroundServiceType.
  * - Acquires `PARTIAL_WAKE_LOCK` and `WIFI_MODE_FULL_LOW_LATENCY` (API 29+) strictly
@@ -30,17 +30,17 @@ import java.util.concurrent.atomic.AtomicLong
 class TransferService : Service() {
 
     companion object {
-        private const val TAG = "StraightSendFGS"
-        const val CHANNEL_ID = "straightsend_transfer_channel"
+        private const val TAG = "PeerBoltFGS"
+        const val CHANNEL_ID = "peerbolt_transfer_channel"
         const val NOTIFICATION_ID = 41330
         const val TIMEOUT_NOTIFICATION_ID = 53331
-        const val ACTION_START = "in.premansh.straightsend.action.START"
-        const val ACTION_STOP = "in.premansh.straightsend.action.STOP"
-        const val ACTION_START_STANDBY = "in.premansh.straightsend.action.START_STANDBY"
-        const val ACTION_PAUSE_TRANSFER = "in.premansh.straightsend.action.PAUSE_TRANSFER"
-        const val ACTION_CANCEL_TRANSFER = "in.premansh.straightsend.action.CANCEL_TRANSFER"
-        const val ACTION_TIMEOUT_PAUSE = "in.premansh.straightsend.action.TIMEOUT_PAUSE"
-        const val ACTION_RESUME = "in.premansh.straightsend.action.RESUME"
+        const val ACTION_START = "in.premansh.peerbolt.action.START"
+        const val ACTION_STOP = "in.premansh.peerbolt.action.STOP"
+        const val ACTION_START_STANDBY = "in.premansh.peerbolt.action.START_STANDBY"
+        const val ACTION_PAUSE_TRANSFER = "in.premansh.peerbolt.action.PAUSE_TRANSFER"
+        const val ACTION_CANCEL_TRANSFER = "in.premansh.peerbolt.action.CANCEL_TRANSFER"
+        const val ACTION_TIMEOUT_PAUSE = "in.premansh.peerbolt.action.TIMEOUT_PAUSE"
+        const val ACTION_RESUME = "in.premansh.peerbolt.action.RESUME"
         const val EXTRA_TITLE = "extra_title"
         const val EXTRA_CONTENT = "extra_content"
         const val EXTRA_PROGRESS = "extra_progress"
@@ -129,7 +129,7 @@ class TransferService : Service() {
             val builder = NotificationCompat.Builder(ctx, CHANNEL_ID)
                 .setContentTitle(title)
                 .setContentText(content)
-                .setSmallIcon(R.drawable.ic_stat_straightsend)
+                .setSmallIcon(R.drawable.ic_stat_peerbolt)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setSilent(true)
@@ -193,7 +193,7 @@ class TransferService : Service() {
                 val pm = applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
                 wakeLock = pm?.newWakeLock(
                     PowerManager.PARTIAL_WAKE_LOCK,
-                    "StraightSend:TransferWakeLock"
+                    "PeerBolt:TransferWakeLock"
                 )?.apply {
                     setReferenceCounted(false)
                 }
@@ -214,7 +214,7 @@ class TransferService : Service() {
                     @Suppress("DEPRECATION")
                     WifiManager.WIFI_MODE_FULL_HIGH_PERF
                 }
-                wifiLock = wm?.createWifiLock(lockMode, "StraightSend:TransferWifiLock")?.apply {
+                wifiLock = wm?.createWifiLock(lockMode, "PeerBolt:TransferWifiLock")?.apply {
                     setReferenceCounted(false)
                 }
             }
@@ -330,7 +330,7 @@ class TransferService : Service() {
         createNotificationChannel()
         // Immediately promote in onCreate so a rapid stopService() before onStartCommand()
         // can never trigger ForegroundServiceDidNotStartInTimeException.
-        if (ensureForeground("Straight Send Active", "Preparing transfer...")) {
+        if (ensureForeground("PeerBolt Active", "Preparing transfer...")) {
             acquireTransferLocks()
         }
     }
@@ -343,7 +343,7 @@ class TransferService : Service() {
                 isStandbyMode = false
                 releaseTransferLocks()
                 if (!isForegroundStarted) {
-                    ensureForeground("Straight Send", "Finishing transfer...", indeterminate = false, includeCancelAction = false)
+                    ensureForeground("PeerBolt", "Finishing transfer...", indeterminate = false, includeCancelAction = false)
                 }
                 exitForeground()
                 stopSelf(startId)
@@ -381,7 +381,7 @@ class TransferService : Service() {
             ACTION_START_STANDBY -> {
                 isStandbyMode = true
                 releaseTransferLocks()
-                if (!ensureForeground("Straight Send Ready", "Discoverable on local network", indeterminate = false, includeCancelAction = false)) {
+                if (!ensureForeground("PeerBolt Ready", "Discoverable on local network", indeterminate = false, includeCancelAction = false)) {
                     isStandbyMode = false
                     stopSelf(startId)
                 }
@@ -397,7 +397,7 @@ class TransferService : Service() {
                     stopSelf(startId)
                     return START_NOT_STICKY
                 }
-                val title = intent?.getStringExtra(EXTRA_TITLE) ?: "Straight Send Active"
+                val title = intent?.getStringExtra(EXTRA_TITLE) ?: "PeerBolt Active"
                 val content = intent?.getStringExtra(EXTRA_CONTENT) ?: "File transfer in progress..."
                 val progress = intent?.getIntExtra(EXTRA_PROGRESS, 0) ?: 0
                 val max = intent?.getIntExtra(EXTRA_MAX, 0) ?: 0
@@ -461,7 +461,7 @@ class TransferService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Straight Send Transfer Service",
+                "PeerBolt Transfer Service",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
                 description = "Shows live transfer progress notifications and keeps connection alive"

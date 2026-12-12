@@ -9,7 +9,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
-    SecureSharePlugin.register(with: flutterViewController.registrar(forPlugin: "SecureSharePlugin"))
+    PeerBoltPlugin.register(with: flutterViewController.registrar(forPlugin: "PeerBoltPlugin"))
 
     // Enable native macOS drag-and-drop (#31) and close-to-tray delegate (#35)
     self.registerForDraggedTypes([.fileURL])
@@ -19,7 +19,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
   }
 
   func windowShouldClose(_ sender: NSWindow) -> Bool {
-    if SecureSharePlugin.isMinimizeToTrayEnabled {
+    if PeerBoltPlugin.isMinimizeToTrayEnabled {
       sender.orderOut(nil)
       return false
     }
@@ -29,22 +29,22 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
   func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
     let hasFiles = sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
     if hasFiles {
-      SecureSharePlugin.emitDragState(true)
+      PeerBoltPlugin.emitDragState(true)
       return .copy
     }
     return []
   }
 
   func draggingExited(_ sender: NSDraggingInfo?) {
-    SecureSharePlugin.emitDragState(false)
+    PeerBoltPlugin.emitDragState(false)
   }
 
   func draggingEnded(_ sender: NSDraggingInfo) {
-    SecureSharePlugin.emitDragState(false)
+    PeerBoltPlugin.emitDragState(false)
   }
 
   func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-    SecureSharePlugin.emitDragState(false)
+    PeerBoltPlugin.emitDragState(false)
     guard let urls = sender.draggingPasteboard.readObjects(
       forClasses: [NSURL.self],
       options: [.urlReadingFileURLsOnly: true]
@@ -53,7 +53,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
     }
     let paths = urls.map { $0.path }.filter { !$0.isEmpty }
     if paths.isEmpty { return false }
-    SecureSharePlugin.emitSharedPaths(paths)
+    PeerBoltPlugin.emitSharedPaths(paths)
     return true
   }
 }

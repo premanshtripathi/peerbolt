@@ -19,12 +19,12 @@
 #include <mutex>
 #include <unordered_map>
 
-namespace secureshare::windows {
+namespace peerbolt::windows {
 
 namespace {
 
-constexpr wchar_t kAppUserModelId[] = L"in.premansh.straightsend";
-constexpr wchar_t kToastGroup[] = L"straightsend";
+constexpr wchar_t kAppUserModelId[] = L"in.premansh.peerbolt";
+constexpr wchar_t kToastGroup[] = L"peerbolt";
 
 std::wstring Utf8ToWideLocal(const std::string& utf8) {
   if (utf8.empty()) return std::wstring();
@@ -92,7 +92,7 @@ void RegisterAumidInRegistry() {
                       KEY_WRITE, nullptr, &hkey, nullptr) != ERROR_SUCCESS) {
     return;
   }
-  const wchar_t display_name[] = L"Straight Send";
+  const wchar_t display_name[] = L"PeerBolt";
   RegSetValueExW(hkey, L"DisplayName", 0, REG_SZ,
                  reinterpret_cast<const BYTE*>(display_name),
                  static_cast<DWORD>(sizeof(display_name)));
@@ -107,7 +107,7 @@ void EnsureStartMenuShortcut() {
       !programs_dir) {
     return;
   }
-  std::wstring lnk_path = std::wstring(programs_dir) + L"\\Straight Send.lnk";
+  std::wstring lnk_path = std::wstring(programs_dir) + L"\\PeerBolt.lnk";
   CoTaskMemFree(programs_dir);
 
   wchar_t exe_path[MAX_PATH] = {0};
@@ -120,7 +120,7 @@ void EnsureStartMenuShortcut() {
     return;
   }
   shell_link->SetPath(exe_path);
-  shell_link->SetDescription(L"Straight Send");
+  shell_link->SetDescription(L"PeerBolt");
 
   Microsoft::WRL::ComPtr<IPropertyStore> prop_store;
   if (SUCCEEDED(shell_link.As(&prop_store))) {
@@ -285,7 +285,7 @@ bool WindowsNotificationManager::ShowToast(
 
   ComPtr<IToastNotification2> toast2;
   if (SUCCEEDED(toast.As(&toast2))) {
-    std::wstring tag = L"ss_" + std::to_wstring(notif_id);
+    std::wstring tag = L"pb_" + std::to_wstring(notif_id);
     toast2->put_Tag(ScopedHString(tag).Get());
     toast2->put_Group(ScopedHString(kToastGroup).Get());
   }
@@ -374,7 +374,7 @@ void WindowsNotificationManager::DismissToast(int notif_id) {
   }
   ComPtr<IToastNotificationHistory> history;
   if (SUCCEEDED(mgr2->get_History(&history)) && history) {
-    std::wstring tag = L"ss_" + std::to_wstring(notif_id);
+    std::wstring tag = L"pb_" + std::to_wstring(notif_id);
     history->RemoveGroupedTagWithId(ScopedHString(tag).Get(),
                                     ScopedHString(kToastGroup).Get(),
                                     ScopedHString(kAppUserModelId).Get());
@@ -405,4 +405,4 @@ bool WindowsNotificationManager::CopyUtf8ToClipboard(HWND hwnd,
   return true;
 }
 
-}  // namespace secureshare::windows
+}  // namespace peerbolt::windows

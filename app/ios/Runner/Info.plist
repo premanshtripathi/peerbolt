@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>SecureShare</string>
+	<string>PeerBolt</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -13,7 +13,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>secureshare</string>
+	<string>peerbolt</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -46,7 +46,7 @@
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 
-	<!-- SecureShare Normative Appendix C.1 & §8.1 Configurations -->
+	<!-- PeerBolt Normative Appendix C.1 & §8.1 Configurations -->
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
@@ -55,7 +55,7 @@
 	<string>Used to find nearby devices and send files directly to them over your local network.</string>
 	<key>NSBonjourServices</key>
 	<array>
-		<string>_secureshare._tcp</string>
+		<string>_peerbolt._tcp</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Used to scan the pairing QR code shown on the other device.</string>
@@ -63,21 +63,21 @@
 	<string>Used to save received images and videos to Photos.</string>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
-		<string>com.example.secureshare.transfer.sync</string>
-		<string>com.example.secureshare.transfer.processing</string>
+		<string>in.premansh.peerbolt.transfer.sync</string>
+		<string>in.premansh.peerbolt.transfer.processing</string>
 	</array>
 
-	<!-- Deep Link URL Scheme ss1:// (§5.5, §8.1) -->
+	<!-- Deep Link URL Scheme peerbolt:// (§5.5, §8.1) -->
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>
 			<key>CFBundleURLName</key>
-			<string>dev.secureshare.ss1</string>
+			<string>in.premansh.peerbolt.uri</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>ss1</string>
+				<string>peerbolt</string>
 			</array>
 		</dict>
 	</array>

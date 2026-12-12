@@ -347,7 +347,7 @@ bool FlutterWindow::OnCreate() {
   }
   RegisterPlugins(flutter_controller_->engine());
 
-  notifications_ = std::make_unique<secureshare::windows::WindowsNotificationManager>();
+  notifications_ = std::make_unique<peerbolt::windows::WindowsNotificationManager>();
   HWND main_hwnd = GetHandle();
   notifications_->Initialize([main_hwnd](const std::string& action_id, int session, int notif_id) {
     if (!main_hwnd || !IsWindow(main_hwnd)) return;
@@ -359,19 +359,19 @@ bool FlutterWindow::OnCreate() {
 
   native_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
       flutter_controller_->engine()->messenger(),
-      "in.premansh.straightsend/native",
+      "in.premansh.peerbolt/native",
       &flutter::StandardMethodCodec::GetInstance());
   native_channel_->SetMethodCallHandler(
       [this](const flutter::MethodCall<flutter::EncodableValue>& call,
              std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
         const std::string& method = call.method_name();
         if (method == "checkAndFixFirewallRules") {
-          bool ok = secureshare::windows::CheckFirewallRulesExist();
+          bool ok = peerbolt::windows::CheckFirewallRulesExist();
           if (!ok) {
             wchar_t exe_buf[MAX_PATH] = {0};
             DWORD len = GetModuleFileNameW(nullptr, exe_buf, MAX_PATH);
             if (len > 0) {
-              ok = secureshare::windows::AddScopedFirewallRulesCom(std::wstring(exe_buf, len));
+              ok = peerbolt::windows::AddScopedFirewallRulesCom(std::wstring(exe_buf, len));
             }
           }
           result->Success(flutter::EncodableValue(ok));
@@ -386,7 +386,7 @@ bool FlutterWindow::OnCreate() {
               }
             }
           }
-          std::string wrapped = secureshare::windows::DpapiWrapHex(raw_hex);
+          std::string wrapped = peerbolt::windows::DpapiWrapHex(raw_hex);
           if (wrapped.empty()) {
             result->Success();
           } else {
@@ -403,21 +403,21 @@ bool FlutterWindow::OnCreate() {
               }
             }
           }
-          std::string raw = secureshare::windows::DpapiUnwrapHex(wrapped_hex);
+          std::string raw = peerbolt::windows::DpapiUnwrapHex(wrapped_hex);
           if (raw.empty()) {
             result->Success();
           } else {
             result->Success(flutter::EncodableValue(raw));
           }
         } else if (method == "startForegroundTransferService") {
-          secureshare::windows::SetTransferPowerLock(true);
+          peerbolt::windows::SetTransferPowerLock(true);
           result->Success(flutter::EncodableValue(true));
         } else if (method == "stopForegroundTransferService") {
-          secureshare::windows::SetTransferPowerLock(false);
+          peerbolt::windows::SetTransferPowerLock(false);
           result->Success(flutter::EncodableValue(true));
         } else if (method == "configureSystemTray") {
           bool enabled = false;
-          std::string status = "Straight Send - Ready";
+          std::string status = "PeerBolt - Ready";
           bool has_peers = false;
           std::vector<std::pair<std::string, std::string>> peers;
           if (const auto* args = std::get_if<flutter::EncodableMap>(call.arguments())) {
@@ -488,13 +488,13 @@ bool FlutterWindow::OnCreate() {
               if (len > 0 && len < MAX_PATH) {
                 std::wstring quoted = std::wstring(L"\"") + exe_path + L"\"";
                 ok = RegSetValueExW(
-                         hkey, L"Straight Send", 0, REG_SZ,
+                         hkey, L"PeerBolt", 0, REG_SZ,
                          reinterpret_cast<const BYTE*>(quoted.c_str()),
                          static_cast<DWORD>((quoted.size() + 1) * sizeof(wchar_t))) ==
                      ERROR_SUCCESS;
               }
             } else {
-              LSTATUS st = RegDeleteValueW(hkey, L"Straight Send");
+              LSTATUS st = RegDeleteValueW(hkey, L"PeerBolt");
               ok = (st == ERROR_SUCCESS || st == ERROR_FILE_NOT_FOUND);
             }
             RegCloseKey(hkey);
@@ -509,20 +509,20 @@ bool FlutterWindow::OnCreate() {
                   0, KEY_QUERY_VALUE, &hkey) == ERROR_SUCCESS) {
             DWORD type = 0;
             DWORD size = 0;
-            enabled = (RegQueryValueExW(hkey, L"Straight Send", nullptr, &type, nullptr, &size) ==
+            enabled = (RegQueryValueExW(hkey, L"PeerBolt", nullptr, &type, nullptr, &size) ==
                            ERROR_SUCCESS &&
                        type == REG_SZ && size > sizeof(wchar_t));
             RegCloseKey(hkey);
           }
           result->Success(flutter::EncodableValue(enabled));
         } else if (method == "showNotification") {
-          std::string title = "Straight Send";
+          std::string title = "PeerBolt";
           std::string body;
           bool urgent = false;
           int notif_id = ++next_notif_id_;
           int session = 0;
           std::string copy_text;
-          std::vector<secureshare::windows::ToastAction> actions;
+          std::vector<peerbolt::windows::ToastAction> actions;
           if (const auto* args = std::get_if<flutter::EncodableMap>(call.arguments())) {
             auto get_str = [&](const char* key) -> std::string {
               auto it = args->find(flutter::EncodableValue(key));
@@ -792,7 +792,7 @@ LRESULT CALLBACK TrayCodePromptProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 bool PromptTrayClipboardCodeWin32(std::string* out_utf8) {
   static std::wstring last_code;
   static bool registered = false;
-  constexpr wchar_t kClassName[] = L"StraightSendTrayCodePrompt";
+  constexpr wchar_t kClassName[] = L"PeerBoltTrayCodePrompt";
   HINSTANCE hinst = GetModuleHandleW(nullptr);
   if (!registered) {
     WNDCLASSW wc{};
@@ -823,7 +823,7 @@ bool PromptTrayClipboardCodeWin32(std::string* out_utf8) {
 
   HFONT font = static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
   HWND lbl = CreateWindowExW(
-      0, L"STATIC", L"Enter 6-digit PIN, ST- code, or IP:port:",
+      0, L"STATIC", L"Enter 6-digit PIN, PB- code, or IP:port:",
       WS_CHILD | WS_VISIBLE,
       14, 14, kW - 36, 20, dlg, nullptr, hinst, nullptr);
   st.edit = CreateWindowExW(
@@ -897,8 +897,8 @@ void FlutterWindow::ShowTrayContextMenu(HWND hwnd) {
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   }
 
-  AppendMenuW(menu, MF_STRING, kTrayMenuOpenId, L"Open Straight Send");
-  AppendMenuW(menu, MF_STRING, kTrayMenuQuitId, L"Quit Straight Send");
+  AppendMenuW(menu, MF_STRING, kTrayMenuOpenId, L"Open PeerBolt");
+  AppendMenuW(menu, MF_STRING, kTrayMenuQuitId, L"Quit PeerBolt");
 
   POINT pt;
   GetCursorPos(&pt);
@@ -940,7 +940,7 @@ void FlutterWindow::OnDestroy() {
   if (notifications_) { notifications_->Shutdown(); notifications_.reset(); }
   RemoveSystemTray();
   DragAcceptFiles(GetHandle(), FALSE);
-  secureshare::windows::SetTransferPowerLock(false);
+  peerbolt::windows::SetTransferPowerLock(false);
   native_channel_.reset();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
@@ -1002,7 +1002,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
         if (it != notif_copy_text_.end()) {
           copy_text = it->second;
           if (payload->action_id == "copy") {
-            secureshare::windows::WindowsNotificationManager::CopyUtf8ToClipboard(
+            peerbolt::windows::WindowsNotificationManager::CopyUtf8ToClipboard(
                 hwnd, copy_text);
           }
           notif_copy_text_.erase(it);

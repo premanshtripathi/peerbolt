@@ -1,4 +1,4 @@
-package `in`.premansh.straightsend
+package `in`.premansh.peerbolt
 
 import android.app.PendingIntent
 import android.content.Intent

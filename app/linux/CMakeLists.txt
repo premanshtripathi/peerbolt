@@ -4,10 +4,10 @@ project(runner LANGUAGES CXX)
 
 # The name of the executable created for the application. Change this to change
 # the on-disk name of your application.
-set(BINARY_NAME "straightsend")
+set(BINARY_NAME "peerbolt")
 # The unique GTK application identifier for this application. See:
 # https://wiki.gnome.org/HowDoI/ChooseApplicationID
-set(APPLICATION_ID "in.premansh.straightsend")
+set(APPLICATION_ID "in.premansh.peerbolt")
 
 # Explicitly opt in to modern CMake behaviors to avoid warnings with recent
 # versions of CMake.
@@ -127,8 +127,8 @@ if(NOT CMAKE_BUILD_TYPE MATCHES "Debug")
     COMPONENT Runtime)
 endif()
 
-# Bundle Straight Send Rust FFI library
-set(SS_FFI_LIB "${CMAKE_CURRENT_SOURCE_DIR}/../../core/target/release/libstsend_ffi.so")
-if(EXISTS "${SS_FFI_LIB}")
-  install(FILES "${SS_FFI_LIB}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)
+# Bundle PeerBolt Rust FFI library
+set(PB_FFI_LIB "${CMAKE_CURRENT_SOURCE_DIR}/../../core/target/release/libpeerbolt_ffi.so")
+if(EXISTS "${PB_FFI_LIB}")
+  install(FILES "${PB_FFI_LIB}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)
 endif()

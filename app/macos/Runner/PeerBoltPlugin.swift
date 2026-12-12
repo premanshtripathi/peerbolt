@@ -1,6 +1,6 @@
 //
-//  SecureSharePlugin.swift (macOS)
-//  SecureShare Native Platform Plugin for macOS (§4.2, §5.1, §8.1, §8.4).
+//  PeerBoltPlugin.swift (macOS)
+//  PeerBolt Native Platform Plugin for macOS (§4.2, §5.1, §8.1, §8.4).
 //
 
 import FlutterMacOS
@@ -12,7 +12,7 @@ import Security
 import ServiceManagement
 import UserNotifications
 
-public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCenterDelegate {
+public class PeerBoltPlugin: NSObject, FlutterPlugin, UNUserNotificationCenterDelegate {
     private var channel: FlutterMethodChannel?
     private var nwBrowser: NWBrowser?
     private var nwListener: NWListener?
@@ -37,14 +37,14 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
         releaseSecurityScopedUrl()
     }
 
-    private static let keyWrapService = "in.premansh.straightsend.keywrap"
+    private static let keyWrapService = "in.premansh.peerbolt.keywrap"
     private static let keyWrapAccount = "identity_master_key"
 
-    private static weak var activeInstance: SecureSharePlugin?
+    private static weak var activeInstance: PeerBoltPlugin?
 
     public static func register(with registrar: FlutterPluginRegistrar) {
-        let channel = FlutterMethodChannel(name: "in.premansh.straightsend/native", binaryMessenger: registrar.messenger)
-        let instance = SecureSharePlugin()
+        let channel = FlutterMethodChannel(name: "in.premansh.peerbolt/native", binaryMessenger: registrar.messenger)
+        let instance = PeerBoltPlugin()
         instance.channel = channel
         activeInstance = instance
         registrar.addMethodCallDelegate(instance, channel: channel)
@@ -123,7 +123,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
         case "configureSystemTray":
             let args = call.arguments as? [String: Any]
             let enabled = args?["enabled"] as? Bool ?? false
-            let statusLabel = args?["statusLabel"] as? String ?? "Straight Send - Ready"
+            let statusLabel = args?["statusLabel"] as? String ?? "PeerBolt - Ready"
             var parsedPeers: [(id: String, name: String)]? = nil
             if let rawPeers = args?["clipboardPeers"] as? [[String: Any]] {
                 parsedPeers = rawPeers.compactMap { item in
@@ -181,7 +181,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
         case "getPublicDownloadsDir":
             if let pw = getpwuid(getuid()), let homePtr = pw.pointee.pw_dir {
                 let realHome = String(cString: homePtr)
-                let downloads = (realHome as NSString).appendingPathComponent("Downloads/StraightSend")
+                let downloads = (realHome as NSString).appendingPathComponent("Downloads/PeerBolt")
                 result(downloads)
             } else {
                 result(nil)
@@ -231,7 +231,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
         }
         return library
             .appendingPathComponent("LaunchAgents", isDirectory: true)
-            .appendingPathComponent("in.premansh.straightsend.autostart.plist")
+            .appendingPathComponent("in.premansh.peerbolt.autostart.plist")
     }
 
     private func setLaunchAtLoginInternal(enabled: Bool) -> Bool {
@@ -258,7 +258,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
                     withIntermediateDirectories: true
                 )
                 let plist: [String: Any] = [
-                    "Label": "in.premansh.straightsend.autostart",
+                    "Label": "in.premansh.peerbolt.autostart",
                     "ProgramArguments": [execPath],
                     "RunAtLoad": true,
                 ]
@@ -296,7 +296,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
         statusLabel: String,
         clipboardPeers: [(id: String, name: String)]?
     ) {
-        SecureSharePlugin.minimizeToTrayEnabled = enabled
+        PeerBoltPlugin.minimizeToTrayEnabled = enabled
         if let peers = clipboardPeers {
             self.trayClipboardPeers = peers
         }
@@ -314,13 +314,13 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
             if let button = item.button {
                 if #available(macOS 11.0, *),
-                   let img = NSImage(systemSymbolName: "paperplane.fill", accessibilityDescription: "Straight Send") {
+                   let img = NSImage(systemSymbolName: "paperplane.fill", accessibilityDescription: "PeerBolt") {
                     img.isTemplate = true
                     button.image = img
                 } else {
                     button.title = "SS"
                 }
-                button.toolTip = "Straight Send"
+                button.toolTip = "PeerBolt"
             }
             let menu = NSMenu()
             let stItem = NSMenuItem(title: statusLabel, action: nil, keyEquivalent: "")
@@ -334,11 +334,11 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
             menu.addItem(sendClipRoot)
             menu.addItem(NSMenuItem.separator())
 
-            let openItem = NSMenuItem(title: "Open Straight Send", action: #selector(handleTrayOpen), keyEquivalent: "")
+            let openItem = NSMenuItem(title: "Open PeerBolt", action: #selector(handleTrayOpen), keyEquivalent: "")
             openItem.target = self
             menu.addItem(openItem)
 
-            let quitItem = NSMenuItem(title: "Quit Straight Send", action: #selector(handleTrayQuit), keyEquivalent: "q")
+            let quitItem = NSMenuItem(title: "Quit PeerBolt", action: #selector(handleTrayQuit), keyEquivalent: "q")
             quitItem.target = self
             menu.addItem(quitItem)
 
@@ -381,11 +381,11 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
     @objc private func handleTraySendClipboardByCode() {
         let alert = NSAlert()
         alert.messageText = "Send Clipboard by Code or IP"
-        alert.informativeText = "Enter a 6-digit PIN, ST- code, stsend:// URI, or IP:port:"
+        alert.informativeText = "Enter a 6-digit PIN, PB- code, peerbolt:// URI, or IP:port:"
         alert.addButton(withTitle: "Send")
         alert.addButton(withTitle: "Cancel")
         let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
-        input.placeholderString = "084-073, ST-..., or 192.168.x.x"
+        input.placeholderString = "084-073, PB-..., or 192.168.x.x"
         input.stringValue = UserDefaults.standard.string(forKey: "st_last_clip_code") ?? ""
         alert.accessoryView = input
         NSApp.activate(ignoringOtherApps: true)
@@ -403,7 +403,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
 
     private func registerNotificationCategories() {
         let offerCat = UNNotificationCategory(
-            identifier: "ss_cat_offer",
+            identifier: "pb_cat_offer",
             actions: [
                 UNNotificationAction(identifier: "accept", title: "Accept", options: []),
                 UNNotificationAction(identifier: "decline", title: "Decline", options: [])
@@ -412,7 +412,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
             options: []
         )
         let sasCat = UNNotificationCategory(
-            identifier: "ss_cat_sas",
+            identifier: "pb_cat_sas",
             actions: [
                 UNNotificationAction(identifier: "sas_confirm", title: "Match", options: []),
                 UNNotificationAction(identifier: "sas_reject", title: "Reject", options: [])
@@ -421,7 +421,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
             options: []
         )
         let copyCat = UNNotificationCategory(
-            identifier: "ss_cat_copy",
+            identifier: "pb_cat_copy",
             actions: [
                 UNNotificationAction(identifier: "copy", title: "Copy", options: [])
             ],
@@ -429,7 +429,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
             options: []
         )
         let clipMediaCat = UNNotificationCategory(
-            identifier: "ss_cat_clip_media",
+            identifier: "pb_cat_clip_media",
             actions: [
                 UNNotificationAction(identifier: "save_clip", title: "Save", options: []),
                 UNNotificationAction(identifier: "open_clip", title: "Open", options: [])
@@ -445,13 +445,13 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
     private func staticCategoryIdentifier(for actionIds: [String]) -> String? {
         switch actionIds {
         case ["accept", "decline"]:
-            return "ss_cat_offer"
+            return "pb_cat_offer"
         case ["sas_confirm", "sas_reject"]:
-            return "ss_cat_sas"
+            return "pb_cat_sas"
         case ["copy"]:
-            return "ss_cat_copy"
+            return "pb_cat_copy"
         case ["save_clip", "open_clip"]:
-            return "ss_cat_clip_media"
+            return "pb_cat_clip_media"
         default:
             return nil
         }
@@ -465,7 +465,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
         let center = UNUserNotificationCenter.current()
         center.delegate = self
 
-        let title = (args["title"] as? String) ?? "Straight Send"
+        let title = (args["title"] as? String) ?? "PeerBolt"
         let body = (args["body"] as? String) ?? ""
         let notifId = (args["id"] as? NSNumber)?.intValue ?? Int.random(in: 10000...999999)
         let session = (args["session"] as? NSNumber)?.intValue ?? 0
@@ -482,7 +482,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
             "copyText": copyText
         ]
 
-        let reqId = "ss_\(notifId)"
+        let reqId = "pb_\(notifId)"
         let parsedActions: [(id: String, label: String)] = rawActions.compactMap { m in
             let aid = (m["id"] as? String) ?? (m["actionId"] as? String) ?? ""
             let lbl = (m["label"] as? String) ?? (m["title"] as? String) ?? ""
@@ -500,7 +500,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
                     hash ^= UInt64(byte)
                     hash = hash &* 1099511628211
                 }
-                let catId = "ss_dyn_\(String(hash, radix: 16))"
+                let catId = "pb_dyn_\(String(hash, radix: 16))"
                 content.categoryIdentifier = catId
                 let fgIds: Set<String> = ["review", "open_trusted", "open_partials", "open_history"]
                 let unActions = parsedActions.map { act in
@@ -549,7 +549,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
 
     private func dismissNotificationInternal(id: Int) {
         guard Bundle.main.bundleIdentifier != nil, id != 0 else { return }
-        let reqId = "ss_\(id)"
+        let reqId = "pb_\(id)"
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: [reqId])
         center.removeDeliveredNotifications(withIdentifiers: [reqId])
@@ -624,7 +624,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
     }
 
     @objc private func handleTrayQuit() {
-        SecureSharePlugin.forceQuitRequested = true
+        PeerBoltPlugin.forceQuitRequested = true
         NSApp.terminate(nil)
     }
 
@@ -705,7 +705,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
 
             listener.service = NWListener.Service(
                 name: serviceName.isEmpty ? nil : serviceName,
-                type: "_straightsend._tcp",
+                type: "_peerbolt._tcp",
                 domain: "local.",
                 txtRecord: txtRecord
             )
@@ -717,7 +717,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
         }
 
         // 2. Browse via NWBrowser
-        let descriptor = NWBrowser.Descriptor.bonjour(type: "_straightsend._tcp", domain: "local.")
+        let descriptor = NWBrowser.Descriptor.bonjour(type: "_peerbolt._tcp", domain: "local.")
         let browser = NWBrowser(for: descriptor, using: parameters)
         browser.browseResultsChangedHandler = { [weak self] results, changes in
             guard let self = self else { return }
@@ -802,7 +802,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
 
         transferActivity = ProcessInfo.processInfo.beginActivity(
             options: [.userInitiated, .idleSystemSleepDisabled],
-            reason: "Straight Send Transfer"
+            reason: "PeerBolt Transfer"
         )
         result(true)
     }
@@ -913,8 +913,8 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
 
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: SecureSharePlugin.keyWrapService,
-            kSecAttrAccount as String: SecureSharePlugin.keyWrapAccount,
+            kSecAttrService as String: PeerBoltPlugin.keyWrapService,
+            kSecAttrAccount as String: PeerBoltPlugin.keyWrapAccount,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
             kSecUseDataProtectionKeychain as String: true
@@ -929,7 +929,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
         }
         if status == errSecMissingEntitlement {
             throw NSError(
-                domain: "StraightSendKeychainMac",
+                domain: "PeerBoltKeychainMac",
                 code: Int(status),
                 userInfo: [NSLocalizedDescriptionKey: "Data Protection Keychain requires a signed Apple certificate"]
             )
@@ -940,8 +940,8 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
 
         let addQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: SecureSharePlugin.keyWrapService,
-            kSecAttrAccount as String: SecureSharePlugin.keyWrapAccount,
+            kSecAttrService as String: PeerBoltPlugin.keyWrapService,
+            kSecAttrAccount as String: PeerBoltPlugin.keyWrapAccount,
             kSecValueData as String: keyData,
             kSecUseDataProtectionKeychain as String: true,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
@@ -959,7 +959,7 @@ public class SecureSharePlugin: NSObject, FlutterPlugin, UNUserNotificationCente
         }
         guard addStatus == errSecSuccess else {
             throw NSError(
-                domain: "StraightSendKeychainMac",
+                domain: "PeerBoltKeychainMac",
                 code: Int(addStatus),
                 userInfo: [NSLocalizedDescriptionKey: "SecItemAdd failed: \(addStatus)"]
             )
@@ -1012,7 +1012,7 @@ public class SwiftLoopbackBridge {
     private let authToken: Data
     private var loopbackConn: NWConnection?
     private var p2pConn: NWConnection?
-    private let queue = DispatchQueue(label: "dev.secureshare.loopback.mac", qos: .userInteractive)
+    private let queue = DispatchQueue(label: "in.premansh.peerbolt.loopback.mac", qos: .userInteractive)
     private var isTerminated = false
 
     public init(rustPort: UInt16, authToken: Data) {

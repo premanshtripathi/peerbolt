@@ -16,7 +16,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   }
 
   // Bind explicit AUMID and initialize WinRT/COM STA for Action Center Toasts.
-  ::SetCurrentProcessExplicitAppUserModelID(L"in.premansh.straightsend");
+  ::SetCurrentProcessExplicitAppUserModelID(L"in.premansh.peerbolt");
   const HRESULT ro_hr = ::RoInitialize(RO_INIT_SINGLETHREADED);
   const bool ro_inited = SUCCEEDED(ro_hr);
   if (!ro_inited) {
@@ -33,7 +33,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
-  if (!window.Create(L"Straight Send", origin, size)) {
+  if (!window.Create(L"PeerBolt", origin, size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);

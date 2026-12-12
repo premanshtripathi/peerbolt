@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reproducible 4-OS icon generator for Straight Send (#42)."""
+"""Reproducible 4-OS icon generator for PeerBolt (#42)."""
 from pathlib import Path
 from PIL import Image, ImageDraw
 
@@ -110,7 +110,7 @@ def gradient_color(t: float) -> tuple[int, int, int, int]:
 
 
 def render_icon(size: int, margin_frac: float = 0.04, radius_frac: float = 0.22) -> Image.Image:
-    """Render an anti-aliased Straight Send icon using 4x supersampling."""
+    """Render an anti-aliased PeerBolt icon using 4x supersampling."""
     ss = max(size * 4, 512)
     # Build diagonal gradient
     grad = Image.new("RGBA", (ss, ss))
@@ -157,9 +157,9 @@ def render_icon(size: int, margin_frac: float = 0.04, radius_frac: float = 0.22)
 
 def main() -> None:
     # 1. Brand masters
-    (APP / "assets/brand/straightsend_icon.svg").write_text(SVG_MASTER, encoding="utf-8")
+    (APP / "assets/brand/peerbolt_icon.svg").write_text(SVG_MASTER, encoding="utf-8")
     master_1024 = render_icon(1024, margin_frac=0.04, radius_frac=0.22)
-    master_1024.save(APP / "assets/brand/straightsend_icon_1024.png")
+    master_1024.save(APP / "assets/brand/peerbolt_icon_1024.png")
 
     # 2. Android legacy mipmaps + adaptive/monochrome/status-bar vectors
     android_res = APP / "android/app/src/main/res"
@@ -186,7 +186,7 @@ def main() -> None:
     (android_res / "drawable/ic_launcher_monochrome.xml").write_text(
         ANDROID_MONO_XML, encoding="utf-8"
     )
-    (android_res / "drawable/ic_stat_straightsend.xml").write_text(
+    (android_res / "drawable/ic_stat_peerbolt.xml").write_text(
         ANDROID_STAT_NOTIF_XML, encoding="utf-8"
     )
 
@@ -209,11 +209,11 @@ def main() -> None:
     # 5. Linux desktop icon (PNG + SVG)
     linux_res = APP / "linux/runner/resources"
     linux_res.mkdir(parents=True, exist_ok=True)
-    (linux_res / "in.premansh.straightsend.svg").write_text(SVG_MASTER, encoding="utf-8")
+    (linux_res / "in.premansh.peerbolt.svg").write_text(SVG_MASTER, encoding="utf-8")
     master_1024.resize((512, 512), Image.Resampling.LANCZOS).save(
-        linux_res / "in.premansh.straightsend.png"
+        linux_res / "in.premansh.peerbolt.png"
     )
-    print("Generated Straight Send icons for Android, macOS, Windows, and Linux.")
+    print("Generated PeerBolt icons for Android, macOS, Windows, and Linux.")
 
 
 if __name__ == "__main__":

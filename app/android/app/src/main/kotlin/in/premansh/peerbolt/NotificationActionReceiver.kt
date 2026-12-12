@@ -1,4 +1,4 @@
-package `in`.premansh.straightsend
+package `in`.premansh.peerbolt
 
 import android.content.BroadcastReceiver
 import android.content.ClipData
@@ -10,7 +10,7 @@ import androidx.core.app.NotificationManagerCompat
 
 class NotificationActionReceiver : BroadcastReceiver() {
     companion object {
-        const val ACTION_NOTIFICATION = "in.premansh.straightsend.action.NOTIFICATION_ACTION"
+        const val ACTION_NOTIFICATION = "in.premansh.peerbolt.action.NOTIFICATION_ACTION"
         const val EXTRA_ACTION_ID = "actionId"
         const val EXTRA_SESSION_ID = "session"
         const val EXTRA_NOTIFICATION_ID = "notificationId"
@@ -31,7 +31,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
         if (actionId == "copy" && !copyText.isNullOrEmpty()) {
             try {
                 val cm = context.applicationContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                cm?.setPrimaryClip(ClipData.newPlainText("Straight Send", copyText))
+                cm?.setPrimaryClip(ClipData.newPlainText("PeerBolt", copyText))
                 Toast.makeText(context.applicationContext, "Copied to clipboard", Toast.LENGTH_SHORT).show()
             } catch (_: Exception) {}
         }

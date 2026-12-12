@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SecureShare Android 16 KB ELF Alignment Verification Script
+# PeerBolt Android 16 KB ELF Alignment Verification Script
 # Defined in docs/PLAN_V2.md (§8.2, §13.2 & F-40)
 #
 # Inspects an ELF shared library (.so) using readelf -lW (or objdump -p)
@@ -21,7 +21,7 @@ fi
 
 REQUIRED_ALIGNMENT=16384 # 0x4000 (16 KB)
 
-echo "=== SecureShare 16 KB ELF Alignment Checker ==="
+echo "=== PeerBolt 16 KB ELF Alignment Checker ==="
 echo "Inspecting: ${TARGET_SO}"
 
 # Check for readelf availability

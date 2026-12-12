@@ -1,6 +1,6 @@
 //
 //  firewall_and_dpapi_plugin.h
-//  Straight Send Windows Native Platform Helper (§5.1, §8.3 & Appendix C.4).
+//  PeerBolt Windows Native Platform Helper (§5.1, §8.3 & Appendix C.4).
 //
 
 #pragma once
@@ -9,7 +9,7 @@
 #include <vector>
 #include <cstdint>
 
-namespace secureshare {
+namespace peerbolt {
 namespace windows {
 
 // DPAPI Key Wrapping (§5.1)
@@ -27,7 +27,7 @@ bool AddScopedFirewallRulesCom(const std::wstring& exe_path);
 bool LaunchElevatedFirewallSetup(const std::wstring& bat_path);
 
 } // namespace windows
-} // namespace secureshare
+} // namespace peerbolt
 
 extern "C" {
     __declspec(dllexport) char* win_dpapi_wrap(const char* raw_hex);

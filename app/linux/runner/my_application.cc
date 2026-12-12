@@ -384,12 +384,12 @@ void on_tray_send_clipboard_code_clicked(GtkMenuItem* item, gpointer user_data) 
   gtk_box_set_spacing(GTK_BOX(content), 8);
 
   GtkWidget* label = gtk_label_new(
-      "Enter a 6-digit PIN, ST- code, stsend:// URI, or IP:port:");
+      "Enter a 6-digit PIN, PB- code, peerbolt:// URI, or IP:port:");
   gtk_widget_set_halign(label, GTK_ALIGN_START);
   gtk_box_pack_start(GTK_BOX(content), label, FALSE, FALSE, 0);
 
   GtkWidget* entry = gtk_entry_new();
-  gtk_entry_set_placeholder_text(GTK_ENTRY(entry), "084-073, ST-..., or 192.168.x.x");
+  gtk_entry_set_placeholder_text(GTK_ENTRY(entry), "084-073, PB-..., or 192.168.x.x");
   gtk_entry_set_activates_default(GTK_ENTRY(entry), TRUE);
   if (g_last_tray_clipboard_code != nullptr && g_last_tray_clipboard_code[0] != '\0') {
     gtk_entry_set_text(GTK_ENTRY(entry), g_last_tray_clipboard_code);
@@ -722,13 +722,13 @@ static bool show_linux_notification_ex(
   g_variant_builder_add(&hints_builder, "{sv}", "urgency",
                         g_variant_new_byte(urgency_level));
   g_variant_builder_add(&hints_builder, "{sv}", "desktop-entry",
-                        g_variant_new_string("in.premansh.straightsend"));
+                        g_variant_new_string("in.premansh.peerbolt"));
   g_variant_builder_add(&hints_builder, "{sv}", "category",
                         g_variant_new_string(urgent ? "transfer.arrive" : "transfer.complete"));
 
   GVariant* params = g_variant_new(
-      "(susssasa{sv}i)", "Straight Send", replaces_id,
-      "network-transmit-receive", title != nullptr ? title : "Straight Send",
+      "(susssasa{sv}i)", "PeerBolt", replaces_id,
+      "network-transmit-receive", title != nullptr ? title : "PeerBolt",
       body != nullptr ? body : "", &actions_builder, &hints_builder,
       urgent ? 12000 : 6000);
 
@@ -805,18 +805,18 @@ bool ensure_linux_tray_initialized() {
   }
 
   g_fn_set_status = fn_set_status;
-  g_indicator = fn_new("in.premansh.straightsend.tray", "network-transmit-receive",
+  g_indicator = fn_new("in.premansh.peerbolt.tray", "network-transmit-receive",
                        kAppIndicatorCategoryCommunications);
   if (g_indicator == nullptr) {
     g_tray_available = false;
     return false;
   }
   if (fn_set_title) {
-    fn_set_title(g_indicator, "Straight Send");
+    fn_set_title(g_indicator, "PeerBolt");
   }
 
   g_tray_menu = GTK_MENU(gtk_menu_new());
-  g_tray_status_item = gtk_menu_item_new_with_label("Straight Send — Ready");
+  g_tray_status_item = gtk_menu_item_new_with_label("PeerBolt — Ready");
   gtk_widget_set_sensitive(g_tray_status_item, FALSE);
   gtk_menu_shell_append(GTK_MENU_SHELL(g_tray_menu), g_tray_status_item);
 
@@ -830,12 +830,12 @@ bool ensure_linux_tray_initialized() {
   gtk_menu_shell_append(GTK_MENU_SHELL(g_tray_menu),
                         gtk_separator_menu_item_new());
 
-  GtkWidget* open_item = gtk_menu_item_new_with_label("Open Straight Send");
+  GtkWidget* open_item = gtk_menu_item_new_with_label("Open PeerBolt");
   g_signal_connect(open_item, "activate", G_CALLBACK(on_tray_open_clicked),
                    nullptr);
   gtk_menu_shell_append(GTK_MENU_SHELL(g_tray_menu), open_item);
 
-  GtkWidget* quit_item = gtk_menu_item_new_with_label("Quit Straight Send");
+  GtkWidget* quit_item = gtk_menu_item_new_with_label("Quit PeerBolt");
   g_signal_connect(quit_item, "activate", G_CALLBACK(on_tray_quit_clicked),
                    nullptr);
   gtk_menu_shell_append(GTK_MENU_SHELL(g_tray_menu), quit_item);
@@ -938,7 +938,7 @@ static void on_drag_data_received(GtkWidget* widget,
   gtk_drag_finish(context, success, FALSE, time);
 }
 
-static void secureshare_method_call_cb(FlMethodChannel* channel,
+static void peerbolt_method_call_cb(FlMethodChannel* channel,
                                        FlMethodCall* method_call,
                                        gpointer user_data) {
   const gchar* method = fl_method_call_get_name(method_call);
@@ -946,13 +946,13 @@ static void secureshare_method_call_cb(FlMethodChannel* channel,
 
   if (strcmp(method, "startForegroundTransferService") == 0) {
     if (g_sleep_inhibit_fd < 0) {
-      g_sleep_inhibit_fd = secureshare::linux_platform::InhibitSleep();
+      g_sleep_inhibit_fd = peerbolt::linux_platform::InhibitSleep();
     }
     g_autoptr(FlValue) result = fl_value_new_bool(g_sleep_inhibit_fd >= 0);
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
   } else if (strcmp(method, "stopForegroundTransferService") == 0) {
     if (g_sleep_inhibit_fd >= 0) {
-      secureshare::linux_platform::ReleaseSleepInhibit(g_sleep_inhibit_fd);
+      peerbolt::linux_platform::ReleaseSleepInhibit(g_sleep_inhibit_fd);
       g_sleep_inhibit_fd = -1;
     }
     g_autoptr(FlValue) result = fl_value_new_bool(TRUE);
@@ -960,7 +960,7 @@ static void secureshare_method_call_cb(FlMethodChannel* channel,
   } else if (strcmp(method, "configureSystemTray") == 0) {
     FlValue* args = fl_method_call_get_args(method_call);
     bool enabled = false;
-    const char* status_label = "Straight Send — Ready";
+    const char* status_label = "PeerBolt — Ready";
     if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
       FlValue* en_val = fl_value_lookup_string(args, "enabled");
       if (en_val != nullptr && fl_value_get_type(en_val) == FL_VALUE_TYPE_BOOL) {
@@ -983,7 +983,7 @@ static void secureshare_method_call_cb(FlMethodChannel* channel,
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
   } else if (strcmp(method, "showNotification") == 0) {
     FlValue* args = fl_method_call_get_args(method_call);
-    const char* title = "Straight Send";
+    const char* title = "PeerBolt";
     const char* body = "";
     bool urgent = false;
     int dart_id = 0;
@@ -1112,7 +1112,7 @@ static void my_application_activate(GApplication* application) {
   // gtk_header_bar_set_show_close_button(header_bar, TRUE);
   // gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
 
-  gtk_window_set_title(window, "Straight Send");
+  gtk_window_set_title(window, "PeerBolt");
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(
@@ -1136,14 +1136,14 @@ static void my_application_activate(GApplication* application) {
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
 
-  g_autoptr(FlStandardMethodCodec) ss_codec = fl_standard_method_codec_new();
+  g_autoptr(FlStandardMethodCodec) pb_codec = fl_standard_method_codec_new();
   g_clear_object(&g_native_channel);
   g_native_channel = fl_method_channel_new(
       fl_engine_get_binary_messenger(fl_view_get_engine(view)),
-      "in.premansh.straightsend/native",
-      FL_METHOD_CODEC(ss_codec));
+      "in.premansh.peerbolt/native",
+      FL_METHOD_CODEC(pb_codec));
   fl_method_channel_set_method_call_handler(
-      g_native_channel, secureshare_method_call_cb, nullptr, nullptr);
+      g_native_channel, peerbolt_method_call_cb, nullptr, nullptr);
 
   // Desktop Drag-and-Drop (#31): accept local file and folder drops on the window
   static GtkTargetEntry drop_targets[] = {
@@ -1208,7 +1208,7 @@ static void my_application_dispose(GObject* object) {
   g_main_window = nullptr;
   g_app_instance = nullptr;
   if (g_sleep_inhibit_fd >= 0) {
-    secureshare::linux_platform::ReleaseSleepInhibit(g_sleep_inhibit_fd);
+    peerbolt::linux_platform::ReleaseSleepInhibit(g_sleep_inhibit_fd);
     g_sleep_inhibit_fd = -1;
   }
   if (g_notif_bus != nullptr) {

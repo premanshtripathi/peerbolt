@@ -1,6 +1,6 @@
 //
 //  firewall_and_dpapi_plugin.cpp
-//  Straight Send Windows Native Platform Helper (§5.1, §8.3 & Appendix C.4).
+//  PeerBolt Windows Native Platform Helper (§5.1, §8.3 & Appendix C.4).
 //
 
 #include "firewall_and_dpapi_plugin.h"
@@ -19,7 +19,7 @@
 #pragma comment(lib, "oleaut32.lib")
 #pragma comment(lib, "shell32.lib")
 
-namespace secureshare {
+namespace peerbolt {
 namespace windows {
 
 namespace {
@@ -63,7 +63,7 @@ bool DpapiWrap(const uint8_t* raw_key, size_t len, std::vector<uint8_t>& out_blo
     // CRYPTPROTECT_UI_FORBIDDEN ensures zero modal UI prompts
     BOOL res = CryptProtectData(
         &data_in,
-        L"Straight Send Identity Master Key",
+        L"PeerBolt Identity Master Key",
         nullptr, // Optional entropy
         nullptr, // Reserved
         nullptr, // Prompt struct
@@ -176,9 +176,9 @@ bool CheckFirewallRulesExist() {
         return false;
     }
 
-    // Probe if rule "Straight Send TCP" exists
+    // Probe if rule "PeerBolt TCP" exists
     INetFwRule* rule = nullptr;
-    BSTR rule_name = SysAllocString(L"Straight Send TCP");
+    BSTR rule_name = SysAllocString(L"PeerBolt TCP");
     hr = rules->Item(rule_name, &rule);
     SysFreeString(rule_name);
 
@@ -221,8 +221,8 @@ bool AddScopedFirewallRulesCom(const std::wstring& exe_path) {
     INetFwRule* tcp_rule = nullptr;
     hr = CoCreateInstance(__uuidof(NetFwRule), nullptr, CLSCTX_INPROC_SERVER, __uuidof(INetFwRule), reinterpret_cast<void**>(&tcp_rule));
     if (SUCCEEDED(hr) && tcp_rule) {
-        BSTR name = SysAllocString(L"Straight Send TCP");
-        BSTR desc = SysAllocString(L"Straight Send direct device-to-device transfer");
+        BSTR name = SysAllocString(L"PeerBolt TCP");
+        BSTR desc = SysAllocString(L"PeerBolt direct device-to-device transfer");
         BSTR prog = SysAllocString(exe_path.c_str());
         BSTR ports = SysAllocString(L"53330");
         BSTR remote_ips = SysAllocString(L"LocalSubnet,169.254.0.0/16,fe80::/10");
@@ -252,8 +252,8 @@ bool AddScopedFirewallRulesCom(const std::wstring& exe_path) {
     INetFwRule* udp_rule = nullptr;
     hr = CoCreateInstance(__uuidof(NetFwRule), nullptr, CLSCTX_INPROC_SERVER, __uuidof(INetFwRule), reinterpret_cast<void**>(&udp_rule));
     if (SUCCEEDED(hr) && udp_rule) {
-        BSTR name = SysAllocString(L"Straight Send UDP");
-        BSTR desc = SysAllocString(L"Straight Send discovery beacons and mDNS");
+        BSTR name = SysAllocString(L"PeerBolt UDP");
+        BSTR desc = SysAllocString(L"PeerBolt discovery beacons and mDNS");
         BSTR prog = SysAllocString(exe_path.c_str());
         BSTR ports = SysAllocString(L"5353,53318");
         BSTR remote_ips = SysAllocString(L"LocalSubnet,169.254.0.0/16,fe80::/10");
@@ -308,7 +308,7 @@ bool LaunchElevatedFirewallSetup(const std::wstring& bat_path) {
 }
 
 } // namespace windows
-} // namespace secureshare
+} // namespace peerbolt
 
 // MARK: - C-ABI Exports for FFI Integration
 
@@ -316,7 +316,7 @@ extern "C" {
 
 char* win_dpapi_wrap(const char* raw_hex) {
     if (!raw_hex) return nullptr;
-    std::string res = secureshare::windows::DpapiWrapHex(raw_hex);
+    std::string res = peerbolt::windows::DpapiWrapHex(raw_hex);
     if (res.empty()) return nullptr;
     char* out = static_cast<char*>(malloc(res.length() + 1));
     if (out) {
@@ -327,7 +327,7 @@ char* win_dpapi_wrap(const char* raw_hex) {
 
 char* win_dpapi_unwrap(const char* wrapped_hex) {
     if (!wrapped_hex) return nullptr;
-    std::string res = secureshare::windows::DpapiUnwrapHex(wrapped_hex);
+    std::string res = peerbolt::windows::DpapiUnwrapHex(wrapped_hex);
     if (res.empty()) return nullptr;
     char* out = static_cast<char*>(malloc(res.length() + 1));
     if (out) {
@@ -343,17 +343,17 @@ void win_free_string(char* str) {
 }
 
 int win_set_power_lock(int enable) {
-    secureshare::windows::SetTransferPowerLock(enable != 0);
+    peerbolt::windows::SetTransferPowerLock(enable != 0);
     return 0;
 }
 
 int win_check_firewall_rules() {
-    return secureshare::windows::CheckFirewallRulesExist() ? 1 : 0;
+    return peerbolt::windows::CheckFirewallRulesExist() ? 1 : 0;
 }
 
 int win_fix_firewall_rules(const wchar_t* bat_path) {
     if (!bat_path) return -1;
-    return secureshare::windows::LaunchElevatedFirewallSetup(bat_path) ? 0 : -1;
+    return peerbolt::windows::LaunchElevatedFirewallSetup(bat_path) ? 0 : -1;
 }
 
 }

@@ -1,4 +1,4 @@
-package `in`.premansh.straightsend
+package `in`.premansh.peerbolt
 
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine

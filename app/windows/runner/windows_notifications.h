@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-namespace secureshare::windows {
+namespace peerbolt::windows {
 
 struct ToastAction {
   std::string id;
@@ -41,6 +41,6 @@ class WindowsNotificationManager {
   std::unique_ptr<Impl> impl_;
 };
 
-}  // namespace secureshare::windows
+}  // namespace peerbolt::windows
 
 #endif  // RUNNER_WINDOWS_NOTIFICATIONS_H_

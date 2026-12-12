@@ -1,4 +1,4 @@
-package `in`.premansh.straightsend
+package `in`.premansh.peerbolt
 
 import android.app.Activity
 import android.app.AlertDialog
@@ -158,7 +158,7 @@ class ClipboardTileActivity : Activity() {
         if (peers.isEmpty()) {
             builder
                 .setTitle("Send $preview")
-                .setMessage("No devices discovered via LAN multicast.\nEnter a 6-digit PIN, ST- code, or IP:port directly.")
+                .setMessage("No devices discovered via LAN multicast.\nEnter a 6-digit PIN, PB- code, or IP:port directly.")
                 .setPositiveButton("Enter Code / IP") { _, _ ->
                     showDirectIpDialog(text, uris, isClipboard, preview)
                 }
@@ -200,7 +200,7 @@ class ClipboardTileActivity : Activity() {
         isClipboard: Boolean,
         preview: String
     ) {
-        val prefs = getSharedPreferences("straightsend_quick_tile", Context.MODE_PRIVATE)
+        val prefs = getSharedPreferences("peerbolt_quick_tile", Context.MODE_PRIVATE)
         val lastEndpoint = prefs.getString("last_direct_endpoint", "") ?: ""
         val density = resources.displayMetrics.density
         val padH = (24 * density).toInt()
@@ -208,7 +208,7 @@ class ClipboardTileActivity : Activity() {
 
         val input = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            hint = "6-digit PIN, ST- code, or IP:port"
+            hint = "6-digit PIN, PB- code, or IP:port"
             setSingleLine(true)
             setText(lastEndpoint)
             if (lastEndpoint.isNotEmpty()) {
@@ -227,7 +227,7 @@ class ClipboardTileActivity : Activity() {
             .setPositiveButton("Send") { _, _ ->
                 val endpoint = input.text?.toString()?.trim() ?: ""
                 if (endpoint.isEmpty()) {
-                    Toast.makeText(applicationContext, "Enter a PIN, ST- code, or IP:port", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(applicationContext, "Enter a PIN, PB- code, or IP:port", Toast.LENGTH_SHORT).show()
                     finish()
                     return@setPositiveButton
                 }

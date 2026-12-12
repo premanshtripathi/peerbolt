@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:secureshare/bridge_generated/models.dart';
-import 'package:secureshare/features/transfers/partial_transfers_screen.dart';
+import 'package:peerbolt/bridge_generated/models.dart';
+import 'package:peerbolt/features/transfers/partial_transfers_screen.dart';
 
 void main() {
   group('Phase 4 #26: IncomingOfferEvent folder parsing', () {

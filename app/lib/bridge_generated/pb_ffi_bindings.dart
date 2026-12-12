@@ -124,11 +124,11 @@ typedef _DartAppendLog = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _NativeIsTelemetryCompiledOut = Bool Function();
 typedef _DartIsTelemetryCompiledOut = bool Function();
 
-/// Low-level C-ABI FFI bindings for SecureShare (`libstsend_ffi`).
+/// Low-level C-ABI FFI bindings for PeerBolt (`libpeerbolt_ffi`).
 ///
-/// Binds all 24 `ss_ffi_*` exported C functions, marshals UTF-8 C-strings safely,
-/// and guarantees that returned pointers are freed via `ss_ffi_free_string`.
-class SsFfiBindings {
+/// Binds all 24 `pb_ffi_*` exported C functions, marshals UTF-8 C-strings safely,
+/// and guarantees that returned pointers are freed via `pb_ffi_free_string`.
+class PbFfiBindings {
   final DynamicLibrary _lib;
 
   late final _DartFreeString _freeString;
@@ -171,77 +171,77 @@ class SsFfiBindings {
   late final _DartAppendLog _appendLog;
   late final _DartIsTelemetryCompiledOut _isTelemetryCompiledOut;
 
-  SsFfiBindings([DynamicLibrary? lib]) : _lib = lib ?? _loadLibrary() {
-    _freeString = _lib.lookupFunction<_NativeFreeString, _DartFreeString>('ss_ffi_free_string');
-    _engineInit = _lib.lookupFunction<_NativeEngineInit, _DartEngineInit>('ss_ffi_engine_init');
-    _engineDispose = _lib.lookupFunction<_NativeEngineDispose, _DartEngineDispose>('ss_ffi_engine_dispose');
-    _engineLocalPort = _lib.lookupFunction<_NativeEngineLocalPort, _DartEngineLocalPort>('ss_ffi_engine_local_port');
-    _startDiscovery = _lib.lookupFunction<_NativeStartDiscovery, _DartStartDiscovery>('ss_ffi_start_discovery');
-    _stopDiscovery = _lib.lookupFunction<_NativeStopDiscovery, _DartStopDiscovery>('ss_ffi_stop_discovery');
-    _setVisibility = _lib.lookupFunction<_NativeSetVisibility, _DartSetVisibility>('ss_ffi_set_visibility');
-    _scanInterfaces = _lib.lookupFunction<_NativeScanInterfaces, _DartScanInterfaces>('ss_ffi_scan_interfaces');
-    _sendToPeer = _lib.lookupFunction<_NativeSendToPeer, _DartSendToPeer>('ss_ffi_send_to_peer');
-    _sendMemoryBlob = _lib.lookupFunction<_NativeSendMemoryBlob, _DartSendMemoryBlob>('ss_ffi_send_memory_blob');
-    _acceptOffer = _lib.lookupFunction<_NativeAcceptOffer, _DartAcceptOffer>('ss_ffi_accept_offer');
-    _declineOffer = _lib.lookupFunction<_NativeDeclineOffer, _DartDeclineOffer>('ss_ffi_decline_offer');
-    _confirmSas = _lib.lookupFunction<_NativeConfirmSas, _DartConfirmSas>('ss_ffi_confirm_sas');
-    _cancelSession = _lib.lookupFunction<_NativeCancelSession, _DartCancelSession>('ss_ffi_cancel_session');
-    _generateQrUri = _lib.lookupFunction<_NativeGenerateQrUri, _DartGenerateQrUri>('ss_ffi_generate_qr_uri');
-    _parseQrUri = _lib.lookupFunction<_NativeParseQrUri, _DartParseQrUri>('ss_ffi_parse_qr_uri');
-    _pollNextEvent = _lib.lookupFunction<_NativePollNextEvent, _DartPollNextEvent>('ss_ffi_poll_next_event');
-    _latestProgressTick = _lib.lookupFunction<_NativeLatestProgressTick, _DartLatestProgressTick>('ss_ffi_latest_progress_tick');
-    _getDiagnostics = _lib.lookupFunction<_NativeGetDiagnostics, _DartGetDiagnostics>('ss_ffi_get_diagnostics');
-    _listTrustedPeers = _lib.lookupFunction<_NativeListTrustedPeers, _DartListTrustedPeers>('ss_ffi_list_trusted_peers');
-    _setPeerTrust = _lib.lookupFunction<_NativeSetPeerTrust, _DartSetPeerTrust>('ss_ffi_set_peer_trust');
-    _setPeerPolicy = _lib.lookupFunction<_NativeSetPeerPolicy, _DartSetPeerPolicy>('ss_ffi_set_peer_policy');
-    _clipboardPendingDir = _lib.lookupFunction<_NativeClipboardPendingDir, _DartClipboardPendingDir>('ss_ffi_clipboard_pending_dir');
-    _sweepClipboardPending = _lib.lookupFunction<_NativeSweepClipboardPending, _DartSweepClipboardPending>('ss_ffi_sweep_clipboard_pending');
-    _forgetPeer = _lib.lookupFunction<_NativeForgetPeer, _DartForgetPeer>('ss_ffi_forget_peer');
-    _listPartialTransfers = _lib.lookupFunction<_NativeListPartialTransfers, _DartListPartialTransfers>('ss_ffi_list_partial_transfers');
-    _deletePartialTransfer = _lib.lookupFunction<_NativeDeletePartialTransfer, _DartDeletePartialTransfer>('ss_ffi_delete_partial_transfer');
-    _loopbackBridgeBind = _lib.lookupFunction<_NativeLoopbackBridgeBind, _DartLoopbackBridgeBind>('ss_ffi_loopback_bridge_bind');
-    _bindSocketToNetwork = _lib.lookupFunction<_NativeBindSocketToNetwork, _DartBindSocketToNetwork>('ss_ffi_bind_socket_to_network');
-    _checkNetworkBlockedReason = _lib.lookupFunction<_NativeCheckNetworkBlockedReason, _DartCheckNetworkBlockedReason>('ss_ffi_check_network_blocked_reason');
-    _wrapIdentityKey = _lib.lookupFunction<_NativeWrapIdentityKey, _DartWrapIdentityKey>('ss_ffi_wrap_identity_key');
-    _unwrapIdentityKey = _lib.lookupFunction<_NativeUnwrapIdentityKey, _DartUnwrapIdentityKey>('ss_ffi_unwrap_identity_key');
-    _probePeer = _lib.lookupFunction<_NativeProbePeer, _DartProbePeer>('ss_ffi_probe_peer');
-    _testLinkSpeed = _lib.lookupFunction<_NativeTestLinkSpeed, _DartTestLinkSpeed>('ss_ffi_test_link_speed');
-    _pairPeer = _lib.lookupFunction<_NativePairPeer, _DartPairPeer>('ss_ffi_pair_peer');
-    _setUnredactedLogging = _lib.lookupFunction<_NativeSetUnredactedLogging, _DartSetUnredactedLogging>('ss_ffi_set_unredacted_logging');
+  PbFfiBindings([DynamicLibrary? lib]) : _lib = lib ?? _loadLibrary() {
+    _freeString = _lib.lookupFunction<_NativeFreeString, _DartFreeString>('pb_ffi_free_string');
+    _engineInit = _lib.lookupFunction<_NativeEngineInit, _DartEngineInit>('pb_ffi_engine_init');
+    _engineDispose = _lib.lookupFunction<_NativeEngineDispose, _DartEngineDispose>('pb_ffi_engine_dispose');
+    _engineLocalPort = _lib.lookupFunction<_NativeEngineLocalPort, _DartEngineLocalPort>('pb_ffi_engine_local_port');
+    _startDiscovery = _lib.lookupFunction<_NativeStartDiscovery, _DartStartDiscovery>('pb_ffi_start_discovery');
+    _stopDiscovery = _lib.lookupFunction<_NativeStopDiscovery, _DartStopDiscovery>('pb_ffi_stop_discovery');
+    _setVisibility = _lib.lookupFunction<_NativeSetVisibility, _DartSetVisibility>('pb_ffi_set_visibility');
+    _scanInterfaces = _lib.lookupFunction<_NativeScanInterfaces, _DartScanInterfaces>('pb_ffi_scan_interfaces');
+    _sendToPeer = _lib.lookupFunction<_NativeSendToPeer, _DartSendToPeer>('pb_ffi_send_to_peer');
+    _sendMemoryBlob = _lib.lookupFunction<_NativeSendMemoryBlob, _DartSendMemoryBlob>('pb_ffi_send_memory_blob');
+    _acceptOffer = _lib.lookupFunction<_NativeAcceptOffer, _DartAcceptOffer>('pb_ffi_accept_offer');
+    _declineOffer = _lib.lookupFunction<_NativeDeclineOffer, _DartDeclineOffer>('pb_ffi_decline_offer');
+    _confirmSas = _lib.lookupFunction<_NativeConfirmSas, _DartConfirmSas>('pb_ffi_confirm_sas');
+    _cancelSession = _lib.lookupFunction<_NativeCancelSession, _DartCancelSession>('pb_ffi_cancel_session');
+    _generateQrUri = _lib.lookupFunction<_NativeGenerateQrUri, _DartGenerateQrUri>('pb_ffi_generate_qr_uri');
+    _parseQrUri = _lib.lookupFunction<_NativeParseQrUri, _DartParseQrUri>('pb_ffi_parse_qr_uri');
+    _pollNextEvent = _lib.lookupFunction<_NativePollNextEvent, _DartPollNextEvent>('pb_ffi_poll_next_event');
+    _latestProgressTick = _lib.lookupFunction<_NativeLatestProgressTick, _DartLatestProgressTick>('pb_ffi_latest_progress_tick');
+    _getDiagnostics = _lib.lookupFunction<_NativeGetDiagnostics, _DartGetDiagnostics>('pb_ffi_get_diagnostics');
+    _listTrustedPeers = _lib.lookupFunction<_NativeListTrustedPeers, _DartListTrustedPeers>('pb_ffi_list_trusted_peers');
+    _setPeerTrust = _lib.lookupFunction<_NativeSetPeerTrust, _DartSetPeerTrust>('pb_ffi_set_peer_trust');
+    _setPeerPolicy = _lib.lookupFunction<_NativeSetPeerPolicy, _DartSetPeerPolicy>('pb_ffi_set_peer_policy');
+    _clipboardPendingDir = _lib.lookupFunction<_NativeClipboardPendingDir, _DartClipboardPendingDir>('pb_ffi_clipboard_pending_dir');
+    _sweepClipboardPending = _lib.lookupFunction<_NativeSweepClipboardPending, _DartSweepClipboardPending>('pb_ffi_sweep_clipboard_pending');
+    _forgetPeer = _lib.lookupFunction<_NativeForgetPeer, _DartForgetPeer>('pb_ffi_forget_peer');
+    _listPartialTransfers = _lib.lookupFunction<_NativeListPartialTransfers, _DartListPartialTransfers>('pb_ffi_list_partial_transfers');
+    _deletePartialTransfer = _lib.lookupFunction<_NativeDeletePartialTransfer, _DartDeletePartialTransfer>('pb_ffi_delete_partial_transfer');
+    _loopbackBridgeBind = _lib.lookupFunction<_NativeLoopbackBridgeBind, _DartLoopbackBridgeBind>('pb_ffi_loopback_bridge_bind');
+    _bindSocketToNetwork = _lib.lookupFunction<_NativeBindSocketToNetwork, _DartBindSocketToNetwork>('pb_ffi_bind_socket_to_network');
+    _checkNetworkBlockedReason = _lib.lookupFunction<_NativeCheckNetworkBlockedReason, _DartCheckNetworkBlockedReason>('pb_ffi_check_network_blocked_reason');
+    _wrapIdentityKey = _lib.lookupFunction<_NativeWrapIdentityKey, _DartWrapIdentityKey>('pb_ffi_wrap_identity_key');
+    _unwrapIdentityKey = _lib.lookupFunction<_NativeUnwrapIdentityKey, _DartUnwrapIdentityKey>('pb_ffi_unwrap_identity_key');
+    _probePeer = _lib.lookupFunction<_NativeProbePeer, _DartProbePeer>('pb_ffi_probe_peer');
+    _testLinkSpeed = _lib.lookupFunction<_NativeTestLinkSpeed, _DartTestLinkSpeed>('pb_ffi_test_link_speed');
+    _pairPeer = _lib.lookupFunction<_NativePairPeer, _DartPairPeer>('pb_ffi_pair_peer');
+    _setUnredactedLogging = _lib.lookupFunction<_NativeSetUnredactedLogging, _DartSetUnredactedLogging>('pb_ffi_set_unredacted_logging');
     try {
-      _setThermalState = _lib.lookupFunction<_NativeSetThermalState, _DartSetThermalState>('ss_ffi_set_thermal_state');
+      _setThermalState = _lib.lookupFunction<_NativeSetThermalState, _DartSetThermalState>('pb_ffi_set_thermal_state');
     } catch (_) {
       _setThermalState = null;
     }
-    _appendLog = _lib.lookupFunction<_NativeAppendLog, _DartAppendLog>('ss_ffi_append_log');
-    _isTelemetryCompiledOut = _lib.lookupFunction<_NativeIsTelemetryCompiledOut, _DartIsTelemetryCompiledOut>('ss_ffi_is_telemetry_compiled_out');
+    _appendLog = _lib.lookupFunction<_NativeAppendLog, _DartAppendLog>('pb_ffi_append_log');
+    _isTelemetryCompiledOut = _lib.lookupFunction<_NativeIsTelemetryCompiledOut, _DartIsTelemetryCompiledOut>('pb_ffi_is_telemetry_compiled_out');
   }
 
   static DynamicLibrary _loadLibrary() {
     final exeDir = File(Platform.resolvedExecutable).parent.path;
     if (Platform.isLinux) {
       final candidates = [
-        '$exeDir/lib/libstsend_ffi.so',
-        '$exeDir/libstsend_ffi.so',
-        '../core/target/release/libstsend_ffi.so',
-        '../../core/target/release/libstsend_ffi.so',
-        'libstsend_ffi.so',
+        '$exeDir/lib/libpeerbolt_ffi.so',
+        '$exeDir/libpeerbolt_ffi.so',
+        '../core/target/release/libpeerbolt_ffi.so',
+        '../../core/target/release/libpeerbolt_ffi.so',
+        'libpeerbolt_ffi.so',
       ];
       for (final path in candidates) {
         if (File(path).existsSync()) {
           return DynamicLibrary.open(path);
         }
       }
-      return DynamicLibrary.open('libstsend_ffi.so');
+      return DynamicLibrary.open('libpeerbolt_ffi.so');
     } else if (Platform.isAndroid) {
-      return DynamicLibrary.open('libstsend_ffi.so');
+      return DynamicLibrary.open('libpeerbolt_ffi.so');
     } else if (Platform.isMacOS) {
       final candidates = [
-        '$exeDir/../Frameworks/libstsend_ffi.dylib',
-        '$exeDir/libstsend_ffi.dylib',
-        '../core/target/release/libstsend_ffi.dylib',
-        '../../core/target/release/libstsend_ffi.dylib',
-        'libstsend_ffi.dylib',
+        '$exeDir/../Frameworks/libpeerbolt_ffi.dylib',
+        '$exeDir/libpeerbolt_ffi.dylib',
+        '../core/target/release/libpeerbolt_ffi.dylib',
+        '../../core/target/release/libpeerbolt_ffi.dylib',
+        'libpeerbolt_ffi.dylib',
       ];
       for (final path in candidates) {
         if (File(path).existsSync()) {
@@ -253,17 +253,17 @@ class SsFfiBindings {
       return DynamicLibrary.process();
     } else if (Platform.isWindows) {
       final candidates = [
-        '$exeDir\\stsend_ffi.dll',
-        '../core/target/release/stsend_ffi.dll',
-        '../../core/target/release/stsend_ffi.dll',
-        'stsend_ffi.dll',
+        '$exeDir\\peerbolt_ffi.dll',
+        '../core/target/release/peerbolt_ffi.dll',
+        '../../core/target/release/peerbolt_ffi.dll',
+        'peerbolt_ffi.dll',
       ];
       for (final path in candidates) {
         if (File(path).existsSync()) {
           return DynamicLibrary.open(path);
         }
       }
-      return DynamicLibrary.open('stsend_ffi.dll');
+      return DynamicLibrary.open('peerbolt_ffi.dll');
     }
     throw UnsupportedError('Unsupported operating system: ${Platform.operatingSystem}');
   }
@@ -457,7 +457,7 @@ class SsFfiBindings {
     }
   }
 
-  /// Parses an `stsend://j?...` QR pairing URI into structured parameters.
+  /// Parses an `peerbolt://j?...` QR pairing URI into structured parameters.
   FfiQrInfo parseQrUri(String uri) {
     final cstr = uri.toNativeUtf8();
     try {
@@ -710,7 +710,7 @@ class SsFfiBindings {
     }
   }
 
-  /// Returns `true` when `libstsend_ffi` was built with `--features disable-telemetry` (#39).
+  /// Returns `true` when `libpeerbolt_ffi` was built with `--features disable-telemetry` (#39).
   bool isTelemetryCompiledOut() => _isTelemetryCompiledOut();
 }
 

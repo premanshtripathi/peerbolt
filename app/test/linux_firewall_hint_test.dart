@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:secureshare/core/linux_firewall_helper.dart';
+import 'package:peerbolt/core/linux_firewall_helper.dart';
 
 void main() {
   test('firewalld and ufw commands cover normative ports 41330-41349/tcp, 41318/udp, and mDNS', () {

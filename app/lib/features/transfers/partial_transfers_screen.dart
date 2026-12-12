@@ -106,7 +106,7 @@ class _PartialTransfersScreenState
   Future<void> _pickFolderToScan() async {
     String? picked;
     if (Platform.isAndroid) {
-      picked = await SecureSharePlatformChannel.pickDirectoryZeroCopy();
+      picked = await PeerBoltPlatformChannel.pickDirectoryZeroCopy();
     } else {
       picked = await FilePicker.platform.getDirectoryPath();
     }

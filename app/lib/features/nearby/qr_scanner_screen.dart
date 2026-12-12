@@ -4,7 +4,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../../l10n/l10n.dart';
 
-/// Camera QR scanner for Android pairing (`stsend://`, `ST-`, 6-digit PIN, or `WIFI:`).
+/// Camera QR scanner for Android pairing (`peerbolt://`, `PB-`, 6-digit PIN, or `WIFI:`).
 class QrScannerScreen extends StatefulWidget {
   const QrScannerScreen({super.key});
 

@@ -167,7 +167,7 @@ ConnectionDiagnosis diagnosePeerConnection({
           ? 'Peer was seen via LAN discovery, but direct TCP to $targetEndpoint was blocked.'
           : 'TCP connection to $targetEndpoint was refused.',
       actionHint:
-          'Allow Straight Send TCP ports 41330–41349 in Windows Defender / Linux UFW / firewalld and ensure the app is open on the other device.',
+          'Allow PeerBolt TCP ports 41330–41349 in Windows Defender / Linux UFW / firewalld and ensure the app is open on the other device.',
       localSubnets: localCidrs,
       targetEndpoint: targetEndpoint,
     );
@@ -212,7 +212,7 @@ ConnectionDiagnosis diagnosePeerConnection({
         ? probeError!.trim()
         : 'Could not reach $targetEndpoint.',
     actionHint:
-        'Verify the IP/port, confirm Straight Send is open on the other device, or try Direct Hotspot.',
+        'Verify the IP/port, confirm PeerBolt is open on the other device, or try Direct Hotspot.',
     localSubnets: localCidrs,
     targetEndpoint: targetEndpoint,
   );

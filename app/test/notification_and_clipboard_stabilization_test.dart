@@ -1,10 +1,10 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
-import 'package:secureshare/core/engine_controller.dart';
+import 'package:peerbolt/core/engine_controller.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:secureshare/core/quick_text_helper.dart';
-import 'package:secureshare/features/transfers/send_receive_sheets.dart';
+import 'package:peerbolt/core/quick_text_helper.dart';
+import 'package:peerbolt/features/transfers/send_receive_sheets.dart';
 
 void main() {
   group('#36c strict autoCopyClipboard policy', () {
@@ -181,7 +181,7 @@ void main() {
         ProviderScope(
           overrides: [
             savedClipboardPathsProvider.overrideWith(
-              (_) => Stream.value(const {77: '/tmp/StraightSend/Clipboard_20261211.png'}),
+              (_) => Stream.value(const {77: '/tmp/PeerBolt/Clipboard_20261211.png'}),
             ),
           ],
           child: MaterialApp(

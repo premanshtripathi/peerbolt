@@ -2,12 +2,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:secureshare/bridge_generated/models.dart';
-import 'package:secureshare/core/anonymous_stats.dart';
-import 'package:secureshare/core/brand_config.dart';
-import 'package:secureshare/core/diagnostics_export.dart';
-import 'package:secureshare/core/engine_controller.dart';
-import 'package:secureshare/features/transfers/transfer_history_model.dart';
+import 'package:peerbolt/bridge_generated/models.dart';
+import 'package:peerbolt/core/anonymous_stats.dart';
+import 'package:peerbolt/core/brand_config.dart';
+import 'package:peerbolt/core/diagnostics_export.dart';
+import 'package:peerbolt/core/engine_controller.dart';
+import 'package:peerbolt/features/transfers/transfer_history_model.dart';
 
 void main() {
   group('#37 & #38 DiagnosticsExporter sanitization and export', () {
@@ -95,14 +95,14 @@ void main() {
       expect((report['recent_wire_errors'] as List).length, 200);
       expect((report['network'] as Map)['firewall_status'], 'linux:UFW');
 
-      final tmp = await Directory.systemTemp.createTemp('ss_diag_export_test_');
+      final tmp = await Directory.systemTemp.createTemp('pb_diag_export_test_');
       try {
         final saved = await DiagnosticsExporter.saveReportToDirectory(
           report: report,
           destDir: tmp.path,
           now: DateTime.utc(2026, 12, 8, 12, 30, 0),
         );
-        expect(saved.endsWith('straightsend-diagnostics-20261208_123000.json'), isTrue);
+        expect(saved.endsWith('peerbolt-diagnostics-20261208_123000.json'), isTrue);
         final decoded = jsonDecode(await File(saved).readAsString()) as Map<String, dynamic>;
         expect(decoded['schema_version'], 1);
       } finally {

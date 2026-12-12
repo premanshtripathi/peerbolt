@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-/// Result of checking Windows Defender Firewall rules for Straight Send (#13).
+/// Result of checking Windows Defender Firewall rules for PeerBolt (#13).
 enum WindowsFirewallStatus {
   notApplicable,
   allowed,
@@ -17,14 +17,14 @@ typedef FirewallProcessRunner = Future<ProcessResult> Function(
 );
 
 /// Windows Defender Firewall startup check and one-click/manual rule helper
-/// covering Straight Send's normative ports:
+/// covering PeerBolt's normative ports:
 /// - 41330-41349/tcp (transfer listener)
 /// - 41318/udp (LAN discovery beacon)
 /// - 5353/udp (mDNS discovery)
 class WindowsFirewallHelper {
-  static const String tcpRuleName = 'Straight Send TCP (41330-41349)';
-  static const String udpDiscoveryRuleName = 'Straight Send UDP Discovery (41318)';
-  static const String mdnsRuleName = 'Straight Send mDNS (5353)';
+  static const String tcpRuleName = 'PeerBolt TCP (41330-41349)';
+  static const String udpDiscoveryRuleName = 'PeerBolt UDP Discovery (41318)';
+  static const String mdnsRuleName = 'PeerBolt mDNS (5353)';
 
   static const List<String> _netshRuleCommands = [
     'netsh advfirewall firewall add rule name="$tcpRuleName" dir=in action=allow protocol=TCP localport=41330-41349 profile=private,domain',
@@ -58,7 +58,7 @@ class WindowsFirewallHelper {
   }
 
   /// Checks whether Windows Defender Firewall has enabled inbound Allow rules
-  /// for Straight Send's ports or for the currently running executable.
+  /// for PeerBolt's ports or for the currently running executable.
   static Future<WindowsFirewallStatus> checkStatus({
     FirewallProcessRunner? runProcess,
     bool? isWindowsOverride,

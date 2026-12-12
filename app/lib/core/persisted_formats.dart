@@ -7,8 +7,8 @@ const int kSettingsSchemaVersion = 1;
 const int kHistorySchemaVersion = 1;
 const int kWrappedIdentitySchemaVersion = 1;
 
-/// Magic bytes (`"SSI1"`) and header length for versioned Rust `identity.key` files.
-const List<int> kIdentityFileMagic = <int>[0x53, 0x53, 0x49, 0x31];
+/// Magic bytes (`"PBI1"`) and header length for versioned Rust `identity.key` files.
+const List<int> kIdentityFileMagic = <int>[0x50, 0x42, 0x49, 0x31];
 const int kIdentityFileVersion = 1;
 const int kIdentityFileHeaderLen = 8;
 
@@ -136,7 +136,7 @@ class PersistedFormats {
   }
 
   /// Extracts a 64-char lowercase hex secret key from either:
-  /// - v1 versioned 40-byte `SSI1` `identity.key`, or
+  /// - v1 versioned 40-byte `PBI1` `identity.key`, or
   /// - legacy v0 32-byte raw `identity.key`.
   static String? extractIdentityKeyHexFromFileBytes(List<int> bytes) {
     if (bytes.length >= kIdentityFileHeaderLen &&

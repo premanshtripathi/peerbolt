@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:secureshare/bridge_generated/models.dart';
-import 'package:secureshare/core/share_intent_model.dart';
-import 'package:secureshare/core/speed_units.dart';
+import 'package:peerbolt/bridge_generated/models.dart';
+import 'package:peerbolt/core/share_intent_model.dart';
+import 'package:peerbolt/core/speed_units.dart';
 
 void main() {
   group('#41b SpeedUnit formatting & divisor alignment', () {

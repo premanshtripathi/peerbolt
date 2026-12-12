@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:secureshare/core/share_intent_model.dart';
+import 'package:peerbolt/core/share_intent_model.dart';
 
 void main() {
   group('#29 buildTransferNotification', () {
@@ -63,7 +63,7 @@ void main() {
   });
 
   group('#30 PendingSharePayload', () {
-    test('parses single file, multi-file, text, and stsend:// deep links', () {
+    test('parses single file, multi-file, text, and peerbolt:// deep links', () {
       final single = PendingSharePayload.fromChannelMap({
         'paths': ['/sdcard/DCIM/Camera/IMG_001.jpg'],
         'text': null,
@@ -88,10 +88,10 @@ void main() {
 
       final qr = PendingSharePayload.fromChannelMap({
         'paths': <String>[],
-        'qrUri': 'stsend://j?v=1&ip=192.168.1.42&p=41330',
+        'qrUri': 'peerbolt://j?v=1&ip=192.168.1.42&p=41330',
       });
       expect(qr!.hasQrUri, isTrue);
-      expect(qr.summaryLabel, 'Straight Send pairing link');
+      expect(qr.summaryLabel, 'PeerBolt pairing link');
 
       expect(PendingSharePayload.fromChannelMap({'paths': <String>[]}), isNull);
     });

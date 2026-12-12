@@ -1,15 +1,15 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:secureshare/core/persisted_formats.dart';
-import 'package:secureshare/features/transfers/transfer_history_model.dart';
+import 'package:peerbolt/core/persisted_formats.dart';
+import 'package:peerbolt/features/transfers/transfer_history_model.dart';
 
 void main() {
   group('N4 Persisted Formats versioning & legacy v0 to v1 migrations', () {
     test('settings.json migrates legacy v0 (missing schemaVersion) and round-trips v1', () {
       final legacyRaw = jsonEncode({
         'deviceName': 'My Linux Laptop',
-        'downloadDir': '/tmp/SecureShare',
+        'downloadDir': '/tmp/PeerBolt',
         'linkPreference': 'wifi',
         'minimizeToTray': true,
       });
@@ -64,7 +64,7 @@ void main() {
       expect(decodedV1.records.first.id, 'rec_1');
     });
 
-    test('identity.key extraction handles legacy 32B v0, 40B SSI1 v1, and rejects future v2', () {
+    test('identity.key extraction handles legacy 32B v0, 40B PBI1 v1, and rejects future v2', () {
       final rawKey = List<int>.generate(32, (i) => i + 1);
       final expectedHex =
           rawKey.map((b) => b.toRadixString(16).padLeft(2, '0')).join();

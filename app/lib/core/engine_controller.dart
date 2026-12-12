@@ -8,7 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import '../bridge_generated/models.dart';
-import '../bridge_generated/ss_ffi_bindings.dart';
+import '../bridge_generated/pb_ffi_bindings.dart';
 import '../native_channels/platform_channels.dart';
 import '../features/transfers/transfer_history_model.dart';
 import 'persisted_formats.dart';
@@ -158,7 +158,7 @@ UserRemedy mapWireErrorToUserRemedy(FfiCoreError error) {
   } else if (code.contains('LOCAL_NETWORK_PERMISSION') || code.contains('PERMISSION_DENIED')) {
     return const UserRemedy(
       title: 'Local Network Access is Off',
-      shortExplanation: 'Straight Send requires Local Network permissions to find peers.',
+      shortExplanation: 'PeerBolt requires Local Network permissions to find peers.',
       actionLabel: 'Open Settings',
     );
   } else if (code.contains('CODE_MISMATCH') || code.contains('SAS_MISMATCH')) {
@@ -194,7 +194,7 @@ UserRemedy mapWireErrorToUserRemedy(FfiCoreError error) {
   } else if (code.contains('BACKGROUNDED') || code.contains('IOS_SUSPENDED')) {
     return const UserRemedy(
       title: 'Transfer Paused',
-      shortExplanation: 'Paused because Straight Send left the screen. Return to continue.',
+      shortExplanation: 'Paused because PeerBolt left the screen. Return to continue.',
       actionLabel: 'Resume',
     );
   }
@@ -207,21 +207,21 @@ UserRemedy mapWireErrorToUserRemedy(FfiCoreError error) {
 }
 
 /// Primary Flutter Engine Service wrapping C-ABI FFI bindings (§9.1, §9.2, §9.3).
-class SecureShareEngineService {
-  final SsFfiBindings _bindings;
+class PeerBoltEngineService {
+  final PbFfiBindings _bindings;
   Timer? _tickerTimer;
   bool _initialized = false;
 
   final _progressTickController = StreamController<FfiProgressTick>.broadcast();
   final _engineEventsController = StreamController<FfiEngineEvent>.broadcast();
 
-  SecureShareEngineService([SsFfiBindings? bindings])
-      : _bindings = bindings ?? SsFfiBindings();
+  PeerBoltEngineService([PbFfiBindings? bindings])
+      : _bindings = bindings ?? PbFfiBindings();
 
   Stream<FfiProgressTick> get progressStream => _progressTickController.stream;
   Stream<FfiEngineEvent> get eventsStream => _engineEventsController.stream;
 
-  SsFfiBindings get bindings => _bindings;
+  PbFfiBindings get bindings => _bindings;
   bool get isInitialized => _initialized;
   int get localPort => _initialized ? _bindings.engineLocalPort() : 0;
 
@@ -241,31 +241,31 @@ class SecureShareEngineService {
       unawaited(_loadCachedTrustedAddrs());
     }
     if (Platform.isAndroid) {
-      SecureSharePlatformChannel.ensureNativeCallbacksRegistered();
+      PeerBoltPlatformChannel.ensureNativeCallbacksRegistered();
       _androidNotifCancelSub?.cancel();
       _androidNotifCancelSub =
-          SecureSharePlatformChannel.notificationCancelActionStream.listen(
+          PeerBoltPlatformChannel.notificationCancelActionStream.listen(
         (ev) => _handleNotificationCancel(ev.session, deletePartial: ev.deletePartial),
       );
       if (_activeVisibility != FfiVisibilityMode.hidden) {
-        unawaited(SecureSharePlatformChannel.startStandbyDiscoveryService());
+        unawaited(PeerBoltPlatformChannel.startStandbyDiscoveryService());
       }
       _quickClipSendSub?.cancel();
-      _quickClipSendSub = SecureSharePlatformChannel.quickClipboardSendStream
+      _quickClipSendSub = PeerBoltPlatformChannel.quickClipboardSendStream
           .listen((ev) => unawaited(_handleQuickClipboardSend(ev)));
       _syncAndroidTrustedPeers();
     } else if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
-      SecureSharePlatformChannel.ensureNativeCallbacksRegistered();
+      PeerBoltPlatformChannel.ensureNativeCallbacksRegistered();
       _traySendClipboardSub?.cancel();
       _traySendClipboardSub =
-          SecureSharePlatformChannel.traySendClipboardStream.listen(
+          PeerBoltPlatformChannel.traySendClipboardStream.listen(
         (peerId) => unawaited(_handleTraySendClipboard(peerId)),
       );
     }
 
     if (Platform.isAndroid || Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
       _notifActionSub?.cancel();
-      _notifActionSub = SecureSharePlatformChannel.notificationActionStream
+      _notifActionSub = PeerBoltPlatformChannel.notificationActionStream
           .listen((ev) => unawaited(_handleNotificationAction(ev)));
     }
 
@@ -383,7 +383,7 @@ class SecureShareEngineService {
   }
 
   /// Returns true when [path] points to an Android app-private or temp fallback
-  /// directory that should migrate to `/storage/emulated/0/Download/SecureShare`
+  /// directory that should migrate to `/storage/emulated/0/Download/PeerBolt`
   /// once public storage access is granted.
   static bool isAndroidAppPrivatePath(String path) {
     final normalized = normalizeDirPath(path).replaceAll('\\', '/');
@@ -391,8 +391,7 @@ class SecureShareEngineService {
     return normalized.contains('/Android/data/') ||
         normalized.startsWith('/data/user/') ||
         normalized.startsWith('/data/data/') ||
-        normalized.contains('/cache/StraightSendReceived') ||
-        normalized.contains('/cache/SecureShareReceived');
+        normalized.contains('/cache/PeerBoltReceived');
   }
 
   /// Pure migration resolver used on startup and on Android permission resume.
@@ -423,7 +422,7 @@ class SecureShareEngineService {
   static const String localAppVersion = '0.0.1-dev';
   String? _identityKeyHex;
   String? _localOsVersion;
-  String _activeDeviceName = 'Straight Send Device';
+  String _activeDeviceName = 'PeerBolt Device';
   String _linkPreference = 'all';
   SpeedUnit _speedUnit = SpeedUnit.mbPerSec;
   final Map<int, PeakSpeedWindowTracker> _sessionPeakTrackers =
@@ -618,7 +617,7 @@ class SecureShareEngineService {
   Future<bool> copyClipboardImageForSession(int session, String fallbackPath) async {
     final targetPath = _savedClipboardPathsBySession[session] ?? fallbackPath;
     if (targetPath.isEmpty || !await File(targetPath).exists()) return false;
-    final ok = await SecureSharePlatformChannel.writeClipboardImage(targetPath);
+    final ok = await PeerBoltPlatformChannel.writeClipboardImage(targetPath);
     if (ok) {
       _copiedClipboardImageSessions.add(session);
     }
@@ -870,7 +869,7 @@ class SecureShareEngineService {
       }
       final content = await file.readAsString();
       if (content.trim().isEmpty) return false;
-      // Delete temporary .stnote.txt immediately after reading so no temp text files linger.
+      // Delete temporary .pbnote.txt immediately after reading so no temp text files linger.
       if (QuickTextHelper.isQuickTextFilename(name)) {
         try {
           await file.delete();
@@ -899,7 +898,7 @@ class SecureShareEngineService {
       );
       var didAutoCopy = false;
       if (shouldAutoCopy) {
-        didAutoCopy = await SecureSharePlatformChannel.writeClipboardText(content);
+        didAutoCopy = await PeerBoltPlatformChannel.writeClipboardText(content);
         if (didAutoCopy && _clipboardAutoClearSeconds > 0) {
           _scheduleClipboardAutoClear(content, _clipboardAutoClearSeconds);
         }
@@ -953,7 +952,7 @@ class SecureShareEngineService {
             ? record.bytesTransferred
             : record.totalBytes;
       }
-      // If non-image clipboard file(s) landed zero-copy directly in StraightSend/,
+      // If non-image clipboard file(s) landed zero-copy directly in PeerBolt/,
       // mark the session as already saved so UI/notifications never duplicate-save it.
       bool isStagedInPending = false;
       try {
@@ -988,7 +987,7 @@ class SecureShareEngineService {
         );
         if (shouldAutoCopy) {
           didAutoCopyImage =
-              await SecureSharePlatformChannel.writeClipboardImage(fullPath);
+              await PeerBoltPlatformChannel.writeClipboardImage(fullPath);
           if (didAutoCopyImage) {
             _copiedClipboardImageSessions.add(record.session);
           }
@@ -1049,15 +1048,15 @@ class SecureShareEngineService {
         }
       }
       // If this clipboard image was already copied (auto-copied or manually copied),
-      // refresh the OS clipboard with the new permanent StraightSend/ path BEFORE
+      // refresh the OS clipboard with the new permanent PeerBolt/ path BEFORE
       // deleting the temporary cached file so Android FileProvider URIs stay valid.
       final shouldRefreshClipboard = _copiedClipboardImageSessions.contains(session) ||
           (existingMedia?.isImage == true && existingMedia?.autoCopied == true);
       if (shouldRefreshClipboard) {
-        await SecureSharePlatformChannel.writeClipboardImage(savedPath);
+        await PeerBoltPlatformChannel.writeClipboardImage(savedPath);
       }
     }
-    // Remove temporary staged copy inside clipboard_pending once moved to StraightSend/.
+    // Remove temporary staged copy inside clipboard_pending once moved to PeerBolt/.
     try {
       final pendingDir = _bindings.clipboardPendingDir();
       if (pendingDir.isNotEmpty &&
@@ -1070,7 +1069,7 @@ class SecureShareEngineService {
       }
     } catch (_) {}
     if (Platform.isAndroid) {
-      unawaited(SecureSharePlatformChannel.scanMediaFiles([savedPath]));
+      unawaited(PeerBoltPlatformChannel.scanMediaFiles([savedPath]));
     }
     return savedPath;
   }
@@ -1097,7 +1096,7 @@ class SecureShareEngineService {
               in Directory(full).list(recursive: true, followLinks: false)) {
             if (child is File) {
               final base = child.path.split(Platform.pathSeparator).last;
-              if (base.endsWith('.part') || base == '.straightsend.journal' || base == '.secureshare.journal') continue;
+              if (base.endsWith('.part') || base == '.peerbolt.journal') continue;
               pathsToScan.add(child.path);
             }
           }
@@ -1108,7 +1107,7 @@ class SecureShareEngineService {
         await for (final entity in dir.list(recursive: true, followLinks: false)) {
           if (entity is File) {
             final base = entity.path.split(Platform.pathSeparator).last;
-            if (base.endsWith('.part') || base == '.secureshare.journal') continue;
+            if (base.endsWith('.part') || base == '.peerbolt.journal') continue;
             final stat = await entity.stat();
             if (!stat.modified.isBefore(startCutoff)) {
               pathsToScan.add(entity.path);
@@ -1118,7 +1117,7 @@ class SecureShareEngineService {
       }
 
       if (pathsToScan.isNotEmpty) {
-        await SecureSharePlatformChannel.scanMediaFiles(pathsToScan);
+        await PeerBoltPlatformChannel.scanMediaFiles(pathsToScan);
       }
     } catch (e) {
       debugPrint('MediaScanner indexing failed: $e');
@@ -1143,7 +1142,7 @@ class SecureShareEngineService {
     _clipboardAutoClearTimer?.cancel();
     if (seconds <= 0) return;
     _clipboardAutoClearTimer = Timer(Duration(seconds: seconds), () {
-      unawaited(SecureSharePlatformChannel.clearClipboardIfMatches(copiedText));
+      unawaited(PeerBoltPlatformChannel.clearClipboardIfMatches(copiedText));
     });
   }
   String get androidThermalStatus => _androidThermalStatus;
@@ -1246,37 +1245,37 @@ class SecureShareEngineService {
     try {
       String dir;
       if (Platform.isAndroid) {
-        final hasPerm = await SecureSharePlatformChannel.hasStoragePermission();
-        final publicDir = await SecureSharePlatformChannel.getPublicDownloadsDir();
+        final hasPerm = await PeerBoltPlatformChannel.hasStoragePermission();
+        final publicDir = await PeerBoltPlatformChannel.getPublicDownloadsDir();
         if (hasPerm && publicDir != null && publicDir.isNotEmpty) {
           dir = normalizeDirPath(publicDir);
         } else {
           if (!hasPerm && promptIfMissing) {
-            unawaited(SecureSharePlatformChannel.requestStoragePermission());
+            unawaited(PeerBoltPlatformChannel.requestStoragePermission());
           }
           final ext = await getExternalStorageDirectory();
           final base = ext ?? await getApplicationDocumentsDirectory();
-          dir = normalizeDirPath('${base.path}${sep}StraightSend');
+          dir = normalizeDirPath('${base.path}${sep}PeerBolt');
         }
       } else if (Platform.isMacOS) {
-        final publicDir = await SecureSharePlatformChannel.getPublicDownloadsDir();
+        final publicDir = await PeerBoltPlatformChannel.getPublicDownloadsDir();
         if (publicDir != null && publicDir.isNotEmpty) {
           dir = publicDir;
         } else {
           final dl = await getDownloadsDirectory();
           final base = dl ?? await getApplicationDocumentsDirectory();
-          dir = '${base.path}${sep}StraightSend';
+          dir = '${base.path}${sep}PeerBolt';
         }
       } else {
         final dl = await getDownloadsDirectory();
         if (dl != null) {
-          dir = '${dl.path}${sep}StraightSend';
+          dir = '${dl.path}${sep}PeerBolt';
         } else if (Platform.isLinux &&
             (Platform.environment['HOME']?.isNotEmpty ?? false)) {
-          dir = '${Platform.environment['HOME']}${sep}Downloads${sep}StraightSend';
+          dir = '${Platform.environment['HOME']}${sep}Downloads${sep}PeerBolt';
         } else {
           final base = await getApplicationDocumentsDirectory();
-          dir = '${base.path}${sep}StraightSend';
+          dir = '${base.path}${sep}PeerBolt';
         }
       }
       final cleanDir = normalizeDirPath(dir);
@@ -1284,7 +1283,7 @@ class SecureShareEngineService {
       return cleanDir;
     } catch (_) {
       final fallback =
-          normalizeDirPath('${Directory.systemTemp.path}${sep}StraightSendReceived');
+          normalizeDirPath('${Directory.systemTemp.path}${sep}PeerBoltReceived');
       await Directory(fallback).create(recursive: true);
       return fallback;
     }
@@ -1316,7 +1315,7 @@ class SecureShareEngineService {
         }
         final wrappedPayload = parsed.payload;
         if (wrappedPayload != null && wrappedPayload.isNotEmpty) {
-          final unwrapped = await SecureSharePlatformChannel.unwrapIdentityKey(wrappedPayload);
+          final unwrapped = await PeerBoltPlatformChannel.unwrapIdentityKey(wrappedPayload);
           if (unwrapped != null && unwrapped.trim().length == 64) {
             if (parsed.migratedFromLegacy) {
               try {
@@ -1351,12 +1350,12 @@ class SecureShareEngineService {
         rawHex = _bytesToHex(List<int>.generate(32, (_) => rng.nextInt(256)));
       }
 
-      final wrapped = await SecureSharePlatformChannel.wrapIdentityKey(rawHex);
+      final wrapped = await PeerBoltPlatformChannel.wrapIdentityKey(rawHex);
       if (wrapped == null || wrapped.trim().isEmpty) {
         return null;
       }
 
-      final verify = await SecureSharePlatformChannel.unwrapIdentityKey(wrapped.trim());
+      final verify = await PeerBoltPlatformChannel.unwrapIdentityKey(wrapped.trim());
       if (verify == null || verify.trim().toLowerCase() != rawHex.toLowerCase()) {
         debugPrint('Hardware KeyWrap round-trip verification failed; falling back to file key.');
         return null;
@@ -1381,7 +1380,7 @@ class SecureShareEngineService {
   Future<String?> _resolveLocalOsVersion() async {
     try {
       if (Platform.isAndroid) {
-        return await SecureSharePlatformChannel.getOsVersion() ?? 'Android';
+        return await PeerBoltPlatformChannel.getOsVersion() ?? 'Android';
       }
       if (Platform.isWindows) {
         final raw = Platform.operatingSystemVersion;
@@ -1444,7 +1443,7 @@ class SecureShareEngineService {
 
   Future<String> _resolveDefaultDeviceName() async {
     if (Platform.isAndroid) {
-      final nativeName = await SecureSharePlatformChannel.getDeviceName();
+      final nativeName = await PeerBoltPlatformChannel.getDeviceName();
       if (nativeName != null && nativeName.isNotEmpty) {
         return nativeName;
       }
@@ -1455,7 +1454,7 @@ class SecureShareEngineService {
         return host;
       }
     } catch (_) {}
-    return Platform.isAndroid ? 'Android Device' : 'Straight Send Device';
+    return Platform.isAndroid ? 'Android Device' : 'PeerBolt Device';
   }
 
   bool get isTelemetryCompiledOut {
@@ -1468,7 +1467,7 @@ class SecureShareEngineService {
   }
 
   String get rollingLogPath =>
-      _dataDir.isEmpty ? '' : '$_dataDir${Platform.pathSeparator}straightsend.log';
+      _dataDir.isEmpty ? '' : '$_dataDir${Platform.pathSeparator}peerbolt.log';
 
   int get rollingLogTotalBytes {
     if (_dataDir.isEmpty) return 0;
@@ -1573,7 +1572,7 @@ class SecureShareEngineService {
     final savedBookmark = (saved['downloadDirBookmark'] as String?)?.trim();
     if (Platform.isMacOS && savedBookmark != null && savedBookmark.isNotEmpty) {
       final resolved =
-          await SecureSharePlatformChannel.resolveDirectoryBookmark(savedBookmark);
+          await PeerBoltPlatformChannel.resolveDirectoryBookmark(savedBookmark);
       final resolvedPath = (resolved?['path'] as String?)?.trim();
       final refreshedBookmark = (resolved?['bookmark'] as String?)?.trim();
       if (resolvedPath != null && resolvedPath.isNotEmpty) {
@@ -1624,11 +1623,11 @@ class SecureShareEngineService {
     final savedAutoClear = (saved['clipboardAutoClearSeconds'] as num?)?.toInt() ?? 0;
     _clipboardAutoClearSeconds = savedAutoClear < 0 ? 0 : savedAutoClear;
     if (defaultTray) {
-      final nativeAutostart = await SecureSharePlatformChannel.isLaunchAtLoginEnabled();
+      final nativeAutostart = await PeerBoltPlatformChannel.isLaunchAtLoginEnabled();
       if (saved['launchAtLogin'] == null) {
         _launchAtLogin = nativeAutostart;
       } else if (_launchAtLogin != nativeAutostart) {
-        unawaited(SecureSharePlatformChannel.setLaunchAtLogin(_launchAtLogin));
+        unawaited(PeerBoltPlatformChannel.setLaunchAtLogin(_launchAtLogin));
       }
     }
     _anonymousStatsEnabled = !BrandConfig.telemetryCompiledOut &&
@@ -1647,7 +1646,7 @@ class SecureShareEngineService {
     }
 
     if (Platform.isAndroid) {
-      await SecureSharePlatformChannel.acquireMulticastLock();
+      await PeerBoltPlatformChannel.acquireMulticastLock();
     }
 
     _localOsVersion = await _resolveLocalOsVersion();
@@ -1691,7 +1690,7 @@ class SecureShareEngineService {
 
     if (clearDownloadDirBookmark) {
       _downloadDirBookmark = null;
-      unawaited(SecureSharePlatformChannel.releaseDirectoryBookmark());
+      unawaited(PeerBoltPlatformChannel.releaseDirectoryBookmark());
     } else if (downloadDirBookmark != null && downloadDirBookmark.isNotEmpty) {
       _downloadDirBookmark = downloadDirBookmark;
     }
@@ -1729,9 +1728,9 @@ class SecureShareEngineService {
     if (dimScreenWhileTransferring != null) {
       _dimScreenWhileTransferring = dimScreenWhileTransferring;
       if (Platform.isAndroid && _transferKeepAliveActive) {
-        unawaited(SecureSharePlatformChannel.setAndroidScreenDimmed(_dimScreenWhileTransferring));
+        unawaited(PeerBoltPlatformChannel.setAndroidScreenDimmed(_dimScreenWhileTransferring));
       } else if (Platform.isAndroid && !_dimScreenWhileTransferring) {
-        unawaited(SecureSharePlatformChannel.setAndroidScreenDimmed(false));
+        unawaited(PeerBoltPlatformChannel.setAndroidScreenDimmed(false));
       }
     }
     if (minimizeToTray != null) {
@@ -1741,7 +1740,7 @@ class SecureShareEngineService {
     if (launchAtLogin != null) {
       _launchAtLogin = launchAtLogin;
       if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
-        unawaited(SecureSharePlatformChannel.setLaunchAtLogin(_launchAtLogin));
+        unawaited(PeerBoltPlatformChannel.setLaunchAtLogin(_launchAtLogin));
       }
     }
     if (clipboardAutoClearSeconds != null) {
@@ -2047,19 +2046,19 @@ class SecureShareEngineService {
       _androidThermalTimer = null;
       _androidThermalStatus = 'none';
       _bindings.setThermalState(0);
-      unawaited(SecureSharePlatformChannel.setAndroidScreenDimmed(false));
-      unawaited(SecureSharePlatformChannel.clearPickerCache());
+      unawaited(PeerBoltPlatformChannel.setAndroidScreenDimmed(false));
+      unawaited(PeerBoltPlatformChannel.clearPickerCache());
     }
 
     if (shouldBeActive) {
       unawaited(WakelockPlus.enable().catchError((_) {}));
       if (Platform.isAndroid) {
         if (_dimScreenWhileTransferring) {
-          unawaited(SecureSharePlatformChannel.setAndroidScreenDimmed(true));
+          unawaited(PeerBoltPlatformChannel.setAndroidScreenDimmed(true));
         }
         _androidThermalTimer?.cancel();
         _androidThermalTimer = Timer.periodic(const Duration(seconds: 5), (_) async {
-          final status = await SecureSharePlatformChannel.getAndroidThermalStatus();
+          final status = await PeerBoltPlatformChannel.getAndroidThermalStatus();
           if (status != _androidThermalStatus) {
             _androidThermalStatus = status;
             final level = switch (status.toLowerCase()) {
@@ -2089,7 +2088,7 @@ class SecureShareEngineService {
           final primarySession =
               _activeTransferSessions.isNotEmpty ? _activeTransferSessions.first : 0;
           unawaited(
-            SecureSharePlatformChannel.startForegroundTransferService(
+            PeerBoltPlatformChannel.startForegroundTransferService(
               title: '${BrandConfig.appName} Transfer Active',
               content: 'Transferring files...',
               session: primarySession,
@@ -2104,9 +2103,9 @@ class SecureShareEngineService {
       if (Platform.isAndroid) {
         _androidFgsStarted = false;
         if (_activeVisibility != FfiVisibilityMode.hidden) {
-          unawaited(SecureSharePlatformChannel.startStandbyDiscoveryService());
+          unawaited(PeerBoltPlatformChannel.startStandbyDiscoveryService());
         } else {
-          unawaited(SecureSharePlatformChannel.stopForegroundTransferService());
+          unawaited(PeerBoltPlatformChannel.stopForegroundTransferService());
         }
       }
     }
@@ -2218,7 +2217,7 @@ class SecureShareEngineService {
         if (Platform.isAndroid && (nowTickMs - _lastWifiPollMs) >= 1000) {
           _lastWifiPollMs = nowTickMs;
           final sId = tick.session;
-          SecureSharePlatformChannel.getAndroidWifiInfo().then((info) {
+          PeerBoltPlatformChannel.getAndroidWifiInfo().then((info) {
             _latestWifiTelemetry = info;
             if (info != null) {
               _sessionWifiTelemetry[sId] = info;
@@ -2291,7 +2290,7 @@ class SecureShareEngineService {
               speedUnit: _speedUnit,
             );
             unawaited(
-              SecureSharePlatformChannel.updateForegroundTransferNotification(
+              PeerBoltPlatformChannel.updateForegroundTransferNotification(
                 title: notif.title,
                 content: notif.content,
                 progress: notif.progress,
@@ -2322,11 +2321,11 @@ class SecureShareEngineService {
   String _trayStatusLabelForVisibility(FfiVisibilityMode mode) {
     switch (mode) {
       case FfiVisibilityMode.everyone:
-        return 'Straight Send — Visible (Everyone)';
+        return 'PeerBolt — Visible (Everyone)';
       case FfiVisibilityMode.contacts:
-        return 'Straight Send — Trusted Only';
+        return 'PeerBolt — Trusted Only';
       case FfiVisibilityMode.hidden:
-        return 'Straight Send — Hidden';
+        return 'PeerBolt — Hidden';
     }
   }
 
@@ -2413,7 +2412,7 @@ class SecureShareEngineService {
     if (traySig == _lastTraySig) return;
     _lastTraySig = traySig;
     unawaited(() async {
-      final available = await SecureSharePlatformChannel.configureSystemTray(
+      final available = await PeerBoltPlatformChannel.configureSystemTray(
         enabled: _minimizeToTray,
         statusLabel: statusLabel,
         clipboardPeers: clipboardPeers,
@@ -2480,7 +2479,7 @@ class SecureShareEngineService {
       final sig = sigParts.join('|');
       if (!force && sig == _lastAndroidPeerSyncSig) return;
       _lastAndroidPeerSyncSig = sig;
-      unawaited(SecureSharePlatformChannel.syncAndroidTrustedPeers(payload));
+      unawaited(PeerBoltPlatformChannel.syncAndroidTrustedPeers(payload));
     } catch (_) {}
   }
 
@@ -2492,7 +2491,7 @@ class SecureShareEngineService {
     int? lastSession;
     if (payload.paths.isNotEmpty || payload.fdRefs.isNotEmpty) {
       final fdItems = payload.fdRefs.isNotEmpty
-          ? await SecureSharePlatformChannel.detachStagedFds(payload.fdTokens)
+          ? await PeerBoltPlatformChannel.detachStagedFds(payload.fdTokens)
           : const <FfiFdSourceItem>[];
       lastSession = sendFiles(
         targetAddrs: peer.addresses,
@@ -2537,7 +2536,7 @@ class SecureShareEngineService {
     int? lastSession;
     if (payload.paths.isNotEmpty || payload.fdRefs.isNotEmpty) {
       final fdItems = payload.fdRefs.isNotEmpty
-          ? await SecureSharePlatformChannel.detachStagedFds(payload.fdTokens)
+          ? await PeerBoltPlatformChannel.detachStagedFds(payload.fdTokens)
           : const <FfiFdSourceItem>[];
       lastSession = sendFiles(
         targetAddrs: qrUri != null ? const <String>[] : targetAddrs,
@@ -2643,9 +2642,9 @@ class SecureShareEngineService {
     }
 
     if (candidateAddrs.isEmpty && qrUri == null) {
-      unawaited(SecureSharePlatformChannel.showNotification(
+      unawaited(PeerBoltPlatformChannel.showNotification(
         title: 'Invalid code or IP',
-        body: 'Enter a 6-digit PIN (e.g. 084-073), ST- code, stsend:// URI, or LAN IP:port.',
+        body: 'Enter a 6-digit PIN (e.g. 084-073), PB- code, peerbolt:// URI, or LAN IP:port.',
       ));
       return;
     }
@@ -2669,7 +2668,7 @@ class SecureShareEngineService {
         isClipboard: isClipboard,
       );
     } catch (e) {
-      unawaited(SecureSharePlatformChannel.showNotification(
+      unawaited(PeerBoltPlatformChannel.showNotification(
         title: 'Clipboard send failed',
         body: 'Could not reach $raw: ${e.toString().replaceFirst('Exception: ', '')}',
       ));
@@ -2697,7 +2696,7 @@ class SecureShareEngineService {
         ? peer.addresses
         : (cachedAddrs ?? const <String>[]);
     if (targetAddrs.isEmpty) {
-      unawaited(SecureSharePlatformChannel.showNotification(
+      unawaited(PeerBoltPlatformChannel.showNotification(
         title: 'Device offline',
         body: 'Selected trusted device is no longer reachable on the local network.',
       ));
@@ -2711,7 +2710,7 @@ class SecureShareEngineService {
         isClipboard: ev.isClipboard,
       );
     } catch (e) {
-      unawaited(SecureSharePlatformChannel.showNotification(
+      unawaited(PeerBoltPlatformChannel.showNotification(
         title: 'Clipboard send failed',
         body: e.toString(),
       ));
@@ -2722,10 +2721,10 @@ class SecureShareEngineService {
     if (peerIdHex.startsWith('code:') || peerIdHex.startsWith('addr:')) {
       final raw = peerIdHex.substring(5).trim();
       if (raw.isEmpty) return;
-      final rich = await SecureSharePlatformChannel.readRichClipboard();
+      final rich = await PeerBoltPlatformChannel.readRichClipboard();
       final payload = rich.toPendingSharePayload();
       if (rich.isEmpty || payload == null || payload.isEmpty) {
-        unawaited(SecureSharePlatformChannel.showNotification(
+        unawaited(PeerBoltPlatformChannel.showNotification(
           title: 'Clipboard empty',
           body: 'Copy text, an image, or files before sending from the tray.',
         ));
@@ -2744,7 +2743,7 @@ class SecureShareEngineService {
         ? onlinePeer.addresses
         : (cachedAddrs ?? const <String>[]);
     if (targetAddrs.isEmpty) {
-      unawaited(SecureSharePlatformChannel.showNotification(
+      unawaited(PeerBoltPlatformChannel.showNotification(
         title: 'Peer offline',
         body: 'Selected device is no longer reachable on the local network.',
       ));
@@ -2757,9 +2756,9 @@ class SecureShareEngineService {
         if (match.isNotEmpty) peerDisplayName = match.first.displayName;
       } catch (_) {}
     }
-    final rich = await SecureSharePlatformChannel.readRichClipboard();
+    final rich = await PeerBoltPlatformChannel.readRichClipboard();
     if (rich.isEmpty) {
-      unawaited(SecureSharePlatformChannel.showNotification(
+      unawaited(PeerBoltPlatformChannel.showNotification(
         title: 'Clipboard empty',
         body: 'Copy text, an image, or files before sending from the tray.',
       ));
@@ -2790,7 +2789,7 @@ class SecureShareEngineService {
         final trimmed = payload.sharedText!.trim();
         final bytes = Uint8List.fromList(utf8.encode(trimmed));
         if (bytes.length > QuickTextHelper.maxBytes) {
-          unawaited(SecureSharePlatformChannel.showNotification(
+          unawaited(PeerBoltPlatformChannel.showNotification(
             title: 'Clipboard too large',
             body: 'Clipboard text exceeds the 1 MB Quick Text limit.',
           ));
@@ -2806,12 +2805,12 @@ class SecureShareEngineService {
           isClipboard: true,
         );
       }
-      unawaited(SecureSharePlatformChannel.showNotification(
+      unawaited(PeerBoltPlatformChannel.showNotification(
         title: 'Sending clipboard to $peerDisplayName',
         body: payload.summaryLabel,
       ));
     } catch (e) {
-      unawaited(SecureSharePlatformChannel.showNotification(
+      unawaited(PeerBoltPlatformChannel.showNotification(
         title: 'Clipboard send failed',
         body: e.toString(),
       ));
@@ -2821,11 +2820,11 @@ class SecureShareEngineService {
   Future<void> refreshDiscoveryOnResume() async {
     if (!_initialized) return;
     if (Platform.isAndroid && _activeTransferSessions.isEmpty && _activeVisibility != FfiVisibilityMode.hidden) {
-      unawaited(SecureSharePlatformChannel.startStandbyDiscoveryService());
+      unawaited(PeerBoltPlatformChannel.startStandbyDiscoveryService());
     }
     if (Platform.isAndroid) {
       try {
-        await SecureSharePlatformChannel.acquireMulticastLock();
+        await PeerBoltPlatformChannel.acquireMulticastLock();
       } catch (_) {}
     }
     if (_peersById.isEmpty && _activeVisibility != FfiVisibilityMode.hidden) {
@@ -2867,12 +2866,12 @@ class SecureShareEngineService {
           if (dir.isNotEmpty && names.length == 1) {
             final candidate = '$dir${Platform.pathSeparator}${names.first}';
             if (await File(candidate).exists()) {
-              unawaited(SecureSharePlatformChannel.openFile(candidate));
+              unawaited(PeerBoltPlatformChannel.openFile(candidate));
               break;
             }
           }
           if (dir.isNotEmpty) {
-            unawaited(SecureSharePlatformChannel.openFolder(dir));
+            unawaited(PeerBoltPlatformChannel.openFolder(dir));
           }
         }
         break;
@@ -2881,7 +2880,7 @@ class SecureShareEngineService {
           final rec = _completedRecordsBySession[ev.session];
           final dir = rec?.destDir ?? _sessionDestDirs[ev.session] ?? _activeDownloadDir;
           if (dir.isNotEmpty) {
-            unawaited(SecureSharePlatformChannel.openFolder(dir));
+            unawaited(PeerBoltPlatformChannel.openFolder(dir));
           }
         }
         break;
@@ -2889,7 +2888,7 @@ class SecureShareEngineService {
         final qt = _recentQuickTexts[ev.session];
         final url = (qt != null && qt.urls.isNotEmpty) ? qt.urls.first : null;
         if (url != null && url.isNotEmpty) {
-          unawaited(SecureSharePlatformChannel.openUrl(url));
+          unawaited(PeerBoltPlatformChannel.openUrl(url));
         }
         break;
       case 'copy_clip':
@@ -2903,11 +2902,11 @@ class SecureShareEngineService {
         if (media != null) {
           final targetPath = _savedClipboardPathsBySession[ev.session] ?? media.filePath;
           if (media.itemCount > 1) {
-            unawaited(SecureSharePlatformChannel.openFolder(File(targetPath).parent.path));
+            unawaited(PeerBoltPlatformChannel.openFolder(File(targetPath).parent.path));
           } else if (await Directory(targetPath).exists()) {
-            unawaited(SecureSharePlatformChannel.openFolder(targetPath));
+            unawaited(PeerBoltPlatformChannel.openFolder(targetPath));
           } else {
-            unawaited(SecureSharePlatformChannel.openFile(targetPath));
+            unawaited(PeerBoltPlatformChannel.openFile(targetPath));
           }
         }
         break;
@@ -2926,7 +2925,7 @@ class SecureShareEngineService {
                 session: ev.session,
               );
               final savedName = saved.split(Platform.pathSeparator).last;
-              unawaited(SecureSharePlatformChannel.showNotification(
+              unawaited(PeerBoltPlatformChannel.showNotification(
                 title: 'Saved to Downloads',
                 body: savedName,
                 id: 56900 + (ev.session % 50),
@@ -2948,17 +2947,17 @@ class SecureShareEngineService {
                 }
               }
               if (savedCount > 0) {
-                unawaited(SecureSharePlatformChannel.showNotification(
+                unawaited(PeerBoltPlatformChannel.showNotification(
                   title: 'Saved to Downloads',
                   body: '$savedCount item${savedCount == 1 ? '' : 's'} saved',
                   id: 56900 + (ev.session % 50),
                 ));
               } else {
-                unawaited(SecureSharePlatformChannel.openFolder(srcDir));
+                unawaited(PeerBoltPlatformChannel.openFolder(srcDir));
               }
             }
           } catch (_) {
-            unawaited(SecureSharePlatformChannel.showNotification(
+            unawaited(PeerBoltPlatformChannel.showNotification(
               title: 'Could not save clipboard item',
               body: 'The staged clipboard item may have expired.',
               id: 56950 + (ev.session % 50),
@@ -2977,9 +2976,9 @@ class SecureShareEngineService {
     _bindings.setVisibility(mode, durationSecs: durationSecs);
     if (Platform.isAndroid && _activeTransferSessions.isEmpty) {
       if (mode == FfiVisibilityMode.hidden) {
-        unawaited(SecureSharePlatformChannel.stopForegroundTransferService());
+        unawaited(PeerBoltPlatformChannel.stopForegroundTransferService());
       } else {
-        unawaited(SecureSharePlatformChannel.startStandbyDiscoveryService());
+        unawaited(PeerBoltPlatformChannel.startStandbyDiscoveryService());
       }
     }
     _syncDesktopTray();
@@ -3009,7 +3008,7 @@ class SecureShareEngineService {
     int timeoutMs = 3500,
   }) async {
     final addrs = List<String>.from(targetAddrs);
-    final res = await Isolate.run(() => SsFfiBindings().probePeer(
+    final res = await Isolate.run(() => PbFfiBindings().probePeer(
           targetAddrs: addrs,
           timeoutMs: timeoutMs,
         ));
@@ -3024,7 +3023,7 @@ class SecureShareEngineService {
     required List<String> targetAddrs,
     int durationMs = 3000,
   }) async {
-    return Isolate.run(() => SsFfiBindings().testLinkSpeed(
+    return Isolate.run(() => PbFfiBindings().testLinkSpeed(
           targetAddrs: targetAddrs,
           durationMs: durationMs,
         ));
@@ -3036,7 +3035,7 @@ class SecureShareEngineService {
     String? qrUri,
   }) {
     final addrs = List<String>.from(targetAddrs);
-    return Isolate.run(() => SsFfiBindings().pairPeer(
+    return Isolate.run(() => PbFfiBindings().pairPeer(
           targetAddrs: addrs,
           qrUri: qrUri,
         ));
@@ -3143,16 +3142,16 @@ class SecureShareEngineService {
 
   /// Re-evaluates Android public Downloads access (e.g., after returning from
   /// the system "All files access" Settings screen) and migrates any stale
-  /// app-private fallback path to `/storage/emulated/0/Download/SecureShare`.
+  /// app-private fallback path to `/storage/emulated/0/Download/PeerBolt`.
   Future<bool> refreshAndroidStorageDirectoryIfNeeded() async {
     if (!Platform.isAndroid || !_initialized || _refreshingAndroidStorage) {
       return false;
     }
     _refreshingAndroidStorage = true;
     try {
-      final hasPerm = await SecureSharePlatformChannel.hasStoragePermission();
+      final hasPerm = await PeerBoltPlatformChannel.hasStoragePermission();
       if (!hasPerm) return false;
-      final publicRaw = await SecureSharePlatformChannel.getPublicDownloadsDir();
+      final publicRaw = await PeerBoltPlatformChannel.getPublicDownloadsDir();
       if (publicRaw == null || publicRaw.trim().isEmpty) return false;
       final publicDir = normalizeDirPath(publicRaw);
       await Directory(publicDir).create(recursive: true);
@@ -3209,8 +3208,8 @@ class SecureShareEngineService {
       }
       return (true, dir);
     }
-    if (await SecureSharePlatformChannel.hasStoragePermission()) {
-      final publicRaw = await SecureSharePlatformChannel.getPublicDownloadsDir();
+    if (await PeerBoltPlatformChannel.hasStoragePermission()) {
+      final publicRaw = await PeerBoltPlatformChannel.getPublicDownloadsDir();
       final publicDir =
           (publicRaw != null && publicRaw.trim().isNotEmpty)
               ? normalizeDirPath(publicRaw)
@@ -3258,8 +3257,8 @@ class SecureShareEngineService {
         (QuickTextHelper.isQuickTextFilename(names.first) ||
             names.first.toLowerCase().endsWith('.txt') ||
             QuickTextHelper.isClipboardImageFilename(names.first));
-    // Ephemeral clipboard text (.stnote.txt) and single images MUST stage in
-    // internal clipboard_pending_dir even when manual-accept callers pass StraightSend/.
+    // Ephemeral clipboard text (.pbnote.txt) and single images MUST stage in
+    // internal clipboard_pending_dir even when manual-accept callers pass PeerBolt/.
     String? effectiveDest;
     if (isEphemeralClipboard) {
       try {
@@ -3389,8 +3388,8 @@ class SecureShareEngineService {
 // ==========================================
 
 /// Engine singleton service provider.
-final engineServiceProvider = Provider<SecureShareEngineService>((ref) {
-  final service = SecureShareEngineService();
+final engineServiceProvider = Provider<PeerBoltEngineService>((ref) {
+  final service = PeerBoltEngineService();
   ref.onDispose(() => service.dispose());
   return service;
 });
@@ -3400,7 +3399,7 @@ class ProgressTickNotifier extends StateNotifier<FfiProgressTick?> {
   StreamSubscription<FfiProgressTick>? _tickSub;
   StreamSubscription<int>? _restartSub;
 
-  ProgressTickNotifier(SecureShareEngineService engine) : super(null) {
+  ProgressTickNotifier(PeerBoltEngineService engine) : super(null) {
     _restartSub = engine.engineRestartStream.listen((_) {
       state = null;
     });
@@ -3442,7 +3441,7 @@ class PeersNotifier extends StateNotifier<List<FfiPeerInfo>> {
   final Duration _lostDebounce;
   final Map<String, Timer> _pendingRemovals = <String, Timer>{};
 
-  PeersNotifier(SecureShareEngineService engine)
+  PeersNotifier(PeerBoltEngineService engine)
       : this.fromStreams(
           engine.eventsStream,
           restarts: engine.engineRestartStream,
@@ -3643,11 +3642,11 @@ final sessionOutcomesProvider =
 });
 
 class SessionOutcomesNotifier extends StateNotifier<Map<int, SessionOutcome>> {
-  final SecureShareEngineService _engine;
+  final PeerBoltEngineService _engine;
   StreamSubscription<FfiEngineEvent>? _sub;
   StreamSubscription<int>? _restartSub;
 
-  static Map<int, SessionOutcome> _seedOutcomes(SecureShareEngineService engine) {
+  static Map<int, SessionOutcome> _seedOutcomes(PeerBoltEngineService engine) {
     final seeded = <int, SessionOutcome>{};
     for (final entry in engine.completedRecordsBySession.entries) {
       final rec = entry.value;
@@ -3797,7 +3796,7 @@ class SessionConnectionNotifier extends StateNotifier<SessionConnectionStatus?> 
   StreamSubscription<int>? _restartSub;
   final DateTime Function() _clock;
 
-  SessionConnectionNotifier(SecureShareEngineService engine)
+  SessionConnectionNotifier(PeerBoltEngineService engine)
       : this.fromStreams(
           engine.eventsStream,
           restarts: engine.engineRestartStream,
@@ -3871,7 +3870,7 @@ final trustedPeersProvider =
 });
 
 class TrustedPeersNotifier extends StateNotifier<List<FfiTrustedPeer>> {
-  final SecureShareEngineService _engine;
+  final PeerBoltEngineService _engine;
   StreamSubscription<int>? _restartSub;
   StreamSubscription<FfiEngineEvent>? _eventSub;
 
@@ -4029,7 +4028,7 @@ final appSettingsProvider =
 });
 
 class AppSettingsNotifier extends StateNotifier<AppSettings> {
-  final SecureShareEngineService _engine;
+  final PeerBoltEngineService _engine;
 
   AppSettingsNotifier(this._engine) : super(_engine.currentSettings);
 
@@ -4087,7 +4086,7 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
 }
 
 class PartialTransfersNotifier extends StateNotifier<List<FfiPartialTransfer>> {
-  final SecureShareEngineService _engine;
+  final PeerBoltEngineService _engine;
   String _currentDir = '';
 
   PartialTransfersNotifier(this._engine) : super([]);
@@ -4158,7 +4157,7 @@ final transferHistoryProvider =
 });
 
 class TransferHistoryNotifier extends StateNotifier<List<TransferRecord>> {
-  final SecureShareEngineService _engine;
+  final PeerBoltEngineService _engine;
   StreamSubscription<List<TransferRecord>>? _sub;
 
   TransferHistoryNotifier(this._engine) : super(_engine.transferHistory) {
@@ -4195,7 +4194,7 @@ void replacePendingShare(WidgetRef ref, PendingSharePayload? next) {
     final toRelease =
         previous.fdTokens.where((t) => !keptTokens.contains(t)).toList();
     if (toRelease.isNotEmpty) {
-      unawaited(SecureSharePlatformChannel.releaseStagedFds(toRelease));
+      unawaited(PeerBoltPlatformChannel.releaseStagedFds(toRelease));
     }
   }
 }
@@ -4211,7 +4210,7 @@ class PendingOffersNotifier extends StateNotifier<List<IncomingOfferEvent>> {
   StreamSubscription<FfiEngineEvent>? _sub;
   StreamSubscription<int>? _restartSub;
 
-  PendingOffersNotifier(SecureShareEngineService engine) : super(const []) {
+  PendingOffersNotifier(PeerBoltEngineService engine) : super(const []) {
     _sub = engine.eventsStream.listen(_onEvent);
     _restartSub = engine.engineRestartStream.listen((_) => state = const []);
   }
@@ -4264,7 +4263,7 @@ final liveWifiTelemetryProvider = StreamProvider<WifiLinkTelemetry?>((ref) {
 });
 
 
-/// Tracks clipboard sessions already saved to `StraightSend/` so duplicate saves are prevented.
+/// Tracks clipboard sessions already saved to `PeerBolt/` so duplicate saves are prevented.
 final savedClipboardPathsProvider = StreamProvider<Map<int, String>>((ref) async* {
   final engine = ref.watch(engineServiceProvider);
   yield engine.savedClipboardPaths;

@@ -2,7 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../bridge_generated/models.dart';
-import '../../bridge_generated/ss_ffi_bindings.dart';
+import '../../bridge_generated/pb_ffi_bindings.dart';
 import '../../core/engine_controller.dart';
 
 /// State representation of OS Share, Drag-and-Drop, and Deep-Link Pairing (§14.2 Phase 7).
@@ -10,7 +10,7 @@ class OsShareState {
   /// File or folder paths queued to send via OS share sheet or desktop drag-and-drop.
   final List<String> pendingSharedPaths;
 
-  /// Parsed pairing info from incoming stsend:// deep-link URI.
+  /// Parsed pairing info from incoming peerbolt:// deep-link URI.
   final FfiQrInfo? pendingPairing;
 
   /// Error message if an incoming URI or shared file could not be parsed.
@@ -37,10 +37,10 @@ class OsShareState {
 }
 
 /// Controller managing native OS share intents (iOS Share Extension, Android ACTION_SEND / ACTION_SEND_MULTIPLE),
-/// desktop drag-and-drop file targets, and stsend://j?... deep-link pairing URIs (§8.1, §8.2, §14.2 Phase 7).
+/// desktop drag-and-drop file targets, and peerbolt://j?... deep-link pairing URIs (§8.1, §8.2, §14.2 Phase 7).
 class OsShareAndDropController extends StateNotifier<OsShareState> {
-  static const MethodChannel _shareChannel = MethodChannel('in.premansh.straightsend/native');
-  final SsFfiBindings _bindings;
+  static const MethodChannel _shareChannel = MethodChannel('in.premansh.peerbolt/native');
+  final PbFfiBindings _bindings;
 
   OsShareAndDropController(this._bindings) : super(const OsShareState()) {
     _initNativeListeners();
@@ -85,11 +85,11 @@ class OsShareAndDropController extends StateNotifier<OsShareState> {
     }
   }
 
-  /// Handles incoming deep-link pairing URIs (e.g. stsend://j?... or stsend://p?...).
+  /// Handles incoming deep-link pairing URIs (e.g. peerbolt://j?... or peerbolt://p?...).
   void handleDeepLink(String urlString) {
     final trimmed = urlString.trim();
-    if (!trimmed.startsWith('stsend://')) {
-      state = state.copyWith(errorMessage: 'Invalid pairing URI scheme (expected stsend://)');
+    if (!trimmed.startsWith('peerbolt://')) {
+      state = state.copyWith(errorMessage: 'Invalid pairing URI scheme (expected peerbolt://)');
       return;
     }
 

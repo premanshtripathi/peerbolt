@@ -48,7 +48,7 @@ fn verify_received_files(src: &Path, dst: &Path) {
 }
 
 #[test]
-fn test_full_end_to_end_transfer_driven_exclusively_via_ss_ffi() {
+fn test_full_end_to_end_transfer_driven_exclusively_via_pb_ffi() {
     let rt = get_runtime().expect("Tokio runtime must be initialized");
     let tx_temp = tempdir().expect("tx_temp");
     let rx_temp = tempdir().expect("rx_temp");

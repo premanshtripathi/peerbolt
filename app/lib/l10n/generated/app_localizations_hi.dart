@@ -167,7 +167,7 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get onboardingStorageAndroidBody =>
-      'स्टोरेज अनुमति दें ताकि प्राप्त फ़ाइलें सीधे Downloads/StraightSend में सहेजी जाएं और फ़ाइल्स व गैलरी में तुरंत दिखें। छोड़ने पर फ़ाइलें सुरक्षित रूप से ऐप स्टोरेज में सहेजी जाएंगी।';
+      'स्टोरेज अनुमति दें ताकि प्राप्त फ़ाइलें सीधे Downloads/PeerBolt में सहेजी जाएं और फ़ाइल्स व गैलरी में तुरंत दिखें। छोड़ने पर फ़ाइलें सुरक्षित रूप से ऐप स्टोरेज में सहेजी जाएंगी।';
 
   @override
   String get onboardingStorageDesktopBody =>
@@ -473,8 +473,7 @@ class AppLocalizationsHi extends AppLocalizations {
   String get qrRetryCamera => 'कैमरा पुनः प्रयास करें';
 
   @override
-  String get qrPointCameraHint =>
-      'कैमरे को Straight Send पेयरिंग QR कोड की ओर रखें';
+  String get qrPointCameraHint => 'कैमरे को PeerBolt पेयरिंग QR कोड की ओर रखें';
 
   @override
   String get trustLevelTrusted => 'विश्वसनीय';
@@ -733,7 +732,7 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String updateCheckUnavailableBody(String url) {
-    return '$url तक नहीं पहुँचा जा सका। Straight Send पूरी तरह ऑफ़लाइन काम करता है — इंटरनेट से जुड़ने पर पुनः प्रयास करें।';
+    return '$url तक नहीं पहुँचा जा सका। PeerBolt पूरी तरह ऑफ़लाइन काम करता है — इंटरनेट से जुड़ने पर पुनः प्रयास करें।';
   }
 
   @override
@@ -780,7 +779,7 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get settingsResetDownloads =>
-      'डिफ़ॉल्ट Downloads/Straight Send पर रीसेट करें';
+      'डिफ़ॉल्ट Downloads/PeerBolt पर रीसेट करें';
 
   @override
   String get settingsAllFilesAccessTitle =>
@@ -860,14 +859,14 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get settingsTraySubtitle =>
-      'विंडो बंद करने पर Straight Send सिस्टम ट्रे में छिप जाता है ताकि आस-पास के डिवाइस फ़ाइलें भेज सकें।';
+      'विंडो बंद करने पर PeerBolt सिस्टम ट्रे में छिप जाता है ताकि आस-पास के डिवाइस फ़ाइलें भेज सकें।';
 
   @override
   String get settingsLaunchAtLoginTitle => 'लॉगिन पर स्वतः शुरू करें';
 
   @override
   String get settingsLaunchAtLoginSubtitle =>
-      'डेस्कटॉप में साइन इन करने पर Straight Send अपने आप शुरू हो जाएगा।';
+      'डेस्कटॉप में साइन इन करने पर PeerBolt अपने आप शुरू हो जाएगा।';
 
   @override
   String get settingsAutoClearClipboardTitle =>
@@ -894,7 +893,7 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get settingsUnredactedLogSubtitle =>
-      'straightsend.log (अधिकतम 5 MB) में सटीक फ़ाइल पथ और IP पते शामिल करता है। गोपनीयता के लिए बंद रखें।';
+      'peerbolt.log (अधिकतम 5 MB) में सटीक फ़ाइल पथ और IP पते शामिल करता है। गोपनीयता के लिए बंद रखें।';
 
   @override
   String get settingsAnonymousStatsTitle => 'गुमनाम उपयोग आँकड़े (वैकल्पिक)';
@@ -1120,7 +1119,7 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get offerAllowStorageHint =>
-      'Downloads/StraightSend में सहेजने के लिए फ़ाइल अनुमति दें, फिर दोबारा स्वीकार करें।';
+      'Downloads/PeerBolt में सहेजने के लिए फ़ाइल अनुमति दें, फिर दोबारा स्वीकार करें।';
 
   @override
   String get offerDeclineAndMute =>
@@ -1458,7 +1457,7 @@ class AppLocalizationsHi extends AppLocalizations {
   String get nearbyPairDeviceTitle => 'QR या कोड से डिवाइस पेयर करें';
 
   @override
-  String get nearbyStraightSendQr => 'Straight Send QR';
+  String get nearbyPeerBoltQr => 'PeerBolt QR';
 
   @override
   String get nearbyWifiJoinQr => 'Wi-Fi जॉइन QR';
@@ -1504,7 +1503,7 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get nearbyUnrecognizedQr =>
-      'अज्ञात QR कोड। कृपया Straight Send पेयरिंग QR स्कैन करें।';
+      'अज्ञात QR कोड। कृपया PeerBolt पेयरिंग QR स्कैन करें।';
 
   @override
   String get nearbyPairingQrScannedTitle => 'पेयरिंग QR स्कैन हो गया';
@@ -1573,7 +1572,7 @@ class AppLocalizationsHi extends AppLocalizations {
   String get nearbyConnectByCodeTitle => 'कोड या IP से जुड़ें';
 
   @override
-  String get nearbyCodeOrIpLabel => '6-अंकीय PIN, ST- कोड या ip:port';
+  String get nearbyCodeOrIpLabel => '6-अंकीय PIN, PB- कोड या ip:port';
 
   @override
   String get nearbyCodeOrIpHint => '084-073 या 192.168.1.100:41330';
@@ -1993,19 +1992,18 @@ class AppLocalizationsHi extends AppLocalizations {
   String get clipboardMediaSavedBadge => 'सहेजा गया';
 
   @override
-  String get clipboardMediaSavedInDownloads => 'StraightSend में सहेजा गया';
+  String get clipboardMediaSavedInDownloads => 'PeerBolt में सहेजा गया';
 
   @override
   String get clipboardImageTempCacheNote =>
-      'अस्थायी कैश में है — StraightSend में रखने के लिए सहेजें पर टैप करें।';
+      'अस्थायी कैश में है — PeerBolt में रखने के लिए सहेजें पर टैप करें।';
 
   @override
-  String get clipboardFileAlreadyInDownloads =>
-      'सीधे StraightSend में सहेजा गया।';
+  String get clipboardFileAlreadyInDownloads => 'सीधे PeerBolt में सहेजा गया।';
 
   @override
   String clipboardMediaSavedCount(int count) {
-    return '$count आइटम StraightSend में सहेजे गए';
+    return '$count आइटम PeerBolt में सहेजे गए';
   }
 
   @override

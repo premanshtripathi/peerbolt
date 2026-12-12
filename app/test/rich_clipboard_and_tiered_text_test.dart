@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:secureshare/core/quick_text_helper.dart';
-import 'package:secureshare/core/share_intent_model.dart';
+import 'package:peerbolt/core/quick_text_helper.dart';
+import 'package:peerbolt/core/share_intent_model.dart';
 
 void main() {
   group('Batch B3 RichClipboardPayload', () {
@@ -52,20 +52,20 @@ void main() {
   });
 
   group('Batch B3 Tiered QuickTextHelper (64 KiB popup vs 1 MiB text file)', () {
-    test('uses .stnote.txt up to 64 KiB and .txt above 64 KiB', () {
+    test('uses .pbnote.txt up to 64 KiB and .txt above 64 KiB', () {
       final now = DateTime(2026, 12, 4, 4, 50, 12);
       final smallName = QuickTextHelper.buildTieredTextFilename(
         now,
         QuickTextHelper.inlineAutoPopupMaxBytes,
       );
-      expect(smallName, 'StraightSend_Note_20261204_045012.stnote.txt');
+      expect(smallName, 'PeerBolt_Note_20261204_045012.pbnote.txt');
       expect(QuickTextHelper.isQuickTextFilename(smallName), isTrue);
 
       final largeName = QuickTextHelper.buildTieredTextFilename(
         now,
         QuickTextHelper.inlineAutoPopupMaxBytes + 1,
       );
-      expect(largeName, 'StraightSend_Text_20261204_045012.txt');
+      expect(largeName, 'PeerBolt_Text_20261204_045012.txt');
       expect(QuickTextHelper.isQuickTextFilename(largeName), isFalse);
     });
   });

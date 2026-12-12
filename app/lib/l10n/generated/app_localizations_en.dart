@@ -167,7 +167,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get onboardingStorageAndroidBody =>
-      'Grant storage access so received files save directly to Downloads/StraightSend and appear immediately in Files & Gallery. If you skip this, files still save safely in app storage.';
+      'Grant storage access so received files save directly to Downloads/PeerBolt and appear immediately in Files & Gallery. If you skip this, files still save safely in app storage.';
 
   @override
   String get onboardingStorageDesktopBody =>
@@ -473,7 +473,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get qrPointCameraHint =>
-      'Point the camera at a Straight Send pairing QR code';
+      'Point the camera at a PeerBolt pairing QR code';
 
   @override
   String get trustLevelTrusted => 'Trusted';
@@ -727,7 +727,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String updateCheckUnavailableBody(String url) {
-    return 'Could not reach $url. Straight Send works fully offline — try again when connected to the internet.';
+    return 'Could not reach $url. PeerBolt works fully offline — try again when connected to the internet.';
   }
 
   @override
@@ -772,8 +772,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsChangeAction => 'Change';
 
   @override
-  String get settingsResetDownloads =>
-      'Reset to Default Downloads/Straight Send';
+  String get settingsResetDownloads => 'Reset to Default Downloads/PeerBolt';
 
   @override
   String get settingsAllFilesAccessTitle => 'All Files Access (Zero-Copy)';
@@ -852,14 +851,14 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsTraySubtitle =>
-      'Closing the window hides Straight Send to the system tray so nearby devices can keep sending files.';
+      'Closing the window hides PeerBolt to the system tray so nearby devices can keep sending files.';
 
   @override
   String get settingsLaunchAtLoginTitle => 'Launch at Login';
 
   @override
   String get settingsLaunchAtLoginSubtitle =>
-      'Automatically start Straight Send when you sign in to your desktop.';
+      'Automatically start PeerBolt when you sign in to your desktop.';
 
   @override
   String get settingsAutoClearClipboardTitle =>
@@ -886,7 +885,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsUnredactedLogSubtitle =>
-      'Includes exact file paths and IP addresses in straightsend.log (5 MB rolling cap). Keep disabled for privacy.';
+      'Includes exact file paths and IP addresses in peerbolt.log (5 MB rolling cap). Keep disabled for privacy.';
 
   @override
   String get settingsAnonymousStatsTitle => 'Anonymous Usage Stats (Optional)';
@@ -1112,7 +1111,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get offerAllowStorageHint =>
-      'Allow file access to save in Downloads/StraightSend, then tap Accept again.';
+      'Allow file access to save in Downloads/PeerBolt, then tap Accept again.';
 
   @override
   String get offerDeclineAndMute => 'Decline & Mute for this session';
@@ -1448,7 +1447,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get nearbyPairDeviceTitle => 'Pair Device with QR or Code';
 
   @override
-  String get nearbyStraightSendQr => 'Straight Send QR';
+  String get nearbyPeerBoltQr => 'PeerBolt QR';
 
   @override
   String get nearbyWifiJoinQr => 'Wi-Fi Join QR';
@@ -1495,7 +1494,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get nearbyUnrecognizedQr =>
-      'Unrecognized QR code. Scan a Straight Send pairing QR.';
+      'Unrecognized QR code. Scan a PeerBolt pairing QR.';
 
   @override
   String get nearbyPairingQrScannedTitle => 'Pairing QR Scanned';
@@ -1563,7 +1562,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get nearbyConnectByCodeTitle => 'Connect by Code or IP';
 
   @override
-  String get nearbyCodeOrIpLabel => '6-digit PIN, ST- code, or ip:port';
+  String get nearbyCodeOrIpLabel => '6-digit PIN, PB- code, or ip:port';
 
   @override
   String get nearbyCodeOrIpHint => '084-073 or 192.168.1.100:41330';
@@ -2000,15 +1999,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get clipboardMediaSavedBadge => 'Saved';
 
   @override
-  String get clipboardMediaSavedInDownloads => 'Saved in StraightSend';
+  String get clipboardMediaSavedInDownloads => 'Saved in PeerBolt';
 
   @override
   String get clipboardImageTempCacheNote =>
-      'Cached temporarily — tap Save to keep in StraightSend.';
+      'Cached temporarily — tap Save to keep in PeerBolt.';
 
   @override
-  String get clipboardFileAlreadyInDownloads =>
-      'Saved directly in StraightSend.';
+  String get clipboardFileAlreadyInDownloads => 'Saved directly in PeerBolt.';
 
   @override
   String clipboardMediaSavedCount(int count) {
@@ -2018,7 +2016,7 @@ class AppLocalizationsEn extends AppLocalizations {
       other: '$count items',
       one: '1 item',
     );
-    return 'Saved $_temp0 to StraightSend';
+    return 'Saved $_temp0 to PeerBolt';
   }
 
   @override

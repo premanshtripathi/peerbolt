@@ -32,7 +32,7 @@ use pb_testkit::corpus::{generate_large_file, generate_small_file_tree, verify_d
 #[derive(Parser, Debug)]
 #[command(
     name = "peerbolt",
-    about = "Peerbolt CLI — Secure, high-speed device-to-device file transfer",
+    about = "PeerBolt CLI — Secure, high-speed device-to-device file transfer",
     version
 )]
 struct Cli {
@@ -215,7 +215,7 @@ async fn cmd_send(
     };
 
     let config = EngineConfig {
-        display_name: "Peerbolt CLI Sender".to_string(),
+        display_name: "PeerBolt CLI Sender".to_string(),
         listen_port: 0,
         bind_addr: std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
         default_dest_dir: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
@@ -358,7 +358,7 @@ async fn cmd_recv(
     std::fs::create_dir_all(&dest_dir)?;
 
     let config = EngineConfig {
-        display_name: "Peerbolt CLI Receiver".to_string(),
+        display_name: "PeerBolt CLI Receiver".to_string(),
         listen_port: port,
         bind_addr: std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
         default_dest_dir: dest_dir.clone(),
@@ -369,7 +369,7 @@ async fn cmd_recv(
 
     let engine = PeerboltEngine::start(config).await?;
     let local_port = engine.local_port();
-    println!("Peerbolt Receiver listening on port {}", local_port);
+    println!("PeerBolt Receiver listening on port {}", local_port);
     println!("Saving incoming files to: {:?}", dest_dir);
     let _ = std::io::stdout().flush();
 
@@ -397,7 +397,7 @@ async fn cmd_recv(
 
     // Start discovery engine in background
     let disc_config = pb_net::discovery::DiscoveryConfig {
-        display_name: "Peerbolt CLI".to_string(),
+        display_name: "PeerBolt CLI".to_string(),
         tcp_port: local_port,
         token: engine.peer_id().0,
         ..Default::default()
@@ -594,7 +594,7 @@ async fn cmd_discover(wait_secs: u64) -> Result<(), Box<dyn std::error::Error>> 
 
     println!("\n=== Running Discovery Engine for {}s ===", wait_secs);
     let disc_config = pb_net::discovery::DiscoveryConfig {
-        display_name: "Peerbolt CLI".to_string(),
+        display_name: "PeerBolt CLI".to_string(),
         tcp_port: 41330,
         ..Default::default()
     };

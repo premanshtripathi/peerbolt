@@ -212,7 +212,7 @@ class DiagnosticsExporter {
     if (!await dir.exists()) {
       await dir.create(recursive: true);
     }
-    final filename = 'straightsend-diagnostics-$stamp.json';
+    final filename = 'peerbolt-diagnostics-$stamp.json';
     final file = File('$destDir${Platform.pathSeparator}$filename');
     final encoded = const JsonEncoder.withIndent('  ').convert(report);
     await file.writeAsString(encoded, flush: true);

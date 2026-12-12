@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:secureshare/bridge_generated/models.dart';
-import 'package:secureshare/core/connection_diagnostics.dart';
+import 'package:peerbolt/bridge_generated/models.dart';
+import 'package:peerbolt/core/connection_diagnostics.dart';
 
 void main() {
   group('#41d-2 C3 Probe-Based Diagnose Connection & C7 WIFI: QR', () {

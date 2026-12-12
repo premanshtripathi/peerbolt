@@ -2,12 +2,12 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:secureshare/bridge_generated/models.dart';
-import 'package:secureshare/core/engine_controller.dart';
-import 'package:secureshare/core/persisted_formats.dart';
-import 'package:secureshare/features/transfers/transfer_history_model.dart';
+import 'package:peerbolt/bridge_generated/models.dart';
+import 'package:peerbolt/core/engine_controller.dart';
+import 'package:peerbolt/core/persisted_formats.dart';
+import 'package:peerbolt/features/transfers/transfer_history_model.dart';
 
-class _FakeEngineService implements SecureShareEngineService {
+class _FakeEngineService implements PeerBoltEngineService {
   final _eventsController = StreamController<FfiEngineEvent>.broadcast();
   final _progressController = StreamController<FfiProgressTick>.broadcast();
   final _restartController = StreamController<int>.broadcast();
@@ -112,7 +112,7 @@ void main() {
     });
 
     test('settings.json and history.json persist and reload cleanly from disk', () async {
-      final tmp = await Directory.systemTemp.createTemp('ss_d4_persist_');
+      final tmp = await Directory.systemTemp.createTemp('pb_d4_persist_');
       try {
         final settingsFile = File('${tmp.path}/settings.json');
         final historyFile = File('${tmp.path}/history.json');

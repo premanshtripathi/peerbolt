@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:secureshare/bridge_generated/models.dart';
-import 'package:secureshare/features/transfers/transfer_history_model.dart';
+import 'package:peerbolt/bridge_generated/models.dart';
+import 'package:peerbolt/features/transfers/transfer_history_model.dart';
 
 void main() {
   test('SessionCompletedEvent parses skipped_symlinks field', () {

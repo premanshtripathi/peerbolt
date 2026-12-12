@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:secureshare/bridge_generated/models.dart';
-import 'package:secureshare/core/link_intelligence.dart';
-import 'package:secureshare/core/speed_timeline.dart';
-import 'package:secureshare/features/transfers/transfer_history_model.dart';
+import 'package:peerbolt/bridge_generated/models.dart';
+import 'package:peerbolt/core/link_intelligence.dart';
+import 'package:peerbolt/core/speed_timeline.dart';
+import 'package:peerbolt/features/transfers/transfer_history_model.dart';
 
 void main() {
   group('#41d-1 C1/C2/C5/F6 Live Link Intelligence & Label Split', () {

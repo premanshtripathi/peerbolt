@@ -123,8 +123,8 @@ fn test_cli_send_recv_with_simulated_interactive_prompts() {
     let mut actual_port = port;
     for line in (&mut recv_reader).lines() {
         let line = line.expect("Failed to read line from receiver");
-        if let Some(pos) = line.find("Peerbolt Receiver listening on port ") {
-            let port_str = &line[pos + "Peerbolt Receiver listening on port ".len()..];
+        if let Some(pos) = line.find("PeerBolt Receiver listening on port ") {
+            let port_str = &line[pos + "PeerBolt Receiver listening on port ".len()..];
             if let Ok(p) = port_str.trim().parse::<u16>() {
                 actual_port = p;
             }

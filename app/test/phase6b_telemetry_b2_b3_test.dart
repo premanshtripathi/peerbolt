@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:secureshare/bridge_generated/models.dart';
-import 'package:secureshare/core/diagnostics_export.dart';
-import 'package:secureshare/features/transfers/transfer_history_model.dart';
+import 'package:peerbolt/bridge_generated/models.dart';
+import 'package:peerbolt/core/diagnostics_export.dart';
+import 'package:peerbolt/features/transfers/transfer_history_model.dart';
 
 void main() {
   group('#41c B2 stage attribution & B3 TCP_INFO telemetry', () {

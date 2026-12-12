@@ -74,11 +74,11 @@ class OnboardingPlatformAdapter {
           );
         }
         final results = await Future.wait<Object>([
-          SecureSharePlatformChannel.hasNotificationPermission(),
-          SecureSharePlatformChannel.hasStoragePermission(),
-          SecureSharePlatformChannel.hasNearbyWifiPermission(),
-          SecureSharePlatformChannel.isIgnoringBatteryOptimizations(),
-          SecureSharePlatformChannel.getDeviceManufacturer(),
+          PeerBoltPlatformChannel.hasNotificationPermission(),
+          PeerBoltPlatformChannel.hasStoragePermission(),
+          PeerBoltPlatformChannel.hasNearbyWifiPermission(),
+          PeerBoltPlatformChannel.isIgnoringBatteryOptimizations(),
+          PeerBoltPlatformChannel.getDeviceManufacturer(),
         ]);
         return OnboardingStatusSnapshot(
           notificationsGranted: results[0] as bool,
@@ -88,13 +88,13 @@ class OnboardingPlatformAdapter {
           manufacturer: results[4] as String,
         );
       },
-      requestNotifications: SecureSharePlatformChannel.requestNotificationPermission,
-      requestStorage: SecureSharePlatformChannel.requestStoragePermission,
-      requestNearbyWifi: SecureSharePlatformChannel.requestNearbyWifiPermission,
-      openBatterySettings: SecureSharePlatformChannel.openBatteryOptimizationSettings,
+      requestNotifications: PeerBoltPlatformChannel.requestNotificationPermission,
+      requestStorage: PeerBoltPlatformChannel.requestStoragePermission,
+      requestNearbyWifi: PeerBoltPlatformChannel.requestNearbyWifiPermission,
+      openBatterySettings: PeerBoltPlatformChannel.openBatteryOptimizationSettings,
       pickReceiveFolder: () async {
         if (Platform.isMacOS) {
-          final res = await SecureSharePlatformChannel.pickDirectoryWithBookmark();
+          final res = await PeerBoltPlatformChannel.pickDirectoryWithBookmark();
           final path = res?['path'];
           if (path != null && path.isNotEmpty) {
             await onDesktopFolderPicked?.call(path, bookmark: res?['bookmark']);
@@ -111,7 +111,7 @@ class OnboardingPlatformAdapter {
         }
         return null;
       },
-      checkWindowsFirewall: SecureSharePlatformChannel.checkAndFixFirewallRules,
+      checkWindowsFirewall: PeerBoltPlatformChannel.checkAndFixFirewallRules,
     );
   }
 }
@@ -464,7 +464,7 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
                     ),
                     const SizedBox(height: 6),
                     SelectableText(
-                      _downloadDir.isNotEmpty ? _downloadDir : 'Downloads/StraightSend',
+                      _downloadDir.isNotEmpty ? _downloadDir : 'Downloads/PeerBolt',
                       style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
                     ),
                     const SizedBox(height: 14),

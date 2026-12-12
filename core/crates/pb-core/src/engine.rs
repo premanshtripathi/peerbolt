@@ -102,7 +102,7 @@ impl Default for EngineConfig {
             display_name: "Peerbolt Device".to_string(),
             listen_port: 0,
             bind_addr: IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0)),
-            default_dest_dir: std::env::temp_dir().join("PeerboltReceived"),
+            default_dest_dir: std::env::temp_dir().join("PeerBoltReceived"),
             default_collision_policy: CollisionPolicy::AutoRename,
             num_data_connections: 0,
             durability: pb_storage::sink::DurabilityMode::Safe,

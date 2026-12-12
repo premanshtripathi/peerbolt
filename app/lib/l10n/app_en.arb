@@ -100,7 +100,7 @@
   "onboardingStatusAllowed": "Allowed",
   "onboardingStatusNotAllowed": "Not allowed",
   "onboardingStorageTitle": "Storage & Receive Folder",
-  "onboardingStorageAndroidBody": "Grant storage access so received files save directly to Downloads/StraightSend and appear immediately in Files & Gallery. If you skip this, files still save safely in app storage.",
+  "onboardingStorageAndroidBody": "Grant storage access so received files save directly to Downloads/PeerBolt and appear immediately in Files & Gallery. If you skip this, files still save safely in app storage.",
   "onboardingStorageDesktopBody": "Incoming files are saved to the folder below. Keep the default or choose another folder now.",
   "onboardingCurrentReceiveFolder": "Current Receive Folder",
   "onboardingStatusPublicDownloads": "Public Downloads",
@@ -225,7 +225,7 @@
     }
   },
   "qrRetryCamera": "Retry Camera",
-  "qrPointCameraHint": "Point the camera at a Straight Send pairing QR code",
+  "qrPointCameraHint": "Point the camera at a PeerBolt pairing QR code",
   "trustLevelTrusted": "Trusted",
   "trustLevelVerified": "Verified",
   "trustLevelBlocked": "Blocked",
@@ -418,7 +418,7 @@
     }
   },
   "updateCheckUnavailableTitle": "Update Check Unavailable",
-  "updateCheckUnavailableBody": "Could not reach {url}. Straight Send works fully offline — try again when connected to the internet.",
+  "updateCheckUnavailableBody": "Could not reach {url}. PeerBolt works fully offline — try again when connected to the internet.",
   "@updateCheckUnavailableBody": {
     "placeholders": {
       "url": {
@@ -452,7 +452,7 @@
   "settingsRenameAction": "Rename",
   "settingsReceiveFolderTitle": "Receive Folder",
   "settingsChangeAction": "Change",
-  "settingsResetDownloads": "Reset to Default Downloads/Straight Send",
+  "settingsResetDownloads": "Reset to Default Downloads/PeerBolt",
   "settingsAllFilesAccessTitle": "All Files Access (Zero-Copy)",
   "settingsAllFilesGranted": "Granted — direct public Downloads & fast large-file sending",
   "settingsAllFilesRequired": "Required for public folder receiving and zero-copy sending",
@@ -475,9 +475,9 @@
   "settingsSectionPrivacyLogging": "Privacy & Logging",
   "settingsTrayTitle": "Keep Running in System Tray",
   "settingsTrayUnavailable": "AppIndicator tray is unavailable on this desktop (e.g., stock GNOME) — closing the window will exit normally.",
-  "settingsTraySubtitle": "Closing the window hides Straight Send to the system tray so nearby devices can keep sending files.",
+  "settingsTraySubtitle": "Closing the window hides PeerBolt to the system tray so nearby devices can keep sending files.",
   "settingsLaunchAtLoginTitle": "Launch at Login",
-  "settingsLaunchAtLoginSubtitle": "Automatically start Straight Send when you sign in to your desktop.",
+  "settingsLaunchAtLoginSubtitle": "Automatically start PeerBolt when you sign in to your desktop.",
   "settingsAutoClearClipboardTitle": "Auto-Clear Received Clipboard Text",
   "settingsAutoClearClipboardActive": "Clears auto-copied clipboard text after {seconds} seconds if unchanged.",
   "@settingsAutoClearClipboardActive": {
@@ -491,7 +491,7 @@
   "settingsDimScreenTitle": "Keep Screen Dimmed During Transfers",
   "settingsDimScreenSubtitle": "Dims screen brightness while awake to save battery and reduce heat on multi-GB transfers.",
   "settingsUnredactedLogTitle": "Unredacted Debug Logging",
-  "settingsUnredactedLogSubtitle": "Includes exact file paths and IP addresses in straightsend.log (5 MB rolling cap). Keep disabled for privacy.",
+  "settingsUnredactedLogSubtitle": "Includes exact file paths and IP addresses in peerbolt.log (5 MB rolling cap). Keep disabled for privacy.",
   "settingsAnonymousStatsTitle": "Anonymous Usage Stats (Optional)",
   "settingsStatsCompiledOut": "Disabled at compile time (DISABLE_TELEMETRY).",
   "settingsStatsSubtitle": "Default OFF. Sends only coarse version, OS, transport, error code, and size/speed buckets — zero filenames, IPs, or device IDs.",
@@ -737,7 +737,7 @@
   "offerPolicyAutoRename": "Auto Rename (name (1))",
   "offerPolicyOverwrite": "Overwrite",
   "offerPolicySkip": "Skip Existing",
-  "offerAllowStorageHint": "Allow file access to save in Downloads/StraightSend, then tap Accept again.",
+  "offerAllowStorageHint": "Allow file access to save in Downloads/PeerBolt, then tap Accept again.",
   "offerDeclineAndMute": "Decline & Mute for this session",
   "offerMutedSender": "Muted offers from {senderName} for this session",
   "@offerMutedSender": {
@@ -1001,7 +1001,7 @@
   "activityNoAppToOpen": "No app found to open this file.",
   "activityDeleteFileTooltip": "Delete file",
   "nearbyPairDeviceTitle": "Pair Device with QR or Code",
-  "nearbyStraightSendQr": "Straight Send QR",
+  "nearbyPeerBoltQr": "PeerBolt QR",
   "nearbyWifiJoinQr": "Wi-Fi Join QR",
   "nearbyHotspotBanner": "Hotspot: {ssid} · {band} · Pass: {passphrase}",
   "@nearbyHotspotBanner": {
@@ -1040,7 +1040,7 @@
     }
   },
   "nearbyWifiQrHint": "That is a Wi-Fi network QR code — scan it with your phone's Camera app to join the Wi-Fi first.",
-  "nearbyUnrecognizedQr": "Unrecognized QR code. Scan a Straight Send pairing QR.",
+  "nearbyUnrecognizedQr": "Unrecognized QR code. Scan a PeerBolt pairing QR.",
   "nearbyPairingQrScannedTitle": "Pairing QR Scanned",
   "nearbyReadyToConnect": "Ready to connect to {target}. Choose an action:",
   "@nearbyReadyToConnect": {
@@ -1109,7 +1109,7 @@
   "nearbyQuickTextHint": "Paste a link, command, Wi-Fi note, or short message...",
   "nearbyTapDeviceToSend": "Tap a nearby device to send immediately:",
   "nearbyConnectByCodeTitle": "Connect by Code or IP",
-  "nearbyCodeOrIpLabel": "6-digit PIN, ST- code, or ip:port",
+  "nearbyCodeOrIpLabel": "6-digit PIN, PB- code, or ip:port",
   "nearbyCodeOrIpHint": "084-073 or 192.168.1.100:41330",
   "nearbyFixHint": "Fix: {hint}",
   "@nearbyFixHint": {
@@ -1527,10 +1527,10 @@
   "clipboardImageCopiedSnack": "Image copied to clipboard.",
   "clipboardImageCopyFailed": "Could not copy image to clipboard.",
   "clipboardMediaSavedBadge": "Saved",
-  "clipboardMediaSavedInDownloads": "Saved in StraightSend",
-  "clipboardImageTempCacheNote": "Cached temporarily — tap Save to keep in StraightSend.",
-  "clipboardFileAlreadyInDownloads": "Saved directly in StraightSend.",
-  "clipboardMediaSavedCount": "Saved {count, plural, =1{1 item} other{{count} items}} to StraightSend",
+  "clipboardMediaSavedInDownloads": "Saved in PeerBolt",
+  "clipboardImageTempCacheNote": "Cached temporarily — tap Save to keep in PeerBolt.",
+  "clipboardFileAlreadyInDownloads": "Saved directly in PeerBolt.",
+  "clipboardMediaSavedCount": "Saved {count, plural, =1{1 item} other{{count} items}} to PeerBolt",
   "@clipboardMediaSavedCount": {
     "placeholders": {
       "count": {

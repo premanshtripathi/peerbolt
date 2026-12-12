@@ -1,10 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:secureshare/bridge_generated/models.dart';
-import 'package:secureshare/core/diagnostics_export.dart';
-import 'package:secureshare/core/engine_controller.dart';
-import 'package:secureshare/core/peer_sorting.dart';
-import 'package:secureshare/features/transfers/transfer_history_model.dart';
-import 'package:secureshare/native_channels/platform_channels.dart';
+import 'package:peerbolt/bridge_generated/models.dart';
+import 'package:peerbolt/core/diagnostics_export.dart';
+import 'package:peerbolt/core/engine_controller.dart';
+import 'package:peerbolt/core/peer_sorting.dart';
+import 'package:peerbolt/features/transfers/transfer_history_model.dart';
+import 'package:peerbolt/native_channels/platform_channels.dart';
 
 FfiPeerInfo _peer({
   required String id,
@@ -59,20 +59,20 @@ void main() {
   });
 
   test('F3: Linux XDG autostart path and .desktop entry formatting', () {
-    final xdgPath = SecureSharePlatformChannel.resolveLinuxAutostartPath(
+    final xdgPath = PeerBoltPlatformChannel.resolveLinuxAutostartPath(
       env: const {'XDG_CONFIG_HOME': '/tmp/xdg', 'HOME': '/home/alice'},
     );
-    expect(xdgPath, '/tmp/xdg/autostart/straightsend.desktop');
+    expect(xdgPath, '/tmp/xdg/autostart/peerbolt.desktop');
 
-    final homePath = SecureSharePlatformChannel.resolveLinuxAutostartPath(
+    final homePath = PeerBoltPlatformChannel.resolveLinuxAutostartPath(
       env: const {'HOME': '/home/alice'},
     );
-    expect(homePath, '/home/alice/.config/autostart/straightsend.desktop');
+    expect(homePath, '/home/alice/.config/autostart/peerbolt.desktop');
 
-    final desktop = SecureSharePlatformChannel.buildLinuxAutostartDesktopEntry(
-      execPath: '/opt/Secure Share/secureshare',
+    final desktop = PeerBoltPlatformChannel.buildLinuxAutostartDesktopEntry(
+      execPath: '/opt/My Apps/PeerBolt/peerbolt',
     );
-    expect(desktop, contains('Exec="/opt/Secure Share/secureshare"'));
+    expect(desktop, contains('Exec="/opt/My Apps/PeerBolt/peerbolt"'));
     expect(desktop, contains('X-GNOME-Autostart-enabled=true'));
   });
 
@@ -123,8 +123,8 @@ void main() {
 
   test('F8: buildGitHubIssueUrl pre-fills OS, version, and diagnostics prompt', () {
     final url = DiagnosticsExporter.buildGitHubIssueUrl(
-      baseIssueUrl: 'https://github.com/premanshtripathi/secure-share/issues/new',
-      appName: 'SecureShare',
+      baseIssueUrl: 'https://github.com/premanshtripathi/peerbolt/issues/new',
+      appName: 'PeerBolt',
       appVersion: '0.0.1-dev',
       platform: 'linux',
       osVersion: 'Ubuntu 26.04',
@@ -133,7 +133,7 @@ void main() {
     final uri = Uri.parse(url);
     expect(uri.host, 'github.com');
     expect(uri.queryParameters['title'], '[linux] ');
-    expect(uri.queryParameters['body'], contains('SecureShare 0.0.1-dev'));
+    expect(uri.queryParameters['body'], contains('PeerBolt 0.0.1-dev'));
     expect(uri.queryParameters['body'], contains('Ubuntu 26.04'));
     expect(uri.queryParameters['body'], contains('ring (AES-NI)'));
   });

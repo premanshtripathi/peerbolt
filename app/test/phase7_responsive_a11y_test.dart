@@ -2,10 +2,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:secureshare/bridge_generated/models.dart';
-import 'package:secureshare/features/settings/settings_diagnostics_screen.dart';
-import 'package:secureshare/features/transfers/send_receive_sheets.dart';
-import 'package:secureshare/l10n/l10n.dart';
+import 'package:peerbolt/bridge_generated/models.dart';
+import 'package:peerbolt/features/settings/settings_diagnostics_screen.dart';
+import 'package:peerbolt/features/transfers/send_receive_sheets.dart';
+import 'package:peerbolt/l10n/l10n.dart';
 
 void main() {
   group('#42c Responsive Sheets, Semantics & Hindi Layout Hardening', () {

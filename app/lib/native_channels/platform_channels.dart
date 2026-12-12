@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 import '../core/share_intent_model.dart';
 import '../core/link_intelligence.dart';
 
-/// Dart wrapper over native platform method channel (`in.premansh.straightsend/native`)
+/// Dart wrapper over native platform method channel (`in.premansh.peerbolt/native`)
 /// per §3.6, §8.1, §8.2, §8.3, and Phase 5 (#29, #30).
 typedef NotificationActionMap = Map<String, String>;
 
@@ -61,8 +61,8 @@ class LocalOnlyHotspotInfo {
   }
 }
 
-class SecureSharePlatformChannel {
-  static const MethodChannel _channel = MethodChannel('in.premansh.straightsend/native');
+class PeerBoltPlatformChannel {
+  static const MethodChannel _channel = MethodChannel('in.premansh.peerbolt/native');
   static bool _callbacksRegistered = false;
 
   static final StreamController<int> _notificationCancelController =
@@ -95,7 +95,7 @@ class SecureSharePlatformChannel {
   static Stream<({int session, bool deletePartial})> get notificationCancelActionStream =>
       _notificationCancelActionController.stream;
 
-  /// Fires when Android delivers a Share Sheet / `stsend://` intent (#30) or desktop receives dropped files (#31).
+  /// Fires when Android delivers a Share Sheet / `peerbolt://` intent (#30) or desktop receives dropped files (#31).
   static Stream<PendingSharePayload> get sharedContentStream =>
       _sharedContentController.stream;
 
@@ -160,7 +160,7 @@ class SecureSharePlatformChannel {
     });
   }
 
-  /// Consumes any cold-start Android Share Sheet or `stsend://` deep-link payload (#30).
+  /// Consumes any cold-start Android Share Sheet or `peerbolt://` deep-link payload (#30).
   static Future<PendingSharePayload?> consumeInitialShare() async {
     if (!Platform.isAndroid) return null;
     ensureNativeCallbacksRegistered();
@@ -255,7 +255,7 @@ class SecureSharePlatformChannel {
     }
   }
 
-  /// Returns true if Android has permission to write to public Downloads/SecureShare.
+  /// Returns true if Android has permission to write to public Downloads/PeerBolt.
   static Future<bool> hasStoragePermission() async {
     try {
       final res = await _channel.invokeMethod<bool>('hasStoragePermission');
@@ -265,7 +265,7 @@ class SecureSharePlatformChannel {
     }
   }
 
-  /// Prompts the user to grant Android storage access for public Downloads/SecureShare.
+  /// Prompts the user to grant Android storage access for public Downloads/PeerBolt.
   static Future<bool> requestStoragePermission() async {
     try {
       final res = await _channel.invokeMethod<bool>('requestStoragePermission');
@@ -309,7 +309,7 @@ class SecureSharePlatformChannel {
     }
   }
 
-  /// Atomically detaches staged Android `content://` FDs for immediate handoff to Rust `ss_ffi_send_to_peer`.
+  /// Atomically detaches staged Android `content://` FDs for immediate handoff to Rust `pb_ffi_send_to_peer`.
   static Future<List<FfiFdSourceItem>> detachStagedFds(List<String> tokens) async {
     if (!Platform.isAndroid || tokens.isEmpty) return const <FfiFdSourceItem>[];
     final raw = await _channel.invokeListMethod<dynamic>('detachStagedFds', {
@@ -354,7 +354,7 @@ class SecureSharePlatformChannel {
   /// Builds the XDG autostart `.desktop` file path for Linux (#41f / F3).
   static String? resolveLinuxAutostartPath({
     Map<String, String>? env,
-    String fileName = 'straightsend.desktop',
+    String fileName = 'peerbolt.desktop',
   }) {
     final e = env ?? Platform.environment;
     final xdg = e['XDG_CONFIG_HOME']?.trim();
@@ -371,7 +371,7 @@ class SecureSharePlatformChannel {
   /// Generates XDG autostart `.desktop` file content for Linux (#41f / F3).
   static String buildLinuxAutostartDesktopEntry({
     required String execPath,
-    String appName = 'Straight Send',
+    String appName = 'PeerBolt',
   }) {
     final escapedExec = execPath.contains(' ') ? '"$execPath"' : execPath;
     return '[Desktop Entry]\n'
@@ -537,7 +537,7 @@ class SecureSharePlatformChannel {
     }
   }
 
-  /// Returns public Downloads/SecureShare path on Android and sandboxed macOS.
+  /// Returns public Downloads/PeerBolt path on Android and sandboxed macOS.
   static Future<String?> getPublicDownloadsDir() async {
     try {
       return await _channel.invokeMethod<String>('getPublicDownloadsDir');
@@ -593,7 +593,7 @@ class SecureSharePlatformChannel {
 
   /// Starts the Android foreground transfer service (`dataSync|connectedDevice`).
   static Future<bool> startForegroundTransferService({
-    String title = 'Straight Send Active',
+    String title = 'PeerBolt Active',
     String content = 'Transferring files...',
     int session = 0,
   }) async {

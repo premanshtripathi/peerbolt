@@ -1,10 +1,10 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:secureshare/features/onboarding/onboarding_wizard_screen.dart';
-import 'package:secureshare/l10n/generated/app_localizations_en.dart';
-import 'package:secureshare/l10n/generated/app_localizations_hi.dart';
-import 'package:secureshare/l10n/l10n.dart';
+import 'package:peerbolt/features/onboarding/onboarding_wizard_screen.dart';
+import 'package:peerbolt/l10n/generated/app_localizations_en.dart';
+import 'package:peerbolt/l10n/generated/app_localizations_hi.dart';
+import 'package:peerbolt/l10n/l10n.dart';
 
 void main() {
   group('#42c Localisation & Narrow/Scaled Layout Safety', () {
@@ -24,7 +24,7 @@ void main() {
       expect(en.navSettings, 'Settings');
       expect(hi.navSettings, 'सेटिंग्स');
       expect(hi.quickSetupTitle(1, 4), contains('1/4'));
-      expect(hi.onboardingWelcomeTitle('Straight Send'), contains('Straight Send'));
+      expect(hi.onboardingWelcomeTitle('PeerBolt'), contains('PeerBolt'));
     });
 
     testWidgets('OnboardingWizardScreen renders in Hindi without overflow at 320px width and 2.0x text scale', (tester) async {
@@ -66,7 +66,7 @@ void main() {
           ),
           home: OnboardingWizardScreen(
             initialDeviceName: 'Pixel 9',
-            initialDownloadDir: '/storage/emulated/0/Download/StraightSend',
+            initialDownloadDir: '/storage/emulated/0/Download/PeerBolt',
             adapter: adapter,
             onComplete: ({required deviceName, required skipped}) async {},
           ),

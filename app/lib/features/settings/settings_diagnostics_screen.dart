@@ -60,8 +60,8 @@ class _SettingsDiagnosticsScreenState
   }
 
   Future<void> _refreshStoragePerm() async {
-    final granted = await SecureSharePlatformChannel.hasStoragePermission();
-    final hasNotif = await SecureSharePlatformChannel.hasNotificationPermission();
+    final granted = await PeerBoltPlatformChannel.hasStoragePermission();
+    final hasNotif = await PeerBoltPlatformChannel.hasNotificationPermission();
     if (granted) {
       final migrated = await ref
           .read(engineServiceProvider)
@@ -128,9 +128,9 @@ class _SettingsDiagnosticsScreenState
 
   Future<void> _pickReceiveFolder() async {
     if (Platform.isAndroid) {
-      final hasPerm = await SecureSharePlatformChannel.hasStoragePermission();
+      final hasPerm = await PeerBoltPlatformChannel.hasStoragePermission();
       if (!hasPerm) {
-        await SecureSharePlatformChannel.requestStoragePermission();
+        await PeerBoltPlatformChannel.requestStoragePermission();
         await _refreshStoragePerm();
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -146,9 +146,9 @@ class _SettingsDiagnosticsScreenState
     String? picked;
     String? bookmark;
     if (Platform.isAndroid) {
-      picked = await SecureSharePlatformChannel.pickDirectoryZeroCopy();
+      picked = await PeerBoltPlatformChannel.pickDirectoryZeroCopy();
     } else if (Platform.isMacOS) {
-      final res = await SecureSharePlatformChannel.pickDirectoryWithBookmark();
+      final res = await PeerBoltPlatformChannel.pickDirectoryWithBookmark();
       picked = res?['path'];
       bookmark = res?['bookmark'];
     } else {
@@ -254,7 +254,7 @@ class _SettingsDiagnosticsScreenState
         actions: [
           TextButton(
             onPressed: () {
-              unawaited(SecureSharePlatformChannel.openUrl(BrandConfig.privacyPolicyUrl));
+              unawaited(PeerBoltPlatformChannel.openUrl(BrandConfig.privacyPolicyUrl));
               Navigator.of(ctx).pop();
             },
             child: Text(ctx.l10n.settingsOpenWebPolicy),
@@ -359,7 +359,7 @@ class _SettingsDiagnosticsScreenState
                 icon: const Icon(Icons.open_in_new, size: 16),
                 label: Text(ctx.l10n.updateDownloadAction),
                 onPressed: () {
-                  unawaited(SecureSharePlatformChannel.openUrl(url));
+                  unawaited(PeerBoltPlatformChannel.openUrl(url));
                   Navigator.of(ctx).pop();
                 },
               ),
@@ -431,7 +431,7 @@ class _SettingsDiagnosticsScreenState
       cryptoBackend: envInfo['crypto_backend'] as String?,
     );
 
-    final opened = await SecureSharePlatformChannel.openUrl(issueUrl);
+    final opened = await PeerBoltPlatformChannel.openUrl(issueUrl);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -655,7 +655,7 @@ class _SettingsDiagnosticsScreenState
                         ? const Icon(Icons.check, color: Colors.green)
                         : TextButton(
                             onPressed: () async {
-                              await SecureSharePlatformChannel
+                              await PeerBoltPlatformChannel
                                   .requestStoragePermission();
                               await _refreshStoragePerm();
                             },
@@ -682,7 +682,7 @@ class _SettingsDiagnosticsScreenState
                         ? const Icon(Icons.check, color: Colors.green)
                         : TextButton(
                             onPressed: () async {
-                              await SecureSharePlatformChannel
+                              await PeerBoltPlatformChannel
                                   .requestNotificationPermission();
                               await _refreshStoragePerm();
                             },
@@ -1228,7 +1228,7 @@ class _SettingsDiagnosticsScreenState
   }
 }
 
-/// Opens Flutter's built-in Open-Source Licenses page for Straight Send (#42 / I1).
+/// Opens Flutter's built-in Open-Source Licenses page for PeerBolt (#42 / I1).
 void showAppLicensesPage(BuildContext context) {
   showLicensePage(
     context: context,
@@ -1247,7 +1247,7 @@ Future<void> showShareAppLinkDialog(BuildContext context) {
   );
 }
 
-/// Scannable QR modal for inviting another device to install Straight Send (#42 / F5).
+/// Scannable QR modal for inviting another device to install PeerBolt (#42 / F5).
 class ShareAppLinkDialog extends StatelessWidget {
   const ShareAppLinkDialog({super.key});
 
@@ -1312,7 +1312,7 @@ class ShareAppLinkDialog extends StatelessWidget {
           icon: const Icon(Icons.open_in_new, size: 16),
           label: Text(context.l10n.actionOpen),
           onPressed: () {
-            unawaited(SecureSharePlatformChannel.openUrl(url));
+            unawaited(PeerBoltPlatformChannel.openUrl(url));
             Navigator.of(context).pop();
           },
         ),

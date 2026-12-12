@@ -4,13 +4,13 @@
 /// the Phase 7 rebrand (#42) and Phase 8 website/API cutover (#49) require zero
 /// scattered string hunts across the codebase.
 class BrandConfig {
-  static const String appName = 'Straight Send';
+  static const String appName = 'PeerBolt';
   static const String appVersion = '0.0.1-dev';
 
   /// Public project site host (override via `--dart-define=SITE_DOMAIN=...`).
   static const String siteDomain = String.fromEnvironment(
     'SITE_DOMAIN',
-    defaultValue: 'straightsend.premansh.in',
+    defaultValue: 'peerbolt.premansh.in',
   );
 
   static String get websiteUrl => 'https://$siteDomain';
@@ -20,7 +20,7 @@ class BrandConfig {
   /// Public issue tracker URL for one-tap "Report an Issue" (#41f / F8).
   static const String issueTrackerUrl = String.fromEnvironment(
     'ISSUE_TRACKER_URL',
-    defaultValue: 'https://github.com/premanshtripathi/secure-share/issues/new',
+    defaultValue: 'https://github.com/premanshtripathi/peerbolt/issues/new',
   );
   static const String _updatesManifestUrlOverride = String.fromEnvironment(
     'UPDATES_MANIFEST_URL',

@@ -101,8 +101,8 @@ impl FfiEngine {
     ) -> Result<Self, FfiCoreError> {
         if config.download_dir.trim().is_empty() || config.download_dir == "./Downloads" {
             let fallback_dl = std::env::var("HOME")
-                .map(|h| PathBuf::from(h).join("Downloads").join("Peerbolt"))
-                .unwrap_or_else(|_| std::env::temp_dir().join("PeerboltReceived"));
+                .map(|h| PathBuf::from(h).join("Downloads").join("PeerBolt"))
+                .unwrap_or_else(|_| std::env::temp_dir().join("PeerBoltReceived"));
             config.download_dir = fallback_dl.to_string_lossy().into_owned();
         }
         let data_dir = if config.temp_dir.trim().is_empty() || config.temp_dir == "./tmp" {
@@ -113,7 +113,7 @@ impl FfiEngine {
                         .join("share")
                         .join("peerbolt")
                 })
-                .unwrap_or_else(|_| std::env::temp_dir().join("PeerboltData"))
+                .unwrap_or_else(|_| std::env::temp_dir().join("PeerBoltData"))
         } else {
             PathBuf::from(&config.temp_dir)
         };

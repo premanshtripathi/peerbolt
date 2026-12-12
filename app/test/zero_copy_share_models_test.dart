@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:secureshare/core/share_intent_model.dart';
+import 'package:peerbolt/core/share_intent_model.dart';
 
 void main() {
   group('Batch B2 Zero-Copy StagedFdRef, FfiFdSourceItem & MemoryBlobItem', () {

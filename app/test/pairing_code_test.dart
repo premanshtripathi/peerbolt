@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:secureshare/bridge_generated/models.dart';
-import 'package:secureshare/core/pairing_code.dart';
+import 'package:peerbolt/bridge_generated/models.dart';
+import 'package:peerbolt/core/pairing_code.dart';
 
 void main() {
   test('encodes and decodes 6-digit LAN PIN across 41330..41349', () {
@@ -28,10 +28,10 @@ void main() {
     expect(PairingCode.decodeSixDigitPin(badPin), isNull);
   });
 
-  test('encodes and decodes compact cross-subnet ST- code', () {
+  test('encodes and decodes compact cross-subnet PB- code', () {
     final code = PairingCode.encodeCompactCode('10.20.30.40', 53345);
     expect(code, isNotNull);
-    expect(code!.startsWith('ST-'), isTrue);
+    expect(code!.startsWith('PB-'), isTrue);
 
     final resolved = PairingCode.resolveInput(
       code.toLowerCase(),
@@ -41,7 +41,7 @@ void main() {
     expect(resolved!.targetAddrs, ['10.20.30.40:53345']);
   });
 
-  test('passes through direct ip:port, bare IP, and stsend:// QR URI', () {
+  test('passes through direct ip:port, bare IP, and peerbolt:// QR URI', () {
     final ipPort = PairingCode.resolveInput(
       '192.168.1.99:53332',
       localIpv4Addrs: const [],
@@ -55,10 +55,10 @@ void main() {
     expect(bareIp?.targetAddrs, ['192.168.1.99:41330']);
 
     final qr = PairingCode.resolveInput(
-      'stsend://j?v=1&ip=192.168.1.99&p=41330',
+      'peerbolt://j?v=1&ip=192.168.1.99&p=41330',
       localIpv4Addrs: const [],
     );
-    expect(qr?.qrUri, 'stsend://j?v=1&ip=192.168.1.99&p=41330');
+    expect(qr?.qrUri, 'peerbolt://j?v=1&ip=192.168.1.99&p=41330');
   });
 
   test('FfiInterfaceInfo.fromJson parses Rust addrs and is_up keys', () {
@@ -84,7 +84,7 @@ void main() {
       isNull,
     );
     expect(
-      PairingCode.resolveInput('stsend://j?v=1&ip=127.0.0.1&p=41330', localIpv4Addrs: const []),
+      PairingCode.resolveInput('peerbolt://j?v=1&ip=127.0.0.1&p=41330', localIpv4Addrs: const []),
       isNull,
     );
   });

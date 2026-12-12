@@ -1,6 +1,6 @@
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:secureshare/core/windows_firewall_helper.dart';
+import 'package:peerbolt/core/windows_firewall_helper.dart';
 
 void main() {
   group('WindowsFirewallHelper', () {
@@ -17,7 +17,7 @@ void main() {
         runProcess: (exe, args) async => ProcessResult(
           1,
           0,
-          'Rule Name: SecureShare\nEnabled: Yes\nDirection: In\nAction: Allow\n',
+          'Rule Name: PeerBolt\nEnabled: Yes\nDirection: In\nAction: Allow\n',
           '',
         ),
       );
@@ -27,7 +27,7 @@ void main() {
     test('returns allowed when port rules are missing but executable rule is allowed', () async {
       final status = await WindowsFirewallHelper.checkStatus(
         isWindowsOverride: true,
-        executablePathOverride: r'D:\secure-share\secureshare_app.exe',
+        executablePathOverride: r'D:\peerbolt\peerbolt.exe',
         runProcess: (exe, args) async {
           if (exe == 'netsh') {
             return ProcessResult(1, 1, 'No rules match the specified criteria.\n', '');
@@ -41,7 +41,7 @@ void main() {
     test('returns missing when port rules and executable rule are missing', () async {
       final status = await WindowsFirewallHelper.checkStatus(
         isWindowsOverride: true,
-        executablePathOverride: r'D:\secure-share\secureshare_app.exe',
+        executablePathOverride: r'D:\peerbolt\peerbolt.exe',
         runProcess: (exe, args) async {
           if (exe == 'netsh') {
             return ProcessResult(1, 1, 'No rules match the specified criteria.\n', '');
@@ -70,7 +70,7 @@ void main() {
     test('returns blocked when executable rule explicitly blocks inbound traffic', () async {
       final status = await WindowsFirewallHelper.checkStatus(
         isWindowsOverride: true,
-        executablePathOverride: r'D:\secure-share\secureshare_app.exe',
+        executablePathOverride: r'D:\peerbolt\peerbolt.exe',
         runProcess: (exe, args) async {
           if (exe == 'netsh') {
             return ProcessResult(1, 1, 'No rules match the specified criteria.\n', '');

@@ -30,7 +30,7 @@ class StagedFdRef {
   }
 }
 
-/// Detached Unix/Android file descriptor ready to be handed directly to Rust `ss_ffi_send_to_peer`.
+/// Detached Unix/Android file descriptor ready to be handed directly to Rust `pb_ffi_send_to_peer`.
 class FfiFdSourceItem {
   final int fd;
   final String name;
@@ -141,7 +141,7 @@ class PendingSharePayload {
       return 'Shared text: "${cleaned.substring(0, 45)}..."';
     }
     if (hasQrUri) {
-      return 'Straight Send pairing link';
+      return 'PeerBolt pairing link';
     }
     return '';
   }

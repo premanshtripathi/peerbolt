@@ -802,7 +802,7 @@ class _ControlsRow extends ConsumerWidget {
                 icon: const Icon(Icons.open_in_new_rounded, size: 16),
                 label: Text(l10n.quickTextOpenLink),
                 onPressed: () {
-                  unawaited(SecureSharePlatformChannel.openUrl(qt.urls.first));
+                  unawaited(PeerBoltPlatformChannel.openUrl(qt.urls.first));
                 },
               ),
             );
@@ -888,9 +888,9 @@ class _ControlsRow extends ConsumerWidget {
               ),
               onPressed: () {
                 if (media.itemCount > 1) {
-                  unawaited(SecureSharePlatformChannel.openFolder(File(activePath).parent.path));
+                  unawaited(PeerBoltPlatformChannel.openFolder(File(activePath).parent.path));
                 } else {
-                  unawaited(SecureSharePlatformChannel.openFile(activePath));
+                  unawaited(PeerBoltPlatformChannel.openFile(activePath));
                 }
               },
             ),
@@ -907,9 +907,9 @@ class _ControlsRow extends ConsumerWidget {
                 label: Text(l10n.notifActionOpenFile),
                 onPressed: () async {
                   if (await File(fullPath).exists()) {
-                    unawaited(SecureSharePlatformChannel.openFile(fullPath));
+                    unawaited(PeerBoltPlatformChannel.openFile(fullPath));
                   } else {
-                    unawaited(SecureSharePlatformChannel.openFolder(destDir));
+                    unawaited(PeerBoltPlatformChannel.openFolder(destDir));
                   }
                 },
               ),
@@ -920,7 +920,7 @@ class _ControlsRow extends ConsumerWidget {
                 icon: const Icon(Icons.folder_open_rounded, size: 16),
                 label: Text(l10n.activityOpenFolder),
                 onPressed: () {
-                  unawaited(SecureSharePlatformChannel.openFolder(destDir));
+                  unawaited(PeerBoltPlatformChannel.openFolder(destDir));
                 },
               ),
             );

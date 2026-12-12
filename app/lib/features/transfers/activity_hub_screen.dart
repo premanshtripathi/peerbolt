@@ -494,7 +494,7 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                         label: Text(ctx.l10n.activityOpenFolder),
                         onPressed: () {
                           Navigator.pop(ctx);
-                          SecureSharePlatformChannel.openFolder(rec.destDir!);
+                          PeerBoltPlatformChannel.openFolder(rec.destDir!);
                         },
                       ),
                     TextButton(
@@ -986,7 +986,7 @@ class _ReceivedFilesTabState extends ConsumerState<_ReceivedFilesTab> {
               in Directory(e.path).list(recursive: true, followLinks: false)) {
             if (child is File) {
               final base = child.path.split(Platform.pathSeparator).last;
-              if (base.endsWith('.part') || base == '.straightsend.journal' || base == '.secureshare.journal') continue;
+              if (base.endsWith('.part') || base == '.peerbolt.journal') continue;
               filePaths.add(child.path);
             }
           }
@@ -994,7 +994,7 @@ class _ReceivedFilesTabState extends ConsumerState<_ReceivedFilesTab> {
       }
     }
     if (filePaths.isEmpty) return;
-    await SecureSharePlatformChannel.scanMediaFiles(filePaths);
+    await PeerBoltPlatformChannel.scanMediaFiles(filePaths);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(context.l10n.activityIndexedGallery(filePaths.length))),
@@ -1071,7 +1071,7 @@ class _ReceivedFilesTabState extends ConsumerState<_ReceivedFilesTab> {
                         label: Text(context.l10n.activityOpenFolder),
                         onPressed: _loadedDir.isEmpty
                             ? null
-                            : () => SecureSharePlatformChannel.openFolder(_loadedDir),
+                            : () => PeerBoltPlatformChannel.openFolder(_loadedDir),
                       ),
                     ],
                   ),
@@ -1118,8 +1118,8 @@ class _ReceivedFilesTabState extends ConsumerState<_ReceivedFilesTab> {
                             ),
                             onTap: () async {
                               final opened = entry.isDir
-                                  ? await SecureSharePlatformChannel.openFolder(entry.path)
-                                  : await SecureSharePlatformChannel.openFile(entry.path);
+                                  ? await PeerBoltPlatformChannel.openFolder(entry.path)
+                                  : await PeerBoltPlatformChannel.openFile(entry.path);
                               if (!opened && ctx.mounted) {
                                 ScaffoldMessenger.of(ctx).showSnackBar(
                                   SnackBar(

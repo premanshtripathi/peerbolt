@@ -706,7 +706,7 @@ Future<void> showReceivedQuickTextSheet(
                         icon: const Icon(Icons.open_in_new_rounded, size: 18),
                         label: Text(ctx.l10n.quickTextOpenLink),
                         onPressed: () async {
-                          final ok = await SecureSharePlatformChannel.openUrl(primaryUrl);
+                          final ok = await PeerBoltPlatformChannel.openUrl(primaryUrl);
                           if (ctx.mounted) {
                             Navigator.of(ctx).pop();
                             if (!ok) {
@@ -875,11 +875,11 @@ class _ReceivedClipboardMediaSheetState
   Future<void> _handleOpen(String activePath) async {
     final media = widget.media;
     if (media.itemCount > 1) {
-      await SecureSharePlatformChannel.openFolder(File(activePath).parent.path);
+      await PeerBoltPlatformChannel.openFolder(File(activePath).parent.path);
     } else if (await Directory(activePath).exists()) {
-      await SecureSharePlatformChannel.openFolder(activePath);
+      await PeerBoltPlatformChannel.openFolder(activePath);
     } else {
-      await SecureSharePlatformChannel.openFile(activePath);
+      await PeerBoltPlatformChannel.openFile(activePath);
     }
   }
 

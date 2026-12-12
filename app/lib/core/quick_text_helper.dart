@@ -3,11 +3,11 @@ import 'dart:io';
 
 /// Pure Dart helpers for Phase 5 #34 (Quick Text / Clipboard Drop).
 ///
-/// Uses a deterministic `.stnote.txt` UTF-8 file convention over the existing
+/// Uses a deterministic `.pbnote.txt` UTF-8 file convention over the existing
 /// encrypted Noise session so no wire protocol changes are required and files
 /// remain human-readable in Downloads if inspected later.
 class QuickTextHelper {
-  static const String fileSuffix = '.stnote.txt';
+  static const String fileSuffix = '.pbnote.txt';
   static const int inlineAutoPopupMaxBytes = 64 * 1024; // 64 KiB receiver auto-popup tier
   static const int maxBytes = 1024 * 1024; // 1 MiB tiered Quick Text cap
 
@@ -27,10 +27,10 @@ class QuickTextHelper {
     String two(int v) => v.toString().padLeft(2, '0');
     final stamp =
         '${now.year}${two(now.month)}${two(now.day)}_${two(now.hour)}${two(now.minute)}${two(now.second)}';
-    return 'StraightSend_Note_$stamp$fileSuffix';
+    return 'PeerBolt_Note_$stamp$fileSuffix';
   }
 
-  /// Generates a tiered filename: `.stnote.txt` for instant notes (`<= 64 KiB`),
+  /// Generates a tiered filename: `.pbnote.txt` for instant notes (`<= 64 KiB`),
   /// or `.txt` for longer text snippets (`64 KiB .. 1 MiB`) so they save cleanly
   /// in Downloads without opening an oversized popup sheet.
   static String buildTieredTextFilename(DateTime now, int byteLength) {
@@ -40,7 +40,7 @@ class QuickTextHelper {
     String two(int v) => v.toString().padLeft(2, '0');
     final stamp =
         '${now.year}${two(now.month)}${two(now.day)}_${two(now.hour)}${two(now.minute)}${two(now.second)}';
-    return 'StraightSend_Text_$stamp.txt';
+    return 'PeerBolt_Text_$stamp.txt';
   }
 
   /// Extracts unique `http://` and `https://` URLs from received text, stripping trailing punctuation.
@@ -67,7 +67,7 @@ class QuickTextHelper {
   /// Validates outgoing text size against the 64 KiB UTF-8 cap.
   static int utf8ByteLength(String text) => utf8.encode(text).length;
 
-  /// Materializes outgoing text into a temporary `.stnote.txt` file ready for `engine.sendFiles`.
+  /// Materializes outgoing text into a temporary `.pbnote.txt` file ready for `engine.sendFiles`.
   static Future<String> writeTempQuickTextFile(String text) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) {
@@ -76,7 +76,7 @@ class QuickTextHelper {
     if (utf8ByteLength(trimmed) > maxBytes) {
       throw ArgumentError('Quick text exceeds 1 MB limit');
     }
-    final dir = await Directory.systemTemp.createTemp('ss_quick_text_');
+    final dir = await Directory.systemTemp.createTemp('pb_quick_text_');
     final filename = buildNoteFilename(DateTime.now());
     final file = File('${dir.path}${Platform.pathSeparator}$filename');
     await file.writeAsString(trimmed, encoding: utf8, flush: true);
@@ -217,7 +217,7 @@ class ClipboardNotificationSpec {
   });
 }
 
-/// Payload emitted when a `.stnote.txt` Quick Text drop completes on the receiver (#34).
+/// Payload emitted when a `.pbnote.txt` Quick Text drop completes on the receiver (#34).
 class ReceivedQuickTextEvent {
   final int session;
   final String senderName;

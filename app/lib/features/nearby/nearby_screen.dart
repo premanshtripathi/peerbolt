@@ -99,7 +99,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
       SnackBar(
         content: Text(
           ok && status == WindowsFirewallStatus.allowed
-              ? 'Windows Defender Firewall rules added for Straight Send.'
+              ? 'Windows Defender Firewall rules added for PeerBolt.'
               : 'Could not verify firewall rules. Try copying the netsh command into an Administrator prompt.',
         ),
       ),
@@ -220,7 +220,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
   }
 
   /// Returns active LAN IPv4 entries as `ip/prefix` CIDRs (or bare `ip` if prefix unknown).
-  List<String> _localIpv4CidrsSync(SecureShareEngineService engine) {
+  List<String> _localIpv4CidrsSync(PeerBoltEngineService engine) {
     try {
       final ifaces = engine.scanInterfaces();
       final out = <String>[];
@@ -243,7 +243,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
 
   /// Async resolver that falls back to `dart:io` `NetworkInterface.list` if Rust
   /// interface scanning returned empty (e.g. during transient Android Wi-Fi bring-up).
-  Future<List<String>> _resolveLocalIpv4Cidrs(SecureShareEngineService engine) async {
+  Future<List<String>> _resolveLocalIpv4Cidrs(PeerBoltEngineService engine) async {
     final fromEngine = _localIpv4CidrsSync(engine);
     if (fromEngine.isNotEmpty) return fromEngine;
 
@@ -281,14 +281,14 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     String buildQrForIp(String ip) {
       try {
         return engine.generateQrUri(
-          ssid: 'StraightSend_Direct',
-          psk: 'straightsend_pass',
+          ssid: 'PeerBolt_Direct',
+          psk: 'peerbolt_pass',
           sec: 'wpa2',
           ip: ip,
           ttlSecs: 300,
         );
       } catch (_) {
-        return 'stsend://j?v=1&ip=$ip&p=$listenPort';
+        return 'peerbolt://j?v=1&ip=$ip&p=$listenPort';
       }
     }
 
@@ -333,7 +333,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                     ttlSecs: 300,
                   );
                 } catch (_) {
-                  cachedQr = 'stsend://j?v=1&ip=$activeIp&p=$listenPort';
+                  cachedQr = 'peerbolt://j?v=1&ip=$activeIp&p=$listenPort';
                 }
               } else {
                 cachedQr = buildQrForIp(activeIp);
@@ -407,7 +407,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                                   });
                                   try {
                                     if (hotspot == null) {
-                                      final info = await SecureSharePlatformChannel
+                                      final info = await PeerBoltPlatformChannel
                                           .startLocalOnlyHotspot();
                                       final updated = await _resolveLocalIpv4Cidrs(engine);
                                       if (!ctx.mounted) return;
@@ -418,7 +418,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                                         hotspotBusy = false;
                                       });
                                     } else {
-                                      await SecureSharePlatformChannel.stopLocalOnlyHotspot();
+                                      await PeerBoltPlatformChannel.stopLocalOnlyHotspot();
                                       if (!ctx.mounted) return;
                                       setModalState(() {
                                         hotspot = null;
@@ -453,7 +453,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                         segments: [
                           ButtonSegment<bool>(
                             value: false,
-                            label: Text(ctx.l10n.nearbyStraightSendQr, style: const TextStyle(fontSize: 11)),
+                            label: Text(ctx.l10n.nearbyPeerBoltQr, style: const TextStyle(fontSize: 11)),
                           ),
                           ButtonSegment<bool>(
                             value: true,
@@ -706,7 +706,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     }
 
     final targetLabel = resolved.qrUri != null
-        ? 'Straight Send Pairing QR'
+        ? 'PeerBolt Pairing QR'
         : resolved.targetAddrs.join(', ');
 
     List<String> qrProbeAddrs = resolved.targetAddrs;
@@ -969,7 +969,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                           icon: const Icon(Icons.content_paste_rounded, size: 16),
                           label: Text(ctx.l10n.nearbyPasteAction),
                           onPressed: () async {
-                            final rich = await SecureSharePlatformChannel.readRichClipboard();
+                            final rich = await PeerBoltPlatformChannel.readRichClipboard();
                             if (rich.kind == RichClipboardKind.image ||
                                 rich.kind == RichClipboardKind.files) {
                               final staged = rich.toPendingSharePayload();
@@ -1133,11 +1133,11 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
               setDialogState(() {
                 probeResult = null;
                 if (trimmed.startsWith('127.')) {
-                  errorText = 'Loopback 127.0.0.1 is this device itself — use the peer\'s LAN IP or ST- code.';
+                  errorText = 'Loopback 127.0.0.1 is this device itself — use the peer\'s LAN IP or PB- code.';
                 } else if (localIps.isEmpty && PairingCode.decodeSixDigitPin(trimmed) != null) {
-                  errorText = 'No local Wi-Fi/LAN detected for 6-digit PIN — connect to Wi-Fi or enter ST- code / ip:port.';
+                  errorText = 'No local Wi-Fi/LAN detected for 6-digit PIN — connect to Wi-Fi or enter PB- code / ip:port.';
                 } else {
-                  errorText = 'Enter a valid 6-digit PIN (e.g. 084-073), ST- code, or LAN ip:port.';
+                  errorText = 'Enter a valid 6-digit PIN (e.g. 084-073), PB- code, or LAN ip:port.';
                 }
               });
             }
@@ -1413,7 +1413,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
       int? lastSession;
       if (pending.paths.isNotEmpty || pending.fdRefs.isNotEmpty) {
         final fdItems = pending.fdRefs.isNotEmpty
-            ? await SecureSharePlatformChannel.detachStagedFds(pending.fdTokens)
+            ? await PeerBoltPlatformChannel.detachStagedFds(pending.fdTokens)
             : const <FfiFdSourceItem>[];
         // Clear pending state right after detaching so tokens cannot be reused
         ref.read(pendingShareProvider.notifier).state = null;
@@ -1472,7 +1472,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     List<String> validPaths = const [];
     List<StagedFdRef> stagedFds = const [];
     if (Platform.isAndroid) {
-      final picked = await SecureSharePlatformChannel.pickFilesZeroCopyRich();
+      final picked = await PeerBoltPlatformChannel.pickFilesZeroCopyRich();
       if (picked.isEmpty) return;
       validPaths = picked.paths;
       stagedFds = picked.fdRefs;
@@ -1486,7 +1486,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     final engine = ref.read(engineServiceProvider);
     try {
       final fdItems = stagedFds.isNotEmpty
-          ? await SecureSharePlatformChannel.detachStagedFds(
+          ? await PeerBoltPlatformChannel.detachStagedFds(
               stagedFds.map((e) => e.token).toList(),
             )
           : const <FfiFdSourceItem>[];
@@ -1513,7 +1513,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
   Future<void> _pickAndSendFolder({required List<String> targetAddrs, String? qrUri}) async {
     String? pickedDir;
     if (Platform.isAndroid) {
-      pickedDir = await SecureSharePlatformChannel.pickDirectoryZeroCopy();
+      pickedDir = await PeerBoltPlatformChannel.pickDirectoryZeroCopy();
     } else {
       pickedDir = await FilePicker.platform.getDirectoryPath();
     }
@@ -1541,7 +1541,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
   }
 
   Future<void> _pasteFromClipboardAndStage() async {
-    final rich = await SecureSharePlatformChannel.readRichClipboard();
+    final rich = await PeerBoltPlatformChannel.readRichClipboard();
     if (!mounted) return;
     if (rich.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(

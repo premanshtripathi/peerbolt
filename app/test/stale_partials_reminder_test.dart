@@ -1,11 +1,11 @@
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:secureshare/bridge_generated/models.dart';
-import 'package:secureshare/core/engine_controller.dart';
+import 'package:peerbolt/bridge_generated/models.dart';
+import 'package:peerbolt/core/engine_controller.dart';
 
 void main() {
   test('fresh partial transfers within 7 days are not flagged', () async {
-    final tmp = await Directory.systemTemp.createTemp('ss_stale_fresh_');
+    final tmp = await Directory.systemTemp.createTemp('pb_stale_fresh_');
     try {
       final part = File('${tmp.path}/movie.mkv.part');
       await part.writeAsBytes(List<int>.filled(64, 1));
@@ -36,7 +36,7 @@ void main() {
   });
 
   test('partials older than 7 days are counted without deleting files', () async {
-    final tmp = await Directory.systemTemp.createTemp('ss_stale_old_');
+    final tmp = await Directory.systemTemp.createTemp('pb_stale_old_');
     try {
       final nested = Directory('${tmp.path}/album');
       await nested.create(recursive: true);
@@ -80,7 +80,7 @@ void main() {
           bytesTotal: 4096,
         ),
       ],
-      '/nonexistent_secureshare_dir_test',
+      '/nonexistent_peerbolt_dir_test',
     );
     expect(summary.count, 0);
     expect(summary.totalBytes, 0);

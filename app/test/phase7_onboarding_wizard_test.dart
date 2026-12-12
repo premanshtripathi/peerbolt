@@ -1,7 +1,7 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:secureshare/features/onboarding/onboarding_wizard_screen.dart';
+import 'package:peerbolt/features/onboarding/onboarding_wizard_screen.dart';
 
 void main() {
   group('#42b First-Run Permission Onboarding Wizard', () {
@@ -56,9 +56,9 @@ void main() {
         MaterialApp(
           home: OnboardingWizardScreen(
             initialDeviceName: 'Pixel 9',
-            initialDownloadDir: '/storage/emulated/0/Android/data/in.premansh.straightsend/files/StraightSend',
+            initialDownloadDir: '/storage/emulated/0/Android/data/in.premansh.peerbolt/files/PeerBolt',
             adapter: adapter,
-            onRefreshAndroidDownloadDir: () async => '/storage/emulated/0/Download/StraightSend',
+            onRefreshAndroidDownloadDir: () async => '/storage/emulated/0/Download/PeerBolt',
             onComplete: ({required deviceName, required skipped}) async {
               completedName = deviceName;
               completedSkipped = skipped;
@@ -89,7 +89,7 @@ void main() {
       await tester.tap(find.text('Allow Public Downloads Access'));
       await tester.pumpAndSettle();
       expect(find.text('Public Downloads Ready'), findsOneWidget);
-      expect(find.text('/storage/emulated/0/Download/StraightSend'), findsOneWidget);
+      expect(find.text('/storage/emulated/0/Download/PeerBolt'), findsOneWidget);
       await tester.tap(find.text('Next'));
       await tester.pumpAndSettle();
 
@@ -138,7 +138,7 @@ void main() {
         MaterialApp(
           home: OnboardingWizardScreen(
             initialDeviceName: 'Ubuntu Laptop',
-            initialDownloadDir: '/home/user/Downloads/StraightSend',
+            initialDownloadDir: '/home/user/Downloads/PeerBolt',
             adapter: adapter,
             onComplete: ({required deviceName, required skipped}) async {
               completedSkipped = skipped;

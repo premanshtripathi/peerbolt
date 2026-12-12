@@ -1,19 +1,19 @@
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:secureshare/core/quick_text_helper.dart';
+import 'package:peerbolt/core/quick_text_helper.dart';
 
 void main() {
   group('#34 QuickTextHelper', () {
-    test('detects .stnote.txt filenames case-insensitively', () {
-      expect(QuickTextHelper.isQuickTextFilename('StraightSend_Note_20261203_153000.stnote.txt'), isTrue);
-      expect(QuickTextHelper.isQuickTextFilename('/tmp/NOTE.STNOTE.TXT'), isTrue);
+    test('detects .pbnote.txt filenames case-insensitively', () {
+      expect(QuickTextHelper.isQuickTextFilename('PeerBolt_Note_20261203_153000.pbnote.txt'), isTrue);
+      expect(QuickTextHelper.isQuickTextFilename('/tmp/NOTE.PBNOTE.TXT'), isTrue);
       expect(QuickTextHelper.isQuickTextFilename('readme.txt'), isFalse);
       expect(QuickTextHelper.isQuickTextFilename('archive.zip'), isFalse);
     });
 
-    test('builds deterministic .stnote.txt filenames', () {
+    test('builds deterministic .pbnote.txt filenames', () {
       final name = QuickTextHelper.buildNoteFilename(DateTime(2026, 12, 3, 9, 5, 7));
-      expect(name, 'StraightSend_Note_20261203_090507.stnote.txt');
+      expect(name, 'PeerBolt_Note_20261203_090507.pbnote.txt');
       expect(QuickTextHelper.isQuickTextFilename(name), isTrue);
     });
 
@@ -31,11 +31,11 @@ void main() {
     });
 
     test('writes temp quick-text file and enforces 64 KiB cap', () async {
-      final path = await QuickTextHelper.writeTempQuickTextFile('Hello SecureShare!');
+      final path = await QuickTextHelper.writeTempQuickTextFile('Hello PeerBolt!');
       final file = File(path);
       expect(await file.exists(), isTrue);
       expect(QuickTextHelper.isQuickTextFilename(path), isTrue);
-      expect(await file.readAsString(), 'Hello SecureShare!');
+      expect(await file.readAsString(), 'Hello PeerBolt!');
       await file.parent.delete(recursive: true);
 
       final oversized = 'a' * (QuickTextHelper.maxBytes + 1);

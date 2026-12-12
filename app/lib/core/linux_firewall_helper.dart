@@ -1,6 +1,6 @@
 import 'dart:io';
 
-/// One-line Linux firewall helper commands covering SecureShare's normative
+/// One-line Linux firewall helper commands covering PeerBolt's normative
 /// listener range (41330-41349/tcp), UDP discovery beacon (41318/udp), and mDNS (5353/udp) (#14).
 class LinuxFirewallHint {
   final String toolName;

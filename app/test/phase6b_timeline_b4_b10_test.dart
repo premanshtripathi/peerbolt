@@ -2,10 +2,10 @@ import 'dart:convert';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:secureshare/bridge_generated/models.dart';
-import 'package:secureshare/core/speed_timeline.dart';
-import 'package:secureshare/core/speed_units.dart';
-import 'package:secureshare/features/transfers/transfer_history_model.dart';
+import 'package:peerbolt/bridge_generated/models.dart';
+import 'package:peerbolt/core/speed_timeline.dart';
+import 'package:peerbolt/core/speed_units.dart';
+import 'package:peerbolt/features/transfers/transfer_history_model.dart';
 
 void main() {
   group('#41c B4 1 Hz Speed Timeline & Sparkline + B10 Link Speed Test', () {

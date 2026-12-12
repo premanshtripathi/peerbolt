@@ -4,10 +4,10 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:secureshare/bridge_generated/models.dart';
-import 'package:secureshare/core/engine_controller.dart';
-import 'package:secureshare/core/quick_text_helper.dart';
-import 'package:secureshare/features/peers/trusted_devices_screen.dart';
+import 'package:peerbolt/bridge_generated/models.dart';
+import 'package:peerbolt/core/engine_controller.dart';
+import 'package:peerbolt/core/quick_text_helper.dart';
+import 'package:peerbolt/features/peers/trusted_devices_screen.dart';
 
 class _PolicyCall {
   final String peerId;
@@ -29,7 +29,7 @@ class _FakeTrustedPeersNotifier extends TrustedPeersNotifier {
   final List<_PolicyCall> policyCalls = <_PolicyCall>[];
 
   _FakeTrustedPeersNotifier(List<FfiTrustedPeer> initial)
-      : super(SecureShareEngineService()) {
+      : super(PeerBoltEngineService()) {
     state = initial;
   }
 
@@ -144,7 +144,7 @@ void main() {
           'session': 7,
           'peer_id': 'peer123',
           'peer_name': 'Laptop',
-          'root_names': ['SecureShare_Note.stnote.txt'],
+          'root_names': ['PeerBolt_Note.pbnote.txt'],
           'bytes_est': 42,
           'files_est': 1,
           'dirs_est': 0,
@@ -165,7 +165,7 @@ void main() {
         senderName: 'Laptop',
         text: 'https://example.com',
         urls: ['https://example.com'],
-        filePath: '/tmp/clipboard_pending/note.stnote.txt',
+        filePath: '/tmp/clipboard_pending/note.pbnote.txt',
         autoCopied: true,
       );
       expect(qt.autoCopied, isTrue);
@@ -176,10 +176,10 @@ void main() {
       expect(QuickTextHelper.isClipboardImageFilename('Clipboard_20261204.png'), isTrue);
       expect(QuickTextHelper.isClipboardImageFilename('photo.JPEG'), isTrue);
       expect(QuickTextHelper.isClipboardImageFilename('shot.webp'), isTrue);
-      expect(QuickTextHelper.isClipboardImageFilename('note.stnote.txt'), isFalse);
+      expect(QuickTextHelper.isClipboardImageFilename('note.pbnote.txt'), isFalse);
       expect(QuickTextHelper.isClipboardImageFilename('script.sh'), isFalse);
 
-      final tmp = await Directory.systemTemp.createTemp('ss_clip_save_test_');
+      final tmp = await Directory.systemTemp.createTemp('pb_clip_save_test_');
       try {
         final staged = File('${tmp.path}${Platform.pathSeparator}Clipboard_1.png');
         await staged.writeAsBytes([1, 2, 3, 4]);

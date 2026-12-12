@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:secureshare/bridge_generated/models.dart';
-import 'package:secureshare/features/transfers/transfer_history_model.dart';
+import 'package:peerbolt/bridge_generated/models.dart';
+import 'package:peerbolt/features/transfers/transfer_history_model.dart';
 
 void main() {
   test('TransferRecord round-trips peerDeviceOS and Phase 3 telemetry fields', () {
@@ -17,7 +17,7 @@ void main() {
       durationMs: 2500,
       avgSpeedMBps: 40.0,
       peakSpeedMBps: 52.5,
-      destDir: '/home/user/Downloads/StraightSend',
+      destDir: '/home/user/Downloads/PeerBolt',
       timestamp: DateTime.utc(2026, 12, 2, 10, 0),
       transferMethod: 'Nearby Discovery',
       discoveredMedium: 'Wi-Fi 5/6 GHz',
@@ -102,7 +102,7 @@ void main() {
       durationMs: 500,
       avgSpeedMBps: 2.0,
       peakSpeedMBps: 2.0,
-      destDir: '/home/alice/Downloads/SecureShare',
+      destDir: '/home/alice/Downloads/PeerBolt',
       timestamp: DateTime.utc(2026, 12, 2),
       peerDeviceOs: 'linux',
       peerOsVersion: 'Ubuntu 26.04',
@@ -124,7 +124,7 @@ void main() {
     expect(coarseOsBucket('macOS 15.2'), 'macos-15.2');
   });
 
-  test('SessionCompletedEvent parses Rust ss-ffi telemetry payload', () {
+  test('SessionCompletedEvent parses Rust pb-ffi telemetry payload', () {
     final evt = FfiEngineEvent.fromJson({
       'SessionCompleted': {
         'session': 9,

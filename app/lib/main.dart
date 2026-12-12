@@ -36,7 +36,7 @@ void main() {
   }
   runApp(
     const ProviderScope(
-      child: SecureShareApp(),
+      child: PeerBoltApp(),
     ),
   );
 }
@@ -45,14 +45,14 @@ final availableUpdateProvider = StateProvider<UpdateCheckResult?>((ref) => null)
 final updateBannerDismissedProvider = StateProvider<bool>((ref) => false);
 final engineInitializedProvider = StateProvider<bool>((ref) => false);
 
-class SecureShareApp extends ConsumerStatefulWidget {
-  const SecureShareApp({super.key});
+class PeerBoltApp extends ConsumerStatefulWidget {
+  const PeerBoltApp({super.key});
 
   @override
-  ConsumerState<SecureShareApp> createState() => _SecureShareAppState();
+  ConsumerState<PeerBoltApp> createState() => _PeerBoltAppState();
 }
 
-class _SecureShareAppState extends ConsumerState<SecureShareApp>
+class _PeerBoltAppState extends ConsumerState<PeerBoltApp>
     with WidgetsBindingObserver {
   @override
   void initState() {
@@ -210,15 +210,15 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
         ref.read(dismissedSessionProvider.notifier).state = null;
       }
     });
-    SecureSharePlatformChannel.ensureNativeCallbacksRegistered();
-    _shareSub = SecureSharePlatformChannel.sharedContentStream.listen(_handleIncomingShare);
-    _dragHoverSub = SecureSharePlatformChannel.dragHoverStream.listen((dragging) {
+    PeerBoltPlatformChannel.ensureNativeCallbacksRegistered();
+    _shareSub = PeerBoltPlatformChannel.sharedContentStream.listen(_handleIncomingShare);
+    _dragHoverSub = PeerBoltPlatformChannel.dragHoverStream.listen((dragging) {
       if (mounted && _isDesktopDragHovering != dragging) {
         setState(() => _isDesktopDragHovering = dragging);
       }
     });
     _uiNotifActionSub =
-        SecureSharePlatformChannel.notificationActionStream.listen(_handleUiNotificationAction);
+        PeerBoltPlatformChannel.notificationActionStream.listen(_handleUiNotificationAction);
     _quickTextSub = engine.quickTextStream.listen((qt) async {
       if (!mounted) return;
       final unfocused = await _isAppUnfocused();
@@ -233,7 +233,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
           copyLabel: l10n.notifActionCopy,
           openLinkLabel: l10n.quickTextOpenLink,
         );
-        unawaited(SecureSharePlatformChannel.showNotification(
+        unawaited(PeerBoltPlatformChannel.showNotification(
           title: qt.autoCopied
               ? l10n.notifCopiedFromTitle(qt.senderName)
               : l10n.notifClipboardFromTitle(qt.senderName),
@@ -273,7 +273,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
           saveLabel: l10n.actionSave,
           openLabel: l10n.actionOpen,
         );
-        unawaited(SecureSharePlatformChannel.showNotification(
+        unawaited(PeerBoltPlatformChannel.showNotification(
           title: spec.title,
           body: spec.body,
           urgent: true,
@@ -287,7 +287,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
     });
     if (Platform.isAndroid) {
       WidgetsBinding.instance.addPostFrameCallback((_) async {
-        final initial = await SecureSharePlatformChannel.consumeInitialShare();
+        final initial = await PeerBoltPlatformChannel.consumeInitialShare();
         if (mounted && initial != null) {
           _handleIncomingShare(initial);
         }
@@ -392,14 +392,14 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
 
   Future<bool> _isAppUnfocused() async {
     if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
-      return !(await SecureSharePlatformChannel.isWindowFocused());
+      return !(await PeerBoltPlatformChannel.isWindowFocused());
     }
     return WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed;
   }
 
   void _dismissSessionNotifications(int session) {
-    unawaited(SecureSharePlatformChannel.dismissNotification(54000 + (session % 500)));
-    unawaited(SecureSharePlatformChannel.dismissNotification(54500 + (session % 500)));
+    unawaited(PeerBoltPlatformChannel.dismissNotification(54000 + (session % 500)));
+    unawaited(PeerBoltPlatformChannel.dismissNotification(54500 + (session % 500)));
   }
 
   void _handleUiNotificationAction(NotificationActionEvent ev) {
@@ -578,7 +578,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
                     {'id': 'review', 'label': l10n.actionReview},
                     {'id': 'decline', 'label': l10n.actionDecline},
                   ];
-            unawaited(SecureSharePlatformChannel.showNotification(
+            unawaited(PeerBoltPlatformChannel.showNotification(
               title: l10n.notifIncomingTitle(event.senderName),
               body: body,
               urgent: true,
@@ -616,7 +616,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
                     {'id': 'review', 'label': l10n.actionReview},
                     {'id': 'sas_reject', 'label': l10n.notifActionReject},
                   ];
-            unawaited(SecureSharePlatformChannel.showNotification(
+            unawaited(PeerBoltPlatformChannel.showNotification(
               title: title,
               body: body,
               urgent: true,
@@ -644,7 +644,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
       unawaited(() async {
         if (await _isAppUnfocused() && mounted) {
           final l10n = context.l10n;
-          unawaited(SecureSharePlatformChannel.showNotification(
+          unawaited(PeerBoltPlatformChannel.showNotification(
             title: l10n.notifDevicePairedTitle,
             body: l10n.notifDevicePairedBody(event.peerName),
             id: 55500 + (event.session % 500),
@@ -693,7 +693,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
                   : <Map<String, String>>[
                       {'id': 'open_history', 'label': l10n.notifActionHistory},
                     ];
-              unawaited(SecureSharePlatformChannel.showNotification(
+              unawaited(PeerBoltPlatformChannel.showNotification(
                 title: isRecv
                     ? l10n.notifReceivedFromTitle(peerName)
                     : l10n.notifSentToTitle(peerName),
@@ -738,7 +738,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
             ? l10n.transferCancelDeletedSnack
             : l10n.transferPausedKeptSnack;
         if (unfocused) {
-          unawaited(SecureSharePlatformChannel.showNotification(
+          unawaited(PeerBoltPlatformChannel.showNotification(
             title: userDeletePartial
                 ? l10n.transferCancelledTitle
                 : l10n.notifTransferPausedTitle,
@@ -777,7 +777,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
         final reason = remedy?.shortExplanation ??
             (cancelled ? l10n.transferCancelledTitle : l10n.transferFailedTitle);
         final hasRecvPartials = partials.isNotEmpty && engine.isReceiveSession(session);
-        unawaited(SecureSharePlatformChannel.showNotification(
+        unawaited(PeerBoltPlatformChannel.showNotification(
           title: cancelled ? l10n.notifTransferPausedTitle : l10n.notifTransferFailedTitle,
           body: l10n.notifTransferFailedBody(peerName, reason),
           urgent: true,
@@ -929,7 +929,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
               icon: const Icon(Icons.open_in_new, size: 16),
               label: Text(ctx.l10n.mainOpenDownloads),
               onPressed: () {
-                unawaited(SecureSharePlatformChannel.openUrl(BrandConfig.downloadsUrl));
+                unawaited(PeerBoltPlatformChannel.openUrl(BrandConfig.downloadsUrl));
                 Navigator.of(ctx).pop();
               },
             ),
@@ -1033,7 +1033,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
             icon: const Icon(Icons.open_in_new, size: 16),
             label: Text(ctx.l10n.updateDownloadAction),
             onPressed: () {
-              unawaited(SecureSharePlatformChannel.openUrl(url));
+              unawaited(PeerBoltPlatformChannel.openUrl(url));
               Navigator.of(ctx).pop();
             },
           ),

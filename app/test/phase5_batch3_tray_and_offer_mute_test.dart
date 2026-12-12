@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:secureshare/bridge_generated/models.dart';
-import 'package:secureshare/core/engine_controller.dart';
+import 'package:peerbolt/bridge_generated/models.dart';
+import 'package:peerbolt/core/engine_controller.dart';
 
 void main() {
   group('#36b Hotspot / Wi-Fi P2P label & Offer Mute', () {

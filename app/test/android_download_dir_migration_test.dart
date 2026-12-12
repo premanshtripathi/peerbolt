@@ -1,56 +1,56 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:secureshare/core/engine_controller.dart';
+import 'package:peerbolt/core/engine_controller.dart';
 
 void main() {
-  const publicAndroidDir = '/storage/emulated/0/Download/SecureShare';
+  const publicAndroidDir = '/storage/emulated/0/Download/PeerBolt';
 
   group('Android default receive folder migration', () {
     test('detects all Android app-private and cache fallback paths', () {
       expect(
-        SecureShareEngineService.isAndroidAppPrivatePath(
-          '/storage/emulated/0/Android/data/dev.secureshare/files/SecureShare',
+        PeerBoltEngineService.isAndroidAppPrivatePath(
+          '/storage/emulated/0/Android/data/dev.peerbolt/files/PeerBolt',
         ),
         isTrue,
       );
       expect(
-        SecureShareEngineService.isAndroidAppPrivatePath(
-          '/data/user/0/dev.secureshare/app_flutter/SecureShare',
+        PeerBoltEngineService.isAndroidAppPrivatePath(
+          '/data/user/0/dev.peerbolt/app_flutter/PeerBolt',
         ),
         isTrue,
       );
       expect(
-        SecureShareEngineService.isAndroidAppPrivatePath(
-          '/data/data/dev.secureshare/app_flutter/SecureShare',
+        PeerBoltEngineService.isAndroidAppPrivatePath(
+          '/data/data/dev.peerbolt/app_flutter/PeerBolt',
         ),
         isTrue,
       );
       expect(
-        SecureShareEngineService.isAndroidAppPrivatePath(
-          '/data/user/0/dev.secureshare/cache/SecureShareReceived',
+        PeerBoltEngineService.isAndroidAppPrivatePath(
+          '/data/user/0/dev.peerbolt/cache/PeerBoltReceived',
         ),
         isTrue,
       );
       expect(
-        SecureShareEngineService.isAndroidAppPrivatePath(publicAndroidDir),
+        PeerBoltEngineService.isAndroidAppPrivatePath(publicAndroidDir),
         isFalse,
       );
       expect(
-        SecureShareEngineService.isAndroidAppPrivatePath(
+        PeerBoltEngineService.isAndroidAppPrivatePath(
           '/storage/emulated/0/Documents/MyTransfers',
         ),
         isFalse,
       );
     });
 
-    test('migrates stale Android app-private paths to public Downloads/SecureShare', () {
+    test('migrates stale Android app-private paths to public Downloads/PeerBolt', () {
       for (final stale in const [
-        '/storage/emulated/0/Android/data/dev.secureshare/files/SecureShare',
-        '/data/user/0/dev.secureshare/app_flutter/SecureShare',
-        '/data/data/dev.secureshare/app_flutter/SecureShare',
-        '/data/user/0/dev.secureshare/cache/SecureShareReceived',
+        '/storage/emulated/0/Android/data/dev.peerbolt/files/PeerBolt',
+        '/data/user/0/dev.peerbolt/app_flutter/PeerBolt',
+        '/data/data/dev.peerbolt/app_flutter/PeerBolt',
+        '/data/user/0/dev.peerbolt/cache/PeerBoltReceived',
         '',
       ]) {
-        final resolved = SecureShareEngineService.resolveEffectiveDownloadDir(
+        final resolved = PeerBoltEngineService.resolveEffectiveDownloadDir(
           savedDir: stale,
           defaultDir: publicAndroidDir,
           isAndroid: true,
@@ -62,7 +62,7 @@ void main() {
 
     test('preserves user-selected custom public Android folder', () {
       const customDir = '/storage/emulated/0/Documents/SharedInbox';
-      final resolved = SecureShareEngineService.resolveEffectiveDownloadDir(
+      final resolved = PeerBoltEngineService.resolveEffectiveDownloadDir(
         savedDir: '$customDir/',
         defaultDir: publicAndroidDir,
         isAndroid: true,
@@ -73,8 +73,8 @@ void main() {
 
     test('retains fallback when Android public storage permission is not yet granted', () {
       const privateDir =
-          '/storage/emulated/0/Android/data/dev.secureshare/files/SecureShare';
-      final resolved = SecureShareEngineService.resolveEffectiveDownloadDir(
+          '/storage/emulated/0/Android/data/dev.peerbolt/files/PeerBolt';
+      final resolved = PeerBoltEngineService.resolveEffectiveDownloadDir(
         savedDir: privateDir,
         defaultDir: privateDir,
         isAndroid: true,
@@ -84,10 +84,10 @@ void main() {
     });
 
     test('still migrates stale macOS sandbox container path', () {
-      const macPublic = '/Users/alice/Downloads/SecureShare';
+      const macPublic = '/Users/alice/Downloads/PeerBolt';
       const macContainer =
-          '/Users/alice/Library/Containers/dev.secureshare/Data/Downloads/SecureShare';
-      final resolved = SecureShareEngineService.resolveEffectiveDownloadDir(
+          '/Users/alice/Library/Containers/dev.peerbolt/Data/Downloads/PeerBolt';
+      final resolved = PeerBoltEngineService.resolveEffectiveDownloadDir(
         savedDir: macContainer,
         defaultDir: macPublic,
         isAndroid: false,

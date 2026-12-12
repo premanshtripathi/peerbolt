@@ -377,7 +377,7 @@ abstract class AppLocalizations {
   /// No description provided for @onboardingStorageAndroidBody.
   ///
   /// In en, this message translates to:
-  /// **'Grant storage access so received files save directly to Downloads/StraightSend and appear immediately in Files & Gallery. If you skip this, files still save safely in app storage.'**
+  /// **'Grant storage access so received files save directly to Downloads/PeerBolt and appear immediately in Files & Gallery. If you skip this, files still save safely in app storage.'**
   String get onboardingStorageAndroidBody;
 
   /// No description provided for @onboardingStorageDesktopBody.
@@ -959,7 +959,7 @@ abstract class AppLocalizations {
   /// No description provided for @qrPointCameraHint.
   ///
   /// In en, this message translates to:
-  /// **'Point the camera at a Straight Send pairing QR code'**
+  /// **'Point the camera at a PeerBolt pairing QR code'**
   String get qrPointCameraHint;
 
   /// No description provided for @trustLevelTrusted.
@@ -1344,7 +1344,7 @@ abstract class AppLocalizations {
   /// No description provided for @updateCheckUnavailableBody.
   ///
   /// In en, this message translates to:
-  /// **'Could not reach {url}. Straight Send works fully offline — try again when connected to the internet.'**
+  /// **'Could not reach {url}. PeerBolt works fully offline — try again when connected to the internet.'**
   String updateCheckUnavailableBody(String url);
 
   /// No description provided for @diagnosticsModalTitle.
@@ -1422,7 +1422,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsResetDownloads.
   ///
   /// In en, this message translates to:
-  /// **'Reset to Default Downloads/Straight Send'**
+  /// **'Reset to Default Downloads/PeerBolt'**
   String get settingsResetDownloads;
 
   /// No description provided for @settingsAllFilesAccessTitle.
@@ -1560,7 +1560,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsTraySubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Closing the window hides Straight Send to the system tray so nearby devices can keep sending files.'**
+  /// **'Closing the window hides PeerBolt to the system tray so nearby devices can keep sending files.'**
   String get settingsTraySubtitle;
 
   /// No description provided for @settingsLaunchAtLoginTitle.
@@ -1572,7 +1572,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsLaunchAtLoginSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Automatically start Straight Send when you sign in to your desktop.'**
+  /// **'Automatically start PeerBolt when you sign in to your desktop.'**
   String get settingsLaunchAtLoginSubtitle;
 
   /// No description provided for @settingsAutoClearClipboardTitle.
@@ -1614,7 +1614,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsUnredactedLogSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Includes exact file paths and IP addresses in straightsend.log (5 MB rolling cap). Keep disabled for privacy.'**
+  /// **'Includes exact file paths and IP addresses in peerbolt.log (5 MB rolling cap). Keep disabled for privacy.'**
   String get settingsUnredactedLogSubtitle;
 
   /// No description provided for @settingsAnonymousStatsTitle.
@@ -1932,7 +1932,7 @@ abstract class AppLocalizations {
   /// No description provided for @offerAllowStorageHint.
   ///
   /// In en, this message translates to:
-  /// **'Allow file access to save in Downloads/StraightSend, then tap Accept again.'**
+  /// **'Allow file access to save in Downloads/PeerBolt, then tap Accept again.'**
   String get offerAllowStorageHint;
 
   /// No description provided for @offerDeclineAndMute.
@@ -2428,11 +2428,11 @@ abstract class AppLocalizations {
   /// **'Pair Device with QR or Code'**
   String get nearbyPairDeviceTitle;
 
-  /// No description provided for @nearbyStraightSendQr.
+  /// No description provided for @nearbyPeerBoltQr.
   ///
   /// In en, this message translates to:
-  /// **'Straight Send QR'**
-  String get nearbyStraightSendQr;
+  /// **'PeerBolt QR'**
+  String get nearbyPeerBoltQr;
 
   /// No description provided for @nearbyWifiJoinQr.
   ///
@@ -2503,7 +2503,7 @@ abstract class AppLocalizations {
   /// No description provided for @nearbyUnrecognizedQr.
   ///
   /// In en, this message translates to:
-  /// **'Unrecognized QR code. Scan a Straight Send pairing QR.'**
+  /// **'Unrecognized QR code. Scan a PeerBolt pairing QR.'**
   String get nearbyUnrecognizedQr;
 
   /// No description provided for @nearbyPairingQrScannedTitle.
@@ -2611,7 +2611,7 @@ abstract class AppLocalizations {
   /// No description provided for @nearbyCodeOrIpLabel.
   ///
   /// In en, this message translates to:
-  /// **'6-digit PIN, ST- code, or ip:port'**
+  /// **'6-digit PIN, PB- code, or ip:port'**
   String get nearbyCodeOrIpLabel;
 
   /// No description provided for @nearbyCodeOrIpHint.
@@ -3241,25 +3241,25 @@ abstract class AppLocalizations {
   /// No description provided for @clipboardMediaSavedInDownloads.
   ///
   /// In en, this message translates to:
-  /// **'Saved in StraightSend'**
+  /// **'Saved in PeerBolt'**
   String get clipboardMediaSavedInDownloads;
 
   /// No description provided for @clipboardImageTempCacheNote.
   ///
   /// In en, this message translates to:
-  /// **'Cached temporarily — tap Save to keep in StraightSend.'**
+  /// **'Cached temporarily — tap Save to keep in PeerBolt.'**
   String get clipboardImageTempCacheNote;
 
   /// No description provided for @clipboardFileAlreadyInDownloads.
   ///
   /// In en, this message translates to:
-  /// **'Saved directly in StraightSend.'**
+  /// **'Saved directly in PeerBolt.'**
   String get clipboardFileAlreadyInDownloads;
 
   /// No description provided for @clipboardMediaSavedCount.
   ///
   /// In en, this message translates to:
-  /// **'Saved {count, plural, =1{1 item} other{{count} items}} to StraightSend'**
+  /// **'Saved {count, plural, =1{1 item} other{{count} items}} to PeerBolt'**
   String clipboardMediaSavedCount(int count);
 
   /// No description provided for @clipboardMediaReceivedImage.

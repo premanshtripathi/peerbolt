@@ -324,6 +324,34 @@ impl StorageProvider for ScopedStorageProvider {
                 backend_abort.abort_sink(&token_abort, keep_partial)
             });
 
+            // Preallocate full file size up front on new sinks so Android FUSE avoids
+            // out-of-order sparse-file stalls at finalize and `verify_resume_bitmap`
+            // sees the exact expected file length on resume.
+            if !resume && size > 0 {
+                use std::os::unix::io::{FromRawFd, IntoRawFd};
+                // SAFETY: Temporarily wrap `opened.fd` to preallocate, then release ownership
+                // back to `RawFdFileSink` via `into_raw_fd()` without closing.
+                let file = unsafe { File::from_raw_fd(opened.fd) };
+                let _ = fs2::FileExt::allocate(&file, size);
+                let set_res = file.set_len(size);
+                let raw_fd = file.into_raw_fd();
+                if let Err(io_err) = set_res {
+                    // Close the FD cleanly on failure.
+                    let _ = unsafe { File::from_raw_fd(raw_fd) };
+                    return Err(StorageError::Io(io_err));
+                }
+                // SAFETY: `raw_fd` is still exclusively owned and valid.
+                let sink = unsafe {
+                    crate::sink::RawFdFileSink::from_raw_fd_with_callbacks(
+                        raw_fd,
+                        durability,
+                        finalize_cb,
+                        Some(abort_cb),
+                    )
+                };
+                return Ok(Box::new(sink));
+            }
+
             // SAFETY: The backend transferred exclusive ownership of `opened.fd` via `detachFd()`.
             let sink = unsafe {
                 crate::sink::RawFdFileSink::from_raw_fd_with_callbacks(

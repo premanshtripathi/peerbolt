@@ -698,7 +698,9 @@ where
             return Err(TransferError::Wire(WireErrorCode::Protocol));
         }
 
-        // If resuming segments, pre-calculate their CVs for root calculation
+        // If resuming segments, pre-calculate their CVs in parallel with buffer reuse
+        // so large resumed transfers start streaming quickly on Android and desktop.
+        let mut resume_jobs: Vec<(u32, u32)> = Vec::new();
         for disp in &ack.dispositions {
             if let EntryDisposition::Resume { ref bitmap } = disp.disposition {
                 if let Some(entry) = entries_by_id.get(&disp.entry_id) {
@@ -709,26 +711,50 @@ where
                     };
                     for seg_idx in 0..total_segments {
                         if pb_storage::is_segment_complete(bitmap, seg_idx) {
-                            let reader = source_reader.clone();
-                            let fid = entry.id;
-                            let (cv, seg_len) = tokio::task::spawn_blocking(move || {
-                                let mut buf = Vec::new();
-                                let h = reader.read_segment(fid, seg_idx as u64, &mut buf)?;
-                                Ok::<_, TransferError>((h, buf.len() as u64))
-                            })
-                            .await
-                            .map_err(|e| TransferError::Protocol(e.to_string()))??;
-                            sender_resumed_bytes = sender_resumed_bytes.saturating_add(seg_len);
-
-                            shared_state
-                                .lock()
-                                .await
-                                .completed_segments
-                                .entry(entry.id)
-                                .or_default()
-                                .insert(seg_idx, cv);
+                            resume_jobs.push((entry.id, seg_idx));
                         }
                     }
+                }
+            }
+        }
+        if !resume_jobs.is_empty() {
+            let workers = std::thread::available_parallelism()
+                .map(|n| n.get().clamp(1, 4))
+                .unwrap_or(2)
+                .min(resume_jobs.len());
+            let jobs_arc = Arc::new(resume_jobs);
+            let next_idx = Arc::new(AtomicUsize::new(0));
+            let mut handles = Vec::with_capacity(workers);
+            for _ in 0..workers {
+                let reader = source_reader.clone();
+                let jobs = Arc::clone(&jobs_arc);
+                let cursor = Arc::clone(&next_idx);
+                handles.push(tokio::task::spawn_blocking(move || {
+                    let mut buf = Vec::with_capacity(SEGMENT_LEN as usize);
+                    let mut results: Vec<(u32, u32, [u8; 32], u64)> = Vec::new();
+                    loop {
+                        let i = cursor.fetch_add(1, Ordering::Relaxed);
+                        if i >= jobs.len() {
+                            break;
+                        }
+                        let (fid, seg_idx) = jobs[i];
+                        let h = reader.read_segment(fid, seg_idx as u64, &mut buf)?;
+                        results.push((fid, seg_idx, h, buf.len() as u64));
+                    }
+                    Ok::<_, TransferError>(results)
+                }));
+            }
+            let mut s = shared_state.lock().await;
+            for handle in handles {
+                let batch = handle
+                    .await
+                    .map_err(|e| TransferError::Protocol(e.to_string()))??;
+                for (fid, seg_idx, cv, seg_len) in batch {
+                    sender_resumed_bytes = sender_resumed_bytes.saturating_add(seg_len);
+                    s.completed_segments
+                        .entry(fid)
+                        .or_default()
+                        .insert(seg_idx, cv);
                 }
             }
         }
@@ -1401,10 +1427,23 @@ where
     }
 
     // Wait for all workers to finish while evaluating adaptive stream scaling every eval_interval
+    // and watching the control stream for immediate remote cancel / disconnect.
     while !join_set.is_empty() {
         tokio::select! {
             Some(res) = join_set.join_next() => {
                 res.map_err(|e| TransferError::Protocol(e.to_string()))??;
+            }
+            ctrl_res = control_stream.recv_frame() => {
+                match ctrl_res {
+                    Ok(None) => return Err(TransferError::SessionEnded),
+                    Ok(Some((hdr, _)))
+                        if hdr.ty == FrameType::Error || hdr.ty == FrameType::SessionEnd =>
+                    {
+                        return Err(TransferError::Cancelled);
+                    }
+                    Ok(Some(_)) => return Err(TransferError::Wire(WireErrorCode::Protocol)),
+                    Err(e) => return Err(e),
+                }
             }
             _ = wait_adaptive_tick(&mut adaptive_state) => {
                 if work_queue.is_done().await {

@@ -428,6 +428,9 @@ impl FileSink for RawFdFileSink {
         mtime_ns: Option<i64>,
         _untrusted_quarantine: bool,
     ) -> Result<PathBuf, StorageError> {
+        // Android FUSE already flushes incrementally via periodic group commits; a final
+        // synchronous fdatasync over FUSE before renameDocument/IS_PENDING=0 causes a 99-100% stall.
+        #[cfg(not(target_os = "android"))]
         if self.durability != DurabilityMode::Fast {
             self.file.sync_data()?;
         }

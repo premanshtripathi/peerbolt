@@ -75,21 +75,21 @@ void main() {
       await tester.tap(find.text('Next'));
       await tester.pumpAndSettle();
 
-      // Step 2: Notifications
+      // Step 2: Storage & Receive Folder
       expect(find.text('Quick Setup (2/4)'), findsOneWidget);
-      expect(find.text('Not allowed'), findsOneWidget);
-      await tester.tap(find.text('Allow Notifications'));
-      await tester.pumpAndSettle();
-      expect(find.text('Allowed'), findsOneWidget);
-      await tester.tap(find.text('Next'));
-      await tester.pumpAndSettle();
-
-      // Step 3: Storage & Receive Folder
-      expect(find.text('Quick Setup (3/4)'), findsOneWidget);
       await tester.tap(find.text('Allow Public Downloads Access'));
       await tester.pumpAndSettle();
       expect(find.text('Public Downloads Ready'), findsOneWidget);
       expect(find.text('/storage/emulated/0/Download/PeerBolt'), findsOneWidget);
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+
+      // Step 3: Notifications
+      expect(find.text('Quick Setup (3/4)'), findsOneWidget);
+      expect(find.text('Not allowed'), findsOneWidget);
+      await tester.tap(find.text('Allow Notifications'));
+      await tester.pumpAndSettle();
+      expect(find.text('Allowed'), findsOneWidget);
       await tester.tap(find.text('Next'));
       await tester.pumpAndSettle();
 

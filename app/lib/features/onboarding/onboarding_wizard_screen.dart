@@ -85,9 +85,11 @@ class OnboardingPlatformAdapter {
           PeerBoltPlatformChannel.isAllFilesAccessBuildEnabled(),
         ]);
         final allFilesBuild = results[5] as bool;
+        final currentDir = await PeerBoltPlatformChannel.getPublicDownloadsDir() ?? '';
+        final hasSafGrant = currentDir.trim().startsWith('content://');
         return OnboardingStatusSnapshot(
           notificationsGranted: results[0] as bool,
-          storageGranted: allFilesBuild ? (results[1] as bool) : true,
+          storageGranted: allFilesBuild ? (results[1] as bool) : hasSafGrant,
           allFilesAccessBuildEnabled: allFilesBuild,
           nearbyWifiGranted: results[2] as bool,
           batteryUnrestricted: results[3] as bool,
@@ -99,6 +101,14 @@ class OnboardingPlatformAdapter {
       requestNearbyWifi: PeerBoltPlatformChannel.requestNearbyWifiPermission,
       openBatterySettings: PeerBoltPlatformChannel.openBatteryOptimizationSettings,
       pickReceiveFolder: () async {
+        if (Platform.isAndroid) {
+          final picked = await PeerBoltPlatformChannel.pickDirectoryZeroCopy();
+          if (picked != null && picked.isNotEmpty) {
+            await onDesktopFolderPicked?.call(picked);
+            return picked;
+          }
+          return null;
+        }
         if (Platform.isMacOS) {
           final res = await PeerBoltPlatformChannel.pickDirectoryWithBookmark();
           final path = res?['path'];
@@ -158,6 +168,8 @@ class OnboardingWizardScreen extends StatefulWidget {
     required bool skipped,
   }) onComplete;
   final Future<String?> Function()? onRefreshAndroidDownloadDir;
+  final String initialLocaleCode;
+  final ValueChanged<String>? onLocaleChanged;
 
   const OnboardingWizardScreen({
     super.key,
@@ -166,6 +178,8 @@ class OnboardingWizardScreen extends StatefulWidget {
     required this.adapter,
     required this.onComplete,
     this.onRefreshAndroidDownloadDir,
+    this.initialLocaleCode = 'system',
+    this.onLocaleChanged,
   });
 
   @override
@@ -178,6 +192,7 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
     with WidgetsBindingObserver {
   late final TextEditingController _deviceNameCtrl;
   late String _downloadDir;
+  late String _selectedLocale;
   late final List<_WizardStepKind> _steps;
   int _stepIndex = 0;
   bool _finishing = false;
@@ -190,11 +205,12 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
     WidgetsBinding.instance.addObserver(this);
     _deviceNameCtrl = TextEditingController(text: widget.initialDeviceName);
     _downloadDir = widget.initialDownloadDir;
+    _selectedLocale = widget.initialLocaleCode;
     _steps = widget.adapter.isAndroid
         ? const [
             _WizardStepKind.welcome,
-            _WizardStepKind.notifications,
             _WizardStepKind.storage,
+            _WizardStepKind.notifications,
             _WizardStepKind.networkAndPower,
           ]
         : const [
@@ -299,6 +315,60 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
     );
   }
 
+  Widget _buildStepHeader(
+    BuildContext context, {
+    required IconData icon,
+    required String title,
+    String? subtitle,
+    Widget? trailingChip,
+  }) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: theme.colorScheme.primaryContainer,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(icon, size: 24, color: theme.colorScheme.onPrimaryContainer),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    title,
+                    style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
+                  ),
+                  if (trailingChip != null) trailingChip,
+                ],
+              ),
+            ),
+          ],
+        ),
+        if (subtitle != null && subtitle.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Text(
+            subtitle,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+              height: 1.4,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
   Widget _buildStepContent(BuildContext context, _WizardStepKind kind) {
     final theme = Theme.of(context);
     final l10n = context.l10n;
@@ -343,6 +413,30 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
               ),
             ),
             const SizedBox(height: 16),
+            if (widget.onLocaleChanged != null) ...[
+              Text(
+                l10n.settingsLanguageTitle,
+                style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: SegmentedButton<String>(
+                  segments: [
+                    ButtonSegment<String>(value: 'system', label: Text(l10n.settingsLanguageSystem)),
+                    ButtonSegment<String>(value: 'en', label: Text(l10n.settingsLanguageEnglish)),
+                    ButtonSegment<String>(value: 'hi', label: Text(l10n.settingsLanguageHindi)),
+                  ],
+                  selected: {_selectedLocale},
+                  onSelectionChanged: (selection) {
+                    final next = selection.first;
+                    setState(() => _selectedLocale = next);
+                    widget.onLocaleChanged?.call(next);
+                  },
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(12),
@@ -368,27 +462,16 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Wrap(
-              spacing: 10,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Icon(Icons.notifications_active_outlined, size: 32, color: theme.colorScheme.primary),
-                Text(
-                  l10n.onboardingNotificationsTitle,
-                  style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
-                ),
-                _statusChip(
-                  granted: _status.notificationsGranted,
-                  grantedLabel: l10n.onboardingStatusAllowed,
-                  pendingLabel: l10n.onboardingStatusNotAllowed,
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Text(
-              l10n.onboardingNotificationsBody,
-              style: const TextStyle(fontSize: 14),
+            _buildStepHeader(
+              context,
+              icon: Icons.notifications_active_outlined,
+              title: l10n.onboardingNotificationsTitle,
+              subtitle: l10n.onboardingNotificationsBody,
+              trailingChip: _statusChip(
+                granted: _status.notificationsGranted,
+                grantedLabel: l10n.onboardingStatusAllowed,
+                pendingLabel: l10n.onboardingStatusNotAllowed,
+              ),
             ),
             const SizedBox(height: 18),
             Card(
@@ -432,30 +515,20 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Wrap(
-              spacing: 10,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Icon(Icons.folder_outlined, size: 32, color: theme.colorScheme.primary),
-                Text(
-                  l10n.onboardingStorageTitle,
-                  style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
-                ),
-                if (widget.adapter.isAndroid)
-                  _statusChip(
-                    granted: _status.storageGranted,
-                    grantedLabel: l10n.onboardingStatusPublicDownloads,
-                    pendingLabel: l10n.onboardingStatusAppFallback,
-                  ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Text(
-              widget.adapter.isAndroid
+            _buildStepHeader(
+              context,
+              icon: Icons.folder_outlined,
+              title: l10n.onboardingStorageTitle,
+              subtitle: widget.adapter.isAndroid
                   ? l10n.onboardingStorageAndroidBody
                   : l10n.onboardingStorageDesktopBody,
-              style: const TextStyle(fontSize: 14),
+              trailingChip: widget.adapter.isAndroid
+                  ? _statusChip(
+                      granted: _status.storageGranted,
+                      grantedLabel: l10n.onboardingStatusPublicDownloads,
+                      pendingLabel: l10n.onboardingStatusAppFallback,
+                    )
+                  : null,
             ),
             const SizedBox(height: 16),
             Card(
@@ -492,17 +565,33 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
                               },
                       )
                     else if (widget.adapter.isAndroid)
-                      Row(
-                        children: [
-                          const Icon(Icons.verified_user_outlined, color: Colors.green, size: 18),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'Uses Android Scoped Storage (Downloads/PeerBolt) — no broad file permission required.',
-                              style: theme.textTheme.bodySmall,
-                            ),
-                          ),
-                        ],
+                      FilledButton.icon(
+                        icon: Icon(
+                          _downloadDir.trim().startsWith('content://')
+                              ? Icons.check_circle_outline
+                              : Icons.folder_open,
+                        ),
+                        label: Text(
+                          _downloadDir.trim().startsWith('content://')
+                              ? 'Change Receive Folder'
+                              : 'Choose & Grant Receive Folder',
+                        ),
+                        onPressed: () async {
+                          final picked = await widget.adapter.pickReceiveFolder();
+                          if (picked != null && picked.isNotEmpty && mounted) {
+                            setState(() {
+                              _downloadDir = picked;
+                              _status = OnboardingStatusSnapshot(
+                                notificationsGranted: _status.notificationsGranted,
+                                storageGranted: picked.trim().startsWith('content://'),
+                                allFilesAccessBuildEnabled: _status.allFilesAccessBuildEnabled,
+                                nearbyWifiGranted: _status.nearbyWifiGranted,
+                                batteryUnrestricted: _status.batteryUnrestricted,
+                                manufacturer: _status.manufacturer,
+                              );
+                            });
+                          }
+                        },
                       )
                     else
                       OutlinedButton.icon(
@@ -526,19 +615,12 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Icon(Icons.wifi_tethering_rounded, size: 32, color: theme.colorScheme.primary),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    widget.adapter.isAndroid
-                        ? l10n.onboardingNetworkAndroidTitle
-                        : l10n.onboardingNetworkDesktopTitle,
-                    style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
-                  ),
-                ),
-              ],
+            _buildStepHeader(
+              context,
+              icon: Icons.wifi_tethering_rounded,
+              title: widget.adapter.isAndroid
+                  ? l10n.onboardingNetworkAndroidTitle
+                  : l10n.onboardingNetworkDesktopTitle,
             ),
             const SizedBox(height: 12),
             if (widget.adapter.isAndroid) ...[
@@ -720,6 +802,11 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
     final l10n = context.l10n;
     final isLastStep = _stepIndex == _steps.length - 1;
     final progress = (_stepIndex + 1) / _steps.length;
+    final needsMandatorySaf = widget.adapter.isAndroid &&
+        !_status.allFilesAccessBuildEnabled &&
+        !_downloadDir.trim().startsWith('content://');
+    final blockNextOnStorage =
+        _steps[_stepIndex] == _WizardStepKind.storage && needsMandatorySaf;
 
     return Scaffold(
       appBar: AppBar(
@@ -727,7 +814,7 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
         title: Text(l10n.quickSetupTitle(_stepIndex + 1, _steps.length)),
         actions: [
           TextButton(
-            onPressed: _finishing ? null : () => _finish(skipped: true),
+            onPressed: (_finishing || needsMandatorySaf) ? null : () => _finish(skipped: true),
             child: Text(l10n.actionSkipForNow),
           ),
         ],
@@ -768,7 +855,7 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
                         FilledButton.icon(
                           icon: Icon(isLastStep ? Icons.send_rounded : Icons.arrow_forward),
                           label: Text(isLastStep ? l10n.actionStartSending : l10n.actionNext),
-                          onPressed: _finishing ? null : _nextStep,
+                          onPressed: (_finishing || blockNextOnStorage) ? null : _nextStep,
                         ),
                       ],
                     ),

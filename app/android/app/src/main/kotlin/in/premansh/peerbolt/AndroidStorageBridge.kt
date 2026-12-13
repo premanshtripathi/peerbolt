@@ -700,6 +700,21 @@ class AndroidStorageBridge private constructor(private val appContext: Context) 
                 removePersistedPartial(rootUri, normalizedRel)
             }
 
+            // Delete any existing completed entry with the exact same RELATIVE_PATH + DISPLAY_NAME
+            // so Overwrite policy replaces in-place instead of MediaStore auto-renaming to "file (1)".
+            try {
+                val relDirSlash = if (relativePath.endsWith("/")) relativePath else "$relativePath/"
+                val sel =
+                    "${MediaStore.Downloads.DISPLAY_NAME} = ? AND (${MediaStore.Downloads.RELATIVE_PATH} = ? OR ${MediaStore.Downloads.RELATIVE_PATH} = ?) AND ${MediaStore.Downloads.IS_PENDING} = 0"
+                resolver.delete(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    sel,
+                    arrayOf(fileName, relDirSlash, relativePath),
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "Overwrite cleanup for $relativePath/$fileName failed: ${e.message}")
+            }
+
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, fileName)
                 put(MediaStore.Downloads.RELATIVE_PATH, relativePath)
@@ -814,6 +829,18 @@ class AndroidStorageBridge private constructor(private val appContext: Context) 
         }
 
         if (docUri == null) {
+            // If overwriting an existing completed SAF document with the same name, remove it first.
+            val existingCompletedId = findChildDocumentId(treeUri, parentDocId, fileName)
+            if (existingCompletedId != null) {
+                try {
+                    DocumentsContract.deleteDocument(
+                        resolver,
+                        DocumentsContract.buildDocumentUriUsingTree(treeUri, existingCompletedId),
+                    )
+                } catch (e: Exception) {
+                    Log.w(TAG, "SAF overwrite cleanup for $fileName failed: ${e.message}")
+                }
+            }
             val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
             docUri = DocumentsContract.createDocument(
                 resolver,

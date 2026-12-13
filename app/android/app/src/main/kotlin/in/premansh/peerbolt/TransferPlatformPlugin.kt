@@ -1721,6 +1721,13 @@ class TransferPlatformPlugin :
                     Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
                     Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
             )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val initialUri = DocumentsContract.buildDocumentUri(
+                    "com.android.externalstorage.documents",
+                    "primary:Download/PeerBolt",
+                )
+                putExtra(DocumentsContract.EXTRA_INITIAL_URI, initialUri)
+            }
         }
         act.startActivityForResult(intent, 9003)
     }

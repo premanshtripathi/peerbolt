@@ -377,7 +377,7 @@ abstract class AppLocalizations {
   /// No description provided for @onboardingStorageAndroidBody.
   ///
   /// In en, this message translates to:
-  /// **'Grant storage access so received files save directly to Downloads/PeerBolt and appear immediately in Files & Gallery. If you skip this, files still save safely in app storage.'**
+  /// **'Choose a receive folder so PeerBolt can save, overwrite, and list all files cleanly. Android blocks selecting Internal Storage root or the root Download folder — select a subfolder such as Download/PeerBolt (create it if needed).'**
   String get onboardingStorageAndroidBody;
 
   /// No description provided for @onboardingStorageDesktopBody.
@@ -395,13 +395,13 @@ abstract class AppLocalizations {
   /// No description provided for @onboardingStatusPublicDownloads.
   ///
   /// In en, this message translates to:
-  /// **'Public Downloads'**
+  /// **'Folder Ready'**
   String get onboardingStatusPublicDownloads;
 
   /// No description provided for @onboardingStatusAppFallback.
   ///
   /// In en, this message translates to:
-  /// **'App Fallback'**
+  /// **'Required'**
   String get onboardingStatusAppFallback;
 
   /// No description provided for @onboardingStorageAllow.

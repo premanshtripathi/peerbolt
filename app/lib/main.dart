@@ -1050,6 +1050,8 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
     if (engineInitialized && !appSettings.onboardingCompleted) {
       return OnboardingWizardScreen(
         initialDeviceName: appSettings.deviceName,
+      initialLocaleCode: ref.read(appSettingsProvider).localeCode,
+      onLocaleChanged: (code) => ref.read(appSettingsProvider.notifier).update(localeCode: code),
         initialDownloadDir: appSettings.downloadDir,
         adapter: OnboardingPlatformAdapter.live(
           onDesktopFolderPicked: (path, {bookmark}) async {

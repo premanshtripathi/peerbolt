@@ -49,7 +49,8 @@ void main() {
         requestStorage: () async => false,
         requestNearbyWifi: () async => true,
         openBatterySettings: () async => true,
-        pickReceiveFolder: () async => null,
+        pickReceiveFolder: () async =>
+            'content://com.android.externalstorage.documents/tree/primary%3ADownload%2FPeerBolt',
         checkWindowsFirewall: () async => true,
       );
 
@@ -65,17 +66,28 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Advance to Step 3 (Storage)
-      await tester.tap(find.text('Next'));
-      await tester.pumpAndSettle();
+      // Advance to Step 2 (Storage)
       await tester.tap(find.text('Next'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Quick Setup (3/4)'), findsOneWidget);
-      expect(find.byIcon(Icons.verified_user_outlined), findsOneWidget);
-      expect(find.textContaining('Scoped Storage'), findsOneWidget);
+      expect(find.text('Quick Setup (2/4)'), findsOneWidget);
+      expect(find.text('Choose & Grant Receive Folder'), findsOneWidget);
       expect(find.text('Allow Public Downloads Access'), findsNothing);
       expect(find.text('Public Downloads Ready'), findsNothing);
+
+      // Next is blocked until a SAF folder is granted
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+      expect(find.text('Quick Setup (2/4)'), findsOneWidget);
+
+      // Grant SAF folder -> unlocks Next
+      await tester.tap(find.text('Choose & Grant Receive Folder'));
+      await tester.pumpAndSettle();
+      expect(find.text('Change Receive Folder'), findsOneWidget);
+
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+      expect(find.text('Quick Setup (3/4)'), findsOneWidget);
     });
   });
 }

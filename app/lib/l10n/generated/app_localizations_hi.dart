@@ -167,7 +167,7 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get onboardingStorageAndroidBody =>
-      'स्टोरेज अनुमति दें ताकि प्राप्त फ़ाइलें सीधे Downloads/PeerBolt में सहेजी जाएं और फ़ाइल्स व गैलरी में तुरंत दिखें। छोड़ने पर फ़ाइलें सुरक्षित रूप से ऐप स्टोरेज में सहेजी जाएंगी।';
+      'फ़ाइलों को सहेजने, ओवरराइट करने और सूचीबद्ध करने के लिए एक रिसीव फ़ोल्डर चुनें। Android मुख्य स्टोरेज या मुख्य Download फ़ोल्डर चुनने की अनुमति नहीं देता — Download/PeerBolt जैसा कोई सब-फ़ोल्डर चुनें (आवश्यक हो तो नया बनाएं)।';
 
   @override
   String get onboardingStorageDesktopBody =>
@@ -177,10 +177,10 @@ class AppLocalizationsHi extends AppLocalizations {
   String get onboardingCurrentReceiveFolder => 'वर्तमान रिसीव फ़ोल्डर';
 
   @override
-  String get onboardingStatusPublicDownloads => 'पब्लिक डाउनलोड्स';
+  String get onboardingStatusPublicDownloads => 'फ़ोल्डर तैयार';
 
   @override
-  String get onboardingStatusAppFallback => 'ऐप फ़ॉलबैक';
+  String get onboardingStatusAppFallback => 'आवश्यक';
 
   @override
   String get onboardingStorageAllow => 'पब्लिक डाउनलोड्स की अनुमति दें';

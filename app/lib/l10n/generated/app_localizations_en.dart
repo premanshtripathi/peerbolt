@@ -167,7 +167,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get onboardingStorageAndroidBody =>
-      'Grant storage access so received files save directly to Downloads/PeerBolt and appear immediately in Files & Gallery. If you skip this, files still save safely in app storage.';
+      'Choose a receive folder so PeerBolt can save, overwrite, and list all files cleanly. Android blocks selecting Internal Storage root or the root Download folder — select a subfolder such as Download/PeerBolt (create it if needed).';
 
   @override
   String get onboardingStorageDesktopBody =>
@@ -177,10 +177,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get onboardingCurrentReceiveFolder => 'Current Receive Folder';
 
   @override
-  String get onboardingStatusPublicDownloads => 'Public Downloads';
+  String get onboardingStatusPublicDownloads => 'Folder Ready';
 
   @override
-  String get onboardingStatusAppFallback => 'App Fallback';
+  String get onboardingStatusAppFallback => 'Required';
 
   @override
   String get onboardingStorageAllow => 'Allow Public Downloads Access';

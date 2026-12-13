@@ -1861,8 +1861,14 @@ class PeerBoltEngineService {
     }
 
     if (downloadDir != null && downloadDir.trim().isNotEmpty) {
-      final cleanDir = normalizeDirPath(downloadDir);
-      await Directory(cleanDir).create(recursive: true);
+      final rawDir = downloadDir.trim();
+      final String cleanDir;
+      if (isAndroidScopedStorageUri(rawDir)) {
+        cleanDir = rawDir;
+      } else {
+        cleanDir = normalizeDirPath(rawDir);
+        await Directory(cleanDir).create(recursive: true);
+      }
       if (cleanDir != _activeDownloadDir) {
         _activeDownloadDir = cleanDir;
         needsEngineRestart = true;

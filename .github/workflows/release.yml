@@ -206,8 +206,12 @@ jobs:
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item -Recurse -Force "app\build\windows\x64\runner\Release\*" $stage
           Copy-Item -Force "core\target\release\peerbolt_ffi.dll" $stage
-          Copy-Item -Force "core\target\release\peerbolt.exe" (Join-Path $stage "peerbolt.exe")
+          Copy-Item -Force "core\target\release\peerbolt.exe" (Join-Path $stage "peerbolt-cli.exe")
           Copy-Item -Force "tools\packaging\windows\setup_firewall.bat" $stage
+          foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")) {
+            $sysDll = Join-Path $env:SystemRoot "System32\$dll"
+            if (Test-Path $sysDll) { Copy-Item -Force $sysDll $stage }
+          }
           Compress-Archive -Path "$stage\*" -DestinationPath "release-artifacts\peerbolt-windows-x64.zip" -Force
 
       - name: Upload Windows Artifact

@@ -1036,8 +1036,10 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       for (UINT i = 0; i < count; ++i) {
         UINT len = DragQueryFileW(hdrop, i, nullptr, 0);
         if (len > 0) {
-          std::wstring buf(len, L'\0');
-          if (DragQueryFileW(hdrop, i, buf.data(), len + 1) > 0) {
+          std::wstring buf(len + 1, L'\0');
+          UINT written = DragQueryFileW(hdrop, i, buf.data(), len + 1);
+          if (written > 0) {
+            buf.resize(written);
             std::string utf8 = WideToUtf8(buf);
             if (!utf8.empty()) {
               paths.push_back(flutter::EncodableValue(utf8));

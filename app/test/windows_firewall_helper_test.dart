@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:peerbolt/core/windows_firewall_helper.dart';
@@ -81,15 +82,17 @@ void main() {
       expect(status, WindowsFirewallStatus.blocked);
     });
 
-    test('manualNetshCommand includes all normative ports and avoids &&', () {
+    test('manualNetshCommand includes all normative ports, profile=any, link-local scopes, and avoids &&', () {
       const cmd = WindowsFirewallHelper.manualNetshCommand;
       expect(cmd, contains('41330-41349'));
       expect(cmd, contains('41318'));
       expect(cmd, contains('5353'));
+      expect(cmd, contains('profile=any'));
+      expect(cmd, contains('remoteip=LocalSubnet,169.254.0.0/16,fe80::/10'));
       expect(cmd, isNot(contains('&&')));
     });
 
-    test('addFirewallRulesElevated invokes powershell with -EncodedCommand', () async {
+    test('addFirewallRulesElevated invokes powershell with -EncodedCommand and scoped profile=any rules', () async {
       String? capturedExe;
       List<String>? capturedArgs;
       final ok = await WindowsFirewallHelper.addFirewallRulesElevated(
@@ -103,6 +106,23 @@ void main() {
       expect(ok, isTrue);
       expect(capturedExe, 'powershell');
       expect(capturedArgs, contains('-EncodedCommand'));
+
+      String decodeUtf16LeBase64(String b64) {
+        final raw = base64Decode(b64);
+        final units = List<int>.generate(
+          raw.length ~/ 2,
+          (i) => raw[i * 2] | (raw[i * 2 + 1] << 8),
+        );
+        return String.fromCharCodes(units);
+      }
+
+      final launcher = decodeUtf16LeBase64(capturedArgs!.last);
+      final match = RegExp(r'-EncodedCommand ([A-Za-z0-9+/=]+)').firstMatch(launcher);
+      expect(match, isNotNull);
+      final elevated = decodeUtf16LeBase64(match!.group(1)!);
+      expect(elevated, contains('netsh advfirewall firewall delete rule name="${WindowsFirewallHelper.tcpRuleName}"'));
+      expect(elevated, contains('profile=any'));
+      expect(elevated, contains('remoteip=LocalSubnet,169.254.0.0/16,fe80::/10'));
     });
   });
 }

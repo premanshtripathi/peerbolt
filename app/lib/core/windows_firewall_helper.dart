@@ -26,18 +26,29 @@ class WindowsFirewallHelper {
   static const String udpDiscoveryRuleName = 'PeerBolt UDP Discovery (41318)';
   static const String mdnsRuleName = 'PeerBolt mDNS (5353)';
 
+  static const List<String> _ruleNames = [
+    tcpRuleName,
+    udpDiscoveryRuleName,
+    mdnsRuleName,
+  ];
+
+  // Scope to local subnet and link-local ranges (APIPA 169.254.0.0/16 & fe80::/10)
+  // across `profile=any` so routerless direct Ethernet cables (classified by Windows
+  // as Public / Unidentified network) work out of the box alongside Private LANs.
+  static const String _scopedRemoteIps = 'LocalSubnet,169.254.0.0/16,fe80::/10';
+
   static const List<String> _netshRuleCommands = [
-    'netsh advfirewall firewall add rule name="$tcpRuleName" dir=in action=allow protocol=TCP localport=41330-41349 profile=private,domain',
-    'netsh advfirewall firewall add rule name="$udpDiscoveryRuleName" dir=in action=allow protocol=UDP localport=41318 profile=private,domain',
-    'netsh advfirewall firewall add rule name="$mdnsRuleName" dir=in action=allow protocol=UDP localport=5353 profile=private,domain',
+    'netsh advfirewall firewall add rule name="$tcpRuleName" dir=in action=allow protocol=TCP localport=41330-41349 remoteip=$_scopedRemoteIps profile=any enable=yes',
+    'netsh advfirewall firewall add rule name="$udpDiscoveryRuleName" dir=in action=allow protocol=UDP localport=41318 remoteip=$_scopedRemoteIps profile=any enable=yes',
+    'netsh advfirewall firewall add rule name="$mdnsRuleName" dir=in action=allow protocol=UDP localport=5353 remoteip=$_scopedRemoteIps profile=any enable=yes',
   ];
 
   /// Copyable elevated prompt commands (newline-separated for PowerShell 5.1,
   /// PowerShell 7, and Command Prompt compatibility).
   static const String manualNetshCommand =
-      'netsh advfirewall firewall add rule name="$tcpRuleName" dir=in action=allow protocol=TCP localport=41330-41349 profile=private,domain\n'
-      'netsh advfirewall firewall add rule name="$udpDiscoveryRuleName" dir=in action=allow protocol=UDP localport=41318 profile=private,domain\n'
-      'netsh advfirewall firewall add rule name="$mdnsRuleName" dir=in action=allow protocol=UDP localport=5353 profile=private,domain';
+      'netsh advfirewall firewall add rule name="$tcpRuleName" dir=in action=allow protocol=TCP localport=41330-41349 remoteip=$_scopedRemoteIps profile=any enable=yes\n'
+      'netsh advfirewall firewall add rule name="$udpDiscoveryRuleName" dir=in action=allow protocol=UDP localport=41318 remoteip=$_scopedRemoteIps profile=any enable=yes\n'
+      'netsh advfirewall firewall add rule name="$mdnsRuleName" dir=in action=allow protocol=UDP localport=5353 remoteip=$_scopedRemoteIps profile=any enable=yes';
 
   static Future<ProcessResult> _defaultRunner(
     String executable,
@@ -189,9 +200,13 @@ class WindowsFirewallHelper {
     if (!isWin) return false;
 
     final runner = runProcess ?? _defaultRunner;
-    final elevatedBody = _netshRuleCommands
+    final clearExisting = _ruleNames
+        .map((n) => 'netsh advfirewall firewall delete rule name="$n" *>\$null')
+        .join('\n');
+    final addRules = _netshRuleCommands
         .map((cmd) => '$cmd\nif (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }')
         .join('\n');
+    final elevatedBody = '$clearExisting\n$addRules';
     final encodedBody = encodePowerShellCommand(elevatedBody);
     final launcherScript =
         "\$p = Start-Process -FilePath powershell.exe -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile -NonInteractive -EncodedCommand $encodedBody'\n"

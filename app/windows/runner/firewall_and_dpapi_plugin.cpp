@@ -13,6 +13,7 @@
 #include <sstream>
 #include <iomanip>
 #include <cstring>
+#include <cwchar>
 
 #pragma comment(lib, "crypt32.lib")
 #pragma comment(lib, "ole32.lib")
@@ -150,6 +151,116 @@ void SetTransferPowerLock(bool enable) {
 
 // MARK: - Windows Firewall Verification & Elevated Setup (§8.3 & Appendix C.4)
 
+namespace {
+
+bool HasValidInboundAllowRule(
+    INetFwRules* rules,
+    const wchar_t* rule_name,
+    LONG expected_protocol,
+    const wchar_t* required_port_substr) {
+    if (!rules || !rule_name || !required_port_substr) return false;
+    BSTR bname = SysAllocString(rule_name);
+    if (!bname) return false;
+
+    INetFwRule* rule = nullptr;
+    HRESULT hr = rules->Item(bname, &rule);
+    SysFreeString(bname);
+    if (FAILED(hr) || !rule) return false;
+
+    bool valid = false;
+    VARIANT_BOOL enabled = VARIANT_FALSE;
+    NET_FW_ACTION action = NET_FW_ACTION_BLOCK;
+    NET_FW_RULE_DIR dir = NET_FW_RULE_DIR_OUT;
+    LONG proto = 0;
+    long profiles = 0;
+    BSTR local_ports = nullptr;
+
+    if (SUCCEEDED(rule->get_Enabled(&enabled)) && enabled == VARIANT_TRUE &&
+        SUCCEEDED(rule->get_Action(&action)) && action == NET_FW_ACTION_ALLOW &&
+        SUCCEEDED(rule->get_Direction(&dir)) && dir == NET_FW_RULE_DIR_IN &&
+        SUCCEEDED(rule->get_Protocol(&proto)) && proto == expected_protocol &&
+        SUCCEEDED(rule->get_Profiles(&profiles)) &&
+        ((profiles & (NET_FW_PROFILE2_PRIVATE | NET_FW_PROFILE2_PUBLIC)) ==
+         (NET_FW_PROFILE2_PRIVATE | NET_FW_PROFILE2_PUBLIC)) &&
+        SUCCEEDED(rule->get_LocalPorts(&local_ports)) && local_ports != nullptr) {
+        valid = (wcsstr(local_ports, required_port_substr) != nullptr) ||
+                (wcscmp(local_ports, L"*") == 0);
+    }
+
+    if (local_ports) SysFreeString(local_ports);
+    rule->Release();
+    return valid;
+}
+
+void RemoveFirewallRulesByName(INetFwRules* rules, const wchar_t* rule_name) {
+    if (!rules || !rule_name) return;
+    BSTR bname = SysAllocString(rule_name);
+    if (!bname) return;
+
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        INetFwRule* existing = nullptr;
+        if (FAILED(rules->Item(bname, &existing)) || !existing) break;
+        existing->Release();
+        if (FAILED(rules->Remove(bname))) break;
+    }
+    SysFreeString(bname);
+}
+
+bool AddSingleFirewallRule(
+    INetFwRules* rules,
+    const wchar_t* rule_name,
+    const wchar_t* desc,
+    const std::wstring& exe_path,
+    LONG protocol,
+    const wchar_t* ports,
+    const wchar_t* remote_ips) {
+    if (!rules) return false;
+    RemoveFirewallRulesByName(rules, rule_name);
+
+    INetFwRule* fw_rule = nullptr;
+    HRESULT hr = CoCreateInstance(
+        __uuidof(NetFwRule),
+        nullptr,
+        CLSCTX_INPROC_SERVER,
+        __uuidof(INetFwRule),
+        reinterpret_cast<void**>(&fw_rule));
+    if (FAILED(hr) || !fw_rule) return false;
+
+    BSTR bname = SysAllocString(rule_name);
+    BSTR bdesc = SysAllocString(desc);
+    BSTR bprog = SysAllocString(exe_path.c_str());
+    BSTR bports = SysAllocString(ports);
+    BSTR bremote = SysAllocString(remote_ips);
+
+    bool added = false;
+    if (bname && bdesc && bprog && bports && bremote) {
+        fw_rule->put_Name(bname);
+        fw_rule->put_Description(bdesc);
+        if (!exe_path.empty()) {
+            fw_rule->put_ApplicationName(bprog);
+        }
+        fw_rule->put_Protocol(protocol);
+        fw_rule->put_LocalPorts(bports);
+        fw_rule->put_RemoteAddresses(bremote);
+        fw_rule->put_Direction(NET_FW_RULE_DIR_IN);
+        fw_rule->put_Action(NET_FW_ACTION_ALLOW);
+        fw_rule->put_Profiles(NET_FW_PROFILE2_ALL);
+        fw_rule->put_Enabled(VARIANT_TRUE);
+
+        added = SUCCEEDED(rules->Add(fw_rule));
+    }
+
+    if (bname) SysFreeString(bname);
+    if (bdesc) SysFreeString(bdesc);
+    if (bprog) SysFreeString(bprog);
+    if (bports) SysFreeString(bports);
+    if (bremote) SysFreeString(bremote);
+    fw_rule->Release();
+    return added;
+}
+
+} // namespace
+
 bool CheckFirewallRulesExist() {
     HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     bool co_initialized = SUCCEEDED(hr);
@@ -176,19 +287,18 @@ bool CheckFirewallRulesExist() {
         return false;
     }
 
-    // Probe if rule "PeerBolt TCP" exists
-    INetFwRule* rule = nullptr;
-    BSTR rule_name = SysAllocString(L"PeerBolt TCP");
-    hr = rules->Item(rule_name, &rule);
-    SysFreeString(rule_name);
+    const bool has_helper_rules =
+        HasValidInboundAllowRule(rules, L"PeerBolt TCP (41330-41349)", NET_FW_IP_PROTOCOL_TCP, L"41330") &&
+        HasValidInboundAllowRule(rules, L"PeerBolt UDP Discovery (41318)", NET_FW_IP_PROTOCOL_UDP, L"41318");
+    const bool has_com_or_bat_rules =
+        HasValidInboundAllowRule(rules, L"PeerBolt TCP", NET_FW_IP_PROTOCOL_TCP, L"41330") &&
+        HasValidInboundAllowRule(rules, L"PeerBolt UDP", NET_FW_IP_PROTOCOL_UDP, L"41318");
 
-    bool rule_exists = SUCCEEDED(hr) && rule != nullptr;
-    if (rule) rule->Release();
     rules->Release();
     fw_policy->Release();
     if (co_initialized) CoUninitialize();
 
-    return rule_exists;
+    return has_helper_rules || has_com_or_bat_rules;
 }
 
 bool AddScopedFirewallRulesCom(const std::wstring& exe_path) {
@@ -217,73 +327,29 @@ bool AddScopedFirewallRulesCom(const std::wstring& exe_path) {
         return false;
     }
 
-    // 1. Add TCP rule: 53330, LocalSubnet,169.254.0.0/16,fe80::/10
-    INetFwRule* tcp_rule = nullptr;
-    hr = CoCreateInstance(__uuidof(NetFwRule), nullptr, CLSCTX_INPROC_SERVER, __uuidof(INetFwRule), reinterpret_cast<void**>(&tcp_rule));
-    if (SUCCEEDED(hr) && tcp_rule) {
-        BSTR name = SysAllocString(L"PeerBolt TCP");
-        BSTR desc = SysAllocString(L"PeerBolt direct device-to-device transfer");
-        BSTR prog = SysAllocString(exe_path.c_str());
-        BSTR ports = SysAllocString(L"53330");
-        BSTR remote_ips = SysAllocString(L"LocalSubnet,169.254.0.0/16,fe80::/10");
+    const bool tcp_ok = AddSingleFirewallRule(
+        rules,
+        L"PeerBolt TCP",
+        L"PeerBolt direct device-to-device transfer",
+        exe_path,
+        NET_FW_IP_PROTOCOL_TCP,
+        L"41330-41349",
+        L"LocalSubnet,169.254.0.0/16,fe80::/10");
 
-        tcp_rule->put_Name(name);
-        tcp_rule->put_Description(desc);
-        tcp_rule->put_ApplicationName(prog);
-        tcp_rule->put_Protocol(NET_FW_IP_PROTOCOL_TCP);
-        tcp_rule->put_LocalPorts(ports);
-        tcp_rule->put_RemoteAddresses(remote_ips);
-        tcp_rule->put_Direction(NET_FW_RULE_DIR_IN);
-        tcp_rule->put_Action(NET_FW_ACTION_ALLOW);
-        tcp_rule->put_Profiles(NET_FW_PROFILE2_ALL);
-        tcp_rule->put_Enabled(VARIANT_TRUE);
-
-        rules->Add(tcp_rule);
-
-        SysFreeString(name);
-        SysFreeString(desc);
-        SysFreeString(prog);
-        SysFreeString(ports);
-        SysFreeString(remote_ips);
-        tcp_rule->Release();
-    }
-
-    // 2. Add UDP rule: 5353, 53318, LocalSubnet,169.254.0.0/16,fe80::/10
-    INetFwRule* udp_rule = nullptr;
-    hr = CoCreateInstance(__uuidof(NetFwRule), nullptr, CLSCTX_INPROC_SERVER, __uuidof(INetFwRule), reinterpret_cast<void**>(&udp_rule));
-    if (SUCCEEDED(hr) && udp_rule) {
-        BSTR name = SysAllocString(L"PeerBolt UDP");
-        BSTR desc = SysAllocString(L"PeerBolt discovery beacons and mDNS");
-        BSTR prog = SysAllocString(exe_path.c_str());
-        BSTR ports = SysAllocString(L"5353,53318");
-        BSTR remote_ips = SysAllocString(L"LocalSubnet,169.254.0.0/16,fe80::/10");
-
-        udp_rule->put_Name(name);
-        udp_rule->put_Description(desc);
-        udp_rule->put_ApplicationName(prog);
-        udp_rule->put_Protocol(NET_FW_IP_PROTOCOL_UDP);
-        udp_rule->put_LocalPorts(ports);
-        udp_rule->put_RemoteAddresses(remote_ips);
-        udp_rule->put_Direction(NET_FW_RULE_DIR_IN);
-        udp_rule->put_Action(NET_FW_ACTION_ALLOW);
-        udp_rule->put_Profiles(NET_FW_PROFILE2_ALL);
-        udp_rule->put_Enabled(VARIANT_TRUE);
-
-        rules->Add(udp_rule);
-
-        SysFreeString(name);
-        SysFreeString(desc);
-        SysFreeString(prog);
-        SysFreeString(ports);
-        SysFreeString(remote_ips);
-        udp_rule->Release();
-    }
+    const bool udp_ok = AddSingleFirewallRule(
+        rules,
+        L"PeerBolt UDP",
+        L"PeerBolt discovery beacons and mDNS",
+        exe_path,
+        NET_FW_IP_PROTOCOL_UDP,
+        L"5353,41318",
+        L"LocalSubnet,169.254.0.0/16,fe80::/10");
 
     rules->Release();
     fw_policy->Release();
     if (co_initialized) CoUninitialize();
 
-    return true;
+    return tcp_ok && udp_ok;
 }
 
 bool LaunchElevatedFirewallSetup(const std::wstring& bat_path) {

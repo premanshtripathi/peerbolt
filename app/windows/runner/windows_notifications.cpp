@@ -15,6 +15,7 @@
 #include <wrl/event.h>
 #pragma warning(pop)
 
+#include <charconv>
 #include <cwchar>
 #include <mutex>
 #include <unordered_map>
@@ -87,7 +88,7 @@ class ScopedHString {
 void RegisterAumidInRegistry() {
   HKEY hkey = nullptr;
   const std::wstring subkey =
-      std::wstring(L"Software\Classes\AppUserModelId\") + kAppUserModelId;
+      std::wstring(L"Software\\Classes\\AppUserModelId\\") + kAppUserModelId;
   if (RegCreateKeyExW(HKEY_CURRENT_USER, subkey.c_str(), 0, nullptr, 0,
                       KEY_WRITE, nullptr, &hkey, nullptr) != ERROR_SUCCESS) {
     return;
@@ -148,6 +149,17 @@ void EnsureStartMenuShortcut() {
   }
 }
 
+bool TryParseInt(const std::string& raw, int& out) {
+  if (raw.empty()) return false;
+  int parsed = 0;
+  const char* begin = raw.data();
+  const char* end = begin + raw.size();
+  const auto res = std::from_chars(begin, end, parsed);
+  if (res.ec != std::errc{} || res.ptr != end) return false;
+  out = parsed;
+  return true;
+}
+
 void ParseToastArgs(const std::string& raw,
                     std::string& action_id,
                     int& session,
@@ -162,9 +174,9 @@ void ParseToastArgs(const std::string& raw,
       if (!part.empty()) action_id = part;
       first = false;
     } else if (part.rfind("session=", 0) == 0) {
-      try { session = std::stoi(part.substr(8)); } catch (...) {}
+      TryParseInt(part.substr(8), session);
     } else if (part.rfind("id=", 0) == 0) {
-      try { notif_id = std::stoi(part.substr(3)); } catch (...) {}
+      TryParseInt(part.substr(3), notif_id);
     }
     if (bar == std::string::npos) break;
     pos = bar + 1;
@@ -355,6 +367,7 @@ bool WindowsNotificationManager::ShowToast(
 }
 
 void WindowsNotificationManager::DismissToast(int notif_id) {
+  if (!impl_) return;
   using ABI::Windows::UI::Notifications::IToastNotificationHistory;
   using ABI::Windows::UI::Notifications::IToastNotificationManagerStatics2;
   using Microsoft::WRL::ComPtr;

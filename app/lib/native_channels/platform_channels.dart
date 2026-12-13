@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import '../core/share_intent_model.dart';
 import '../core/link_intelligence.dart';
+import '../core/windows_firewall_helper.dart';
 
 /// Dart wrapper over native platform method channel (`in.premansh.peerbolt/native`)
 /// per §3.6, §8.1, §8.2, §8.3, and Phase 5 (#29, #30).
@@ -1110,10 +1111,22 @@ class PeerBoltPlatformChannel {
   // --- Windows Channels (§8.3 & Appendix C.4) ---
 
   /// Probes and configures Windows Defender Firewall scoped rules.
+  ///
+  /// Tries the native COM rule check/install first, falling back on Windows to
+  /// an elevated UAC `netsh` pass when running under a standard user account.
   static Future<bool> checkAndFixFirewallRules() async {
     try {
       final res = await _channel.invokeMethod<bool>('checkAndFixFirewallRules');
-      return res ?? false;
+      if (res == true) return true;
+      if (!Platform.isWindows) return false;
+      if (await WindowsFirewallHelper.checkStatus() ==
+          WindowsFirewallStatus.allowed) {
+        return true;
+      }
+      final added = await WindowsFirewallHelper.addFirewallRulesElevated();
+      if (!added) return false;
+      return await WindowsFirewallHelper.checkStatus() ==
+          WindowsFirewallStatus.allowed;
     } catch (_) {
       return false;
     }

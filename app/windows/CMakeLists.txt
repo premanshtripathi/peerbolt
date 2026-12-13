@@ -107,8 +107,7 @@ install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   CONFIGURATIONS Profile;Release
   COMPONENT Runtime)
 
-# Bundle PeerBolt Rust FFI DLL next to the executable
+# Bundle PeerBolt Rust FFI DLL next to the executable (OPTIONAL so clean UI-only
+# configures still succeed, while late Rust builds are picked up without touching CMakeLists.txt)
 set(PB_FFI_LIB "${CMAKE_CURRENT_SOURCE_DIR}/../../core/target/release/peerbolt_ffi.dll")
-if(EXISTS "${PB_FFI_LIB}")
-  install(FILES "${PB_FFI_LIB}" DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)
-endif()
+install(FILES "${PB_FFI_LIB}" DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime OPTIONAL)

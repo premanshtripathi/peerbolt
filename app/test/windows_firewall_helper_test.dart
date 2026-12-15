@@ -140,5 +140,53 @@ void main() {
       );
       expect(status, WindowsFirewallStatus.missing);
     });
+
+    test('checkStatus reports blocked when an explicit exe Inbound Block rule overrides allowed port rules', () async {
+      final status = await WindowsFirewallHelper.checkStatus(
+        isWindowsOverride: true,
+        executablePathOverride: r'C:\Users\test\peerbolt.exe',
+        runProcess: (exe, args) async {
+          if (exe == 'powershell') {
+            return ProcessResult(0, 0, 'BLOCKED\n', '');
+          }
+          return ProcessResult(
+            0,
+            0,
+            'Rule Name: PeerBolt TCP (41330-41349)\nEnabled: Yes\nProfiles: Domain,Private,Public\nAction: Allow\n',
+            '',
+          );
+        },
+      );
+      expect(status, WindowsFirewallStatus.blocked);
+    });
+
+    test('addFirewallRulesElevated clears explicit Inbound Block rules for the current exe', () async {
+      List<String>? capturedArgs;
+      final ok = await WindowsFirewallHelper.addFirewallRulesElevated(
+        isWindowsOverride: true,
+        executablePathOverride: r'C:\Users\test\peerbolt.exe',
+        runProcess: (exe, args) async {
+          capturedArgs = args;
+          return ProcessResult(0, 0, '', '');
+        },
+      );
+      expect(ok, isTrue);
+
+      String decodeUtf16LeBase64(String b64) {
+        final raw = base64Decode(b64);
+        final units = List<int>.generate(
+          raw.length ~/ 2,
+          (i) => raw[i * 2] | (raw[i * 2 + 1] << 8),
+        );
+        return String.fromCharCodes(units);
+      }
+
+      final launcher = decodeUtf16LeBase64(capturedArgs!.last);
+      final match = RegExp(r'-EncodedCommand ([A-Za-z0-9+/=]+)').firstMatch(launcher);
+      expect(match, isNotNull);
+      final elevated = decodeUtf16LeBase64(match!.group(1)!);
+      expect(elevated, contains('Remove-NetFirewallRule'));
+      expect(elevated, contains(r'C:\Users\test\peerbolt.exe'));
+    });
   });
 }

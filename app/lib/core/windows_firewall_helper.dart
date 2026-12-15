@@ -102,16 +102,18 @@ class WindowsFirewallHelper {
           udpStatus == WindowsFirewallStatus.blocked) {
         return WindowsFirewallStatus.blocked;
       }
+
+      final exePath = executablePathOverride ?? Platform.resolvedExecutable;
+      final appRuleStatus = await _checkExecutableRule(runner, exePath);
+      if (appRuleStatus == WindowsFirewallStatus.blocked) {
+        return WindowsFirewallStatus.blocked;
+      }
       if (tcpStatus == WindowsFirewallStatus.allowed &&
           udpStatus == WindowsFirewallStatus.allowed) {
         return WindowsFirewallStatus.allowed;
       }
-
-      final exePath = executablePathOverride ?? Platform.resolvedExecutable;
-      final appRuleStatus = await _checkExecutableRule(runner, exePath);
-      if (appRuleStatus == WindowsFirewallStatus.allowed ||
-          appRuleStatus == WindowsFirewallStatus.blocked) {
-        return appRuleStatus;
+      if (appRuleStatus == WindowsFirewallStatus.allowed) {
+        return WindowsFirewallStatus.allowed;
       }
 
       if (tcpStatus == WindowsFirewallStatus.missing ||
@@ -135,10 +137,10 @@ class WindowsFirewallHelper {
     final escapedPath = exePath.replaceAll("'", "''");
     final script =
         "\$exe = [Environment]::ExpandEnvironmentVariables('$escapedPath')\n"
-        r"$rules = Get-NetFirewallApplicationFilter | Where-Object { $_.Program -and ([Environment]::ExpandEnvironmentVariables($_.Program) -ieq $exe) } | Get-NetFirewallRule | Where-Object { $_.Direction -eq 'Inbound' -and $_.Enabled -eq 'True' -and ($_.Profile -match 'Private|Domain|Any') }"
+        r"$rules = Get-NetFirewallApplicationFilter | Where-Object { $_.Program -and ([Environment]::ExpandEnvironmentVariables($_.Program) -ieq $exe) } | Get-NetFirewallRule | Where-Object { $_.Direction -eq 'Inbound' -and $_.Enabled -eq 'True' }"
         '\n'
         r"if ($rules | Where-Object { $_.Action -eq 'Block' }) { Write-Output 'BLOCKED' } "
-        r"elseif ($rules | Where-Object { $_.Action -eq 'Allow' }) { Write-Output 'ALLOWED' } "
+        r"elseif ($rules | Where-Object { $_.Action -eq 'Allow' -and ($_.Profile -match 'Private|Domain|Any') }) { Write-Output 'ALLOWED' } "
         r"else { Write-Output 'MISSING' }";
 
     try {
@@ -204,18 +206,25 @@ class WindowsFirewallHelper {
   static Future<bool> addFirewallRulesElevated({
     FirewallProcessRunner? runProcess,
     bool? isWindowsOverride,
+    String? executablePathOverride,
   }) async {
     final isWin = isWindowsOverride ?? Platform.isWindows;
     if (!isWin) return false;
 
     final runner = runProcess ?? _defaultRunner;
+    final exePath = (executablePathOverride ?? Platform.resolvedExecutable).trim();
+    final clearExeBlocks = exePath.isEmpty
+        ? ''
+        : "\$exe = [Environment]::ExpandEnvironmentVariables('${exePath.replaceAll("'", "''")}')\n"
+            r"Get-NetFirewallApplicationFilter | Where-Object { $_.Program -and ([Environment]::ExpandEnvironmentVariables($_.Program) -ieq $exe) } | Get-NetFirewallRule | Where-Object { $_.Direction -eq 'Inbound' -and $_.Action -eq 'Block' } | Remove-NetFirewallRule -ErrorAction SilentlyContinue"
+            '\n';
     final clearExisting = _ruleNames
         .map((n) => 'netsh advfirewall firewall delete rule name="$n" *>\$null')
         .join('\n');
     final addRules = _netshRuleCommands
         .map((cmd) => '$cmd\nif (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }')
         .join('\n');
-    final elevatedBody = '$clearExisting\n$addRules';
+    final elevatedBody = '$clearExeBlocks$clearExisting\n$addRules';
     final encodedBody = encodePowerShellCommand(elevatedBody);
     final launcherScript =
         "\$p = Start-Process -FilePath powershell.exe -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile -NonInteractive -EncodedCommand $encodedBody'\n"

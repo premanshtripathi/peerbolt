@@ -1127,6 +1127,7 @@ impl FfiEngine {
             })?;
             let journal_path =
                 pb_core::engine::resolve_journal_path(dest_path, &self.data_dir.join("journals"));
+            #[cfg_attr(not(unix), allow(unused_variables))]
             let journal_state = if journal_path.exists() {
                 Journal::replay(&journal_path).ok()
             } else {
@@ -1147,6 +1148,7 @@ impl FfiEngine {
                     } else {
                         bytes_total.div_ceil(SEGMENT_LEN) as u32
                     };
+                    #[cfg_attr(not(unix), allow(unused_mut))]
                     let mut completed_segments = 0;
                     let mut file_key_hex = String::new();
 

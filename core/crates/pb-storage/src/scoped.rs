@@ -5,7 +5,9 @@
 //! detached file descriptors wrapped in [`crate::sink::RawFdFileSink`].
 
 use std::fs::File;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(any(unix, test))]
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, RwLock};
 
 use pb_proto::messages::FsCaps;

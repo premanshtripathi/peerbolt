@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import '../bridge_generated/models.dart';
+import 'visibility_policy.dart';
 import '../bridge_generated/pb_ffi_bindings.dart';
 import '../native_channels/platform_channels.dart';
 import '../features/transfers/transfer_history_model.dart';
@@ -361,6 +362,8 @@ class PeerBoltEngineService {
     _tickerTimer = null;
     _clipboardSweepTimer?.cancel();
     _clipboardSweepTimer = null;
+    _visibilityRevertTimer?.cancel();
+    _visibilityRevertTimer = null;
     _ifaceWatchTimer?.cancel();
     _ifaceWatchTimer = null;
     if (_initialized) {
@@ -586,11 +589,19 @@ class PeerBoltEngineService {
     }
     return result;
   }
-  FfiVisibilityMode _activeVisibility = FfiVisibilityMode.everyone;
+  FfiVisibilityMode _activeVisibility = FfiVisibilityMode.contacts;
   FfiVisibilityMode get activeVisibility => _activeVisibility;
+  Timer? _visibilityRevertTimer;
+  int? _everyoneExpiresAtMs;
+  int _visibilitySecondsRemaining = 0;
+  int get visibilitySecondsRemaining => _visibilitySecondsRemaining;
   final StreamController<FfiVisibilityMode> _visibilityController =
       StreamController<FfiVisibilityMode>.broadcast();
   Stream<FfiVisibilityMode> get visibilityStream => _visibilityController.stream;
+  final StreamController<int> _visibilityCountdownController =
+      StreamController<int>.broadcast();
+  Stream<int> get visibilityCountdownStream =>
+      _visibilityCountdownController.stream;
   String _androidThermalStatus = 'none';
   Timer? _androidThermalTimer;
   Timer? _clipboardSweepTimer;
@@ -1375,6 +1386,9 @@ class PeerBoltEngineService {
         'onboardingCompleted': _onboardingCompleted,
         'localeCode': _localeCode,
         'visibility': _activeVisibility.toJson(),
+        if (_activeVisibility == FfiVisibilityMode.everyone &&
+            _everyoneExpiresAtMs != null)
+          'visibilityExpiresAtMs': _everyoneExpiresAtMs,
       });
       await _settingsFile.writeAsString(payload, flush: true);
     } catch (e) {
@@ -1805,9 +1819,16 @@ class PeerBoltEngineService {
     _localeCode = (saved['localeCode'] as String?)?.trim().isNotEmpty == true
         ? (saved['localeCode'] as String).trim()
         : 'system';
-    if (saved['visibility'] != null) {
-      _activeVisibility = FfiVisibilityMode.fromJson(saved['visibility']);
-      _visibilityController.add(_activeVisibility);
+    final resolvedVis = VisibilityPolicy.resolveInitial(saved);
+    _activeVisibility = resolvedVis.mode;
+    _everyoneExpiresAtMs = resolvedVis.expiresAtMs;
+    _visibilitySecondsRemaining = resolvedVis.remainingSecs;
+    _visibilityController.add(_activeVisibility);
+    _visibilityCountdownController.add(_visibilitySecondsRemaining);
+    if (_activeVisibility == FfiVisibilityMode.everyone &&
+        _visibilitySecondsRemaining > 0 &&
+        _everyoneExpiresAtMs != null) {
+      _armEveryoneRevertTimer();
     }
 
     if (Platform.isAndroid) {
@@ -3149,10 +3170,60 @@ class PeerBoltEngineService {
     }
   }
 
+  void _armEveryoneRevertTimer() {
+    _visibilityRevertTimer?.cancel();
+    _visibilityRevertTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (_activeVisibility != FfiVisibilityMode.everyone ||
+          _everyoneExpiresAtMs == null) {
+        timer.cancel();
+        _visibilityRevertTimer = null;
+        return;
+      }
+      final remaining = VisibilityPolicy.remainingSeconds(_everyoneExpiresAtMs!);
+      if (remaining <= 0) {
+        timer.cancel();
+        _visibilityRevertTimer = null;
+        if (_initialized) {
+          setVisibility(FfiVisibilityMode.contacts);
+        } else {
+          _activeVisibility = FfiVisibilityMode.contacts;
+          _everyoneExpiresAtMs = null;
+          _visibilitySecondsRemaining = 0;
+          _visibilityController.add(FfiVisibilityMode.contacts);
+          _visibilityCountdownController.add(0);
+        }
+        return;
+      }
+      if (remaining != _visibilitySecondsRemaining) {
+        _visibilitySecondsRemaining = remaining;
+        _visibilityCountdownController.add(remaining);
+      }
+    });
+  }
+
   void setVisibility(FfiVisibilityMode mode, {int durationSecs = 0}) {
+    _visibilityRevertTimer?.cancel();
+    _visibilityRevertTimer = null;
     _activeVisibility = mode;
+    if (mode == FfiVisibilityMode.everyone) {
+      final effectiveSecs = durationSecs > 0
+          ? durationSecs
+          : VisibilityPolicy.defaultEveryoneDurationSecs;
+      _everyoneExpiresAtMs =
+          DateTime.now().toUtc().millisecondsSinceEpoch + effectiveSecs * 1000;
+      _visibilitySecondsRemaining = effectiveSecs;
+      _armEveryoneRevertTimer();
+    } else {
+      _everyoneExpiresAtMs = null;
+      _visibilitySecondsRemaining = 0;
+    }
     _visibilityController.add(mode);
-    _bindings.setVisibility(mode, durationSecs: durationSecs);
+    _visibilityCountdownController.add(_visibilitySecondsRemaining);
+    if (_initialized) {
+      // EngineController owns the 10-minute auto-revert to Trusted Only (§4.3 / §10.2)
+      // so Rust's timer does not race into Hidden.
+      _bindings.setVisibility(mode, durationSecs: 0);
+    }
     if (Platform.isAndroid && _activeTransferSessions.isEmpty) {
       if (mode == FfiVisibilityMode.hidden) {
         unawaited(PeerBoltPlatformChannel.stopForegroundTransferService());

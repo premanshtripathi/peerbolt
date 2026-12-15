@@ -32,11 +32,11 @@ class NearbyScreen extends ConsumerStatefulWidget {
 }
 
 class _NearbyScreenState extends ConsumerState<NearbyScreen> {
-  FfiVisibilityMode _visibility = FfiVisibilityMode.everyone;
-  FfiVisibilityMode _lastVisibleMode = FfiVisibilityMode.everyone;
-  Timer? _visibilityRevertTimer;
+  FfiVisibilityMode _visibility = FfiVisibilityMode.contacts;
+  FfiVisibilityMode _lastVisibleMode = FfiVisibilityMode.contacts;
   int _visibilitySecondsRemaining = 0;
   StreamSubscription<FfiVisibilityMode>? _visibilitySub;
+  StreamSubscription<int>? _visibilityCountdownSub;
   WindowsFirewallStatus _windowsFirewallStatus = WindowsFirewallStatus.notApplicable;
   bool _dismissedFirewallBanner = false;
   bool _applyingFirewallRules = false;
@@ -46,28 +46,36 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     super.initState();
     final initialEngine = ref.read(engineServiceProvider);
     _visibility = initialEngine.activeVisibility;
+    _visibilitySecondsRemaining = initialEngine.visibilitySecondsRemaining;
     if (_visibility != FfiVisibilityMode.hidden) {
       _lastVisibleMode = _visibility;
     }
     _visibilitySub = initialEngine.visibilityStream.listen((mode) {
-      if (!mounted || _visibility == mode) return;
+      if (!mounted) return;
+      final remaining = initialEngine.visibilitySecondsRemaining;
+      if (_visibility == mode && _visibilitySecondsRemaining == remaining) return;
       setState(() {
         _visibility = mode;
+        _visibilitySecondsRemaining = remaining;
         if (mode != FfiVisibilityMode.hidden) {
           _lastVisibleMode = mode;
         }
-        if (mode != FfiVisibilityMode.everyone) {
-          _visibilityRevertTimer?.cancel();
-          _visibilityRevertTimer = null;
-          _visibilitySecondsRemaining = 0;
-        }
+      });
+    });
+    _visibilityCountdownSub = initialEngine.visibilityCountdownStream.listen((secs) {
+      if (!mounted || _visibilitySecondsRemaining == secs) return;
+      setState(() {
+        _visibilitySecondsRemaining = secs;
       });
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final eng = ref.read(engineServiceProvider);
-      if (mounted && _visibility != eng.activeVisibility) {
+      if (mounted &&
+          (_visibility != eng.activeVisibility ||
+              _visibilitySecondsRemaining != eng.visibilitySecondsRemaining)) {
         setState(() {
           _visibility = eng.activeVisibility;
+          _visibilitySecondsRemaining = eng.visibilitySecondsRemaining;
           if (_visibility != FfiVisibilityMode.hidden) {
             _lastVisibleMode = _visibility;
           }
@@ -107,46 +115,21 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
   }
 
   void _setVisibility(FfiVisibilityMode mode) {
+    final engine = ref.read(engineServiceProvider);
+    engine.setVisibility(mode);
     setState(() {
       if (mode != FfiVisibilityMode.hidden) {
         _lastVisibleMode = mode;
       }
-      _visibility = mode;
-      _visibilityRevertTimer?.cancel();
-      _visibilityRevertTimer = null;
-      _visibilitySecondsRemaining = 0;
+      _visibility = engine.activeVisibility;
+      _visibilitySecondsRemaining = engine.visibilitySecondsRemaining;
     });
-
-    final engine = ref.read(engineServiceProvider);
-
-    if (mode == FfiVisibilityMode.everyone) {
-      // 10-minute auto-revert to Trusted Only (§10.2); Flutter owns the countdown
-      // so the Rust timer does not race and switch to Hidden at t=600s.
-      _visibilitySecondsRemaining = 600;
-      engine.setVisibility(mode, durationSecs: 0);
-      _visibilityRevertTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-        if (!mounted) {
-          timer.cancel();
-          return;
-        }
-        setState(() {
-          _visibilitySecondsRemaining--;
-          if (_visibilitySecondsRemaining <= 0) {
-            timer.cancel();
-            _visibility = FfiVisibilityMode.contacts;
-            engine.setVisibility(FfiVisibilityMode.contacts);
-          }
-        });
-      });
-    } else {
-      engine.setVisibility(mode);
-    }
   }
 
   @override
   void dispose() {
     _visibilitySub?.cancel();
-    _visibilityRevertTimer?.cancel();
+    _visibilityCountdownSub?.cancel();
     super.dispose();
   }
 

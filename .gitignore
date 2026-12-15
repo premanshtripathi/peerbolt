@@ -11,3 +11,56 @@ app/android/app/src/main/jniLibs/
 improvement-suggestions.md
 dist/
 fuzz/target/
+
+# Auto-generated desktop Flutter plugin registrants
+app/linux/flutter/generated_plugin_registrant.cc
+app/linux/flutter/generated_plugin_registrant.h
+app/linux/flutter/generated_plugins.cmake
+app/windows/flutter/generated_plugin_registrant.cc
+app/windows/flutter/generated_plugin_registrant.h
+app/windows/flutter/generated_plugins.cmake
+
+# OS & editor junk / git bundles
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+*~
+*.bundle
+
+# Dart / Flutter misc
+app/.pub/
+app/.packages
+app/coverage/
+
+# Linux & Windows Flutter ephemeral
+app/linux/flutter/ephemeral/
+app/windows/flutter/ephemeral/
+
+# macOS & iOS generated / Xcode / CocoaPods
+app/macos/Flutter/ephemeral/
+app/macos/Flutter/GeneratedPluginRegistrant.swift
+app/macos/Pods/
+app/macos/.symlinks/
+app/macos/**/xcuserdata/
+app/ios/Flutter/ephemeral/
+app/ios/Flutter/Generated.xcconfig
+app/ios/Flutter/flutter_export_environment.sh
+app/ios/Flutter/App.framework
+app/ios/Flutter/Flutter.framework
+app/ios/Flutter/Flutter.podspec
+app/ios/Runner/GeneratedPluginRegistrant.*
+app/ios/Pods/
+app/ios/.symlinks/
+app/ios/**/xcuserdata/
+
+# Android Gradle / NDK / signing secrets / generated plugin registrant
+app/android/.gradle/
+app/android/.cxx/
+app/android/captures/
+app/android/key.properties
+app/android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java
+*.jks
+*.keystore

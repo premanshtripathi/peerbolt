@@ -1119,10 +1119,6 @@ class PeerBoltPlatformChannel {
       final res = await _channel.invokeMethod<bool>('checkAndFixFirewallRules');
       if (res == true) return true;
       if (!Platform.isWindows) return false;
-      if (await WindowsFirewallHelper.checkStatus() ==
-          WindowsFirewallStatus.allowed) {
-        return true;
-      }
       final added = await WindowsFirewallHelper.addFirewallRulesElevated();
       if (!added) return false;
       return await WindowsFirewallHelper.checkStatus() ==

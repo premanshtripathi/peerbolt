@@ -174,6 +174,7 @@ bool HasValidInboundAllowRule(
     LONG proto = 0;
     long profiles = 0;
     BSTR local_ports = nullptr;
+    BSTR app_name = nullptr;
 
     if (SUCCEEDED(rule->get_Enabled(&enabled)) && enabled == VARIANT_TRUE &&
         SUCCEEDED(rule->get_Action(&action)) && action == NET_FW_ACTION_ALLOW &&
@@ -183,10 +184,21 @@ bool HasValidInboundAllowRule(
         ((profiles & (NET_FW_PROFILE2_PRIVATE | NET_FW_PROFILE2_PUBLIC)) ==
          (NET_FW_PROFILE2_PRIVATE | NET_FW_PROFILE2_PUBLIC)) &&
         SUCCEEDED(rule->get_LocalPorts(&local_ports)) && local_ports != nullptr) {
-        valid = (wcsstr(local_ports, required_port_substr) != nullptr) ||
-                (wcscmp(local_ports, L"*") == 0);
+        bool app_matches = true;
+        if (SUCCEEDED(rule->get_ApplicationName(&app_name)) &&
+            app_name != nullptr && app_name[0] != L'\0') {
+            wchar_t current_exe[MAX_PATH] = {};
+            DWORD exe_len = GetModuleFileNameW(nullptr, current_exe, MAX_PATH);
+            if (exe_len > 0 && exe_len < MAX_PATH) {
+                app_matches = (_wcsicmp(app_name, current_exe) == 0);
+            }
+        }
+        valid = app_matches &&
+                ((wcsstr(local_ports, required_port_substr) != nullptr) ||
+                 (wcscmp(local_ports, L"*") == 0));
     }
 
+    if (app_name) SysFreeString(app_name);
     if (local_ports) SysFreeString(local_ports);
     rule->Release();
     return valid;

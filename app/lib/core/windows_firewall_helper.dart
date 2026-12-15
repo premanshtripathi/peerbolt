@@ -185,6 +185,15 @@ class WindowsFirewallHelper {
       return WindowsFirewallStatus.blocked;
     }
     if (hasEnabledYes && hasActionAllow) {
+      final profileMatch = RegExp(
+        r'profiles?\s*:\s*([^\r\n]+)',
+        caseSensitive: false,
+      ).firstMatch(stdoutText);
+      if (profileMatch != null &&
+          !RegExp(r'\b(public|any)\b', caseSensitive: false)
+              .hasMatch(profileMatch.group(1)!)) {
+        return WindowsFirewallStatus.missing;
+      }
       return WindowsFirewallStatus.allowed;
     }
     return WindowsFirewallStatus.unknown;

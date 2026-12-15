@@ -124,5 +124,21 @@ void main() {
       expect(elevated, contains('profile=any'));
       expect(elevated, contains('remoteip=LocalSubnet,169.254.0.0/16,fe80::/10'));
     });
+
+    test('checkStatus treats stale Domain,Private-only rules as missing so Public/direct-cable upgrades run', () async {
+      final status = await WindowsFirewallHelper.checkStatus(
+        isWindowsOverride: true,
+        executablePathOverride: '',
+        runProcess: (exe, args) async {
+          return ProcessResult(
+            0,
+            0,
+            'Rule Name: PeerBolt TCP (41330-41349)\nEnabled: Yes\nProfiles: Domain,Private\nAction: Allow\n',
+            '',
+          );
+        },
+      );
+      expect(status, WindowsFirewallStatus.missing);
+    });
   });
 }

@@ -170,7 +170,7 @@ bool HasValidInboundAllowRule(
     bool valid = false;
     VARIANT_BOOL enabled = VARIANT_FALSE;
     NET_FW_ACTION action = NET_FW_ACTION_BLOCK;
-    NET_FW_RULE_DIR dir = NET_FW_RULE_DIR_OUT;
+    NET_FW_RULE_DIRECTION dir = NET_FW_RULE_DIR_OUT;
     LONG proto = 0;
     long profiles = 0;
     BSTR local_ports = nullptr;

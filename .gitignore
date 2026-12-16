@@ -64,3 +64,6 @@ app/android/key.properties
 app/android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java
 *.jks
 *.keystore
+
+# Local reference directory
+/old/

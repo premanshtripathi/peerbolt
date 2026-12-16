@@ -205,6 +205,7 @@ proptest! {
                 [0x77u8; 16],
                 rx_tel,
                 pb_transfer::pipeline::ReceiverConfig {
+            untrusted_quarantine: false,
                     collision_policy: pb_proto::CollisionPolicy::AutoRename,
                     reserve_bytes: 1024,
                     durability: pb_storage::sink::DurabilityMode::Fast,

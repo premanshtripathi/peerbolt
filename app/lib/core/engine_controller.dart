@@ -1294,6 +1294,12 @@ class PeerBoltEngineService {
       _androidThermalStatus == 'critical' ||
       _androidThermalStatus == 'emergency' ||
       _androidThermalStatus == 'shutdown';
+  String get localPeerIdHex => _localPeerIdHex ?? '';
+  static String formatShortPeerId(String peerIdHex) {
+    final clean = peerIdHex.trim().toUpperCase();
+    if (clean.length <= 8) return clean;
+    return '${clean.substring(0, 4)}-${clean.substring(4, 8)}';
+  }
   bool get hardwareKeyWrapActive =>
       _identityKeyHex != null && _identityKeyHex!.length == 64;
   bool get hasWrappedIdentityKeyFile =>
@@ -1453,7 +1459,10 @@ class PeerBoltEngineService {
       bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
 
   Future<String?> _loadOrCreateHardwareWrappedIdentityKey() async {
-    if (!Platform.isMacOS && !Platform.isAndroid && !Platform.isWindows) {
+    if (!Platform.isMacOS &&
+        !Platform.isAndroid &&
+        !Platform.isWindows &&
+        !Platform.isLinux) {
       return null;
     }
     if (_dataDir.isEmpty) return null;
@@ -1492,6 +1501,10 @@ class PeerBoltEngineService {
             }
             return unwrapped.trim().toLowerCase();
           }
+          debugPrint(
+            'Existing identity.key.wrapped could not be unwrapped by OS keyring; refusing to overwrite or downgrade to plaintext.',
+          );
+          return null;
         }
       }
 
@@ -1703,6 +1716,10 @@ class PeerBoltEngineService {
       defaultCollisionPolicy: _defaultCollisionPolicy,
       identityKeyHex: _identityKeyHex,
       localOsVersion: _localOsVersion,
+      requireWrappedIdentity: Platform.isAndroid ||
+          Platform.isWindows ||
+          Platform.isLinux ||
+          Platform.isMacOS,
     );
     final peerId = init(config: cfg);
     _resetSessionTracking();
@@ -4139,7 +4156,9 @@ class TrustedPeersNotifier extends StateNotifier<List<FfiTrustedPeer>> {
     refresh();
     _restartSub = _engine.engineRestartStream.listen((_) => refresh());
     _eventSub = _engine.eventsStream.listen((ev) {
-      if (ev is PeerPairedEvent || (state.isEmpty && ev is PeerFoundEvent)) {
+      if (ev is PeerPairedEvent ||
+          ev is SessionCompletedEvent ||
+          (state.isEmpty && ev is PeerFoundEvent)) {
         refresh();
       }
     });

@@ -901,24 +901,21 @@ public class PeerBoltPlugin: NSObject, FlutterPlugin, UNUserNotificationCenterDe
         }
     }
 
-    // MARK: - Data Protection Keychain KeyWrap (§5.1, §8.4)
-    // Uses Data Protection Keychain exclusively (silent, no login-password prompts).
-    // Ad-hoc unsigned builds return errSecMissingEntitlement (-34018) and fall back
-    // cleanly to the App-Sandbox-isolated 0600 key file until signed with a Developer ID.
+    // MARK: - Keychain KeyWrap (§5.1, §8.4)
+    // Uses Data Protection Keychain on signed Apple builds, and falls back to the
+    // standard macOS Login Keychain on ad-hoc signed builds so plaintext fallback is never needed.
 
-    private func getOrCreateWrappingKey() throws -> SymmetricKey {
-        if let cached = cachedWrappingKey {
-            return cached
-        }
-
-        let query: [String: Any] = [
+    private func getOrCreateWrappingKeyInStore(useDataProtection: Bool) throws -> SymmetricKey {
+        var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: PeerBoltPlugin.keyWrapService,
             kSecAttrAccount as String: PeerBoltPlugin.keyWrapAccount,
             kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-            kSecUseDataProtectionKeychain as String: true
+            kSecMatchLimit as String: kSecMatchLimitOne
         ]
+        if useDataProtection {
+            query[kSecUseDataProtectionKeychain as String] = true
+        }
 
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
@@ -938,14 +935,16 @@ public class PeerBoltPlugin: NSObject, FlutterPlugin, UNUserNotificationCenterDe
         let newKey = SymmetricKey(size: .bits256)
         let keyData = newKey.withUnsafeBytes { Data($0) }
 
-        let addQuery: [String: Any] = [
+        var addQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: PeerBoltPlugin.keyWrapService,
             kSecAttrAccount as String: PeerBoltPlugin.keyWrapAccount,
-            kSecValueData as String: keyData,
-            kSecUseDataProtectionKeychain as String: true,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            kSecValueData as String: keyData
         ]
+        if useDataProtection {
+            addQuery[kSecUseDataProtectionKeychain as String] = true
+            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        }
 
         let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
         if addStatus == errSecDuplicateItem {
@@ -967,6 +966,17 @@ public class PeerBoltPlugin: NSObject, FlutterPlugin, UNUserNotificationCenterDe
 
         cachedWrappingKey = newKey
         return newKey
+    }
+
+    private func getOrCreateWrappingKey() throws -> SymmetricKey {
+        if let cached = cachedWrappingKey {
+            return cached
+        }
+        do {
+            return try getOrCreateWrappingKeyInStore(useDataProtection: true)
+        } catch let err as NSError where err.code == Int(errSecMissingEntitlement) {
+            return try getOrCreateWrappingKeyInStore(useDataProtection: false)
+        }
     }
 
     private func wrapIdentityKeyInternal(rawKeyHex: String, result: @escaping FlutterResult) {

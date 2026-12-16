@@ -148,6 +148,19 @@ impl FfiEngine {
             None
         };
 
+        if config.require_wrapped_identity && identity_override.is_none() {
+            return Err(FfiCoreError {
+                code: "IDENTITY_KEYWRAP_REQUIRED".into(),
+                wire_code: None,
+                retryable: false,
+                message_key: "error.keywrap.required".into(),
+                detail: Some(
+                    "OS secure key storage is required; refusing plaintext identity.key fallback"
+                        .into(),
+                ),
+            });
+        }
+
         let (identity, trust_store, trust_mac_key) =
             PeerboltEngine::load_or_create_persistent_state_with_key(&data_dir, identity_override)
                 .map_err(FfiCoreError::from)?;
@@ -411,8 +424,8 @@ impl FfiEngine {
                 tokio::select! {
                     _ = cancel_timer.changed() => {}
                     _ = tokio::time::sleep(Duration::from_secs(secs)) => {
-                        *vis_arc.lock().unwrap() = FfiVisibilityMode::Hidden;
-                        core_clone.set_incoming_visibility(IncomingVisibility::Hidden);
+                        *vis_arc.lock().unwrap() = FfiVisibilityMode::Contacts;
+                        core_clone.set_incoming_visibility(IncomingVisibility::TrustedOnly);
                         let mut guard = disc_arc.lock().await;
                         if let Some(mut disc) = guard.take() {
                             disc.shutdown();
@@ -1893,4 +1906,45 @@ pub fn set_thermal_pressure_level(level: u8) {
 #[must_use]
 pub fn verify_manifest_ed25519(pubkey_hex: &str, payload_utf8: &str, sig_b64: &str) -> bool {
     pb_crypto::verify_manifest_signature_encoded(pubkey_hex, payload_utf8, sig_b64)
+}
+
+#[cfg(test)]
+mod require_wrapped_identity_tests {
+    use super::*;
+
+    #[test]
+    fn test_require_wrapped_identity_fails_closed_without_plaintext_key() {
+        let dir = std::env::temp_dir().join(format!("peerbolt_fail_closed_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let cfg = FfiEngineConfig {
+            device_name: "FailClosedDevice".into(),
+            download_dir: dir.join("downloads").to_string_lossy().to_string(),
+            temp_dir: dir.to_string_lossy().to_string(),
+            visibility: FfiVisibilityMode::Contacts,
+            identity_key_hex: None,
+            require_wrapped_identity: true,
+            ..Default::default()
+        };
+
+        let res = {
+            let rt: &'static tokio::runtime::Runtime = Box::leak(Box::new(
+                tokio::runtime::Builder::new_multi_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap(),
+            ));
+            FfiEngine::new(rt, cfg)
+        };
+        let err = res
+            .err()
+            .expect("FfiEngine::new must fail closed when require_wrapped_identity is true");
+        assert_eq!(err.code, "IDENTITY_KEYWRAP_REQUIRED");
+        assert!(
+            !dir.join("identity.key").exists(),
+            "Refusing plaintext fallback must never write identity.key"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

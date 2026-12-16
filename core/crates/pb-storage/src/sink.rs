@@ -179,12 +179,36 @@ impl FileSink for LocalFileSink {
             let _ = filetime::set_file_times(&full_final_path, ft, ft);
         }
 
-        // 4. Mark-of-the-Web quarantine on Windows (§7.8)
+        // 4. OS quarantine tagging for untrusted senders (§7.8)
         if untrusted_quarantine {
             #[cfg(windows)]
             {
                 let zone_path = format!("{}:Zone.Identifier", full_final_path.display());
                 let _ = std::fs::write(zone_path, b"[ZoneTransfer]\r\nZoneId=3\r\n");
+            }
+            #[cfg(target_os = "macos")]
+            {
+                use std::ffi::CString;
+                use std::os::unix::ffi::OsStrExt;
+                if let Ok(c_path) = CString::new(full_final_path.as_os_str().as_bytes()) {
+                    let ts = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    let val = format!("0081;{ts:08x};PeerBolt;");
+                    let attr = b"com.apple.quarantine\0";
+                    // SAFETY: c_path and attr are NUL-terminated; val pointer/len are valid.
+                    unsafe {
+                        let _ = libc::setxattr(
+                            c_path.as_ptr(),
+                            attr.as_ptr().cast(),
+                            val.as_ptr().cast(),
+                            val.len(),
+                            0,
+                            libc::XATTR_NOFOLLOW,
+                        );
+                    }
+                }
             }
         }
 

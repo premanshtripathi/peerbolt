@@ -6,9 +6,12 @@
 
 #include "flutter/generated_plugin_registrant.h"
 #include "../linux_platform_plugin.h"
+#include <cctype>
+#include <cstdio>
 #include <cstring>
 #include <ctime>
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <string>
 #include <vector>
 
@@ -938,6 +941,219 @@ static void on_drag_data_received(GtkWidget* widget,
   gtk_drag_finish(context, success, FALSE, time);
 }
 
+
+// Dynamically loaded libsecret-1 (org.freedesktop.secrets / GNOME Keyring / KDE KWallet)
+// Zero build-time -dev header dependency; stores the 32-byte identity key inside the
+// OS-encrypted login keyring and writes only an opaque `libsecret:v1:<slot_id>` reference on disk.
+namespace {
+constexpr const char* kLibsecretPrefix = "libsecret:v1:";
+constexpr const char* kLibsecretSchemaName = "in.premansh.peerbolt.identity";
+constexpr const char* kLibsecretAppAttr = "in.premansh.peerbolt";
+constexpr const char* kLibsecretDefaultCollection = "default";
+
+using SecretSchemaPtr = void*;
+using FnSecretSchemaNew = SecretSchemaPtr (*)(const char* name, int flags, ...);
+using FnSecretSchemaUnref = void (*)(SecretSchemaPtr schema);
+using FnSecretPasswordStoreSync = gboolean (*)(const void* schema,
+                                               const char* collection,
+                                               const char* label,
+                                               const char* password,
+                                               GCancellable* cancellable,
+                                               GError** error,
+                                               ...);
+using FnSecretPasswordLookupSync = gchar* (*)(const void* schema,
+                                              GCancellable* cancellable,
+                                              GError** error,
+                                              ...);
+using FnSecretPasswordFree = void (*)(gchar* password);
+
+struct LibsecretApi {
+  void* handle = nullptr;
+  FnSecretSchemaNew schema_new = nullptr;
+  FnSecretSchemaUnref schema_unref = nullptr;
+  FnSecretPasswordStoreSync password_store_sync = nullptr;
+  FnSecretPasswordLookupSync password_lookup_sync = nullptr;
+  FnSecretPasswordFree password_free = nullptr;
+  bool attempted = false;
+  bool loaded = false;
+};
+
+static LibsecretApi g_libsecret;
+
+static bool ensure_libsecret_loaded() {
+  if (g_libsecret.attempted) return g_libsecret.loaded;
+  g_libsecret.attempted = true;
+  g_libsecret.handle = dlopen("libsecret-1.so.0", RTLD_LAZY | RTLD_LOCAL);
+  if (g_libsecret.handle == nullptr) {
+    return false;
+  }
+  g_libsecret.schema_new = reinterpret_cast<FnSecretSchemaNew>(
+      dlsym(g_libsecret.handle, "secret_schema_new"));
+  g_libsecret.schema_unref = reinterpret_cast<FnSecretSchemaUnref>(
+      dlsym(g_libsecret.handle, "secret_schema_unref"));
+  g_libsecret.password_store_sync = reinterpret_cast<FnSecretPasswordStoreSync>(
+      dlsym(g_libsecret.handle, "secret_password_store_sync"));
+  g_libsecret.password_lookup_sync = reinterpret_cast<FnSecretPasswordLookupSync>(
+      dlsym(g_libsecret.handle, "secret_password_lookup_sync"));
+  g_libsecret.password_free = reinterpret_cast<FnSecretPasswordFree>(
+      dlsym(g_libsecret.handle, "secret_password_free"));
+  g_libsecret.loaded = (g_libsecret.schema_new != nullptr &&
+                        g_libsecret.schema_unref != nullptr &&
+                        g_libsecret.password_store_sync != nullptr &&
+                        g_libsecret.password_lookup_sync != nullptr &&
+                        g_libsecret.password_free != nullptr);
+  return g_libsecret.loaded;
+}
+
+static bool is_valid_hex_of_len(const std::string& s, size_t expected_len) {
+  if (s.size() != expected_len) return false;
+  for (unsigned char c : s) {
+    if (!std::isxdigit(c)) return false;
+  }
+  return true;
+}
+
+static bool generate_random_slot_hex(std::string* out_hex) {
+  unsigned char buf[16];
+  int fd = open("/dev/urandom", O_RDONLY);
+  if (fd < 0) return false;
+  size_t total = 0;
+  while (total < sizeof(buf)) {
+    ssize_t n = read(fd, buf + total, sizeof(buf) - total);
+    if (n <= 0) {
+      close(fd);
+      return false;
+    }
+    total += static_cast<size_t>(n);
+  }
+  close(fd);
+  static const char kHex[] = "0123456789abcdef";
+  out_hex->clear();
+  out_hex->reserve(32);
+  for (unsigned char b : buf) {
+    out_hex->push_back(kHex[(b >> 4) & 0x0F]);
+    out_hex->push_back(kHex[b & 0x0F]);
+  }
+  return true;
+}
+
+static bool linux_wrap_identity_key(const std::string& raw_key_hex,
+                                    std::string* out_ref,
+                                    std::string* out_err) {
+  if (!is_valid_hex_of_len(raw_key_hex, 64)) {
+    *out_err = "Raw identity key must be 64 hex characters";
+    return false;
+  }
+  if (!ensure_libsecret_loaded()) {
+    *out_err = "libsecret-1.so.0 is not available on this Linux system";
+    return false;
+  }
+  std::string slot_hex;
+  if (!generate_random_slot_hex(&slot_hex)) {
+    *out_err = "Failed to read random slot identifier from /dev/urandom";
+    return false;
+  }
+
+  SecretSchemaPtr schema = g_libsecret.schema_new(
+      kLibsecretSchemaName,
+      0,  // SECRET_SCHEMA_NONE
+      "application", 0,  // SECRET_SCHEMA_ATTRIBUTE_STRING
+      "slot", 0,         // SECRET_SCHEMA_ATTRIBUTE_STRING
+      static_cast<const char*>(nullptr));
+  if (schema == nullptr) {
+    *out_err = "Failed to allocate libsecret schema";
+    return false;
+  }
+
+  GError* err = nullptr;
+  gboolean ok = g_libsecret.password_store_sync(
+      schema,
+      kLibsecretDefaultCollection,
+      "PeerBolt Device Identity Key",
+      raw_key_hex.c_str(),
+      nullptr,
+      &err,
+      "application", kLibsecretAppAttr,
+      "slot", slot_hex.c_str(),
+      static_cast<const char*>(nullptr));
+  g_libsecret.schema_unref(schema);
+
+  if (!ok) {
+    *out_err = (err != nullptr && err->message != nullptr)
+                   ? std::string(err->message)
+                   : "Failed to store key in org.freedesktop.secrets keyring";
+    if (err != nullptr) g_error_free(err);
+    return false;
+  }
+  if (err != nullptr) g_error_free(err);
+
+  *out_ref = std::string(kLibsecretPrefix) + slot_hex;
+  return true;
+}
+
+static bool linux_unwrap_identity_key(const std::string& wrapped_ref,
+                                      std::string* out_raw_hex,
+                                      std::string* out_err) {
+  const size_t prefix_len = std::strlen(kLibsecretPrefix);
+  if (wrapped_ref.rfind(kLibsecretPrefix, 0) != 0) {
+    *out_err = "Unsupported Linux wrapped identity format";
+    return false;
+  }
+  std::string slot_hex = wrapped_ref.substr(prefix_len);
+  if (!is_valid_hex_of_len(slot_hex, 32)) {
+    *out_err = "Invalid Linux keyring slot identifier";
+    return false;
+  }
+  if (!ensure_libsecret_loaded()) {
+    *out_err = "libsecret-1.so.0 is not available on this Linux system";
+    return false;
+  }
+
+  SecretSchemaPtr schema = g_libsecret.schema_new(
+      kLibsecretSchemaName,
+      0,
+      "application", 0,
+      "slot", 0,
+      static_cast<const char*>(nullptr));
+  if (schema == nullptr) {
+    *out_err = "Failed to allocate libsecret schema";
+    return false;
+  }
+
+  GError* err = nullptr;
+  gchar* secret = g_libsecret.password_lookup_sync(
+      schema,
+      nullptr,
+      &err,
+      "application", kLibsecretAppAttr,
+      "slot", slot_hex.c_str(),
+      static_cast<const char*>(nullptr));
+  g_libsecret.schema_unref(schema);
+
+  if (err != nullptr) {
+    *out_err = (err->message != nullptr)
+                   ? std::string(err->message)
+                   : "Failed to query org.freedesktop.secrets keyring";
+    g_error_free(err);
+    if (secret != nullptr) g_libsecret.password_free(secret);
+    return false;
+  }
+  if (secret == nullptr) {
+    *out_err = "Identity key not found in org.freedesktop.secrets keyring";
+    return false;
+  }
+
+  std::string value(secret);
+  g_libsecret.password_free(secret);
+  if (!is_valid_hex_of_len(value, 64)) {
+    *out_err = "Stored Linux keyring secret has invalid length";
+    return false;
+  }
+  *out_raw_hex = value;
+  return true;
+}
+}  // namespace
+
 static void peerbolt_method_call_cb(FlMethodChannel* channel,
                                        FlMethodCall* method_call,
                                        gpointer user_data) {
@@ -1070,6 +1286,44 @@ static void peerbolt_method_call_cb(FlMethodChannel* channel,
   } else if (strcmp(method, "readRichClipboard") == 0) {
     g_autoptr(FlValue) result = read_linux_rich_clipboard();
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+  } else if (strcmp(method, "wrapIdentityKey") == 0) {
+    FlValue* args = fl_method_call_get_args(method_call);
+    std::string raw_hex;
+    if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
+      FlValue* k_val = fl_value_lookup_string(args, "rawKeyHex");
+      if (k_val != nullptr && fl_value_get_type(k_val) == FL_VALUE_TYPE_STRING) {
+        raw_hex = fl_value_get_string(k_val);
+      }
+    }
+    std::string out_ref;
+    std::string out_err;
+    if (linux_wrap_identity_key(raw_hex, &out_ref, &out_err)) {
+      g_autoptr(FlValue) result = fl_value_new_string(out_ref.c_str());
+      response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+    } else {
+      response = FL_METHOD_RESPONSE(fl_method_error_response_new(
+          "LIBSECRET_WRAP_FAILED", out_err.c_str(), nullptr));
+    }
+  } else if (strcmp(method, "unwrapIdentityKey") == 0) {
+    FlValue* args = fl_method_call_get_args(method_call);
+    std::string wrapped;
+    if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
+      FlValue* w_val = fl_value_lookup_string(args, "wrappedHex");
+      if (w_val == nullptr) w_val = fl_value_lookup_string(args, "wrappedKeyHex");
+      if (w_val == nullptr) w_val = fl_value_lookup_string(args, "wrapped");
+      if (w_val != nullptr && fl_value_get_type(w_val) == FL_VALUE_TYPE_STRING) {
+        wrapped = fl_value_get_string(w_val);
+      }
+    }
+    std::string out_raw;
+    std::string out_err;
+    if (linux_unwrap_identity_key(wrapped, &out_raw, &out_err)) {
+      g_autoptr(FlValue) result = fl_value_new_string(out_raw.c_str());
+      response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+    } else {
+      response = FL_METHOD_RESPONSE(fl_method_error_response_new(
+          "LIBSECRET_UNWRAP_FAILED", out_err.c_str(), nullptr));
+    }
   } else {
     response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
   }

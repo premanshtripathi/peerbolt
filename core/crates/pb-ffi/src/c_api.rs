@@ -103,6 +103,8 @@ struct EngineConfigInput {
     identity_key_hex: Option<String>,
     #[serde(default)]
     local_os_version: Option<String>,
+    #[serde(default)]
+    require_wrapped_identity: bool,
 }
 
 impl From<EngineConfigInput> for FfiEngineConfig {
@@ -130,6 +132,7 @@ impl From<EngineConfigInput> for FfiEngineConfig {
             default_collision_policy: input.default_collision_policy,
             identity_key_hex: input.identity_key_hex,
             local_os_version: input.local_os_version,
+            require_wrapped_identity: input.require_wrapped_identity,
         }
     }
 }

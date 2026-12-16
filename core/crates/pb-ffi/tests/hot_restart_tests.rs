@@ -7,6 +7,7 @@ fn test_idempotent_lifecycle_and_hot_restart_safety() {
     let temp_dir2 = tempdir().expect("tempdir 2");
 
     let config1 = FfiEngineConfig {
+        require_wrapped_identity: false,
         listen_port: 0,
         device_name: "HotRestart Device 1".into(),
         device_class: "desktop".into(),
@@ -26,6 +27,7 @@ fn test_idempotent_lifecycle_and_hot_restart_safety() {
 
     // 2. Hot-restart simulation: call engine_init again with new config without explicit dispose
     let config2 = FfiEngineConfig {
+        require_wrapped_identity: false,
         listen_port: 0,
         device_name: "HotRestart Device 2".into(),
         device_class: "desktop".into(),
@@ -79,6 +81,7 @@ fn test_nested_partial_list_delete_and_journal_cleanup() {
     let engine = FfiEngine::new(
         rt,
         FfiEngineConfig {
+            require_wrapped_identity: false,
             listen_port: 0,
             device_name: "Partial Cleanup Test".into(),
             device_class: "desktop".into(),

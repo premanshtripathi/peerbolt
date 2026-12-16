@@ -351,6 +351,20 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                     ctx.l10n.nearbyPairDeviceTitle,
                     style: Theme.of(ctx).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
                   ),
+                  if (engine.localPeerIdHex.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: Theme.of(ctx).colorScheme.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        '${engine.currentSettings.deviceName} • ID ${PeerBoltEngineService.formatShortPeerId(engine.localPeerIdHex)}',
+                        style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 8),
                   Text(
                     hasLan
@@ -2171,6 +2185,11 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                     separatorBuilder: (_, __) => const Divider(height: 1),
                     itemBuilder: (ctx, idx) {
                       final peer = peers[idx];
+                      final shortPeerId = PeerBoltEngineService.formatShortPeerId(peer.peerIdHex);
+                      final hasDuplicateName = peers
+                              .where((p) => p.displayName.toLowerCase() == peer.displayName.toLowerCase())
+                              .length >
+                          1;
                       final hasStagedShare = pendingShare != null &&
                           (pendingShare.hasFiles || pendingShare.hasText);
                       final peerSemanticLabel =
@@ -2244,6 +2263,22 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                                   ),
                                   overflow: TextOverflow.ellipsis,
                                 ),
+                                if (hasDuplicateName && shortPeerId.isNotEmpty)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                    decoration: BoxDecoration(
+                                      color: Colors.blueGrey.withValues(alpha: 0.16),
+                                      borderRadius: BorderRadius.circular(5),
+                                    ),
+                                    child: Text(
+                                      '#$shortPeerId',
+                                      style: const TextStyle(
+                                        fontFamily: 'monospace',
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
                                 if (peer.isTrusted)
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
@@ -2276,6 +2311,15 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                               crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
                                 _buildLinkBadge(peer.linkClass),
+                                if (shortPeerId.isNotEmpty)
+                                  Text(
+                                    'ID $shortPeerId',
+                                    style: const TextStyle(
+                                      fontFamily: 'monospace',
+                                      fontSize: 11,
+                                      color: Colors.grey,
+                                    ),
+                                  ),
                                 if (peer.addresses.isNotEmpty)
                                   Text(
                                     peer.addresses.first,

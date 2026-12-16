@@ -263,6 +263,9 @@ pub struct FfiEngineConfig {
     /// Optional coarse local OS version string (e.g. "Android 13", "Windows 11", "Ubuntu 26.04").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_os_version: Option<String>,
+    /// When true, refuse plaintext `identity.key` fallback if `identity_key_hex` is absent.
+    #[serde(default)]
+    pub require_wrapped_identity: bool,
 }
 
 impl Default for FfiEngineConfig {
@@ -277,6 +280,7 @@ impl Default for FfiEngineConfig {
             default_collision_policy: FfiCollisionPolicy::AutoRename,
             identity_key_hex: None,
             local_os_version: None,
+            require_wrapped_identity: false,
         }
     }
 }

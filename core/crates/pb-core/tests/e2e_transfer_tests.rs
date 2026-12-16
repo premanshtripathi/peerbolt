@@ -313,22 +313,57 @@ async fn test_zero_prompt_qr_pairing_and_trusted_auto_accept() {
         .join("qr_file.txt")
         .exists());
 
-    // Peer is now recorded as Verified in TrustStore
+    // One-off SAS transfer must NOT auto-insert Peer A into persistent TrustStore
     let peer_a_id = engine_a.peer_id();
     {
         let store = engine_b.trust_store();
         let mut s = store.lock().unwrap();
-        let record = s
-            .get_mut(&peer_a_id)
-            .expect("Peer A should be in TrustStore");
-        assert_eq!(record.level, TrustLevel::Verified);
+        assert!(
+            s.get(&peer_a_id).is_none(),
+            "One-off transfer peer must not be auto-added to TrustStore"
+        );
 
-        // Promote Peer A to Trusted with an AutoAcceptPolicy (§5.6)
-        record.level = TrustLevel::Trusted;
-        record.auto_accept_policy = Some(AutoAcceptPolicy {
-            max_session_bytes: 100 * 1024 * 1024,
-            denied_extensions: vec!["exe".into()],
-            ..AutoAcceptPolicy::default()
+        // Explicitly pair/trust Peer A with an AutoAcceptPolicy (§5.6)
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        s.insert(pb_crypto::trust::PeerRecord {
+            peer_id: peer_a_id,
+            static_pub: engine_a.static_public_key(),
+            first_seen: now,
+            last_seen: now,
+            last_display_name: "SenderA".into(),
+            level: TrustLevel::Trusted,
+            auto_accept_policy: Some(AutoAcceptPolicy {
+                max_session_bytes: 100 * 1024 * 1024,
+                denied_extensions: vec!["exe".into()],
+                ..AutoAcceptPolicy::default()
+            }),
+            pair_secret: None,
+        });
+    }
+    let peer_b_id = engine_b.peer_id();
+    {
+        let store = engine_a.trust_store();
+        let mut s = store.lock().unwrap();
+        assert!(
+            s.get(&peer_b_id).is_none(),
+            "One-off QR transfer peer must not be auto-added to sender TrustStore"
+        );
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        s.insert(pb_crypto::trust::PeerRecord {
+            peer_id: peer_b_id,
+            static_pub: engine_b.static_public_key(),
+            first_seen: now,
+            last_seen: now,
+            last_display_name: "ReceiverB".into(),
+            level: TrustLevel::Trusted,
+            auto_accept_policy: None,
+            pair_secret: None,
         });
     }
 

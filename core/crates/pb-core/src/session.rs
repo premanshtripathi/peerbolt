@@ -960,25 +960,10 @@ pub async fn execute_session(
     // 3. Authentication Gate (§5.5, §5.6)
     let mut skip_sas = false;
 
-    // Case A: QR pairing
+    // Case A: QR key-pinned authentication (authenticates this session; explicit pairing promotes to Trusted)
     if let Some(ref qr) = qr_payload {
         if qr.verify_responder_key(&remote_static_pub) {
             skip_sas = true;
-            let mut store = ctx.trust_store.lock().unwrap();
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_secs();
-            store.insert(PeerRecord {
-                peer_id: remote_peer_id,
-                static_pub: remote_static_pub,
-                first_seen: now,
-                last_seen: now,
-                last_display_name: peer_name.clone(),
-                level: TrustLevel::Verified,
-                auto_accept_policy: None,
-                pair_secret: None,
-            });
         } else {
             return Err(CoreError::Auth("QR host key hash mismatch".into()));
         }
@@ -997,17 +982,6 @@ pub async fn execute_session(
             .is_ok()
         {
             skip_sas = true;
-            let mut store = ctx.trust_store.lock().unwrap();
-            store.insert(PeerRecord {
-                peer_id: remote_peer_id,
-                static_pub: remote_static_pub,
-                first_seen: now,
-                last_seen: now,
-                last_display_name: peer_name.clone(),
-                level: TrustLevel::Verified,
-                auto_accept_policy: None,
-                pair_secret: None,
-            });
         }
     }
 
@@ -1022,6 +996,18 @@ pub async fn execute_session(
         PeerVerificationResult::Known(level) => {
             if level == TrustLevel::Verified || level == TrustLevel::Trusted {
                 skip_sas = true;
+            }
+            // Sync live display name and last_seen for already-paired peers that renamed themselves.
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_secs();
+            let mut store = ctx.trust_store.lock().unwrap();
+            if let Some(rec) = store.get_mut(&remote_peer_id) {
+                rec.last_seen = now;
+                if !peer_name.trim().is_empty() && rec.last_display_name != peer_name {
+                    rec.last_display_name = peer_name.clone();
+                }
             }
             false
         }
@@ -1095,24 +1081,9 @@ pub async fn execute_session(
 
         match sas_res {
             Ok(Ok(true)) => {
-                let now = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .as_secs();
-                let mut store = ctx.trust_store.lock().unwrap();
-                if key_changed_warning {
-                    store.remove_by_display_name_except(&peer_name, &remote_peer_id);
-                }
-                store.insert(PeerRecord {
-                    peer_id: remote_peer_id,
-                    static_pub: remote_static_pub,
-                    first_seen: now,
-                    last_seen: now,
-                    last_display_name: peer_name.clone(),
-                    level: TrustLevel::Verified,
-                    auto_accept_policy: None,
-                    pair_secret: None,
-                });
+                // One-off SAS confirmation authenticates this session only; explicit pairing
+                // (`is_pair_only`) is required to add a peer to the persistent TrustStore.
+                // Existing same-name peers are never evicted automatically.
             }
             _ => {
                 // Rejected, timed out, or channel dropped: block key for 10 minutes (§5.5)
@@ -1646,12 +1617,17 @@ pub async fn execute_session(
                     .map_err(|e| CoreError::Storage(e.to_string()))?,
             ));
 
+            let untrusted_quarantine = !matches!(
+                verification,
+                PeerVerificationResult::Known(TrustLevel::Trusted)
+            );
             let receiver_config = ReceiverConfig {
                 collision_policy: default_collision_policy,
                 reserve_bytes: 100 * 1024 * 1024,
                 durability: ctx.durability,
                 abort_after_committed_segments: None,
                 offer_gate: Some(offer_gate),
+                untrusted_quarantine,
             };
 
             let receiver_adaptive = listener_extra_rx.map(|extra_data_rx| ReceiverAdaptiveHooks {

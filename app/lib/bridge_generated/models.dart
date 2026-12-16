@@ -383,6 +383,7 @@ class FfiEngineConfig {
   final FfiCollisionPolicy defaultCollisionPolicy;
   final String? identityKeyHex;
   final String? localOsVersion;
+  final bool requireWrappedIdentity;
 
   const FfiEngineConfig({
     this.listenPort = 0,
@@ -394,6 +395,7 @@ class FfiEngineConfig {
     this.defaultCollisionPolicy = FfiCollisionPolicy.autoRename,
     this.identityKeyHex,
     this.localOsVersion,
+    this.requireWrappedIdentity = false,
   });
 
   Map<String, dynamic> toJson() => {
@@ -408,6 +410,7 @@ class FfiEngineConfig {
       'identity_key_hex': identityKeyHex,
     if (localOsVersion != null && localOsVersion!.isNotEmpty)
       'local_os_version': localOsVersion,
+    if (requireWrappedIdentity) 'require_wrapped_identity': true,
   };
 
   factory FfiEngineConfig.fromJson(Map<String, dynamic> json) {
@@ -422,6 +425,7 @@ class FfiEngineConfig {
         json['default_collision_policy'],
       ),
       localOsVersion: json['local_os_version'] as String?,
+      requireWrappedIdentity: (json['require_wrapped_identity'] as bool?) ?? false,
     );
   }
 }

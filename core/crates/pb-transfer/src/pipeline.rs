@@ -445,6 +445,8 @@ pub struct ReceiverConfig {
     pub abort_after_committed_segments: Option<usize>,
     /// Optional offer authorization hook called when an OFFER frame arrives.
     pub offer_gate: Option<OfferGateCallback>,
+    /// Tag finalized files with OS quarantine metadata (Windows Zone.Identifier / macOS com.apple.quarantine).
+    pub untrusted_quarantine: bool,
 }
 
 impl std::fmt::Debug for ReceiverConfig {
@@ -458,6 +460,7 @@ impl std::fmt::Debug for ReceiverConfig {
                 &self.abort_after_committed_segments,
             )
             .field("offer_gate", &self.offer_gate.as_ref().map(|_| "<gate>"))
+            .field("untrusted_quarantine", &self.untrusted_quarantine)
             .finish()
     }
 }
@@ -470,6 +473,7 @@ impl Default for ReceiverConfig {
             durability: DurabilityMode::Safe,
             abort_after_committed_segments: None,
             offer_gate: None,
+            untrusted_quarantine: false,
         }
     }
 }
@@ -2560,6 +2564,7 @@ where
         prov: Arc<dyn StorageProvider>,
         telem: Arc<TransferTelemetry>,
         durability: DurabilityMode,
+        untrusted_quarantine: bool,
         abort_cap: Option<usize>,
         worker_err_tx: tokio::sync::mpsc::Sender<TransferError>,
         active_workers: Arc<AtomicUsize>,
@@ -2908,10 +2913,11 @@ where
 
                             // Finalize sink in spawn_blocking with durability fsync
                             let j_arc = journal.clone();
+                            let quarantine = untrusted_quarantine;
                             tokio::task::spawn_blocking(move || {
                                 let mut guard = sink_arc.blocking_write();
                                 let sink = guard.take().unwrap();
-                                sink.finalize(Some(entry.mtime_ns), false)?;
+                                sink.finalize(Some(entry.mtime_ns), quarantine)?;
 
                                 let mut j = j_arc.blocking_lock();
                                 let sync_journal = durability != DurabilityMode::Fast;
@@ -3109,7 +3115,7 @@ where
                                         durability,
                                     )?;
                                     sink.write_at(0, m_bytes)?;
-                                    sink.finalize(Some(m_entry.mtime_ns), false)?;
+                                    sink.finalize(Some(m_entry.mtime_ns), untrusted_quarantine)?;
 
                                     records.push(JournalRecord {
                                         record_type: JournalRecordType::FileDone,
@@ -3207,6 +3213,7 @@ where
             storage_provider.clone(),
             telemetry.clone(),
             durability,
+            config.untrusted_quarantine,
             config.abort_after_committed_segments,
             err_tx.clone(),
             active_workers.clone(),
@@ -3259,6 +3266,7 @@ where
                             storage_provider.clone(),
                             telemetry.clone(),
                             durability,
+            config.untrusted_quarantine,
                             config.abort_after_committed_segments,
                             err_tx.clone(),
                             active_workers.clone(),

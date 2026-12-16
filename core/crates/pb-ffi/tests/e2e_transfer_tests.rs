@@ -57,6 +57,7 @@ fn test_full_end_to_end_transfer_driven_exclusively_via_pb_ffi() {
 
     // 1. Initialize receiver engine instance via FFI
     let rx_config = FfiEngineConfig {
+        require_wrapped_identity: false,
         listen_port: 0,
         device_name: "FFI Receiver".into(),
         device_class: "desktop".into(),
@@ -87,6 +88,7 @@ fn test_full_end_to_end_transfer_driven_exclusively_via_pb_ffi() {
 
     // 3. Initialize sender engine instance via FFI
     let tx_config = FfiEngineConfig {
+        require_wrapped_identity: false,
         listen_port: 0,
         device_name: "FFI Sender".into(),
         device_class: "desktop".into(),

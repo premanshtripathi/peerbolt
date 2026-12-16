@@ -606,6 +606,36 @@ class _SettingsDiagnosticsScreenState
                   ),
                 ),
                 const Divider(height: 1),
+                Builder(
+                  builder: (context) {
+                    final peerIdHex = ref.read(engineServiceProvider).localPeerIdHex;
+                    final shortId = peerIdHex.isNotEmpty
+                        ? PeerBoltEngineService.formatShortPeerId(peerIdHex)
+                        : 'Initializing...';
+                    return ListTile(
+                      leading: const Icon(Icons.fingerprint_rounded),
+                      title: const Text('Device Peer ID'),
+                      subtitle: Text(
+                        peerIdHex.isNotEmpty ? '$shortId  ($peerIdHex)' : shortId,
+                        style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: IconButton(
+                        icon: const Icon(Icons.copy, size: 18),
+                        tooltip: 'Copy Device Peer ID',
+                        onPressed: peerIdHex.isEmpty
+                            ? null
+                            : () {
+                                Clipboard.setData(ClipboardData(text: peerIdHex));
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text('Copied Device Peer ID ($shortId)')),
+                                );
+                              },
+                      ),
+                    );
+                  },
+                ),
+                const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.folder_special_outlined),
                   title: Text(context.l10n.settingsReceiveFolderTitle),
@@ -1114,8 +1144,14 @@ class _SettingsDiagnosticsScreenState
                   subtitle: Text(
                     hwActive
                         ? context.l10n.settingsKeyWrapActive(
-                            Platform.isAndroid ? 'Android Keystore AES-256-GCM' : 'OS Keychain/DPAPI',
-                          )
+                              Platform.isAndroid
+                                  ? 'Android Keystore AES-256-GCM'
+                                  : Platform.isWindows
+                                      ? 'Windows DPAPI'
+                                      : Platform.isLinux
+                                          ? 'Linux Secret Service (libsecret)'
+                                          : 'macOS Keychain AES-256-GCM',
+                            )
                         : hasWrapped
                             ? context.l10n.settingsKeyWrapFallback
                             : context.l10n.settingsKeyWrapSoftware,

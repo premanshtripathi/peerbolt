@@ -265,6 +265,7 @@ async fn test_end_to_end_multi_connection_transfer() {
     };
 
     let receiver_cfg = ReceiverConfig {
+        untrusted_quarantine: false,
         collision_policy: CollisionPolicy::AutoRename,
         reserve_bytes: 10 * 1024 * 1024,
         durability: DurabilityMode::Safe,
@@ -361,6 +362,7 @@ async fn test_corrupted_segment_nack_and_retry() {
     };
 
     let receiver_cfg = ReceiverConfig {
+        untrusted_quarantine: false,
         collision_policy: CollisionPolicy::AutoRename,
         reserve_bytes: 10 * 1024 * 1024,
         durability: DurabilityMode::Safe,
@@ -449,6 +451,7 @@ async fn test_mid_transfer_crash_and_journal_resume() {
         let (d_send, d_recv) = create_stream_pair(2 * 1024 * 1024);
 
         let receiver_cfg = ReceiverConfig {
+            untrusted_quarantine: false,
             collision_policy: CollisionPolicy::AutoRename,
             reserve_bytes: 10 * 1024 * 1024,
             durability: DurabilityMode::Safe,
@@ -515,6 +518,7 @@ async fn test_mid_transfer_crash_and_journal_resume() {
         let (d_send, d_recv) = create_stream_pair(2 * 1024 * 1024);
 
         let receiver_cfg = ReceiverConfig {
+            untrusted_quarantine: false,
             collision_policy: CollisionPolicy::AutoRename,
             reserve_bytes: 10 * 1024 * 1024,
             durability: DurabilityMode::Safe,
@@ -654,6 +658,7 @@ async fn test_collision_policies_auto_rename_skip_overwrite_and_folder_merge() {
             sender_peer_id,
             rx_tel,
             ReceiverConfig {
+                untrusted_quarantine: false,
                 collision_policy: policy,
                 reserve_bytes: 1024 * 1024,
                 durability: DurabilityMode::Safe,
@@ -854,6 +859,7 @@ async fn test_adaptive_parallelism_scales_up_mid_transfer() {
     };
 
     let receiver_cfg = ReceiverConfig {
+        untrusted_quarantine: false,
         collision_policy: CollisionPolicy::AutoRename,
         reserve_bytes: 10 * 1024 * 1024,
         durability: DurabilityMode::Safe,
@@ -953,6 +959,7 @@ async fn test_same_transfer_case_insensitive_collision_auto_rename() {
         sender_peer_id,
         rx_tel,
         ReceiverConfig {
+            untrusted_quarantine: false,
             collision_policy: CollisionPolicy::AutoRename,
             reserve_bytes: 1024 * 1024,
             durability: DurabilityMode::Safe,
@@ -1080,6 +1087,7 @@ async fn test_preflight_margin_and_batched_nested_tree_e2_d1() {
         sender_peer_id,
         Arc::new(TransferTelemetry::new()),
         ReceiverConfig {
+            untrusted_quarantine: false,
             collision_policy: pb_proto::messages::CollisionPolicy::AutoRename,
             reserve_bytes: 100 * 1024 * 1024,
             durability: DurabilityMode::Safe,
@@ -1132,6 +1140,7 @@ async fn test_receiver_rejects_manifest_exceeding_final_offer_bytes_e2() {
         [0x77u8; 16],
         Arc::new(TransferTelemetry::new()),
         ReceiverConfig {
+            untrusted_quarantine: false,
             collision_policy: pb_proto::messages::CollisionPolicy::AutoRename,
             reserve_bytes: 100 * 1024 * 1024,
             durability: DurabilityMode::Safe,

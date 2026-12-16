@@ -1705,6 +1705,57 @@ class TransferPlatformPlugin :
         return if (release.isNotEmpty()) "Android $release" else "Android"
     }
 
+    /**
+     * Ensures `/storage/emulated/0/Download/PeerBolt` exists on disk before launching
+     * `ACTION_OPEN_DOCUMENT_TREE`. Android's DocumentsUI silently falls back to the storage
+     * root if the folder referenced by `EXTRA_INITIAL_URI` does not yet exist.
+     */
+    private fun ensureDefaultPeerBoltDownloadDir(act: Activity): Boolean {
+        return try {
+            val downloadsDir = Environment.getExternalStoragePublicDirectory(
+                Environment.DIRECTORY_DOWNLOADS
+            )
+            val peerBoltDir = File(downloadsDir, "PeerBolt")
+            if (peerBoltDir.exists() && peerBoltDir.isDirectory) {
+                return true
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = act.applicationContext.contentResolver
+                val values = ContentValues().apply {
+                    put(
+                        MediaStore.MediaColumns.DISPLAY_NAME,
+                        "peerbolt_init_${System.currentTimeMillis()}.tmp",
+                    )
+                    put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
+                    put(
+                        MediaStore.MediaColumns.RELATIVE_PATH,
+                        "${Environment.DIRECTORY_DOWNLOADS}/PeerBolt/",
+                    )
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                if (uri != null) {
+                    try {
+                        resolver.openFileDescriptor(uri, "w")?.close()
+                    } catch (_: Exception) {
+                    } finally {
+                        try {
+                            resolver.delete(uri, null, null)
+                        } catch (_: Exception) {
+                        }
+                    }
+                    return true
+                }
+                false
+            } else {
+                peerBoltDir.mkdirs() || peerBoltDir.isDirectory
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("PeerBoltPicker", "Could not pre-create Download/PeerBolt: ${e.message}")
+            false
+        }
+    }
+
     private fun pickDirectoryZeroCopyInternal(result: Result) {
         val act = activity
         if (act == null) {
@@ -1714,6 +1765,8 @@ class TransferPlatformPlugin :
         pendingDirPickResult?.success(null)
         pendingDirPickResult = result
 
+        val peerBoltDirReady = ensureDefaultPeerBoltDownloadDir(act)
+
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
             addFlags(
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or
@@ -1722,9 +1775,10 @@ class TransferPlatformPlugin :
                     Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
             )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val initialDocId = if (peerBoltDirReady) "primary:Download/PeerBolt" else "primary:Download"
                 val initialUri = DocumentsContract.buildDocumentUri(
                     "com.android.externalstorage.documents",
-                    "primary:Download/PeerBolt",
+                    initialDocId,
                 )
                 putExtra(DocumentsContract.EXTRA_INITIAL_URI, initialUri)
             }

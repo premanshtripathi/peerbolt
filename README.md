@@ -117,4 +117,6 @@ flutter test
 
 ## License
 
+Copyright (C) 2026 Premansh Tripathi
+
 PeerBolt is free software licensed under the **GNU General Public License v3.0 (`GPL-3.0-only`)**. See [`LICENSE`](LICENSE) for full legal terms and [`CLA.md`](CLA.md) for contributor licensing details.

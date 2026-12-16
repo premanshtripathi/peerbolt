@@ -28,7 +28,7 @@ You represent that:
 
 ## 5. Sign-Off & Contact
 
-By opening a pull request or submitting a patch to the Project with a  line or affirming CLA acceptance in the pull request template, You agree to the terms of this Agreement.
+By opening a pull request or submitting a patch to the Project with a `Signed-off-by:` line or affirming CLA acceptance in the pull request template, You agree to the terms of this Agreement.
 
 - **Maintainer:** Premansh Tripathi
 - **Contact:** premanshtripathi@gmail.com

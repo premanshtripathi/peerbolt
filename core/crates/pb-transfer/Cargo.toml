@@ -3,7 +3,7 @@ name = "pb-transfer"
 version = "0.0.1-dev"
 edition = "2021"
 authors = ["Peerbolt Contributors"]
-license = "GPL-3.0-only"
+license.workspace = true
 description = "Streaming manifest, pack/segment pipeline, scheduler, and encrypted framed wire transport"
 
 [dependencies]

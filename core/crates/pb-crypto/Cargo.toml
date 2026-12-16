@@ -2,6 +2,7 @@
 name = "pb-crypto"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 pb-proto = { path = "../pb-proto" }

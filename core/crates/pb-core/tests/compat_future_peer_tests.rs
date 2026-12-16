@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Forward/backward protocol compatibility tests (Phase 7 #43b: N5, N6, N7, A10).
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};

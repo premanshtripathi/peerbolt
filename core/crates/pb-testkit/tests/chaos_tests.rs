@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Chaos & Fault-Injection Tests (§11.1, §11.2).
 //!
 //! - Test 1: Generate mixed corpus (100 small files across nested folders + a 24 MiB 3-segment file),

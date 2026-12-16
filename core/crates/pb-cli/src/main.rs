@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! `pb-cli` — Command-line interface and performance benchmark harness for Peerbolt.
 //!
 //! Normative implementation of `docs/PLAN_V2.md` (§3.2, §11.1, §11.2, §12.1):

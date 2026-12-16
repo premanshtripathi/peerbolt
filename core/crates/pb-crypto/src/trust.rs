@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Peer trust store, auto-accept policies, and key-change warning detection.
 //!
 //! Normative according to `docs/PLAN_V2.md` (§5.6).

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //
 //  linux_platform_plugin.h
 //  PeerBolt Linux Native Platform Helper (§5.1, §8.5 & Appendix C.5).

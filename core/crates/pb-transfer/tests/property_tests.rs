@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Property-based tests for `pb-transfer` using `proptest`.
 
 use pb_crypto::identity::IdentityKeyPair;

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Pre-authentication DoS limiter and admission controller.
 //!
 //! Defined in `docs/PLAN_V2.md` (§5.7).

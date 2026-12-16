@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! `pb-net` — Interfaces, discovery, scoring, and connection racing for Peerbolt.
 //!
 //! Normative implementation of `docs/PLAN_V2.md` (§4.1–§4.8, Appendix A, Appendix B.1):

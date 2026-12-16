@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Protocol constants and limits for Peerbolt.
 //!
 //! Defined in `docs/PLAN_V2.md` (§6.15 & Appendix A).

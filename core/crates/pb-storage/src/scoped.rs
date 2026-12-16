@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Virtual Scoped Storage provider for Android `MediaStore.Downloads` and SAF trees (Phase 8 Step B3).
 //!
 //! Keeps `pb-storage` 100% platform-neutral and zero-JNI while allowing platform FFI layers

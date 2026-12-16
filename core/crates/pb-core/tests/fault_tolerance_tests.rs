@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Fault-tolerance and failover integration tests for `PeerboltEngine`.
 //!
 //! Defined in `docs/PLAN_V2.md` (§6.12, §11.1):

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Android MediaStore raw file descriptor and network bridge adapter (§8.2, §9.4, Appendix C.2).
 //!
 //! Enables zero-copy, direct file descriptor positional writes from Rust into

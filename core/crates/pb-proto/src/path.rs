@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Wire path validator for Peerbolt manifest entries.
 //!
 //! Defined in `docs/PLAN_V2.md` (§7.7 & Appendix B.6).

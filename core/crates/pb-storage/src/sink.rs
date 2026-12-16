@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Storage sinks, preallocation, and positional I/O per `docs/PLAN_V2.md` §7.6, §7.8, §8.2 & Appendix B.1.
 //!
 //! Provides capability-sandboxed filesystem operations rooted in `cap_std::fs::Dir`,

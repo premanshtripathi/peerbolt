@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 import 'dart:io';
 import 'dart:math' as math;
 import 'package:file_picker/file_picker.dart';

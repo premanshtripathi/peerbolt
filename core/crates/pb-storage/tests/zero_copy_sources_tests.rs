@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 use pb_crypto::hash::fold_root;
 use pb_proto::limits::SEGMENT_LEN;
 use pb_storage::{sanitize_virtual_filename, SourceInput, SourceReader, SourceScanner};

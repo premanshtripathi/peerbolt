@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 #include "windows_notifications.h"
 
 #pragma warning(push, 0)

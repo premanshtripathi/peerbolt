@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 /// Speed unit display preferences and peak-speed window tracker (#41b / B5).
 ///
 /// Canonical internal rate convention:

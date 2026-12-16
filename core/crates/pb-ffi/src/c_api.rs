@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! C-ABI (`extern "C"`) FFI boundary for Peerbolt.
 //!
 //! Provides zero-codegen C-linkage entrypoints for direct invocation via `dart:ffi`

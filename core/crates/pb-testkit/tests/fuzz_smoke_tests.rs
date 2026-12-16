@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Deterministic Fuzz Smoke Tests (§3.2, §11.1).
 //!
 //! Feeds 2,500+ pseudo-random, boundary, and mutated byte inputs through all 5 parser

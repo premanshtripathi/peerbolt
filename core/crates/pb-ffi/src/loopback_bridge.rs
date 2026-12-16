@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Apple AWDL / Wi-Fi Aware Loopback Bridge Adapter (§8.1).
 //!
 //! Provides a loopback TCP listener on `127.0.0.1:<ephemeral>` guarded by a single-use

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Device identity, Peer IDs, safety codes, and key wrapping.
 //!
 //! Normative according to `docs/PLAN_V2.md` (§5.1, Appendix B.1).

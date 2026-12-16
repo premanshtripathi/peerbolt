@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Kernel `TCP_INFO` socket telemetry sampler for Linux & Android (#41c / B3).
 //!
 //! Uses a kernel-ABI-compatible `#[repr(C)]` prefix of `struct tcp_info` and

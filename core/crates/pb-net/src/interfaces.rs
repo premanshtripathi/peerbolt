@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Network interface inventory, filtering, and watcher.
 //!
 //! Defined in `docs/PLAN_V2.md` (§4.4).

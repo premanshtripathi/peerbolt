@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Discrete engine events and decoupled 10 Hz telemetry tick structures.
 //!
 //! Defined in `docs/PLAN_V2.md` (§9.1, §9.2).

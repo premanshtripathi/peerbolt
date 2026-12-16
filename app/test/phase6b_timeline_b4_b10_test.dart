@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 import 'dart:convert';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';

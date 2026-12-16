@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:peerbolt/core/quick_text_helper.dart';

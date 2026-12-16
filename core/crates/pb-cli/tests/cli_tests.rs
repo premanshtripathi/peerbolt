@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Integration tests for `peerbolt` CLI binary.
 //!
 //! - Test 1: `inspect` decoding on Appendix D.3 golden hex vector.

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Integration tests for pb-net discovery (UDP beacon, rate-limiting, deduplication).
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};

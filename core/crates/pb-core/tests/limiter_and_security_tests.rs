@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Pre-Auth DoS Limiter and rogue connection rejection tests.
 //!
 //! Defined in `docs/PLAN_V2.md` (§5.4, §5.7).

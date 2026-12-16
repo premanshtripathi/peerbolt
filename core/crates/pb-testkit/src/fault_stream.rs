@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Fault-injecting asynchronous stream wrapper (§11.1).
 //!
 //! Provides `FaultyStream<S>` to simulate:

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Tests for C-ABI FFI entrypoints in `core/crates/pb-ffi/src/c_api.rs`.
 
 use std::ffi::{CStr, CString};

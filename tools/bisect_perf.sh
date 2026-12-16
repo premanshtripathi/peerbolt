@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright (C) 2026 Premansh Tripathi
+# SPDX-License-Identifier: GPL-3.0-only
+
 # PeerBolt Automated Loopback Performance Bisect & Regression Gate (B7 / #44)
 #
 # Usage:

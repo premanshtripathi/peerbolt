@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Redacted logging wrapper, rolling local log file, and in-memory ring buffer for diagnostics export.
 //!
 //! Defined in `docs/PLAN_V2.md` (§9.5) and Phase 6 (`#37`–`#39`).

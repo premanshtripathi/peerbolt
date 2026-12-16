@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Integration test: full control and data handshake round-trip with bidirectional record transfer.
 
 use pb_crypto::error::CryptoError;

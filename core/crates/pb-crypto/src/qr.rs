@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! QR pairing payload formatting, parsing, key pinning, and single-use nonce registry.
 //!
 //! Normative according to `docs/PLAN_V2.md` (§4.8, §5.5).

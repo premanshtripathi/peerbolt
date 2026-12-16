@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Unified transfer error types for `pb-transfer`.
 
 use pb_proto::WireErrorCode;

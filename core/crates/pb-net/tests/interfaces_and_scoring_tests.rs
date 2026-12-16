@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Unit/integration tests for interfaces and link scoring.
 
 use pb_net::interfaces::{is_excluded_interface_name, InterfaceFilterPolicy};

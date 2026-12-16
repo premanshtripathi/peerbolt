@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! `pb-core` — Top-level engine facade, multi-connection session coordinator,
 //! pre-authentication DoS limiter, and telemetry stream for Peerbolt.
 //!

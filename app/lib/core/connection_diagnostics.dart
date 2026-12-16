@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 import '../bridge_generated/models.dart';
 
 /// Structured root-cause classification for probe-based connection diagnosis (#41d / C3).

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //
 //  firewall_and_dpapi_plugin.cpp
 //  PeerBolt Windows Native Platform Helper (§5.1, §8.3 & Appendix C.4).

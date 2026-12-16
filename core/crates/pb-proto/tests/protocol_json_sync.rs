@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Sync verification test asserting `docs/protocol.json` matches `pb-proto` 100%.
 //!
 //! Normative implementation of `docs/PLAN_V2.md` (§6.16 & Appendix D.5).

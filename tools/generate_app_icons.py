@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Premansh Tripathi
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Reproducible 4-OS icon generator for PeerBolt (#42)."""
 from pathlib import Path
 from PIL import Image, ImageDraw

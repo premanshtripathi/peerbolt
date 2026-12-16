@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 use pb_storage::journal::{JournalRecord, JournalRecordType};
 use pb_storage::sanitize::{SafeRelativePath, TargetOsProfile};
 use proptest::prelude::*;

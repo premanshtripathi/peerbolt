@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Standard BIP-39 English wordlist for 4-word SAS comparison.
 
 /// Standard 2,048-word English list defined in BIP-39.

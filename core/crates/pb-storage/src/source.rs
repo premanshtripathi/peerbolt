@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Source directory scanner, small-file packer, and positional reader per `docs/PLAN_V2.md` §6.8, §6.9, §7.1.
 //!
 //! Scans local filesystem trees deterministically, classifies files into pack/segmented lanes,

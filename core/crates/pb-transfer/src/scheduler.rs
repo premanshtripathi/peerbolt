@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Work-queue scheduler, reorder window enforcement, and adaptive parallelism controller.
 //!
 //! Defined in `docs/PLAN_V2.md` (§6.9, §6.10, §6.12, §7.3, §7.5, Appendix B.7).

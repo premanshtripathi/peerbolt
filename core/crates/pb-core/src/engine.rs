@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Top-level engine facade for Peerbolt.
 //!
 //! Defined in `docs/PLAN_V2.md` (§3.5, §9.1, §9.3).

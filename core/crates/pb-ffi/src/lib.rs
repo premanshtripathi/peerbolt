@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! `pb-ffi` — Thin FFI bridge, hot-restart-safe engine singleton,
 //! and platform bridge adapters for Peerbolt.
 //!

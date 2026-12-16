@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Ed25519 manifest signing and verification for `updates.json` (Phase 8 Step B1).
 //!
 //! Uses a strict domain-separation prefix (`peerbolt-updates-manifest-v1\n`) over the

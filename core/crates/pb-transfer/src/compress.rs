@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Adaptive `zstd` compression and decompression bomb defense.
 //!
 //! Defined in `docs/PLAN_V2.md` (§2.4 TM-08, §6.13).

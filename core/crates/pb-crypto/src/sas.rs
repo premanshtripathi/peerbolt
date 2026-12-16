@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Commit-before-reveal Short Authentication String (SAS).
 //!
 //! Normative according to `docs/PLAN_V2.md` (§5.5, Appendix B.4).

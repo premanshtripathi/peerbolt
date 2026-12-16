@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Sidecar resume journal per `docs/PLAN_V2.md` §6.11.
 //!
 //! Provides durable crash-resilient tracking of completed transfer units (segments,

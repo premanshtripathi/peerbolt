@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! CBOR control and manifest payload definitions.
 //!
 //! Defined in `docs/PLAN_V2.md` (§6.7, §6.8).

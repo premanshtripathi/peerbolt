@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //
 //  PeerBoltPlugin.swift (iOS)
 //  PeerBolt Native Platform Plugin for iOS & iPadOS (§4.2, §4.8, §5.1, §8.1).

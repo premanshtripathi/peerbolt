@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Integration tests for Happy Eyeballs v2 LAN racing and Hello exchange (§4.6).
 
 use std::time::Duration;

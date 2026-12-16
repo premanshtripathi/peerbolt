@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! FFI-safe flat data transfer objects and conversions.
 //!
 //! Defined in `docs/PLAN_V2.md` (§9.1, §9.2, §9.3).

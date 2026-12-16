@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 #ifndef RUNNER_WINDOWS_NOTIFICATIONS_H_
 #define RUNNER_WINDOWS_NOTIFICATIONS_H_
 

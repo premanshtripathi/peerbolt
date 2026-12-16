@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 import 'dart:async';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';

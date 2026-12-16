@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Zero-UI-hop Android JNI bridge for `pb_storage::ScopedStorageBackend` (Phase 8 Step B3).
 //!
 //! Invoked directly from Tokio `spawn_blocking` worker threads using daemon JNI attachment

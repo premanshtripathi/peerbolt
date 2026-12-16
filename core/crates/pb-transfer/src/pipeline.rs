@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Multi-stream transfer session engine (Sender and Receiver pipelines).
 //!
 //! Defined in `docs/PLAN_V2.md` (§6.5–§6.12, §7.1, §7.2, §7.6).

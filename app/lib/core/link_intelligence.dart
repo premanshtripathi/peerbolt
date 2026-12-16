@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 import '../bridge_generated/models.dart';
 
 /// Live radio & interface telemetry sampled from Android `WifiInfo` (or future OS providers) (#41d / C1).

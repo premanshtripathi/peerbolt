@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Comprehensive integration tests for `pb-transfer`.
 //!
 //! Tests:

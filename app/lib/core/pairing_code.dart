@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 /// Ephemeral 6-digit pairing PIN and compact short-code codec for multicast-blocked
 /// LANs without a webcam (#18).
 ///

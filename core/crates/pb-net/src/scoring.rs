@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Link classification, priority scoring, and goodput estimation.
 //!
 //! Defined in `docs/PLAN_V2.md` (§4.5).

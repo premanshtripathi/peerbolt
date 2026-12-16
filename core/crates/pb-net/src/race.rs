@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Connection racing and path selector (Happy Eyeballs v2 LAN).
 //!
 //! Defined in `docs/PLAN_V2.md` (§4.6, Appendix A, Appendix B.1).

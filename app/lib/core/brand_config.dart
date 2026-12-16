@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 /// Centralized product branding, web URLs, and compile-time privacy flags (#39, #40, #41, Phase 8 Step B1).
 ///
 /// Keeping all product-name, repository, and site URLs in one file ensures

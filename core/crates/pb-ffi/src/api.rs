@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! High-level FFI API, hot-restart-safe engine singleton, and telemetry streams.
 //!
 //! Normative implementation of `docs/PLAN_V2.md` (§9.1, §9.3, §9.4).

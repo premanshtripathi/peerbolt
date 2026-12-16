@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! `pb-transfer` — Streaming manifest, pack/segment pipeline, scheduler, and encrypted wire transport for Peerbolt.
 //!
 //! Normative implementation of `docs/PLAN_V2.md` (§6.1–§6.15, §7.1–§7.6, §9.2, Appendix B.2, B.5, B.7):

@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright (C) 2026 Premansh Tripathi
+# SPDX-License-Identifier: GPL-3.0-only
+
 # PeerBolt Android 16 KB ELF Alignment Verification Script
 # Defined in docs/PLAN_V2.md (§8.2, §13.2 & F-40)
 #

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Property-based testing for BLAKE3 subtree chaining values and Merkle root folding.
 
 use pb_crypto::hash::{fold_root, reference_or_folded_root, segment_cv, SEGMENT_LEN};

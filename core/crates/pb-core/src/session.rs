@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Multi-connection session coordinator and authentication gate.
 //!
 //! Defined in `docs/PLAN_V2.md` (§5.3–§5.7, §6.6, §6.12).

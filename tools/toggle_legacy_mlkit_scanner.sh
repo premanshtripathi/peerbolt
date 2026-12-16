@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright (C) 2026 Premansh Tripathi
+# SPDX-License-Identifier: GPL-3.0-only
+
 # Toggle between the standardized pure-FOSS CameraX+ZXing QR scanner (default)
 # and the preserved legacy mobile_scanner (ML Kit) fallback.
 #

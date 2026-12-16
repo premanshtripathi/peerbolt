@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Key derivation functions (KDF), data-connection PSK derivation, and rotating discovery tokens.
 //!
 //! Normative according to `docs/PLAN_V2.md` (§4.3, §5.4, Appendix A, Appendix B.3).

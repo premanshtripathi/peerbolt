@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! L2 Record & L3 Frame encrypted transport stream.
 //!
 //! Defined in `docs/PLAN_V2.md` (§6.1, §6.2, §6.3, Appendix B.2).

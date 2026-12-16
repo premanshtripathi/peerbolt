@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! `pb-testkit` — Test harness, fault injection streams, and corpus generators for Peerbolt.
 //!
 //! Normative implementation of `docs/PLAN_V2.md` (§11.1, §11.2):

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Pre-handshake Hello codec and parameter negotiation.
 //!
 //! Defined in `docs/PLAN_V2.md` (§5.2).

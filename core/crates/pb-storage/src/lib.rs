@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! `pb-storage` — Normative storage engine, safe path sanitization, and sidecar journal for Peerbolt.
 //!
 //! Normative implementation of `docs/PLAN_V2.md` (§6.8, §6.9, §6.11, §7.1, §7.2, §7.6, §7.7, §7.8, §8.2, Appendix B.1, Appendix B.6):

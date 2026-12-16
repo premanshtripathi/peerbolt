@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Noise handshakes (`XX` and `NNpsk0`) and L2 encrypted record layer.
 //!
 //! Normative according to `docs/PLAN_V2.md` (§5.2–§5.4, §5.8, §6.2, Appendix B.3).

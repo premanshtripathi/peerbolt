@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 use pb_proto::messages::CollisionPolicy;
 use pb_storage::sanitize::{
     format_extended_win32_str, CollisionResolver, SafeRelativePath, TargetOsProfile,

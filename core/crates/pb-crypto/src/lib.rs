@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! `pb-crypto` — Cryptographic identity, Noise handshakes, SAS, and key derivation for Peerbolt.
 //!
 //! Normative implementation of `docs/PLAN_V2.md` (§4.3, §4.8, §5.1–§5.8, §6.2, §6.10,

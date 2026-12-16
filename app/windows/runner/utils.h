@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 #ifndef RUNNER_UTILS_H_
 #define RUNNER_UTILS_H_
 

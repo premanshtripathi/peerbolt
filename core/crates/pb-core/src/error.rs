@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Error types for `pb-core`.
 
 use pb_crypto::error::CryptoError;

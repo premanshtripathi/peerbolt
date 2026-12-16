@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Normative Verification Tests: Crash-Consistency Kill-Loop, SAS Grinding Defense, and Corpus C8/C9 (§11.1, §11.2).
 //!
 //! 1. Multi-Iteration Crash-Consistency Kill-Loop (§11.1):

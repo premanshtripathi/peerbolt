@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Corpus generators and directory integrity verification (§11.2).
 //!
 //! Provides deterministic file and tree generators for test corpora:

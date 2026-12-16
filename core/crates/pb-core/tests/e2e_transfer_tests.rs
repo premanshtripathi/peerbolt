@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! End-to-end integration tests for `PeerboltEngine`.
 //!
 //! Tests according to TASK 1.6:

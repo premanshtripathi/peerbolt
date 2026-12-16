@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Property-based round-trip tests for pb-proto using proptest.
 
 use proptest::prelude::*;

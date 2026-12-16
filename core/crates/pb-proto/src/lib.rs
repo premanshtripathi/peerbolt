@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! `pb-proto` — Wire types, codecs, limits, and safety validators for Peerbolt.
 //!
 //! According to `docs/PLAN_V2.md` (§3.2, §3.3, §4.3, §5.2, §6.1–§6.15, §7.7,

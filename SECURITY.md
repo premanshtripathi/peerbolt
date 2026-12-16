@@ -1,35 +1,46 @@
 # Security Policy
 
-PeerBolt is designed for hostile and untrusted local networks (such as shared Wi-Fi) with defense-in-depth across cryptography, framing, storage, and OS integration.
+PeerBolt is engineered for untrusted and hostile local networks with mandatory end-to-end encryption (`Noise_XX` / `Noise_NNpsk0`), commit-before-reveal SAS verification, fail-closed OS keywrap, capability-scoped storage, and bounded parsing.
+
+For the full threat model, adversary matrix, rate limiters, trust invariants, and residual risks, read **[`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md)**.
 
 ---
 
 ## Reporting a Vulnerability
 
-**Please do not report security vulnerabilities through public GitHub issues.**
+**Please do not report security vulnerabilities through public GitHub issues, pull requests, or discussions.**
 
-* **Primary (Preferred):** Use GitHub Private Vulnerability Reporting under **Security → Advisories → Report a vulnerability** on the repository.
-* **Fallback Email:** `premanshtripathi@gmail.com` (use subject prefix `[PeerBolt Security]`).
+* **Primary (Preferred):** Use GitHub Private Vulnerability Reporting under **Security → Advisories → Report a vulnerability** on this repository.
+* **Fallback Email:** `premanshtripathi@gmail.com` (subject prefix: `[PeerBolt Security]`).
 
 Please include:
+1. Affected PeerBolt version, operating system(s), and build channel (GitHub Release, Google Play, F-Droid, or source commit SHA).
+2. Clear step-by-step reproduction instructions, packet capture/hex payload (`peerbolt inspect`), or a minimal proof of concept.
+3. Expected security impact (e.g., authentication bypass, memory corruption, path traversal, decompression/OOM DoS, keywrap bypass).
 
-1. Affected version, OS, and build channel (GitHub Release, Google Play, F-Droid, or source commit).
-2. Clear reproduction steps or a minimal proof of concept.
-3. Expected impact (e.g., authentication bypass, memory safety, path traversal, DoS).
+### Response Commitments
 
-You can expect an initial acknowledgement within **72 hours** and coordinated disclosure once a fix is verified.
+* **Initial Acknowledgement:** Within **72 hours**.
+* **Triage & Severity Assessment:** Within **7 days**.
+* **Coordinated Disclosure:** We will coordinate a fix, regression test (or fuzz corpus entry), and security advisory before public disclosure, crediting reporters who wish to be acknowledged.
 
 ---
 
 ## Supported Versions
 
-Security fixes are released on the latest `main` branch and the current minor release line. Older pre-release or development builds are not supported.
+| Version / Branch | Security Support |
+| :--- | :--- |
+| Latest release tag & `main` | Supported (active fixes) |
+| Older pre-release / dev builds | Not supported |
 
 ---
 
-## Security Architecture Highlights
+## Verifying Official Releases
 
-* **Transport Encryption & Identity:** All sessions negotiate `Noise_XX` (or `Noise_NNpsk0` for QR-bootstrapped sessions) using `X25519` and `AES-256-GCM` / `ChaCha20-Poly1305`. First-time pairing requires explicit SAS / QR verification; one-off transfers never silently auto-trust peers.
-* **Fail-Closed Identity Storage:** Private identity keys are wrapped at rest using OS-native secure storage (**Android Keystore**, **Windows DPAPI**, **macOS Keychain**, or **Linux Secret Service / `libsecret`**). Release builds fail closed rather than silently falling back to plaintext keys on disk.
-* **Wire & Storage Defenses:** Strict pre-allocation frame limits, bounded Zstd decompression ratios to prevent decompression bombs, canonical path sanitization blocking directory traversal and symlink escapes, and `BLAKE3` integrity checks with versioned `PBJ1` resume journals.
-* **Signed Update Manifests:** Production builds verify Ed25519 domain-separated signatures on `updates.json` over HTTPS with redirect following disabled (`followRedirects = false`) and strict response-size caps.
+Always verify downloaded release binaries against the published `SHA256SUMS.txt` file attached to each GitHub Release:
+
+```bash
+sha256sum -c SHA256SUMS.txt --ignore-missing
+```
+
+See [`docs/PRIVACY.md`](docs/PRIVACY.md) for privacy boundaries and compile-time packager kill switches.

@@ -1,50 +1,71 @@
 # PeerBolt
 
-**Offline-first, end-to-end encrypted, cross-platform LAN file and clipboard sharing.**
+**Offline-first, end-to-end encrypted, high-throughput cross-platform LAN file and clipboard sharing.**
 
-PeerBolt transfers files, folders, and clipboard items directly between Android, Linux, Windows, and macOS devices over your local network—with zero cloud relays, zero accounts, and mandatory authenticated encryption after the initial handshake.
+PeerBolt moves files, nested directory trees, and clipboard payloads directly between **Android, Linux, Windows, and macOS** devices over Wi-Fi LAN, mobile hotspot, Ethernet, or USB tethering—with zero cloud relays, zero accounts, and mandatory authenticated encryption after a fixed 64-byte `Hello`.
 
 * **Website & Downloads:** [peerbolt.premansh.in](https://peerbolt.premansh.in)
-* **Privacy Policy:** [`docs/PRIVACY.md`](docs/PRIVACY.md) ([peerbolt.premansh.in/privacy](https://peerbolt.premansh.in/privacy))
-* **Security Policy:** [`SECURITY.md`](SECURITY.md)
-* **License:** [GNU GPLv3](LICENSE) (contributions under Non-Exclusive [`CLA.md`](CLA.md))
+* **License:** [GNU GPLv3 (`GPL-3.0-only`)](LICENSE) · Contributions under Non-Exclusive [`CLA.md`](CLA.md)
+* **Security & Privacy:** [`SECURITY.md`](SECURITY.md) · [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md) · [`docs/PRIVACY.md`](docs/PRIVACY.md)
 
 ---
 
-## Key Features
+## Architecture Overview
 
-* **Direct Local Transfers:** Discovers peers via UDP broadcast and mDNS over Wi-Fi LAN, Hotspot, Ethernet, and USB tethering—no internet connection or relay servers required.
-* **End-to-End Encrypted by Default:** Uses the Noise Protocol (`Noise_XX` / `Noise_NNpsk0`) with `X25519`, `AES-256-GCM` / `ChaCha20-Poly1305`, SAS/QR identity verification, and `BLAKE3` integrity verification.
-* **Hardware-Backed OS Keywrap (Fail-Closed):** Protects local device identity keys using Android Keystore, Windows DPAPI, macOS Keychain, or Linux Secret Service (`libsecret`).
-* **High-Throughput & Crash-Safe:** Multi-stream TCP pipelining, adaptive Zstd compression with strict decompression-bomb bounds, positional zero-copy I/O, and versioned `PBJ1` journals for reliable resume after interruptions.
-* **Cross-Platform Native UX:** Single Rust core (`core/`) paired with a Flutter UI (`app/`) supporting Android Scoped Storage (SAF), desktop system tray, granular per-device trust policies, and ephemeral clipboard staging.
-* **Packager & Privacy Friendly:** Zero required telemetry (optional stats are OFF by default) with compile-time kill switches (`DISABLE_TELEMETRY=true`, `DISABLE_UPDATE_CHECK=true`, Cargo feature `disable-telemetry`) for F-Droid, Flatpak, and distro builds.
+```mermaid
+flowchart LR
+    UI["Flutter App (app/)\nAndroid · Linux · Windows · macOS"]
+    OS["OS Native Bridges\nKeystore · libsecret · DPAPI · Keychain\nAndroid SAF · Tray · Notifications"]
+    FFI["C ABI (pb-ffi)"]
+    CORE["Rust Engine (core/)\npb-proto · pb-crypto · pb-net\npb-storage · pb-transfer · pb-core"]
+    LAN["Direct Local Network\nTCP 41330 · UDP 41318 · mDNS 5353"]
+
+    UI <--> FFI
+    UI <--> OS
+    FFI <--> CORE
+    CORE <--> LAN
+```
 
 ---
 
-## Repository Layout
+## Platform Support Matrix
 
-| Directory | Purpose |
+| Capability | Android (`arm64-v8a`) | Linux (`x86_64`) | Windows (`x86_64`) | macOS (`arm64`) |
+| :--- | :--- | :--- | :--- | :--- |
+| **OS Keywrap (Fail-Closed)** | Android Keystore | Secret Service (`libsecret`) | Windows DPAPI | Keychain Services |
+| **Zero-Copy Scoped Storage** | Android SAF (`Download/PeerBolt`) | `cap-std` + `pread`/`pwrite` | `cap-std` + positional I/O | `cap-std` + Sandbox bookmarks |
+| **Discovery** | UDP `PBB1` + mDNS + QR | UDP `PBB1` + mDNS + QR | UDP `PBB1` + mDNS + QR | UDP `PBB1` + mDNS + QR |
+| **Max Data Streams / Buffer** | 4 streams · 64 MiB | 8 streams · 256 MiB | 8 streams · 256 MiB | 8 streams · 256 MiB |
+| **Background / Desktop UX** | Foreground Service + QS Tile | GTK3 + Desktop Entry | Native Toast + Firewall Helper | App Bundle + Finder Reveal |
+| **Packager Compliance** | 16 KB ELF aligned · F-Droid ready | `GLIBC <= 2.34` portable tarball | Self-contained MSVC zip | Signed `.app` bundle |
+
+---
+
+## Cryptographic & Protocol Summary
+
+| Layer | Specification |
 | :--- | :--- |
-| `core/` | Rust workspace (`pb-proto`, `pb-crypto`, `pb-net`, `pb-storage`, `pb-transfer`, `pb-core`, `pb-ffi`, `pb-cli`, `pb-testkit`) |
-| `app/` | Flutter application (Android, Linux, Windows, macOS) + native OS platform bridges |
-| `docs/` | Public documentation (`ARCHITECTURE.md`, `PROTOCOL.md`, `BUILD_AND_DEV.md`, `PRIVACY.md`, `protocol.json`) |
-| `fuzz/` | `cargo-fuzz` targets for wire framing, path sanitization, and decompression safety |
-| `tools/` | Verification & packaging helpers (e.g., 16 KB ELF alignment checker, Windows firewall helper) |
+| **Handshake & Key Exchange** | `Noise_XX` (primary) / `Noise_NNpsk0` (parallel data & 120 s rejoin) over `X25519` |
+| **Transport AEAD** | `AES-256-GCM` (hardware-accelerated) or `ChaCha20-Poly1305` (negotiated via `PBH1` Hello) |
+| **Authentication** | Commit-before-reveal SAS (6-digit PIN + 4-word BIP-39) or single-use `peerbolt://` QR URI |
+| **Integrity & Resumption** | Streaming `BLAKE3` (8 MiB segment CVs folded into file root) + versioned `PBJ1` CRC32C journal |
+| **Adaptive Pipeline** | Dual-lane (`>= 1 MiB` segmented `FILE_CHUNK`, `< 1 MiB` `PACK_BLOCK`), dynamic streams, bounded Zstd (`<= 4 MiB` window) |
+| **Update Verification** | Offline Ed25519 signature (`peerbolt-updates-manifest-v1\n`) over static HTTPS `updates.json` |
+| **Telemetry & Network Policy** | Optional stats **OFF by default**; compile-time kill switches (`DISABLE_TELEMETRY`, `DISABLE_UPDATE_CHECK`, Cargo `disable-telemetry`) |
 
 ---
 
-## Quick Start (Build from Source)
+## Quick Start
 
-See [`docs/BUILD_AND_DEV.md`](docs/BUILD_AND_DEV.md) for full cross-platform prerequisites, reproducible Linux packaging, Android 16 KB ELF verification, and profiling instructions.
+### 1. Build & Test from Source
 
 ```bash
-# 1. Build and test the Rust core + C FFI library
+# Build & verify the Rust workspace + release FFI library and CLI
 cd core
 cargo test --workspace
 cargo build --release -p pb-ffi -p pb-cli
 
-# 2. Analyze and test the Flutter app
+# Analyze & test the Flutter client
 cd ../app
 flutter pub get
 flutter gen-l10n
@@ -52,18 +73,48 @@ flutter analyze
 flutter test
 ```
 
+### 2. Headless CLI Transfer (`peerbolt`)
+
+```bash
+# Discover nearby peers on the LAN
+./core/target/release/peerbolt discover
+
+# Start a receiver with a single-use peerbolt:// QR URI
+./core/target/release/peerbolt recv -d ~/Downloads/PeerBolt --qr
+
+# Send files/folders to a receiver IP:PORT or QR URI
+./core/target/release/peerbolt send --target 192.168.1.50:41330 ./archive.tar.zst ./photos/
+```
+
 ---
 
-## Documentation
+## Documentation Map
 
-* [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — Crate boundaries, FFI ABI, transfer pipeline, and security invariants
-* [`docs/PROTOCOL.md`](docs/PROTOCOL.md) — Wire protocol overview and normative [`docs/protocol.json`](docs/protocol.json) schema
-* [`docs/BUILD_AND_DEV.md`](docs/BUILD_AND_DEV.md) — Building, packaging, release signing, and performance profiling
-* [`docs/PRIVACY.md`](docs/PRIVACY.md) — Local storage boundaries, optional update checks, and default-OFF stats policy
-* [`CONTRIBUTING.md`](CONTRIBUTING.md) — How to report issues, submit PRs, and run checks locally
+| Guide | Audience & Contents |
+| :--- | :--- |
+| **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)** | Crate DAG, dual-lane transfer pipeline, memory tiers, adaptive parallelism, `pb-ffi` C ABI, and 4-OS native bridges |
+| **[`docs/PROTOCOL.md`](docs/PROTOCOL.md)** | Normative byte-level wire specification (`PBH1`, Noise, 20-byte frame header, 18 frames, error codes, `PBB1`, `PBJ1`) synced to [`docs/protocol.json`](docs/protocol.json) |
+| **[`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md)** | Threat model, adversary mitigations, rate limiters, trust state machine, signed manifest verification, and residual risks |
+| **[`docs/BUILD_AND_DEV.md`](docs/BUILD_AND_DEV.md)** | Cross-platform build & packaging playbooks, `--dart-define` matrix, 5 `cargo-fuzz` targets, `tools/`, and Profiling Guide |
+| **[`docs/CLI.md`](docs/CLI.md)** | Complete reference for `peerbolt` (`send`, `recv`, `discover`, `inspect`, `bench`, `manifest`) |
+| **[`docs/PRIVACY.md`](docs/PRIVACY.md)** | Local storage paths, ephemeral clipboard TTL, Google Play Data Safety, India DPDP alignment, and 7-field opt-in stats schema |
+| **[`CONTRIBUTING.md`](CONTRIBUTING.md)** | PR workflow, local verification checklist, and non-exclusive [`CLA.md`](CLA.md) |
+| **[`CHANGELOG.md`](CHANGELOG.md)** | Release history and notable changes |
+
+---
+
+## Repository Layout
+
+| Path | Description |
+| :--- | :--- |
+| `core/` | Rust workspace (`pb-proto`, `pb-crypto`, `pb-net`, `pb-storage`, `pb-transfer`, `pb-core`, `pb-ffi`, `pb-cli`, `pb-testkit`) + `deny.toml` |
+| `app/` | Cross-platform Flutter client (`lib/`, `test/`, `l10n/`) and native Kotlin/C++/Swift OS bridges |
+| `docs/` | Authoritative technical, protocol, security, build, CLI, and privacy documentation + `protocol.json` |
+| `fuzz/` | 5 `cargo-fuzz` (`libFuzzer`) targets covering wire headers, CBOR control frames, paths, and journal replay |
+| `tools/` | 16 KB ELF alignment checker, perf bisector, icon generator, and Linux/Windows packaging & firewall helpers |
 
 ---
 
 ## License
 
-PeerBolt is free software licensed under the **GNU General Public License v3.0 (GPL-3.0-only)**. See [`LICENSE`](LICENSE) for full terms and [`CLA.md`](CLA.md) for contributor licensing details.
+PeerBolt is free software licensed under the **GNU General Public License v3.0 (`GPL-3.0-only`)**. See [`LICENSE`](LICENSE) for full legal terms and [`CLA.md`](CLA.md) for contributor licensing details.

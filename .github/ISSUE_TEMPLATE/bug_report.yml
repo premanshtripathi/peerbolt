@@ -1,0 +1,52 @@
+name: Bug Report
+description: Report a crash, transfer failure, or unexpected behavior in PeerBolt
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the issue clearly, including what you expected to happen.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: PeerBolt Version & Channel
+      placeholder: e.g., v1.0.0 (GitHub Release / Google Play / F-Droid / Source)
+    validations:
+      required: true
+  - type: input
+    id: platforms
+    attributes:
+      label: Sender & Receiver OS
+      placeholder: e.g., Android 15 -> Ubuntu 24.04
+    validations:
+      required: true
+  - type: dropdown
+    id: network
+    attributes:
+      label: Network Medium
+      options:
+        - Wi-Fi LAN (Router)
+        - Mobile Hotspot / Wi-Fi Direct
+        - Ethernet
+        - USB Tethering / USB-Ethernet
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Open PeerBolt on both devices
+        2. Select ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Sanitized Diagnostics / Logs (Optional)
+      description: Export from Settings -> Diagnostics (usernames, paths, and IPv4 addresses are redacted by default).

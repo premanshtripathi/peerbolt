@@ -614,7 +614,7 @@ class _SettingsDiagnosticsScreenState
                         : 'Initializing...';
                     return ListTile(
                       leading: const Icon(Icons.fingerprint_rounded),
-                      title: const Text('Device Peer ID'),
+                      title: Text(context.l10n.settingsDevicePeerIdTitle),
                       subtitle: Text(
                         peerIdHex.isNotEmpty ? '$shortId  ($peerIdHex)' : shortId,
                         style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
@@ -622,13 +622,13 @@ class _SettingsDiagnosticsScreenState
                       ),
                       trailing: IconButton(
                         icon: const Icon(Icons.copy, size: 18),
-                        tooltip: 'Copy Device Peer ID',
+                        tooltip: context.l10n.settingsCopyPeerIdTooltip,
                         onPressed: peerIdHex.isEmpty
                             ? null
                             : () {
                                 Clipboard.setData(ClipboardData(text: peerIdHex));
                                 ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text('Copied Device Peer ID ($shortId)')),
+                                  SnackBar(content: Text(context.l10n.settingsCopiedPeerId(shortId))),
                                 );
                               },
                       ),

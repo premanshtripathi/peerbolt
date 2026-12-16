@@ -182,9 +182,7 @@ class _TrustedDevicesScreenState extends ConsumerState<TrustedDevicesScreen> {
                         peer.lastSeenEpochMs,
                         isUtc: true,
                       );
-                      final shortId = peer.peerIdHex.length > 12
-                          ? peer.peerIdHex.substring(0, 12)
-                          : peer.peerIdHex;
+                      final shortId = PeerBoltEngineService.formatShortPeerId(peer.peerIdHex);
                       final limitLabel = formatAutoAcceptLimit(
                         peer.maxSessionBytes,
                         context.l10n.trustedUnlimited,

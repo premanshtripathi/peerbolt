@@ -3303,6 +3303,60 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Transfer / Saving'**
   String get metricTransferSaving;
+
+  /// No description provided for @settingsDevicePeerIdTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Device Peer ID'**
+  String get settingsDevicePeerIdTitle;
+
+  /// No description provided for @settingsCopyPeerIdTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy Device Peer ID'**
+  String get settingsCopyPeerIdTooltip;
+
+  /// No description provided for @settingsCopiedPeerId.
+  ///
+  /// In en, this message translates to:
+  /// **'Copied Device Peer ID ({shortId})'**
+  String settingsCopiedPeerId(String shortId);
+
+  /// No description provided for @startupKeyringErrorTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Secure Keyring Required'**
+  String get startupKeyringErrorTitle;
+
+  /// No description provided for @startupEngineErrorTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Engine Startup Failed'**
+  String get startupEngineErrorTitle;
+
+  /// No description provided for @startupKeyringHelpLinux.
+  ///
+  /// In en, this message translates to:
+  /// **'Unlock your desktop keyring (GNOME Keyring or KDE KWallet) and ensure org.freedesktop.secrets (libsecret-1) is available, then tap Retry.'**
+  String get startupKeyringHelpLinux;
+
+  /// No description provided for @startupKeyringHelpMacOS.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow PeerBolt to access your macOS Keychain to unlock this device\'s identity key, then tap Retry.'**
+  String get startupKeyringHelpMacOS;
+
+  /// No description provided for @startupKeyringHelpGeneric.
+  ///
+  /// In en, this message translates to:
+  /// **'Unlock your OS secure keystore so PeerBolt can protect this device\'s identity key without falling back to plaintext, then tap Retry.'**
+  String get startupKeyringHelpGeneric;
+
+  /// No description provided for @startupRetryAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry'**
+  String get startupRetryAction;
 }
 
 class _AppLocalizationsDelegate

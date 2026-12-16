@@ -2041,4 +2041,36 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get metricTransferSaving => 'Transfer / Saving';
+
+  @override
+  String get settingsDevicePeerIdTitle => 'Device Peer ID';
+
+  @override
+  String get settingsCopyPeerIdTooltip => 'Copy Device Peer ID';
+
+  @override
+  String settingsCopiedPeerId(String shortId) {
+    return 'Copied Device Peer ID ($shortId)';
+  }
+
+  @override
+  String get startupKeyringErrorTitle => 'Secure Keyring Required';
+
+  @override
+  String get startupEngineErrorTitle => 'Engine Startup Failed';
+
+  @override
+  String get startupKeyringHelpLinux =>
+      'Unlock your desktop keyring (GNOME Keyring or KDE KWallet) and ensure org.freedesktop.secrets (libsecret-1) is available, then tap Retry.';
+
+  @override
+  String get startupKeyringHelpMacOS =>
+      'Allow PeerBolt to access your macOS Keychain to unlock this device\'s identity key, then tap Retry.';
+
+  @override
+  String get startupKeyringHelpGeneric =>
+      'Unlock your OS secure keystore so PeerBolt can protect this device\'s identity key without falling back to plaintext, then tap Retry.';
+
+  @override
+  String get startupRetryAction => 'Retry';
 }

@@ -311,3 +311,175 @@ async fn test_memory_only_link_speed_test_loopback() {
     eng_a.shutdown_and_wait().await;
     eng_b.shutdown_and_wait().await;
 }
+
+#[tokio::test]
+async fn test_same_name_devices_coexist_and_paired_rename_syncs() {
+    let (dir_rx, dir_a, dir_b) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+
+    let receiver = make_engine("Desktop", dir_rx.path()).await;
+    receiver.set_incoming_visibility(IncomingVisibility::Everyone);
+    let rx_addr = addr_for(&receiver);
+
+    // 1. Pair Phone A ("Pixel 9") using persistent identity state so we can restart it renamed
+    let (id_a1, ts_a1, _) =
+        PeerboltEngine::load_or_create_persistent_state_with_key(dir_a.path(), None).unwrap();
+    let phone_a = PeerboltEngine::start_with_state(
+        EngineConfig {
+            display_name: "Pixel 9".to_string(),
+            bind_addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            listen_port: 0,
+            default_dest_dir: dir_a.path().to_path_buf(),
+            ..EngineConfig::default()
+        },
+        id_a1,
+        ts_a1,
+    )
+    .await
+    .unwrap();
+    let phone_a_id = phone_a.peer_id();
+
+    let mut rx_ev = receiver.subscribe_events();
+    let mut pa_ev = phone_a.subscribe_events();
+    let _ = phone_a.pair_peer(candidate(rx_addr), None).await.unwrap();
+
+    let (mut paired_rx, mut paired_pa) = (false, false);
+    tokio::time::timeout(Duration::from_secs(8), async {
+        while !(paired_rx && paired_pa) {
+            tokio::select! {
+                ev = rx_ev.recv() => match ev {
+                    Ok(EngineEvent::SasReady { session, .. }) => {
+                        receiver.confirm_sas(session, true).unwrap();
+                    }
+                    Ok(EngineEvent::PeerPaired { .. }) => paired_rx = true,
+                    _ => {}
+                },
+                ev = pa_ev.recv() => match ev {
+                    Ok(EngineEvent::SasReady { session, .. }) => {
+                        phone_a.confirm_sas(session, true).unwrap();
+                    }
+                    Ok(EngineEvent::PeerPaired { .. }) => paired_pa = true,
+                    _ => {}
+                },
+            }
+        }
+    })
+    .await
+    .unwrap();
+
+    // 2. Pair Phone B (also named "Pixel 9") -> must warn KeyChanged and NOT evict Phone A
+    let phone_b = make_engine("Pixel 9", dir_b.path()).await;
+    let phone_b_id = phone_b.peer_id();
+    let mut pb_ev = phone_b.subscribe_events();
+    let _ = phone_b.pair_peer(candidate(rx_addr), None).await.unwrap();
+
+    let (mut saw_key_changed, mut paired_rx_b, mut paired_pb) = (false, false, false);
+    tokio::time::timeout(Duration::from_secs(8), async {
+        while !(paired_rx_b && paired_pb) {
+            tokio::select! {
+                ev = rx_ev.recv() => match ev {
+                    Ok(EngineEvent::SasReady { session, key_changed_warning, .. }) => {
+                        if key_changed_warning {
+                            saw_key_changed = true;
+                        }
+                        receiver.confirm_sas(session, true).unwrap();
+                    }
+                    Ok(EngineEvent::PeerPaired { .. }) => paired_rx_b = true,
+                    _ => {}
+                },
+                ev = pb_ev.recv() => match ev {
+                    Ok(EngineEvent::SasReady { session, .. }) => {
+                        phone_b.confirm_sas(session, true).unwrap();
+                    }
+                    Ok(EngineEvent::PeerPaired { .. }) => paired_pb = true,
+                    _ => {}
+                },
+            }
+        }
+    })
+    .await
+    .unwrap();
+
+    assert!(
+        saw_key_changed,
+        "Unknown same-name peer must surface a KeyChanged warning during SAS"
+    );
+    {
+        let ts = receiver.trust_store();
+        let guard = ts.lock().unwrap();
+        assert!(
+            guard.get(&phone_a_id).is_some(),
+            "Pairing Phone B with same display name must not evict Phone A"
+        );
+        assert!(
+            guard.get(&phone_b_id).is_some(),
+            "Phone B must be stored alongside Phone A"
+        );
+    }
+
+    // 3. Restart Phone A with the same cryptographic identity renamed to "Work Pixel"
+    phone_a.shutdown_and_wait().await;
+    let (id_a2, ts_a2, _) =
+        PeerboltEngine::load_or_create_persistent_state_with_key(dir_a.path(), None).unwrap();
+    let phone_a_renamed = PeerboltEngine::start_with_state(
+        EngineConfig {
+            display_name: "Work Pixel".to_string(),
+            bind_addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            listen_port: 0,
+            default_dest_dir: dir_a.path().to_path_buf(),
+            ..EngineConfig::default()
+        },
+        id_a2,
+        ts_a2,
+    )
+    .await
+    .unwrap();
+    assert_eq!(phone_a_renamed.peer_id(), phone_a_id);
+
+    let mut pa2_ev = phone_a_renamed.subscribe_events();
+    let _ = phone_a_renamed
+        .pair_peer(candidate(rx_addr), None)
+        .await
+        .unwrap();
+
+    let (mut paired_rx_rename, mut paired_pa2) = (false, false);
+    tokio::time::timeout(Duration::from_secs(8), async {
+        while !(paired_rx_rename && paired_pa2) {
+            tokio::select! {
+                ev = rx_ev.recv() => match ev {
+                    Ok(EngineEvent::SasReady { .. }) => {
+                        panic!("Receiver must skip SAS when an already-trusted peer reconnects after rename");
+                    }
+                    Ok(EngineEvent::PeerPaired { .. }) => paired_rx_rename = true,
+                    _ => {}
+                },
+                ev = pa2_ev.recv() => match ev {
+                    Ok(EngineEvent::SasReady { session, .. }) => {
+                        phone_a_renamed.confirm_sas(session, true).unwrap();
+                    }
+                    Ok(EngineEvent::PeerPaired { .. }) => paired_pa2 = true,
+                    _ => {}
+                },
+            }
+        }
+    })
+    .await
+    .unwrap();
+
+    {
+        let ts = receiver.trust_store();
+        let guard = ts.lock().unwrap();
+        assert_eq!(
+            guard.get(&phone_a_id).unwrap().last_display_name,
+            "Work Pixel"
+        );
+        assert_eq!(guard.get(&phone_b_id).unwrap().last_display_name, "Pixel 9");
+    }
+
+    phone_a_renamed.shutdown_and_wait().await;
+    phone_b.shutdown_and_wait().await;
+    receiver.shutdown_and_wait().await;
+}

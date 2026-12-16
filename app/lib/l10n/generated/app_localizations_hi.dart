@@ -2028,4 +2028,36 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get metricTransferSaving => 'ट्रांसफ़र / सहेजना';
+
+  @override
+  String get settingsDevicePeerIdTitle => 'डिवाइस पीयर आईडी';
+
+  @override
+  String get settingsCopyPeerIdTooltip => 'डिवाइस पीयर आईडी कॉपी करें';
+
+  @override
+  String settingsCopiedPeerId(String shortId) {
+    return 'डिवाइस पीयर आईडी कॉपी की गई ($shortId)';
+  }
+
+  @override
+  String get startupKeyringErrorTitle => 'सुरक्षित कीरिंग आवश्यक है';
+
+  @override
+  String get startupEngineErrorTitle => 'इंजन प्रारंभ नहीं हो सका';
+
+  @override
+  String get startupKeyringHelpLinux =>
+      'अपनी डेस्कटॉप कीरिंग (GNOME Keyring या KDE KWallet) अनलॉक करें और सुनिश्चित करें कि org.freedesktop.secrets (libsecret-1) उपलब्ध है, फिर पुनः प्रयास करें।';
+
+  @override
+  String get startupKeyringHelpMacOS =>
+      'इस डिवाइस की पहचान कुंजी अनलॉक करने के लिए PeerBolt को macOS Keychain की अनुमति दें, फिर पुनः प्रयास करें।';
+
+  @override
+  String get startupKeyringHelpGeneric =>
+      'अपने OS का सुरक्षित कीस्टोर अनलॉक करें ताकि PeerBolt बिना प्लेनटेक्स्ट के इस डिवाइस की पहचान कुंजी सुरक्षित रख सके, फिर पुनः प्रयास करें।';
+
+  @override
+  String get startupRetryAction => 'पुनः प्रयास करें';
 }

@@ -44,6 +44,7 @@ void main() {
 final availableUpdateProvider = StateProvider<UpdateCheckResult?>((ref) => null);
 final updateBannerDismissedProvider = StateProvider<bool>((ref) => false);
 final engineInitializedProvider = StateProvider<bool>((ref) => false);
+final engineStartupErrorProvider = StateProvider<String?>((ref) => null);
 
 class PeerBoltApp extends ConsumerStatefulWidget {
   const PeerBoltApp({super.key});
@@ -54,12 +55,25 @@ class PeerBoltApp extends ConsumerStatefulWidget {
 
 class _PeerBoltAppState extends ConsumerState<PeerBoltApp>
     with WidgetsBindingObserver {
+  bool _bootInFlight = false;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     // Initialize the hot-restart-safe engine singleton (§9.1, §9.3)
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_bootEngine());
+    });
+  }
+
+  Future<void> _bootEngine() async {
+    if (_bootInFlight) return;
+    _bootInFlight = true;
+    if (mounted) {
+      ref.read(engineStartupErrorProvider.notifier).state = null;
+    }
+    try {
       await ref.read(engineServiceProvider).initWithDefaults();
       if (!mounted) return;
       ref.read(appSettingsProvider.notifier).syncFromEngine();
@@ -76,7 +90,14 @@ class _PeerBoltAppState extends ConsumerState<PeerBoltApp>
           }
         }());
       }
-    });
+    } catch (e) {
+      debugPrint('PeerBolt engine startup failed: $e');
+      if (mounted) {
+        ref.read(engineStartupErrorProvider.notifier).state = e.toString();
+      }
+    } finally {
+      _bootInFlight = false;
+    }
   }
 
   @override
@@ -116,6 +137,7 @@ class _PeerBoltAppState extends ConsumerState<PeerBoltApp>
   @override
   Widget build(BuildContext context) {
     final localeCode = ref.watch(appSettingsProvider.select((s) => s.localeCode));
+    final startupError = ref.watch(engineStartupErrorProvider);
     return MaterialApp(
       title: BrandConfig.appName,
       debugShowCheckedModeBanner: false,
@@ -124,7 +146,101 @@ class _PeerBoltAppState extends ConsumerState<PeerBoltApp>
       supportedLocales: AppLocalizations.supportedLocales,
       theme: _buildAppTheme(Brightness.light),
       darkTheme: _buildAppTheme(Brightness.dark),
-      home: const MainNavigationShell(),
+      home: startupError != null
+          ? EngineStartupErrorScreen(
+              errorMessage: startupError,
+              onRetry: () => unawaited(_bootEngine()),
+            )
+          : const MainNavigationShell(),
+    );
+  }
+}
+
+class EngineStartupErrorScreen extends StatelessWidget {
+  final String errorMessage;
+  final VoidCallback onRetry;
+
+  const EngineStartupErrorScreen({
+    super.key,
+    required this.errorMessage,
+    required this.onRetry,
+  });
+
+  bool get _isKeyringError {
+    final upper = errorMessage.toUpperCase();
+    return upper.contains('IDENTITY_KEYWRAP_REQUIRED') ||
+        upper.contains('KEYWRAP') ||
+        upper.contains('KEYRING') ||
+        upper.contains('KEYCHAIN');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final isKeyring = _isKeyringError;
+    final helpText = !isKeyring
+        ? errorMessage
+        : Platform.isLinux
+            ? l10n.startupKeyringHelpLinux
+            : Platform.isMacOS
+                ? l10n.startupKeyringHelpMacOS
+                : l10n.startupKeyringHelpGeneric;
+    return Scaffold(
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Card(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      isKeyring ? Icons.lock_outline_rounded : Icons.error_outline_rounded,
+                      size: 48,
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      isKeyring ? l10n.startupKeyringErrorTitle : l10n.startupEngineErrorTitle,
+                      style: Theme.of(context).textTheme.titleLarge,
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      helpText,
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                    if (isKeyring) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        errorMessage,
+                        textAlign: TextAlign.center,
+                        maxLines: 4,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 11,
+                          color: Colors.grey,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 20),
+                    FilledButton.icon(
+                      onPressed: onRetry,
+                      icon: const Icon(Icons.refresh_rounded),
+                      label: Text(l10n.startupRetryAction),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

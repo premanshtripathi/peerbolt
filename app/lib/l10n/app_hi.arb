@@ -533,5 +533,14 @@
   "notifCopiedImageTitle": "{sender} से छवि कॉपी की गई",
   "transferBadgeFinalizing": "सहेजा जा रहा…",
   "metricNetworkSpeed": "नेटवर्क गति",
-  "metricTransferSaving": "ट्रांसफ़र / सहेजना"
+  "metricTransferSaving": "ट्रांसफ़र / सहेजना",
+  "settingsDevicePeerIdTitle": "डिवाइस पीयर आईडी",
+  "settingsCopyPeerIdTooltip": "डिवाइस पीयर आईडी कॉपी करें",
+  "settingsCopiedPeerId": "डिवाइस पीयर आईडी कॉपी की गई ({shortId})",
+  "startupKeyringErrorTitle": "सुरक्षित कीरिंग आवश्यक है",
+  "startupEngineErrorTitle": "इंजन प्रारंभ नहीं हो सका",
+  "startupKeyringHelpLinux": "अपनी डेस्कटॉप कीरिंग (GNOME Keyring या KDE KWallet) अनलॉक करें और सुनिश्चित करें कि org.freedesktop.secrets (libsecret-1) उपलब्ध है, फिर पुनः प्रयास करें।",
+  "startupKeyringHelpMacOS": "इस डिवाइस की पहचान कुंजी अनलॉक करने के लिए PeerBolt को macOS Keychain की अनुमति दें, फिर पुनः प्रयास करें।",
+  "startupKeyringHelpGeneric": "अपने OS का सुरक्षित कीस्टोर अनलॉक करें ताकि PeerBolt बिना प्लेनटेक्स्ट के इस डिवाइस की पहचान कुंजी सुरक्षित रख सके, फिर पुनः प्रयास करें।",
+  "startupRetryAction": "पुनः प्रयास करें"
 }

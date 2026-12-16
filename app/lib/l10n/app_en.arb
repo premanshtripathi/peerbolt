@@ -1551,5 +1551,21 @@
   },
   "transferBadgeFinalizing": "Saving…",
   "metricNetworkSpeed": "Network Speed",
-  "metricTransferSaving": "Transfer / Saving"
+  "metricTransferSaving": "Transfer / Saving",
+  "settingsDevicePeerIdTitle": "Device Peer ID",
+  "settingsCopyPeerIdTooltip": "Copy Device Peer ID",
+  "settingsCopiedPeerId": "Copied Device Peer ID ({shortId})",
+  "@settingsCopiedPeerId": {
+    "placeholders": {
+      "shortId": {
+        "type": "String"
+      }
+    }
+  },
+  "startupKeyringErrorTitle": "Secure Keyring Required",
+  "startupEngineErrorTitle": "Engine Startup Failed",
+  "startupKeyringHelpLinux": "Unlock your desktop keyring (GNOME Keyring or KDE KWallet) and ensure org.freedesktop.secrets (libsecret-1) is available, then tap Retry.",
+  "startupKeyringHelpMacOS": "Allow PeerBolt to access your macOS Keychain to unlock this device's identity key, then tap Retry.",
+  "startupKeyringHelpGeneric": "Unlock your OS secure keystore so PeerBolt can protect this device's identity key without falling back to plaintext, then tap Retry.",
+  "startupRetryAction": "Retry"
 }

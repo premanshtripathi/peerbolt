@@ -44,7 +44,7 @@ flutter gen-l10n
 flutter analyze
 flutter test
 
-# 4. Android Kotlin compile & JVM unit tests (when Android SDK is installed)
+# 4. Android Kotlin compile & JVM unit tests (requires one prior `flutter build apk` on a fresh clone to bootstrap ./gradlew)
 cd android
 ./gradlew :app:compileReleaseKotlin :app:testDebugUnitTest
 ```
@@ -124,12 +124,12 @@ RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384" \
 cd ..
 ./tools/check_16kb_alignment.sh app/android/app/src/main/jniLibs/arm64-v8a/libpeerbolt_ffi.so
 
-# 3. Compile-check Kotlin and run JVM unit tests
-(cd app/android && ./gradlew :app:compileReleaseKotlin :app:testDebugUnitTest)
-
-# 4. Build release APK (or replace `apk` with `appbundle` for Google Play)
+# 3. Build release APK (bootstraps ./gradlew on fresh clones; replace `apk` with `appbundle` for Google Play)
 (cd app && flutter pub get && flutter gen-l10n && \
   flutter build apk --release --target-platform android-arm64)
+
+# 4. Run Android Kotlin compile & JVM unit tests
+(cd app/android && ./gradlew :app:compileReleaseKotlin :app:testDebugUnitTest)
 ```
 
 ### 4.2 Portable Linux (`x86_64`, `GLIBC <= 2.34`)

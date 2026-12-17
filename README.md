@@ -49,7 +49,7 @@ flowchart LR
 | **Transport AEAD** | `AES-256-GCM` (hardware-accelerated) or `ChaCha20-Poly1305` (negotiated via `PBH1` Hello) |
 | **Authentication** | Commit-before-reveal SAS (6-digit PIN + 4-word BIP-39) or single-use `peerbolt://` QR URI |
 | **Integrity & Resumption** | Streaming `BLAKE3` (8 MiB segment CVs folded into file root) + versioned `PBJ1` CRC32C journal |
-| **Adaptive Pipeline** | Dual-lane (`>= 1 MiB` segmented `FILE_CHUNK`, `< 1 MiB` `PACK_BLOCK`), dynamic streams, bounded Zstd (`<= 4 MiB` window) |
+| **Adaptive Pipeline** | Dual-lane (`>= 1 MiB` segmented `FILE_CHUNK`, `< 1 MiB` `PACK_BLOCK` with Linux `syncfs` pack-boundary batching), dynamic streams, bounded Zstd (`<= 4 MiB` window) |
 | **Update Verification** | Offline Ed25519 signature (`peerbolt-updates-manifest-v1\n`) over static HTTPS `updates.json` |
 | **Telemetry & Network Policy** | Optional stats **OFF by default**; compile-time kill switches (`DISABLE_TELEMETRY`, `DISABLE_UPDATE_CHECK`, Cargo `disable-telemetry`) |
 
@@ -60,12 +60,12 @@ flowchart LR
 ### 1. Build & Test from Source
 
 ```bash
-# Build & verify the Rust workspace + release FFI library and CLI
+# Build & verify the Rust workspace (264 tests) + release FFI library and CLI
 cd core
 cargo test --workspace
 cargo build --release -p pb-ffi -p pb-cli
 
-# Analyze & test the Flutter client
+# Analyze & test the Flutter client (160 tests; 424 total with Rust)
 cd ../app
 flutter pub get
 flutter gen-l10n
@@ -95,7 +95,7 @@ flutter test
 | **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)** | Crate DAG, dual-lane transfer pipeline, memory tiers, adaptive parallelism, `pb-ffi` C ABI, and 4-OS native bridges |
 | **[`docs/PROTOCOL.md`](docs/PROTOCOL.md)** | Normative byte-level wire specification (`PBH1`, Noise, 20-byte frame header, 18 frames, error codes, `PBB1`, `PBJ1`) synced to [`docs/protocol.json`](docs/protocol.json) |
 | **[`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md)** | Threat model, adversary mitigations, rate limiters, trust state machine, signed manifest verification, and residual risks |
-| **[`docs/BUILD_AND_DEV.md`](docs/BUILD_AND_DEV.md)** | Cross-platform build & packaging playbooks, `--dart-define` matrix, 5 `cargo-fuzz` targets, `tools/`, and Profiling Guide |
+| **[`docs/BUILD_AND_DEV.md`](docs/BUILD_AND_DEV.md)** | Cross-platform build & packaging playbooks, `--dart-define` matrix, 8 `cargo-fuzz` targets, `tools/`, and Profiling & Cold-Disk Benchmarking Guide |
 | **[`docs/CLI.md`](docs/CLI.md)** | Complete reference for `peerbolt` (`send`, `recv`, `discover`, `inspect`, `bench`, `manifest`) |
 | **[`docs/PRIVACY.md`](docs/PRIVACY.md)** | Local storage paths, ephemeral clipboard TTL, Google Play Data Safety, India DPDP alignment, and 7-field opt-in stats schema |
 | **[`CONTRIBUTING.md`](CONTRIBUTING.md)** | PR workflow, local verification checklist, and non-exclusive [`CLA.md`](CLA.md) |

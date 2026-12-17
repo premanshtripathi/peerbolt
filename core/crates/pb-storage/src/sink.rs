@@ -174,19 +174,24 @@ impl FileSink for LocalFileSink {
 
         let full_final_path = self.root_path.join(&self.final_path);
 
+        #[cfg(windows)]
+        let fs_final_path = crate::sanitize::to_extended_win32_path(&full_final_path);
+        #[cfg(not(windows))]
+        let fs_final_path = full_final_path.clone();
+
         // 3. Set modification timestamp
         if let Some(ns) = mtime_ns {
             let secs = ns / 1_000_000_000;
             let nsecs = (ns % 1_000_000_000).unsigned_abs() as u32;
             let ft = filetime::FileTime::from_unix_time(secs, nsecs);
-            let _ = filetime::set_file_times(&full_final_path, ft, ft);
+            let _ = filetime::set_file_times(&fs_final_path, ft, ft);
         }
 
         // 4. OS quarantine tagging for untrusted senders (§7.8)
         if untrusted_quarantine {
             #[cfg(windows)]
             {
-                let zone_path = format!("{}:Zone.Identifier", full_final_path.display());
+                let zone_path = format!("{}:Zone.Identifier", fs_final_path.display());
                 let _ = std::fs::write(zone_path, b"[ZoneTransfer]\r\nZoneId=3\r\n");
             }
             #[cfg(target_os = "macos")]
@@ -354,6 +359,20 @@ pub trait StorageProvider: Send + Sync {
         resume: bool,
         durability: DurabilityMode,
     ) -> Result<Box<dyn FileSink>, StorageError>;
+
+    /// Returns `true` if `sync_pack_boundary` durably flushes both file data and directory
+    /// renames for all pack members finalized since the previous barrier (e.g. Linux `syncfs`).
+    fn supports_pack_boundary_sync(&self) -> bool {
+        false
+    }
+
+    /// Flushes all pending file data and directory renames for a completed `PACK_BLOCK`.
+    ///
+    /// # Errors
+    /// Returns `StorageError::Io` if the underlying filesystem sync fails.
+    fn sync_pack_boundary(&self) -> Result<(), StorageError> {
+        Ok(())
+    }
 }
 
 /// Callback invoked when a [`RawFdFileSink`] finalizes with optional mtime restoration.
@@ -731,6 +750,33 @@ impl StorageProvider for LocalDirStorageProvider {
         durability: DurabilityMode,
     ) -> Result<Box<dyn FileSink>, StorageError> {
         LocalDirStorageProvider::create_sink(self, safe_rel_path, size, resume, durability)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn supports_pack_boundary_sync(&self) -> bool {
+        true
+    }
+
+    #[cfg(target_os = "linux")]
+    fn sync_pack_boundary(&self) -> Result<(), StorageError> {
+        use std::os::unix::io::AsRawFd;
+        // Open with standard O_RDONLY (cap_std::fs::Dir uses O_PATH on Linux,
+        // which rejects syncfs/fsync with EBADF).
+        let dir_file = File::open(&self.root_path)?;
+        // SAFETY: `dir_file` is an open, valid O_RDONLY directory descriptor on Linux.
+        let rc = unsafe { libc::syncfs(dir_file.as_raw_fd()) };
+        if rc != 0 {
+            let err = std::io::Error::last_os_error();
+            if matches!(
+                err.raw_os_error(),
+                Some(libc::ENOSYS | libc::EPERM | libc::EACCES)
+            ) {
+                let _ = dir_file.sync_all();
+                return Ok(());
+            }
+            return Err(StorageError::Io(err));
+        }
+        Ok(())
     }
 }
 

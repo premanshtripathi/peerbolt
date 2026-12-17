@@ -23,7 +23,7 @@ void main() {
       expect(notif.max, 1000);
       expect(notif.progress, 250);
       expect(notif.title, 'Sending to Android Phone • 25%');
-      expect(notif.content, '50.0 MB / 200.0 MB • 25.0 MB/s • 6s left');
+      expect(notif.content, '52.4 MB / 209.7 MB • 25.0 MB/s • 6s left');
     });
 
     test('formats receiving indeterminate state and multi-file fallback cleanly', () {
@@ -54,7 +54,7 @@ void main() {
       );
       expect(folderDone.progress, 1000);
       expect(folderDone.title, 'Receiving from Windows PC • 100%');
-      expect(folderDone.content, '120.0 MB / 120.0 MB • 201 / 201 files');
+      expect(folderDone.content, '125.8 MB / 125.8 MB • 201 / 201 files');
     });
 
     test('formats ETA across seconds, minutes, and hours', () {

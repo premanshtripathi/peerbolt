@@ -409,7 +409,16 @@ impl CollisionResolver {
 
                 let mut counter = 1u32;
                 loop {
-                    let candidate_name = format!("{stem} ({counter}){ext}");
+                    let suffix = format!(" ({counter}){ext}");
+                    let mut clamped_stem = stem.to_string();
+                    while !clamped_stem.is_empty()
+                        && (clamped_stem.len() + suffix.len() > 255
+                            || clamped_stem.encode_utf16().count() + suffix.encode_utf16().count()
+                                > 255)
+                    {
+                        clamped_stem.pop();
+                    }
+                    let candidate_name = format!("{clamped_stem}{suffix}");
                     let mut candidate_comps = components.clone();
                     candidate_comps.push(candidate_name);
 

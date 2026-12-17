@@ -997,6 +997,11 @@ pub async fn execute_session(
 
     let key_changed_warning = match verification {
         PeerVerificationResult::Known(level) => {
+            if level == TrustLevel::Blocked {
+                return Err(CoreError::Auth(
+                    "Peer is blocked; connection rejected".into(),
+                ));
+            }
             if level == TrustLevel::Verified || level == TrustLevel::Trusted {
                 skip_sas = true;
             }
@@ -1332,36 +1337,40 @@ pub async fn execute_session(
             let tcp_stats_acc: Arc<Mutex<Option<pb_net::tcp_info::TcpSocketStats>>> =
                 Arc::new(Mutex::new(None));
             #[cfg(any(target_os = "linux", target_os = "android"))]
-            let tcp_sampler_handle = data_streams
-                .first()
-                .and_then(|ds| pb_net::tcp_info::dup_tcp_fd(ds.get_ref()))
-                .map(|owned_fd| {
-                    let acc = Arc::clone(&tcp_stats_acc);
-                    tokio::spawn(async move {
-                        use std::os::fd::AsRawFd;
-                        let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
-                        loop {
-                            interval.tick().await;
-                            if let Some(s) =
-                                pb_net::tcp_info::sample_tcp_info_fd(owned_fd.as_raw_fd())
-                            {
-                                let mut guard = acc.lock().unwrap();
-                                match guard.as_mut() {
-                                    Some(agg) => {
-                                        agg.rtt_us = s.rtt_us;
-                                        agg.rtt_var_us = s.rtt_var_us;
-                                        agg.total_retrans = agg.total_retrans.max(s.total_retrans);
-                                        agg.snd_cwnd = agg.snd_cwnd.max(s.snd_cwnd);
-                                        agg.delivery_rate_bps =
-                                            agg.delivery_rate_bps.max(s.delivery_rate_bps);
-                                        agg.samples = agg.samples.saturating_add(1);
+            let _tcp_sampler_guard = TcpSamplerGuard(
+                data_streams
+                    .first()
+                    .and_then(|ds| pb_net::tcp_info::dup_tcp_fd(ds.get_ref()))
+                    .map(|owned_fd| {
+                        let acc = Arc::clone(&tcp_stats_acc);
+                        tokio::spawn(async move {
+                            use std::os::fd::AsRawFd;
+                            let mut interval =
+                                tokio::time::interval(std::time::Duration::from_secs(1));
+                            loop {
+                                interval.tick().await;
+                                if let Some(s) =
+                                    pb_net::tcp_info::sample_tcp_info_fd(owned_fd.as_raw_fd())
+                                {
+                                    let mut guard = acc.lock().unwrap();
+                                    match guard.as_mut() {
+                                        Some(agg) => {
+                                            agg.rtt_us = s.rtt_us;
+                                            agg.rtt_var_us = s.rtt_var_us;
+                                            agg.total_retrans =
+                                                agg.total_retrans.max(s.total_retrans);
+                                            agg.snd_cwnd = agg.snd_cwnd.max(s.snd_cwnd);
+                                            agg.delivery_rate_bps =
+                                                agg.delivery_rate_bps.max(s.delivery_rate_bps);
+                                            agg.samples = agg.samples.saturating_add(1);
+                                        }
+                                        None => *guard = Some(s),
                                     }
-                                    None => *guard = Some(s),
                                 }
                             }
-                        }
-                    })
-                });
+                        })
+                    }),
+            );
 
             let outcome_res = run_sender_session_adaptive(
                 control_stream,
@@ -1376,9 +1385,7 @@ pub async fn execute_session(
             .await;
 
             #[cfg(any(target_os = "linux", target_os = "android"))]
-            if let Some(h) = tcp_sampler_handle {
-                h.abort();
-            }
+            drop(_tcp_sampler_guard);
 
             let outcome: SenderOutcome = match outcome_res {
                 Ok(o) => o,
@@ -1482,6 +1489,7 @@ pub async fn execute_session(
                                     accept: true,
                                     dest_dir: None,
                                     collision_policy: default_collision_policy,
+                                    auto_accept_policy: None,
                                 });
                             }
                         }
@@ -1555,6 +1563,7 @@ pub async fn execute_session(
                                     accept: true,
                                     dest_dir: target_dest,
                                     collision_policy: default_collision_policy,
+                                    auto_accept_policy: Some(policy),
                                 });
                             }
                         }
@@ -1641,36 +1650,40 @@ pub async fn execute_session(
             let recv_tcp_stats_acc: Arc<Mutex<Option<pb_net::tcp_info::TcpSocketStats>>> =
                 Arc::new(Mutex::new(None));
             #[cfg(any(target_os = "linux", target_os = "android"))]
-            let recv_tcp_sampler_handle = data_streams
-                .first()
-                .and_then(|ds| pb_net::tcp_info::dup_tcp_fd(ds.get_ref()))
-                .map(|owned_fd| {
-                    let acc = Arc::clone(&recv_tcp_stats_acc);
-                    tokio::spawn(async move {
-                        use std::os::fd::AsRawFd;
-                        let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
-                        loop {
-                            interval.tick().await;
-                            if let Some(s) =
-                                pb_net::tcp_info::sample_tcp_info_fd(owned_fd.as_raw_fd())
-                            {
-                                let mut guard = acc.lock().unwrap();
-                                match guard.as_mut() {
-                                    Some(agg) => {
-                                        agg.rtt_us = s.rtt_us;
-                                        agg.rtt_var_us = s.rtt_var_us;
-                                        agg.total_retrans = agg.total_retrans.max(s.total_retrans);
-                                        agg.snd_cwnd = agg.snd_cwnd.max(s.snd_cwnd);
-                                        agg.delivery_rate_bps =
-                                            agg.delivery_rate_bps.max(s.delivery_rate_bps);
-                                        agg.samples = agg.samples.saturating_add(1);
+            let _recv_tcp_sampler_guard = TcpSamplerGuard(
+                data_streams
+                    .first()
+                    .and_then(|ds| pb_net::tcp_info::dup_tcp_fd(ds.get_ref()))
+                    .map(|owned_fd| {
+                        let acc = Arc::clone(&recv_tcp_stats_acc);
+                        tokio::spawn(async move {
+                            use std::os::fd::AsRawFd;
+                            let mut interval =
+                                tokio::time::interval(std::time::Duration::from_secs(1));
+                            loop {
+                                interval.tick().await;
+                                if let Some(s) =
+                                    pb_net::tcp_info::sample_tcp_info_fd(owned_fd.as_raw_fd())
+                                {
+                                    let mut guard = acc.lock().unwrap();
+                                    match guard.as_mut() {
+                                        Some(agg) => {
+                                            agg.rtt_us = s.rtt_us;
+                                            agg.rtt_var_us = s.rtt_var_us;
+                                            agg.total_retrans =
+                                                agg.total_retrans.max(s.total_retrans);
+                                            agg.snd_cwnd = agg.snd_cwnd.max(s.snd_cwnd);
+                                            agg.delivery_rate_bps =
+                                                agg.delivery_rate_bps.max(s.delivery_rate_bps);
+                                            agg.samples = agg.samples.saturating_add(1);
+                                        }
+                                        None => *guard = Some(s),
                                     }
-                                    None => *guard = Some(s),
                                 }
                             }
-                        }
-                    })
-                });
+                        })
+                    }),
+            );
 
             let outcome_res = run_receiver_session_adaptive(
                 control_stream,
@@ -1686,9 +1699,7 @@ pub async fn execute_session(
             .await;
 
             #[cfg(any(target_os = "linux", target_os = "android"))]
-            if let Some(h) = recv_tcp_sampler_handle {
-                h.abort();
-            }
+            drop(_recv_tcp_sampler_guard);
 
             let outcome: ReceiverOutcome = outcome_res?;
 
@@ -1751,4 +1762,16 @@ pub async fn execute_session(
     }
 
     Ok(())
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+struct TcpSamplerGuard(Option<tokio::task::JoinHandle<()>>);
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+impl Drop for TcpSamplerGuard {
+    fn drop(&mut self) {
+        if let Some(h) = self.0.take() {
+            h.abort();
+        }
+    }
 }

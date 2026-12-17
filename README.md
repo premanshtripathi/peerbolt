@@ -37,7 +37,7 @@ flowchart LR
 | **Discovery** | UDP `PBB1` + mDNS + QR | UDP `PBB1` + mDNS + QR | UDP `PBB1` + mDNS + QR | UDP `PBB1` + mDNS + QR |
 | **Max Data Streams / Buffer** | 4 streams · 64 MiB | 8 streams · 256 MiB | 8 streams · 256 MiB | 8 streams · 256 MiB |
 | **Background / Desktop UX** | Foreground Service + QS Tile | GTK3 + Desktop Entry | Native Toast + Firewall Helper | App Bundle + Finder Reveal |
-| **Packager Compliance** | 16 KB ELF aligned · F-Droid ready | `GLIBC <= 2.34` portable tarball | Self-contained MSVC zip | Signed `.app` bundle |
+| **Packager Compliance** | 16 KB ELF aligned · F-Droid ready | `GLIBC <= 2.35` portable tarball | Self-contained MSVC zip | Signed `.app` bundle |
 
 ---
 
@@ -107,10 +107,10 @@ flutter test
 
 | Path | Description |
 | :--- | :--- |
-| `core/` | Rust workspace (`pb-proto`, `pb-crypto`, `pb-net`, `pb-storage`, `pb-transfer`, `pb-core`, `pb-ffi`, `pb-cli`, `pb-testkit`) + `deny.toml` |
+| `core/` | Rust workspace (`pb-proto`, `pb-crypto`, `pb-net`, `pb-storage`, `pb-transfer`, `pb-core`, `pb-ffi`, `pb-cli`, `pb-testkit`) + `deny.toml`, and 3 `cargo-fuzz` targets (`core/fuzz/`) |
 | `app/` | Cross-platform Flutter client (`lib/`, `test/`, `l10n/`) and native Kotlin/C++/Swift OS bridges |
 | `docs/` | Authoritative technical, protocol, security, build, CLI, and privacy documentation + `protocol.json` |
-| `fuzz/` | 5 `cargo-fuzz` (`libFuzzer`) targets covering wire headers, CBOR control frames, paths, and journal replay |
+| `fuzz/` | 5 additional `cargo-fuzz` (`libFuzzer`) targets (8 total with `core/fuzz/`) covering wire headers, CBOR control frames, paths, and journal replay |
 | `tools/` | 16 KB ELF alignment checker, perf bisector, icon generator, and Linux/Windows packaging & firewall helpers |
 
 ---

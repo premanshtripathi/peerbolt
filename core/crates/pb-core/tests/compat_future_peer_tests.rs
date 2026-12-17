@@ -332,7 +332,7 @@ async fn test_simulated_future_v2_peer_completes_clean_v1_transfer() {
         ty: FrameType::FileEnd,
         flags: FrameFlags::empty(),
         unit_id: 1,
-        offset: 0,
+        offset: file_bytes.len() as u64,
         len: 32,
     };
     data_stream

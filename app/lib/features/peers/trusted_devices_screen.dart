@@ -8,31 +8,55 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/l10n.dart';
 import '../../bridge_generated/models.dart';
 import '../../core/engine_controller.dart';
+import '../../core/speed_units.dart';
 
 const int kUnlimitedAutoAcceptBytes = 10 * 1024 * 1024 * 1024 * 1024;
-const int _kBytesPerMB = 1024 * 1024;
-const int _kBytesPerGB = 1024 * 1024 * 1024;
-const int _kBytesPerTB = 1024 * 1024 * 1024 * 1024;
+const int _kBinBytesPerMB = 1024 * 1024;
+const int _kBinBytesPerGB = 1024 * 1024 * 1024;
+const int _kBinBytesPerTB = 1024 * 1024 * 1024 * 1024;
+const int _kDecBytesPerMB = 1000 * 1000;
+const int _kDecBytesPerGB = 1000 * 1000 * 1000;
+const int _kDecBytesPerTB = 1000 * 1000 * 1000 * 1000;
 
 enum _SizeUnit { mb, gb, tb }
 
-String formatAutoAcceptLimit(int bytes, String unlimitedLabel) {
+int _unitMultiplier(_SizeUnit unit, bool binary) => switch (unit) {
+      _SizeUnit.mb => binary ? _kBinBytesPerMB : _kDecBytesPerMB,
+      _SizeUnit.gb => binary ? _kBinBytesPerGB : _kDecBytesPerGB,
+      _SizeUnit.tb => binary ? _kBinBytesPerTB : _kDecBytesPerTB,
+    };
+
+String _unitSuffix(_SizeUnit unit, bool binary) => switch (unit) {
+      _SizeUnit.mb => binary ? 'MiB' : 'MB',
+      _SizeUnit.gb => binary ? 'GiB' : 'GB',
+      _SizeUnit.tb => binary ? 'TiB' : 'TB',
+    };
+
+String formatAutoAcceptLimit(
+  int bytes,
+  String unlimitedLabel, {
+  SpeedUnit speedUnit = SpeedUnit.mbPerSec,
+}) {
   if (bytes <= 0 || bytes >= kUnlimitedAutoAcceptBytes) {
     return unlimitedLabel;
   }
+  final binary = usesBinaryByteUnits(speedUnit);
+  final tbDiv = _unitMultiplier(_SizeUnit.tb, binary);
+  final gbDiv = _unitMultiplier(_SizeUnit.gb, binary);
+  final mbDiv = _unitMultiplier(_SizeUnit.mb, binary);
   String trimNum(double v) {
     final s = v.toStringAsFixed(v == v.roundToDouble() ? 0 : 2);
     return s.contains('.') ? s.replaceFirst(RegExp(r'\.?0+$'), '') : s;
   }
 
-  if (bytes >= _kBytesPerTB) {
-    return '${trimNum(bytes / _kBytesPerTB)} TB';
+  if (bytes >= tbDiv) {
+    return '${trimNum(bytes / tbDiv)} ${_unitSuffix(_SizeUnit.tb, binary)}';
   }
-  if (bytes >= _kBytesPerGB) {
-    return '${trimNum(bytes / _kBytesPerGB)} GB';
+  if (bytes >= gbDiv) {
+    return '${trimNum(bytes / gbDiv)} ${_unitSuffix(_SizeUnit.gb, binary)}';
   }
-  final mb = bytes / _kBytesPerMB;
-  return '${trimNum(mb < 1 ? 1 : mb)} MB';
+  final mb = bytes / mbDiv;
+  return '${trimNum(mb < 1 ? 1 : mb)} ${_unitSuffix(_SizeUnit.mb, binary)}';
 }
 
 /// Trusted Devices management screen (§5.6, §10.2, Phase 5 #32).
@@ -93,6 +117,9 @@ class _TrustedDevicesScreenState extends ConsumerState<TrustedDevicesScreen> {
       context: context,
       builder: (_) => _AutoAcceptSizeLimitDialog(
         initialMaxBytes: peer.maxSessionBytes,
+        useBinaryUnits: usesBinaryByteUnits(
+          ref.read(appSettingsProvider).speedUnit,
+        ),
       ),
     );
 
@@ -109,6 +136,7 @@ class _TrustedDevicesScreenState extends ConsumerState<TrustedDevicesScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final speedUnit = ref.watch(appSettingsProvider.select((s) => s.speedUnit));
     final trustedPeers = ref.watch(trustedPeersProvider);
 
     return Scaffold(
@@ -189,6 +217,7 @@ class _TrustedDevicesScreenState extends ConsumerState<TrustedDevicesScreen> {
                       final limitLabel = formatAutoAcceptLimit(
                         peer.maxSessionBytes,
                         context.l10n.trustedUnlimited,
+                        speedUnit: speedUnit,
                       );
 
                       return Card(
@@ -467,8 +496,12 @@ class _TrustedDevicesScreenState extends ConsumerState<TrustedDevicesScreen> {
 
 class _AutoAcceptSizeLimitDialog extends StatefulWidget {
   final int initialMaxBytes;
+  final bool useBinaryUnits;
 
-  const _AutoAcceptSizeLimitDialog({required this.initialMaxBytes});
+  const _AutoAcceptSizeLimitDialog({
+    required this.initialMaxBytes,
+    required this.useBinaryUnits,
+  });
 
   @override
   State<_AutoAcceptSizeLimitDialog> createState() =>
@@ -495,15 +528,19 @@ class _AutoAcceptSizeLimitDialogState extends State<_AutoAcceptSizeLimitDialog> 
         return s.contains('.') ? s.replaceFirst(RegExp(r'\.?0+$'), '') : s;
       }
 
-      if (bytes >= _kBytesPerTB) {
+      final binary = widget.useBinaryUnits;
+      final tbDiv = _unitMultiplier(_SizeUnit.tb, binary);
+      final gbDiv = _unitMultiplier(_SizeUnit.gb, binary);
+      final mbDiv = _unitMultiplier(_SizeUnit.mb, binary);
+      if (bytes >= tbDiv) {
         _unit = _SizeUnit.tb;
-        initialValue = fmt(bytes / _kBytesPerTB);
-      } else if (bytes >= _kBytesPerGB) {
+        initialValue = fmt(bytes / tbDiv);
+      } else if (bytes >= gbDiv) {
         _unit = _SizeUnit.gb;
-        initialValue = fmt(bytes / _kBytesPerGB);
+        initialValue = fmt(bytes / gbDiv);
       } else {
         _unit = _SizeUnit.mb;
-        initialValue = fmt((bytes / _kBytesPerMB).clamp(1, 1024));
+        initialValue = fmt((bytes / mbDiv).clamp(1, binary ? 1024 : 1000));
       }
     }
 
@@ -520,13 +557,11 @@ class _AutoAcceptSizeLimitDialogState extends State<_AutoAcceptSizeLimitDialog> 
     if (_unlimited) return kUnlimitedAutoAcceptBytes;
     final parsed = double.tryParse(_controller.text.trim());
     if (parsed == null || !parsed.isFinite || parsed <= 0) return null;
-    final mult = switch (_unit) {
-      _SizeUnit.mb => _kBytesPerMB,
-      _SizeUnit.gb => _kBytesPerGB,
-      _SizeUnit.tb => _kBytesPerTB,
-    };
+    final binary = widget.useBinaryUnits;
+    final mult = _unitMultiplier(_unit, binary);
+    final minBytes = _unitMultiplier(_SizeUnit.mb, binary);
     final raw = (parsed * mult).round();
-    if (raw < _kBytesPerMB || raw > kUnlimitedAutoAcceptBytes) {
+    if (raw < minBytes || raw > kUnlimitedAutoAcceptBytes) {
       return null;
     }
     return raw;
@@ -592,10 +627,10 @@ class _AutoAcceptSizeLimitDialogState extends State<_AutoAcceptSizeLimitDialog> 
               const SizedBox(height: 10),
               SegmentedButton<_SizeUnit>(
                 showSelectedIcon: false,
-                segments: const [
-                  ButtonSegment(value: _SizeUnit.mb, label: Text('MB')),
-                  ButtonSegment(value: _SizeUnit.gb, label: Text('GB')),
-                  ButtonSegment(value: _SizeUnit.tb, label: Text('TB')),
+                segments: [
+                  ButtonSegment(value: _SizeUnit.mb, label: Text(_unitSuffix(_SizeUnit.mb, widget.useBinaryUnits))),
+                  ButtonSegment(value: _SizeUnit.gb, label: Text(_unitSuffix(_SizeUnit.gb, widget.useBinaryUnits))),
+                  ButtonSegment(value: _SizeUnit.tb, label: Text(_unitSuffix(_SizeUnit.tb, widget.useBinaryUnits))),
                 ],
                 selected: {_unit},
                 onSelectionChanged: (sel) => setState(() {
@@ -615,22 +650,22 @@ class _AutoAcceptSizeLimitDialogState extends State<_AutoAcceptSizeLimitDialog> 
               runSpacing: 6,
               children: [
                 ActionChip(
-                  label: const Text('100 MB'),
+                  label: Text('100 ${_unitSuffix(_SizeUnit.mb, widget.useBinaryUnits)}'),
                   visualDensity: VisualDensity.compact,
                   onPressed: () => _applyPreset(100, _SizeUnit.mb),
                 ),
                 ActionChip(
-                  label: const Text('1 GB'),
+                  label: Text('1 ${_unitSuffix(_SizeUnit.gb, widget.useBinaryUnits)}'),
                   visualDensity: VisualDensity.compact,
                   onPressed: () => _applyPreset(1, _SizeUnit.gb),
                 ),
                 ActionChip(
-                  label: const Text('5 GB'),
+                  label: Text('5 ${_unitSuffix(_SizeUnit.gb, widget.useBinaryUnits)}'),
                   visualDensity: VisualDensity.compact,
                   onPressed: () => _applyPreset(5, _SizeUnit.gb),
                 ),
                 ActionChip(
-                  label: const Text('25 GB'),
+                  label: Text('25 ${_unitSuffix(_SizeUnit.gb, widget.useBinaryUnits)}'),
                   visualDensity: VisualDensity.compact,
                   onPressed: () => _applyPreset(25, _SizeUnit.gb),
                 ),

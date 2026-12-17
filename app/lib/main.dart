@@ -285,8 +285,10 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
   int _currentIndex = 0;
   bool _dismissedStalePartialsReminder = false;
 
-  static String _formatReminderBytes(int bytes) => formatTransferBytes(bytes);
-  String _formatBytes(int bytes) => formatTransferBytes(bytes);
+  String _formatReminderBytes(int bytes) =>
+      formatTransferBytes(bytes, unit: ref.read(appSettingsProvider).speedUnit);
+  String _formatBytes(int bytes) =>
+      formatTransferBytes(bytes, unit: ref.read(appSettingsProvider).speedUnit);
 
   StreamSubscription<FfiEngineEvent>? _eventSub;
   StreamSubscription<int>? _restartSub;
@@ -920,7 +922,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
     if (partials.isNotEmpty && engine.isReceiveSession(session)) {
       final totalAllocated =
           partials.fold<int>(0, (sum, item) => sum + item.bytesTotal);
-      final sizeStr = formatStorageBytes(totalAllocated);
+      final sizeStr = formatStorageBytes(totalAllocated, unit: ref.read(appSettingsProvider).speedUnit);
 
       showDialog<void>(
         context: context,
@@ -999,7 +1001,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
                       content: Text(
-                        context.l10n.mainCleanedFreed(formatStorageBytes(freed)),
+                        context.l10n.mainCleanedFreed(formatStorageBytes(freed, unit: ref.read(appSettingsProvider).speedUnit)),
                       ),
                     ),
                   );
@@ -1163,6 +1165,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(appSettingsProvider.select((s) => s.speedUnit));
     final engineInitialized = ref.watch(engineInitializedProvider);
     final partials = ref.watch(partialTransfersProvider);
     final appSettings = ref.watch(appSettingsProvider);

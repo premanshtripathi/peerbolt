@@ -261,7 +261,7 @@ Future<void> showIncomingOfferSheet(
 
       return StatefulBuilder(
         builder: (ctx, setSheetState) {
-          final formattedSize = formatTransferBytes(offer.totalBytes);
+          final formattedSize = formatTransferBytes(offer.totalBytes, unit: ref.read(appSettingsProvider).speedUnit);
           final isFolder = offer.isFolderTransfer;
           final offerTitle = offer.isClipboard
               ? 'Incoming Clipboard Drop'
@@ -894,7 +894,7 @@ class _ReceivedClipboardMediaSheetState
     final savedPath = _resolveSavedPath();
     final isSaved = savedPath != null;
     final activePath = savedPath ?? media.filePath;
-    final sizeLabel = formatTransferBytes(media.sizeBytes);
+    final sizeLabel = formatTransferBytes(media.sizeBytes, unit: ref.watch(appSettingsProvider.select((s) => s.speedUnit)));
 
     return SafeArea(
       child: Padding(

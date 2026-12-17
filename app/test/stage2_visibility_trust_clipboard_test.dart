@@ -339,7 +339,7 @@ void main() {
       expect(fakeNotifier.policyCalls.length, 1);
       expect(
         fakeNotifier.policyCalls.last.maxSessionBytes,
-        (15.5 * 1024 * 1024 * 1024).round(),
+        (15.5 * 1000 * 1000 * 1000).round(),
       );
 
       // Re-open and choose Unlimited

@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Premansh Tripathi
 // SPDX-License-Identifier: GPL-3.0-only
 
+import '../../core/speed_units.dart';
 import 'dart:convert';
 import '../../core/speed_timeline.dart';
 
@@ -452,15 +453,10 @@ String formatCollisionPolicyLabel(String raw) {
   }
 }
 
-String formatTransferBytes(int bytes) {
-  if (bytes <= 0) return '0 B';
-  if (bytes < 1024) return '$bytes B';
-  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-  if (bytes < 1024 * 1024 * 1024) {
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-  }
-  return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
-}
+String formatTransferBytes(
+  int bytes, {
+  SpeedUnit unit = SpeedUnit.mbPerSec,
+}) => formatByteSize(bytes, unit: unit);
 
 String formatDurationMs(int ms) {
   if (ms <= 0) return '<1s';

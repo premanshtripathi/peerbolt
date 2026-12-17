@@ -26,3 +26,5 @@ data-encoding = "2.11"
 blake3 = "1"
 serde_json = "=1.0.154"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"

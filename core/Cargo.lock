@@ -1034,6 +1034,7 @@ dependencies = [
  "blake3",
  "clap",
  "data-encoding",
+ "libc",
  "pb-core",
  "pb-crypto",
  "pb-net",

@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Premansh Tripathi
 // SPDX-License-Identifier: GPL-3.0-only
 
+import '../../core/speed_units.dart';
 import 'dart:io';
 import 'dart:math' as math;
 import 'package:file_picker/file_picker.dart';
@@ -14,15 +15,10 @@ import '../../native_channels/platform_channels.dart';
 
 const int _kSegmentBytes = 8 * 1024 * 1024;
 
-String formatStorageBytes(int bytes) {
-  if (bytes <= 0) return '0 B';
-  if (bytes < 1024) return '$bytes B';
-  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-  if (bytes < 1024 * 1024 * 1024) {
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-  }
-  return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
-}
+String formatStorageBytes(
+  int bytes, {
+  SpeedUnit unit = SpeedUnit.mbPerSec,
+}) => formatByteSize(bytes, unit: unit);
 
 /// Folder-grouped partial transfer bucket for the Partials tab (#28).
 class PartialFolderGroup {
@@ -108,15 +104,24 @@ class _PartialTransfersScreenState
 
   Future<void> _pickFolderToScan() async {
     String? picked;
+    String? bookmark;
     if (Platform.isAndroid) {
       picked = await PeerBoltPlatformChannel.pickDirectoryZeroCopy();
+    } else if (Platform.isMacOS) {
+      final res = await PeerBoltPlatformChannel.pickDirectoryWithBookmark();
+      picked = res?['path'];
+      bookmark = res?['bookmark'];
     } else {
       picked = await FilePicker.platform.getDirectoryPath();
     }
     if (picked != null && picked.isNotEmpty) {
       _userEditedDir = true;
       _dirController.text = picked;
-      await ref.read(appSettingsProvider.notifier).update(downloadDir: picked);
+      await ref.read(appSettingsProvider.notifier).update(
+        downloadDir: picked,
+        downloadDirBookmark: bookmark,
+        clearDownloadDirBookmark: bookmark == null,
+      );
       ref.read(partialTransfersProvider.notifier).loadForDir(picked);
     }
   }
@@ -127,7 +132,7 @@ class _PartialTransfersScreenState
       builder: (ctx) => AlertDialog(
         title: Text(ctx.l10n.partialsFreeSpaceTitle),
         content: Text(
-          ctx.l10n.partialsFreeSpaceBody(count, formatStorageBytes(totalBytes)),
+          ctx.l10n.partialsFreeSpaceBody(count, formatStorageBytes(totalBytes, unit: ref.read(appSettingsProvider).speedUnit)),
         ),
         actions: [
           TextButton(
@@ -137,7 +142,7 @@ class _PartialTransfersScreenState
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: Colors.red),
             onPressed: () => Navigator.pop(ctx, true),
-            child: Text(ctx.l10n.partialsCleanAllWithSize(formatStorageBytes(totalBytes))),
+            child: Text(ctx.l10n.partialsCleanAllWithSize(formatStorageBytes(totalBytes, unit: ref.read(appSettingsProvider).speedUnit))),
           ),
         ],
       ),
@@ -147,7 +152,7 @@ class _PartialTransfersScreenState
           ref.read(partialTransfersProvider.notifier).deleteAllPartials();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(context.l10n.partialsFreedSpace(formatStorageBytes(freed))),
+          content: Text(context.l10n.partialsFreedSpace(formatStorageBytes(freed, unit: ref.read(appSettingsProvider).speedUnit))),
         ),
       );
     }
@@ -161,6 +166,7 @@ class _PartialTransfersScreenState
 
   @override
   Widget build(BuildContext context) {
+    final speedUnit = ref.watch(appSettingsProvider.select((s) => s.speedUnit));
     final settings = ref.watch(appSettingsProvider);
     final partials = ref.watch(partialTransfersProvider);
 
@@ -206,7 +212,7 @@ class _PartialTransfersScreenState
                         children: [
                           Text(
                             totalAllocated > 0
-                                ? context.l10n.partialsReservedOnDisk(formatStorageBytes(totalAllocated))
+                                ? context.l10n.partialsReservedOnDisk(formatStorageBytes(totalAllocated, unit: speedUnit))
                                 : context.l10n.partialsNoReservedSpace,
                             style: const TextStyle(
                               fontWeight: FontWeight.bold,
@@ -329,7 +335,7 @@ class _PartialTransfersScreenState
                                         ),
                                       ),
                                       Text(
-                                        '${group.items.length} · ${formatStorageBytes(group.totalBytes)}',
+                                        '${group.items.length} · ${formatStorageBytes(group.totalBytes, unit: speedUnit)}',
                                         style: TextStyle(
                                           fontSize: 11,
                                           color: Theme.of(ctx).colorScheme.onSurfaceVariant,
@@ -381,9 +387,9 @@ class _PartialTransfersScreenState
                                           const SizedBox(height: 2),
                                           Text(
                                             context.l10n.partialsReceivedAllocated(
-                                              formatStorageBytes(received),
+                                              formatStorageBytes(received, unit: speedUnit),
                                               pct,
-                                              formatStorageBytes(allocated),
+                                              formatStorageBytes(allocated, unit: speedUnit),
                                             ),
                                             style: const TextStyle(fontSize: 12),
                                           ),
@@ -409,7 +415,7 @@ class _PartialTransfersScreenState
                                           color: Colors.red,
                                         ),
                                         tooltip: context.l10n.partialsDeleteAndFree(
-                                          formatStorageBytes(allocated),
+                                          formatStorageBytes(allocated, unit: speedUnit),
                                         ),
                                         onPressed: () {
                                           ref
@@ -420,7 +426,7 @@ class _PartialTransfersScreenState
                                               content: Text(
                                                 context.l10n.partialsDeletedFreed(
                                                   item.fileName,
-                                                  formatStorageBytes(allocated),
+                                                  formatStorageBytes(allocated, unit: speedUnit),
                                                 ),
                                               ),
                                             ),

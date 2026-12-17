@@ -1009,10 +1009,10 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                         border: const OutlineInputBorder(),
                         errorText: errorText,
                         helperText: overLimit
-                            ? 'Too large (${formatNotificationBytes(byteLen)} / 1.0 MB max)'
+                            ? 'Too large (${formatNotificationBytes(byteLen, unit: ref.read(appSettingsProvider).speedUnit)} / ${formatNotificationBytes(QuickTextHelper.maxBytes, unit: ref.read(appSettingsProvider).speedUnit)} max)'
                             : (byteLen > QuickTextHelper.inlineAutoPopupMaxBytes
-                                ? 'Long text file (${formatNotificationBytes(byteLen)} / 1.0 MB — saves to Downloads)'
-                                : 'Instant popup note (${formatNotificationBytes(byteLen)} / 64.0 KB)'),
+                                ? 'Long text file (${formatNotificationBytes(byteLen, unit: ref.read(appSettingsProvider).speedUnit)} / ${formatNotificationBytes(QuickTextHelper.maxBytes, unit: ref.read(appSettingsProvider).speedUnit)} — saves to Downloads)'
+                                : 'Instant popup note (${formatNotificationBytes(byteLen, unit: ref.read(appSettingsProvider).speedUnit)} / ${formatNotificationBytes(QuickTextHelper.inlineAutoPopupMaxBytes, unit: ref.read(appSettingsProvider).speedUnit)})'),
                       ),
                     ),
                     const SizedBox(height: 12),

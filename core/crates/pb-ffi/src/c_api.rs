@@ -461,12 +461,18 @@ pub unsafe extern "C" fn pb_ffi_send_to_peer(request_json: *const c_char) -> *mu
         {
             use std::os::unix::io::FromRawFd;
             let mut invalid_fd: Option<i32> = None;
+            let mut duplicate_fd: Option<i32> = None;
+            let mut seen_fds = std::collections::HashSet::with_capacity(req.fd_items.len());
             for item in req.fd_items {
                 if item.fd < 0 {
                     invalid_fd = Some(item.fd);
                     continue;
                 }
-                // SAFETY: Caller detached exclusive ownership of `item.fd` via `detachFd()`.
+                if !seen_fds.insert(item.fd) {
+                    duplicate_fd = Some(item.fd);
+                    continue;
+                }
+                // SAFETY: Caller detached exclusive ownership of unique `item.fd` via `detachFd()`.
                 // Wrapping immediately into `Arc<File>` guarantees deterministic close on drop.
                 let file = unsafe { std::fs::File::from_raw_fd(item.fd) };
                 inputs.push(SourceInput::RawFd {
@@ -475,6 +481,18 @@ pub unsafe extern "C" fn pb_ffi_send_to_peer(request_json: *const c_char) -> *mu
                     size_hint: item.size,
                     mtime_ns: item.mtime_ns,
                 });
+            }
+            if let Some(dup) = duplicate_fd {
+                drop(inputs);
+                return to_json_c_string(&serde_json::json!({
+                    "err": FfiCoreError {
+                        code: "DUPLICATE_RAW_FD".into(),
+                        wire_code: None,
+                        retryable: false,
+                        message_key: "error.source.invalid_fd".into(),
+                        detail: Some(format!("Duplicate file descriptor in batch: {dup}")),
+                    }
+                }));
             }
             if let Some(bad) = invalid_fd {
                 drop(inputs);

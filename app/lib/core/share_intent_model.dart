@@ -295,14 +295,10 @@ class TransferNotificationPayload {
   });
 }
 
-String formatNotificationBytes(int bytes) {
-  if (bytes < 1024) return '$bytes B';
-  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-  if (bytes < 1024 * 1024 * 1024) {
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-  }
-  return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
-}
+String formatNotificationBytes(
+  int bytes, {
+  SpeedUnit unit = SpeedUnit.mbPerSec,
+}) => formatByteSize(bytes, unit: unit);
 
 String formatNotificationEta(int seconds) {
   if (seconds <= 0) return '< 1s left';
@@ -343,9 +339,9 @@ TransferNotificationPayload buildTransferNotification({
 
   final parts = <String>[];
   if (hasTotal) {
-    parts.add('${formatNotificationBytes(bytesDone)} / ${formatNotificationBytes(bytesTotal)}');
+    parts.add('${formatNotificationBytes(bytesDone, unit: speedUnit)} / ${formatNotificationBytes(bytesTotal, unit: speedUnit)}');
   } else if (bytesDone > 0) {
-    parts.add(formatNotificationBytes(bytesDone));
+    parts.add(formatNotificationBytes(bytesDone, unit: speedUnit));
   }
   if (speedMBps >= 0.05) {
     parts.add(formatSpeedFromMBps(speedMBps, speedUnit));

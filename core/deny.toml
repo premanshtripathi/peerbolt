@@ -1,16 +1,13 @@
-# Peerbolt Supply-Chain Security Policy
+# PeerBolt Supply-Chain Security Policy (cargo-deny v2)
 # Normative specification: `docs/ARCHITECTURE.md`
 
 [advisories]
-vulnerability = "deny"
-unmaintained = "warn"
-unsound = "deny"
+unmaintained = "workspace"
 yanked = "warn"
-notice = "warn"
 ignore = []
 
 [licenses]
-unlicensed = "deny"
+confidence-threshold = 0.8
 allow = [
     "MIT",
     "Apache-2.0",
@@ -21,7 +18,18 @@ allow = [
     "Zlib",
     "CC0-1.0",
 ]
-confidence-threshold = 0.8
+# Workspace-local GPL-3.0-only crates only (third-party dependencies remain strictly permissive)
+exceptions = [
+    { crate = "pb-cli", allow = ["GPL-3.0-only"] },
+    { crate = "pb-core", allow = ["GPL-3.0-only"] },
+    { crate = "pb-crypto", allow = ["GPL-3.0-only"] },
+    { crate = "pb-ffi", allow = ["GPL-3.0-only"] },
+    { crate = "pb-net", allow = ["GPL-3.0-only"] },
+    { crate = "pb-proto", allow = ["GPL-3.0-only"] },
+    { crate = "pb-storage", allow = ["GPL-3.0-only"] },
+    { crate = "pb-testkit", allow = ["GPL-3.0-only"] },
+    { crate = "pb-transfer", allow = ["GPL-3.0-only"] },
+]
 
 [bans]
 multiple-versions = "warn"
@@ -29,15 +37,14 @@ wildcards = "allow"
 highlight = "all"
 deny = [
     # Explicitly banned vulnerable/abandoned tar archives (ADR-04, F-01)
-    { name = "async-tar" },
-    { name = "tokio-tar" },
+    { crate = "async-tar" },
+    { crate = "tokio-tar" },
     # Explicitly banned OpenSSL C-dependencies in favor of pure Rust Crypto / ring (ADR-02, ADR-05)
-    { name = "openssl" },
-    { name = "openssl-sys" },
+    { crate = "openssl" },
+    { crate = "openssl-sys" },
 ]
 
 [sources]
 unknown-registry = "deny"
 unknown-git = "warn"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-

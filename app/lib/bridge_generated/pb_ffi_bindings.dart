@@ -131,7 +131,7 @@ typedef _DartVerifyManifestEd25519 = bool Function(
 
 /// Low-level C-ABI FFI bindings for PeerBolt (`libpeerbolt_ffi`).
 ///
-/// Binds all 24 `pb_ffi_*` exported C functions, marshals UTF-8 C-strings safely,
+/// Binds all `pb_ffi_*` exported C functions, marshals UTF-8 C-strings safely,
 /// and guarantees that returned pointers are freed via `pb_ffi_free_string`.
 class PbFfiBindings {
   final DynamicLibrary _lib;

@@ -49,7 +49,7 @@ void main() {
       );
       expect(payload.hasMemoryBlobs, isTrue);
       expect(payload.hasFiles, isTrue);
-      expect(payload.summaryLabel, 'Screenshot_20261204.png (4.0 KB)');
+      expect(payload.summaryLabel, 'Screenshot_20261204.png (4.1 KB)');
     });
 
     test('FfiFdSourceItem rejects negative descriptors and serializes to Rust JSON', () {

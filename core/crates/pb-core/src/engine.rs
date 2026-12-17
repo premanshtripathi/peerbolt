@@ -1085,27 +1085,6 @@ impl EngineInner {
                 let telemetry = Arc::new(TransferTelemetry::new());
                 let session_state = Arc::new(Mutex::new(SessionState::Handshaking));
 
-                self.session_states
-                    .lock()
-                    .unwrap()
-                    .insert(session_handle, Arc::clone(&session_state));
-                self.session_sas_channels
-                    .lock()
-                    .unwrap()
-                    .insert(session_handle, sas_tx);
-                self.session_offer_channels
-                    .lock()
-                    .unwrap()
-                    .insert(session_handle, offer_tx);
-                self.session_cancel_tokens
-                    .lock()
-                    .unwrap()
-                    .insert(session_handle, session_cancel.clone());
-                self.active_telemetry
-                    .lock()
-                    .unwrap()
-                    .insert(session_handle, Arc::clone(&telemetry));
-
                 let pair_flag = if (dialer_hello.feature_bits & FEATURE_PAIR_ONLY) != 0 {
                     FEATURE_PAIR_ONLY
                 } else {
@@ -1137,6 +1116,27 @@ impl EngineInner {
                         return;
                     }
                 };
+
+                self.session_states
+                    .lock()
+                    .unwrap()
+                    .insert(session_handle, Arc::clone(&session_state));
+                self.session_sas_channels
+                    .lock()
+                    .unwrap()
+                    .insert(session_handle, sas_tx);
+                self.session_offer_channels
+                    .lock()
+                    .unwrap()
+                    .insert(session_handle, offer_tx);
+                self.session_cancel_tokens
+                    .lock()
+                    .unwrap()
+                    .insert(session_handle, session_cancel.clone());
+                self.active_telemetry
+                    .lock()
+                    .unwrap()
+                    .insert(session_handle, Arc::clone(&telemetry));
 
                 let primary_link = ConnectedLink {
                     stream,
@@ -2328,6 +2328,7 @@ impl PeerboltEngine {
                 accept,
                 dest_dir,
                 collision_policy,
+                auto_accept_policy: None,
             });
             Ok(())
         } else {

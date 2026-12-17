@@ -426,6 +426,8 @@ pub struct OfferDecision {
     pub dest_dir: Option<PathBuf>,
     /// Naming collision policy to apply.
     pub collision_policy: CollisionPolicy,
+    /// Optional policy enforced against every incoming manifest entry when auto-accepted.
+    pub auto_accept_policy: Option<pb_crypto::trust::AutoAcceptPolicy>,
 }
 
 /// Type alias for the async offer callback hook.
@@ -2007,6 +2009,7 @@ where
     let mut storage_provider = storage_provider;
     let mut _destination_root = destination_root;
 
+    let mut enforced_auto_accept: Option<pb_crypto::trust::AutoAcceptPolicy> = None;
     if let Some(ref gate) = config.offer_gate {
         let decision = tokio::select! {
             gate_res = gate(offer.clone()) => {
@@ -2059,6 +2062,7 @@ where
             _destination_root = new_dest;
         }
         config.collision_policy = decision.collision_policy;
+        enforced_auto_accept = decision.auto_accept_policy;
     }
 
     // Device-tier entry budget preflight (#41e / E2)
@@ -2228,6 +2232,7 @@ where
         }
 
         let prov_batch = storage_provider.clone();
+        let auto_policy_batch = enforced_auto_accept.clone();
         let journal_batch = journal.clone();
         let page_entries = page.entries;
         let fs_max_file_size = fs_caps.max_file_size;
@@ -2270,6 +2275,23 @@ where
                             continue;
                         }
                     };
+
+                    // Enforce AutoAcceptPolicy on every nested manifest entry & MODE_EXECUTABLE (APP-SEC-03)
+                    if let Some(ref policy) = auto_policy_batch {
+                        if entry.kind == EntryKind::File {
+                            let leaf_name = safe_path
+                                .components()
+                                .last()
+                                .map(|s| s.as_str())
+                                .unwrap_or(entry.path.as_str());
+                            let next_bytes = running_manifest_bytes.saturating_add(entry.size);
+                            if (entry.mode_flags & Entry::MODE_EXECUTABLE) != 0
+                                || !policy.check_offer(next_bytes, &[leaf_name])
+                            {
+                                return Err(TransferError::Wire(WireErrorCode::Rejected));
+                            }
+                        }
+                    }
 
                     // Check destination filesystem max file size capability (§6.7, §7.6, §11.2 Corpus C9)
                     if entry.kind == EntryKind::File && entry.size > fs_max_file_size {
@@ -2708,7 +2730,10 @@ where
                                 )
                             };
 
-                            if seg_offset % SEGMENT_LEN != 0 || seg_offset > entry_size {
+                            if entry_size == 0
+                                || seg_offset % SEGMENT_LEN != 0
+                                || seg_offset >= entry_size
+                            {
                                 return Err(TransferError::Wire(WireErrorCode::Protocol));
                             }
                             let expected_seg_len =
@@ -2753,7 +2778,9 @@ where
                                 }
                                 let t_write = Instant::now();
                                 let guard = sink_arc.blocking_read();
-                                let sink = guard.as_ref().unwrap();
+                                let sink = guard
+                                    .as_ref()
+                                    .ok_or(TransferError::Wire(WireErrorCode::Protocol))?;
                                 sink.write_at(seg_offset, &seg_bytes)?;
                                 telem_blk
                                     .stage_timers()
@@ -2881,20 +2908,45 @@ where
 
                             let (entry, file_key, cvs, sink_arc) = {
                                 let s = shared.lock().await;
-                                let entry = s.entries.get(&hdr.unit_id).unwrap().clone();
-                                let file_key = *s.file_keys.get(&hdr.unit_id).unwrap();
+                                let entry = s
+                                    .entries
+                                    .get(&hdr.unit_id)
+                                    .ok_or(TransferError::Wire(WireErrorCode::Protocol))?
+                                    .clone();
+                                let file_key = *s
+                                    .file_keys
+                                    .get(&hdr.unit_id)
+                                    .ok_or(TransferError::Wire(WireErrorCode::Protocol))?;
                                 let cv_map = s
                                     .received_cvs
                                     .get(&hdr.unit_id)
                                     .cloned()
                                     .unwrap_or_default();
                                 let cvs: Vec<[u8; 32]> = cv_map.values().copied().collect();
-                                let sink_arc = s.sinks.get(&hdr.unit_id).unwrap().clone();
+                                let sink_arc = s
+                                    .sinks
+                                    .get(&hdr.unit_id)
+                                    .ok_or(TransferError::Wire(WireErrorCode::Protocol))?
+                                    .clone();
                                 (entry, file_key, cvs, sink_arc)
                             };
 
-                            let computed_root = if cvs.len() <= 1 {
-                                *cvs.first().unwrap_or(&[0u8; 32])
+                            if hdr.offset != entry.size {
+                                return Err(TransferError::Wire(WireErrorCode::Protocol));
+                            }
+                            let expected_segments = if entry.size == 0 {
+                                0usize
+                            } else {
+                                entry.size.div_ceil(SEGMENT_LEN) as usize
+                            };
+                            if cvs.len() != expected_segments {
+                                return Err(TransferError::Wire(WireErrorCode::Protocol));
+                            }
+
+                            let computed_root = if entry.size == 0 {
+                                *blake3::hash(&[]).as_bytes()
+                            } else if cvs.len() == 1 {
+                                cvs[0]
                             } else {
                                 reference_or_folded_root(entry.size, None, &cvs)?
                             };
@@ -2919,7 +2971,9 @@ where
                             let quarantine = untrusted_quarantine;
                             tokio::task::spawn_blocking(move || {
                                 let mut guard = sink_arc.blocking_write();
-                                let sink = guard.take().unwrap();
+                                let sink = guard
+                                    .take()
+                                    .ok_or(TransferError::Wire(WireErrorCode::Protocol))?;
                                 sink.finalize(Some(entry.mtime_ns), quarantine)?;
 
                                 let mut j = j_arc.blocking_lock();
@@ -3043,8 +3097,14 @@ where
                                 if s.committed_packs.contains(&hdr.unit_id) {
                                     return Err(TransferError::Wire(WireErrorCode::Limit));
                                 }
+                                let mut seen_members = std::collections::HashSet::with_capacity(
+                                    pack_desc.members.len(),
+                                );
                                 let mut pack_accepted_bytes = 0u64;
                                 for &mid in &pack_desc.members {
+                                    if !seen_members.insert(mid) {
+                                        return Err(TransferError::Wire(WireErrorCode::Protocol));
+                                    }
                                     let m_entry = s
                                         .entries
                                         .get(&mid)
@@ -3090,6 +3150,13 @@ where
                                 let mut records = Vec::new();
                                 let mut written = Vec::new();
                                 let mut member_keys = Vec::new();
+                                let batch_pack_sync = durability == DurabilityMode::Safe
+                                    && prov_clone.supports_pack_boundary_sync();
+                                let member_durability = if batch_pack_sync {
+                                    DurabilityMode::Fast
+                                } else {
+                                    durability
+                                };
 
                                 for &mid in &pack_members {
                                     let m_entry = entries_map
@@ -3115,7 +3182,7 @@ where
                                         m_path,
                                         m_entry.size,
                                         false,
-                                        durability,
+                                        member_durability,
                                     )?;
                                     sink.write_at(0, m_bytes)?;
                                     sink.finalize(Some(m_entry.mtime_ns), untrusted_quarantine)?;
@@ -3131,6 +3198,9 @@ where
                                 }
 
                                 if !member_keys.is_empty() {
+                                    if batch_pack_sync {
+                                        prov_clone.sync_pack_boundary()?;
+                                    }
                                     let pack_key = compute_pack_key(&member_keys);
                                     records.push(JournalRecord {
                                         record_type: JournalRecordType::PackDone,

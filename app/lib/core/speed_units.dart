@@ -11,8 +11,8 @@
 /// - Users can switch display formatting to binary `MiB/s` (`1,048,576 bytes/s`)
 ///   or `Mbps` (`1,000,000 bits/s`) without altering stored history values.
 enum SpeedUnit {
-  mbPerSec('mb_s', 'MB/s', 'Decimal megabytes/s (1 MB = 1,000,000 B)'),
-  mibPerSec('mib_s', 'MiB/s', 'Binary mebibytes/s (1 MiB = 1,048,576 B)'),
+  mbPerSec('mb_s', 'MB/s', 'Decimal sizes & speeds (1 MB = 1,000,000 B)'),
+  mibPerSec('mib_s', 'MiB/s', 'Binary IEC sizes & speeds (1 MiB = 1,048,576 B)'),
   mbps('mbps', 'Mbps', 'Megabits/s (matches Wi-Fi & Ethernet link rates)');
 
   final String storageKey;
@@ -77,6 +77,32 @@ String formatSpeedFromBps(
     unit,
     fractionDigits: fractionDigits,
   );
+}
+
+/// Returns true when file/folder sizes should use IEC binary units (`KiB`/`MiB`/`GiB`/`TiB`, base 1024).
+bool usesBinaryByteUnits(SpeedUnit unit) => unit == SpeedUnit.mibPerSec;
+
+/// Formats a byte count using exact base-matched units for the user's selected [SpeedUnit]:
+/// - [SpeedUnit.mibPerSec] -> base 1024 (`B`, `KiB`, `MiB`, `GiB`, `TiB`)
+/// - [SpeedUnit.mbPerSec] / [SpeedUnit.mbps] -> base 1000 (`B`, `KB`, `MB`, `GB`, `TB`)
+String formatByteSize(int bytes, {SpeedUnit unit = SpeedUnit.mbPerSec}) {
+  if (bytes <= 0) return '0 B';
+  final binary = usesBinaryByteUnits(unit);
+  final k = binary ? 1024.0 : 1000.0;
+  final kSq = k * k;
+  final kCu = kSq * k;
+  final kQuad = kCu * k;
+  if (bytes < k) return '$bytes B';
+  if (bytes < kSq) {
+    return '${(bytes / k).toStringAsFixed(1)} ${binary ? 'KiB' : 'KB'}';
+  }
+  if (bytes < kCu) {
+    return '${(bytes / kSq).toStringAsFixed(1)} ${binary ? 'MiB' : 'MB'}';
+  }
+  if (bytes < kQuad) {
+    return '${(bytes / kCu).toStringAsFixed(2)} ${binary ? 'GiB' : 'GB'}';
+  }
+  return '${(bytes / kQuad).toStringAsFixed(2)} ${binary ? 'TiB' : 'TB'}';
 }
 
 /// Tracks peak transfer throughput over a >= 1.0 s window (#41b).

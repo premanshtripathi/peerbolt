@@ -419,8 +419,8 @@ class _StatsRow extends ConsumerWidget {
         : (state == FfiSessionState.completed ? displayFilesDone : 0);
 
     final sizeText = displayBytesTotal > 0
-        ? '${formatTransferBytes(displayBytesDone)} / ${formatTransferBytes(displayBytesTotal)}'
-        : formatTransferBytes(displayBytesDone);
+        ? '${formatTransferBytes(displayBytesDone, unit: speedUnit)} / ${formatTransferBytes(displayBytesTotal, unit: speedUnit)}'
+        : formatTransferBytes(displayBytesDone, unit: speedUnit);
     final filesText = displayFilesTotal > 0
         ? ' (${l10n.transferFilesProgress(displayFilesDone, displayFilesTotal)})'
         : (displayFilesDone > 0 ? ' (${l10n.transferFilesDoneOnly(displayFilesDone)})' : '');

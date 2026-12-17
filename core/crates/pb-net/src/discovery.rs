@@ -783,7 +783,16 @@ impl DiscoveryEngine {
                                     display_name: if config_clone.contacts_only {
                                         String::new()
                                     } else {
-                                        config_clone.display_name.clone()
+                                        let raw = config_clone.display_name.as_str();
+                                        if raw.len() <= 48 {
+                                            raw.to_string()
+                                        } else {
+                                            let mut end = 48;
+                                            while end > 0 && !raw.is_char_boundary(end) {
+                                                end -= 1;
+                                            }
+                                            raw[..end].to_string()
+                                        }
                                     },
                                 };
 

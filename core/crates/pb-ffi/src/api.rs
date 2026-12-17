@@ -77,20 +77,35 @@ where
     }
 }
 
+struct DiscoveryStartParams {
+    runtime: &'static tokio::runtime::Runtime,
+    discovery_engine: Arc<tokio::sync::Mutex<Option<DiscoveryEngine>>>,
+    last_discovery_ifaces: Arc<std::sync::Mutex<String>>,
+    last_discovery_epoch: Arc<std::sync::Mutex<u64>>,
+    visibility: Arc<Mutex<FfiVisibilityMode>>,
+    core_engine: PeerboltEngine,
+    device_name: String,
+    device_class: String,
+    cancel_tx: tokio::sync::watch::Sender<bool>,
+    event_queue: Arc<Mutex<VecDeque<FfiEngineEvent>>>,
+    event_listeners: EventListenerList,
+}
+
 /// Active Peerbolt engine instance exposed over FFI.
 pub struct FfiEngine {
     core_engine: PeerboltEngine,
     config: FfiEngineConfig,
     runtime: &'static tokio::runtime::Runtime,
     discovery_engine: Arc<tokio::sync::Mutex<Option<DiscoveryEngine>>>,
-    last_discovery_ifaces: std::sync::Mutex<String>,
-    last_discovery_epoch: std::sync::Mutex<u64>,
+    last_discovery_ifaces: Arc<std::sync::Mutex<String>>,
+    last_discovery_epoch: Arc<std::sync::Mutex<u64>>,
     event_queue: Arc<Mutex<VecDeque<FfiEngineEvent>>>,
     latest_tick: Arc<RwLock<Option<FfiProgressTick>>>,
     event_listeners: EventListenerList,
     progress_listeners: ProgressListenerList,
     cancel_tx: tokio::sync::watch::Sender<bool>,
     visibility: Arc<Mutex<FfiVisibilityMode>>,
+    visibility_gen: Arc<std::sync::atomic::AtomicU64>,
     session_peers: SessionPeersMap,
     data_dir: PathBuf,
     trust_mac_key: [u8; 32],
@@ -363,14 +378,15 @@ impl FfiEngine {
             config,
             runtime,
             discovery_engine,
-            last_discovery_ifaces: std::sync::Mutex::new(String::new()),
-            last_discovery_epoch: std::sync::Mutex::new(0),
+            last_discovery_ifaces: Arc::new(std::sync::Mutex::new(String::new())),
+            last_discovery_epoch: Arc::new(std::sync::Mutex::new(0)),
             event_queue,
             latest_tick,
             event_listeners,
             progress_listeners,
             cancel_tx,
             visibility,
+            visibility_gen: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             session_peers,
             data_dir,
             trust_mac_key,
@@ -387,12 +403,32 @@ impl FfiEngine {
         self.core_engine.peer_id().to_string()
     }
 
+    fn discovery_start_params(&self) -> DiscoveryStartParams {
+        DiscoveryStartParams {
+            runtime: self.runtime,
+            discovery_engine: Arc::clone(&self.discovery_engine),
+            last_discovery_ifaces: Arc::clone(&self.last_discovery_ifaces),
+            last_discovery_epoch: Arc::clone(&self.last_discovery_epoch),
+            visibility: Arc::clone(&self.visibility),
+            core_engine: self.core_engine.clone(),
+            device_name: self.config.device_name.clone(),
+            device_class: self.config.device_class.clone(),
+            cancel_tx: self.cancel_tx.clone(),
+            event_queue: Arc::clone(&self.event_queue),
+            event_listeners: Arc::clone(&self.event_listeners),
+        }
+    }
+
     /// Updates visibility mode and optional expiration timer.
     pub fn set_visibility(
         &self,
         mode: FfiVisibilityMode,
         duration_secs: Option<u64>,
     ) -> Result<(), FfiCoreError> {
+        let my_gen = self
+            .visibility_gen
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
         {
             let mut vis = self.visibility.lock().unwrap();
             *vis = mode;
@@ -419,19 +455,29 @@ impl FfiEngine {
         }
 
         if let Some(secs) = duration_secs {
-            let vis_arc = Arc::clone(&self.visibility);
-            let core_clone = self.core_engine.clone();
-            let disc_arc = Arc::clone(&self.discovery_engine);
+            let params = self.discovery_start_params();
+            let gen_arc = Arc::clone(&self.visibility_gen);
             let mut cancel_timer = self.cancel_tx.subscribe();
             self.runtime.spawn(async move {
                 tokio::select! {
                     _ = cancel_timer.changed() => {}
                     _ = tokio::time::sleep(Duration::from_secs(secs)) => {
-                        *vis_arc.lock().unwrap() = FfiVisibilityMode::Contacts;
-                        core_clone.set_incoming_visibility(IncomingVisibility::TrustedOnly);
-                        let mut guard = disc_arc.lock().await;
-                        if let Some(mut disc) = guard.take() {
-                            disc.shutdown();
+                        if gen_arc.load(std::sync::atomic::Ordering::SeqCst) != my_gen {
+                            return;
+                        }
+                        *params.visibility.lock().unwrap() = FfiVisibilityMode::Contacts;
+                        params.core_engine.set_incoming_visibility(IncomingVisibility::TrustedOnly);
+                        let was_running = {
+                            let mut guard = params.discovery_engine.lock().await;
+                            if let Some(mut disc) = guard.take() {
+                                disc.shutdown();
+                                true
+                            } else {
+                                false
+                            }
+                        };
+                        if was_running && gen_arc.load(std::sync::atomic::Ordering::SeqCst) == my_gen {
+                            let _ = Self::start_discovery_inner(params).await;
                         }
                     }
                 }
@@ -442,236 +488,239 @@ impl FfiEngine {
 
     /// Starts local mDNS and UDP broadcast discovery.
     pub fn start_discovery(&self) -> Result<(), FfiCoreError> {
-        run_async(self.runtime, async {
-            let mut iface_addrs: Vec<String> = pb_net::interfaces::scan_interfaces(
-                &pb_net::interfaces::InterfaceFilterPolicy::default(),
-            )
-            .into_iter()
-            .flat_map(|i| i.ipv4.into_iter().map(|v| v.addr.to_string()))
-            .collect();
-            iface_addrs.sort();
-            iface_addrs.dedup();
-            let iface_sig = iface_addrs.join(",");
+        let params = self.discovery_start_params();
+        run_async(self.runtime, Self::start_discovery_inner(params))
+    }
 
-            let epoch = current_discovery_epoch();
-            let mut disc_guard = self.discovery_engine.lock().await;
-            if disc_guard.is_some() {
-                let prev_sig = self.last_discovery_ifaces.lock().unwrap().clone();
-                let prev_epoch = *self.last_discovery_epoch.lock().unwrap();
-                if prev_sig == iface_sig && prev_epoch == epoch {
-                    return Ok(());
-                }
-                if let Some(mut old_disc) = disc_guard.take() {
-                    old_disc.shutdown();
-                }
+    async fn start_discovery_inner(params: DiscoveryStartParams) -> Result<(), FfiCoreError> {
+        let mut iface_addrs: Vec<String> = pb_net::interfaces::scan_interfaces(
+            &pb_net::interfaces::InterfaceFilterPolicy::default(),
+        )
+        .into_iter()
+        .flat_map(|i| i.ipv4.into_iter().map(|v| v.addr.to_string()))
+        .collect();
+        iface_addrs.sort();
+        iface_addrs.dedup();
+        let iface_sig = iface_addrs.join(",");
+
+        let epoch = current_discovery_epoch();
+        let mut disc_guard = params.discovery_engine.lock().await;
+        if disc_guard.is_some() {
+            let prev_sig = params.last_discovery_ifaces.lock().unwrap().clone();
+            let prev_epoch = *params.last_discovery_epoch.lock().unwrap();
+            if prev_sig == iface_sig && prev_epoch == epoch {
+                return Ok(());
             }
-            *self.last_discovery_ifaces.lock().unwrap() = iface_sig;
-            *self.last_discovery_epoch.lock().unwrap() = epoch;
+            if let Some(mut old_disc) = disc_guard.take() {
+                old_disc.shutdown();
+            }
+        }
+        *params.last_discovery_ifaces.lock().unwrap() = iface_sig;
+        *params.last_discovery_epoch.lock().unwrap() = epoch;
 
-            let vis = *self.visibility.lock().unwrap();
-            let token = if vis == FfiVisibilityMode::Hidden {
-                rand::random()
-            } else {
-                trusted_discovery_token(&self.core_engine.static_public_key(), epoch)
-            };
-            let disc_config = DiscoveryConfig {
-                display_name: self.config.device_name.clone(),
-                device_class: self.config.device_class.clone(),
-                tcp_port: self.core_engine.local_port(),
-                token,
-                epoch,
-                cipher_caps: pb_crypto::local_cipher_caps(),
-                feature_bits: pb_proto::FEATURE_ZSTD,
-                is_busy: false,
-                contacts_only: vis == FfiVisibilityMode::Contacts,
-                advertise: vis != FfiVisibilityMode::Hidden,
-                enable_mdns: true,
-                enable_udp_beacon: true,
-                enable_sweep_fallback: true,
-                sweep_timeout: Duration::from_secs(8),
-            };
+        let vis = *params.visibility.lock().unwrap();
+        let token = if vis == FfiVisibilityMode::Hidden {
+            rand::random()
+        } else {
+            trusted_discovery_token(&params.core_engine.static_public_key(), epoch)
+        };
+        let disc_config = DiscoveryConfig {
+            display_name: params.device_name.clone(),
+            device_class: params.device_class.clone(),
+            tcp_port: params.core_engine.local_port(),
+            token,
+            epoch,
+            cipher_caps: pb_crypto::local_cipher_caps(),
+            feature_bits: pb_proto::FEATURE_ZSTD,
+            is_busy: false,
+            contacts_only: vis == FfiVisibilityMode::Contacts,
+            advertise: vis != FfiVisibilityMode::Hidden,
+            enable_mdns: true,
+            enable_udp_beacon: true,
+            enable_sweep_fallback: true,
+            sweep_timeout: Duration::from_secs(8),
+        };
 
-            let disc = DiscoveryEngine::start(disc_config)
-                .await
-                .map_err(FfiCoreError::from)?;
-            let mut rx = disc.subscribe_events();
-            let mut cancel_engine = self.cancel_tx.subscribe();
-            let mut cancel_disc = disc.cancel_receiver();
-            let peer_table = disc.peer_table();
-            let queue = Arc::clone(&self.event_queue);
-            let listeners = Arc::clone(&self.event_listeners);
-            let trust_store_disc = self.core_engine.trust_store();
+        let disc = DiscoveryEngine::start(disc_config)
+            .await
+            .map_err(FfiCoreError::from)?;
+        let mut rx = disc.subscribe_events();
+        let mut cancel_engine = params.cancel_tx.subscribe();
+        let mut cancel_disc = disc.cancel_receiver();
+        let peer_table = disc.peer_table();
+        let queue = Arc::clone(&params.event_queue);
+        let listeners = Arc::clone(&params.event_listeners);
+        let trust_store_disc = params.core_engine.trust_store();
 
-            self.runtime.spawn(async move {
-                // Two-speed expiry (#15b):
-                // 1) Graceful close / Visibility Off -> instant (<300 ms) via mDNS ServiceRemoved.
-                // 2) Hard crash / out-of-range -> 10 s for UDP-beaconing peers (2 s interval,
-                //    absorbs dropped Wi-Fi beacons + jitter) or 30 s fallback for mDNS-only peers.
-                // Safety-net fallback ceilings; active 5 s TCP liveness probing in `pb-net`
-                // handles fast eviction (5 s on TCP RST / 7-8 s on timeout) and emits
-                // `PeerUpserted` when alive so live peers never flap.
-                const UDP_STALE_TIMEOUT: Duration = Duration::from_secs(14);
-                const MDNS_ONLY_STALE_TIMEOUT: Duration = Duration::from_secs(16);
+        params.runtime.spawn(async move {
+            // Two-speed expiry (#15b):
+            // 1) Graceful close / Visibility Off -> instant (<300 ms) via mDNS ServiceRemoved.
+            // 2) Hard crash / out-of-range -> 10 s for UDP-beaconing peers (2 s interval,
+            //    absorbs dropped Wi-Fi beacons + jitter) or 30 s fallback for mDNS-only peers.
+            // Safety-net fallback ceilings; active 5 s TCP liveness probing in `pb-net`
+            // handles fast eviction (5 s on TCP RST / 7-8 s on timeout) and emits
+            // `PeerUpserted` when alive so live peers never flap.
+            const UDP_STALE_TIMEOUT: Duration = Duration::from_secs(14);
+            const MDNS_ONLY_STALE_TIMEOUT: Duration = Duration::from_secs(16);
 
-                struct SeenPeerState {
-                    token: [u8; 16],
-                    last_seen: std::time::Instant,
-                    saw_udp_beacon: bool,
-                    mdns_removed_at: Option<std::time::Instant>,
+            struct SeenPeerState {
+                token: [u8; 16],
+                last_seen: std::time::Instant,
+                saw_udp_beacon: bool,
+                mdns_removed_at: Option<std::time::Instant>,
+            }
+
+            let dispatch = |evt: FfiEngineEvent| {
+                {
+                    let mut q = queue.lock().unwrap();
+                    if q.len() >= 1000 {
+                        q.pop_front();
+                    }
+                    q.push_back(evt.clone());
                 }
+                let cbs = listeners.lock().unwrap();
+                for cb in cbs.iter() {
+                    cb(evt.clone());
+                }
+            };
 
-                let dispatch = |evt: FfiEngineEvent| {
-                    {
-                        let mut q = queue.lock().unwrap();
-                        if q.len() >= 1000 {
-                            q.pop_front();
-                        }
-                        q.push_back(evt.clone());
-                    }
-                    let cbs = listeners.lock().unwrap();
-                    for cb in cbs.iter() {
-                        cb(evt.clone());
-                    }
-                };
-
-                let mut seen_peers: HashMap<String, SeenPeerState> = HashMap::new();
-                let mut prune_tick = tokio::time::interval(Duration::from_secs(1));
-                loop {
-                    tokio::select! {
-                        _ = cancel_engine.changed() => break,
-                        _ = cancel_disc.changed() => break,
-                        _ = prune_tick.tick() => {
-                            let now = std::time::Instant::now();
-                            let stale: Vec<(String, [u8; 16])> = seen_peers
-                                .iter()
-                                .filter(|(_, st)| {
-                                    if let Some(removed_at) = st.mdns_removed_at {
-                                        if st.last_seen <= removed_at
-                                            && now.duration_since(removed_at)
-                                                >= Duration::from_millis(2500)
-                                        {
-                                            return true;
-                                        }
+            let mut seen_peers: HashMap<String, SeenPeerState> = HashMap::new();
+            let mut prune_tick = tokio::time::interval(Duration::from_secs(1));
+            loop {
+                tokio::select! {
+                    _ = cancel_engine.changed() => break,
+                    _ = cancel_disc.changed() => break,
+                    _ = prune_tick.tick() => {
+                        let now = std::time::Instant::now();
+                        let stale: Vec<(String, [u8; 16])> = seen_peers
+                            .iter()
+                            .filter(|(_, st)| {
+                                if let Some(removed_at) = st.mdns_removed_at {
+                                    if st.last_seen <= removed_at
+                                        && now.duration_since(removed_at)
+                                            >= Duration::from_millis(2500)
+                                    {
+                                        return true;
                                     }
-                                    let limit = if st.saw_udp_beacon {
-                                        UDP_STALE_TIMEOUT
-                                    } else {
-                                        MDNS_ONLY_STALE_TIMEOUT
-                                    };
-                                    now.duration_since(st.last_seen) > limit
-                                })
-                                .map(|(k, st)| (k.clone(), st.token))
-                                .collect();
-                            if !stale.is_empty() {
-                                let mut table = peer_table.write().await;
-                                for (id, tok) in stale {
-                                    seen_peers.remove(&id);
-                                    table.remove(&tok);
+                                }
+                                let limit = if st.saw_udp_beacon {
+                                    UDP_STALE_TIMEOUT
+                                } else {
+                                    MDNS_ONLY_STALE_TIMEOUT
+                                };
+                                now.duration_since(st.last_seen) > limit
+                            })
+                            .map(|(k, st)| (k.clone(), st.token))
+                            .collect();
+                        if !stale.is_empty() {
+                            let mut table = peer_table.write().await;
+                            for (id, tok) in stale {
+                                seen_peers.remove(&id);
+                                table.remove(&tok);
+                                dispatch(FfiEngineEvent::PeerLost { peer_id_hex: id });
+                            }
+                        }
+                    }
+                    ev_res = rx.recv() => {
+                        match ev_res {
+                            Ok(DiscoveryEvent::PeerUpserted(peer)) => {
+                                let token = peer.token;
+                                let is_udp = peer.source == DiscoverySource::T2UdpBeacon;
+                                let contacts_only = peer.contacts_only;
+                                let peer_epoch = peer.epoch;
+                                let mut ffi_peer = FfiPeerInfo::from(peer);
+
+                                let now_epoch = current_discovery_epoch();
+                                let matched = {
+                                    let store = trust_store_disc.lock().unwrap();
+                                    store
+                                        .find_by_trusted_token(now_epoch, &token)
+                                        .or_else(|| {
+                                            if peer_epoch > 1 && peer_epoch != now_epoch {
+                                                store.find_by_trusted_token(peer_epoch, &token)
+                                            } else {
+                                                None
+                                            }
+                                        })
+                                        .map(|rec| {
+                                            (
+                                                to_hex(rec.peer_id.as_bytes()),
+                                                rec.last_display_name.clone(),
+                                            )
+                                        })
+                                };
+                                if let Some((trusted_id_hex, trusted_name)) = matched {
+                                    ffi_peer.is_trusted = true;
+                                    ffi_peer.trusted_peer_id_hex = Some(trusted_id_hex);
+                                    if (contacts_only
+                                        || ffi_peer.display_name.trim().is_empty()
+                                        || ffi_peer.display_name == "Unknown Peer")
+                                        && !trusted_name.is_empty()
+                                    {
+                                        ffi_peer.display_name = trusted_name;
+                                    }
+                                } else if contacts_only {
+                                    // Hide untrusted contacts-only peers completely
+                                    continue;
+                                }
+
+                                let id = ffi_peer.peer_id_hex.clone();
+                                let is_new = match seen_peers.get_mut(&id) {
+                                    Some(st) => {
+                                        st.last_seen = std::time::Instant::now();
+                                        st.saw_udp_beacon |= is_udp;
+                                        st.mdns_removed_at = None;
+                                        false
+                                    }
+                                    None => {
+                                        seen_peers.insert(
+                                            id,
+                                            SeenPeerState {
+                                                token,
+                                                last_seen: std::time::Instant::now(),
+                                                saw_udp_beacon: is_udp,
+                                                mdns_removed_at: None,
+                                            },
+                                        );
+                                        true
+                                    }
+                                };
+                                let evt = if is_new {
+                                    FfiEngineEvent::PeerFound(ffi_peer)
+                                } else {
+                                    FfiEngineEvent::PeerUpdated(ffi_peer)
+                                };
+                                dispatch(evt);
+                            }
+                            Ok(DiscoveryEvent::PeerRemoved { token }) => {
+                                let id = to_hex(&token);
+                                let now = std::time::Instant::now();
+                                let defer = seen_peers
+                                    .get(&id)
+                                    .map(|st| {
+                                        st.saw_udp_beacon
+                                            && now.duration_since(st.last_seen)
+                                                < Duration::from_secs(4)
+                                    })
+                                    .unwrap_or(false);
+                                if defer {
+                                    if let Some(st) = seen_peers.get_mut(&id) {
+                                        st.mdns_removed_at.get_or_insert(now);
+                                    }
+                                } else if seen_peers.remove(&id).is_some() {
                                     dispatch(FfiEngineEvent::PeerLost { peer_id_hex: id });
                                 }
                             }
-                        }
-                        ev_res = rx.recv() => {
-                            match ev_res {
-                                Ok(DiscoveryEvent::PeerUpserted(peer)) => {
-                                    let token = peer.token;
-                                    let is_udp = peer.source == DiscoverySource::T2UdpBeacon;
-                                    let contacts_only = peer.contacts_only;
-                                    let peer_epoch = peer.epoch;
-                                    let mut ffi_peer = FfiPeerInfo::from(peer);
-
-                                    let now_epoch = current_discovery_epoch();
-                                    let matched = {
-                                        let store = trust_store_disc.lock().unwrap();
-                                        store
-                                            .find_by_trusted_token(now_epoch, &token)
-                                            .or_else(|| {
-                                                if peer_epoch > 1 && peer_epoch != now_epoch {
-                                                    store.find_by_trusted_token(peer_epoch, &token)
-                                                } else {
-                                                    None
-                                                }
-                                            })
-                                            .map(|rec| {
-                                                (
-                                                    to_hex(rec.peer_id.as_bytes()),
-                                                    rec.last_display_name.clone(),
-                                                )
-                                            })
-                                    };
-                                    if let Some((trusted_id_hex, trusted_name)) = matched {
-                                        ffi_peer.is_trusted = true;
-                                        ffi_peer.trusted_peer_id_hex = Some(trusted_id_hex);
-                                        if (contacts_only
-                                            || ffi_peer.display_name.trim().is_empty()
-                                            || ffi_peer.display_name == "Unknown Peer")
-                                            && !trusted_name.is_empty()
-                                        {
-                                            ffi_peer.display_name = trusted_name;
-                                        }
-                                    } else if contacts_only {
-                                        // Hide untrusted contacts-only peers completely
-                                        continue;
-                                    }
-
-                                    let id = ffi_peer.peer_id_hex.clone();
-                                    let is_new = match seen_peers.get_mut(&id) {
-                                        Some(st) => {
-                                            st.last_seen = std::time::Instant::now();
-                                            st.saw_udp_beacon |= is_udp;
-                                            st.mdns_removed_at = None;
-                                            false
-                                        }
-                                        None => {
-                                            seen_peers.insert(
-                                                id,
-                                                SeenPeerState {
-                                                    token,
-                                                    last_seen: std::time::Instant::now(),
-                                                    saw_udp_beacon: is_udp,
-                                                    mdns_removed_at: None,
-                                                },
-                                            );
-                                            true
-                                        }
-                                    };
-                                    let evt = if is_new {
-                                        FfiEngineEvent::PeerFound(ffi_peer)
-                                    } else {
-                                        FfiEngineEvent::PeerUpdated(ffi_peer)
-                                    };
-                                    dispatch(evt);
-                                }
-                                Ok(DiscoveryEvent::PeerRemoved { token }) => {
-                                    let id = to_hex(&token);
-                                    let now = std::time::Instant::now();
-                                    let defer = seen_peers
-                                        .get(&id)
-                                        .map(|st| {
-                                            st.saw_udp_beacon
-                                                && now.duration_since(st.last_seen)
-                                                    < Duration::from_secs(4)
-                                        })
-                                        .unwrap_or(false);
-                                    if defer {
-                                        if let Some(st) = seen_peers.get_mut(&id) {
-                                            st.mdns_removed_at.get_or_insert(now);
-                                        }
-                                    } else if seen_peers.remove(&id).is_some() {
-                                        dispatch(FfiEngineEvent::PeerLost { peer_id_hex: id });
-                                    }
-                                }
-                                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                            }
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                         }
                     }
                 }
-            });
+            }
+        });
 
-            *disc_guard = Some(disc);
-            Ok(())
-        })
+        *disc_guard = Some(disc);
+        Ok(())
     }
 
     /// Stops local discovery services.

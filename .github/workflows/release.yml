@@ -76,6 +76,9 @@ jobs:
             echo "${ANDROID_KEYSTORE_B64}" | base64 -d > app/android/app/upload-keystore.jks
             printf '%s\n' "${ANDROID_KEY_PROPERTIES}" > app/android/key.properties
             echo "ORG_GRADLE_PROJECT_requireReleaseSigning=true" >> "${GITHUB_ENV}"
+          elif [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+            echo "ERROR: Tagged release requires ANDROID_KEYSTORE_B64 and ANDROID_KEY_PROPERTIES secrets (refusing debug fallback)." >&2
+            exit 1
           fi
 
       - name: Verify Android Unit Tests & Zero-MANAGE_EXTERNAL_STORAGE Manifest
@@ -249,7 +252,7 @@ jobs:
 
       - name: Embed libpeerbolt_ffi.dylib, Ad-Hoc Sign & Archive via ditto
         run: |
-          APP_BUNDLE="app/build/macos/Build/Products/Release/peerbolt.app"
+          APP_BUNDLE="app/build/macos/Build/Products/Release/PeerBolt.app"
           mkdir -p "${APP_BUNDLE}/Contents/Frameworks" release-artifacts
           cp core/target/release/libpeerbolt_ffi.dylib "${APP_BUNDLE}/Contents/Frameworks/libpeerbolt_ffi.dylib"
           /usr/bin/install_name_tool -id "@rpath/libpeerbolt_ffi.dylib" "${APP_BUNDLE}/Contents/Frameworks/libpeerbolt_ffi.dylib"

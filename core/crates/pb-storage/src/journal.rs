@@ -298,6 +298,7 @@ impl Journal {
                 JournalRecordType::FileDone => {
                     self.state.completed_files.insert(record.key);
                     self.state.completed_segments.remove(&record.key);
+                    self.state.aborted_files.remove(&record.key);
                 }
                 JournalRecordType::PackDone => {
                     self.state.completed_packs.insert(record.key);
@@ -335,7 +336,7 @@ impl Journal {
         let mut valid_bytes = 0u64;
 
         // Inspect optional 8-byte v1 header (`PBJ1 || u16 BE version || [0, 0]`).
-        // Legacy v0 records always begin with record_type in 1..=4, never ASCII 'S' (0x53).
+        // Legacy v0 records always begin with record_type in 1..=4, never ASCII 'P' (0x50).
         let mut prefix = [0u8; JOURNAL_HEADER_LEN];
         let mut prefix_read = 0usize;
         while prefix_read < JOURNAL_HEADER_LEN {

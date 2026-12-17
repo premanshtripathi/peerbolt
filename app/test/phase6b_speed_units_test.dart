@@ -40,6 +40,20 @@ void main() {
       expect(formatSpeedFromBps(800000000, SpeedUnit.mbps), '800.0 Mbps');
     });
 
+    test('formatByteSize respects SpeedUnit (decimal KB/MB/GB vs binary KiB/MiB/GiB)', () {
+      expect(formatByteSize(0, unit: SpeedUnit.mbPerSec), '0 B');
+      expect(formatByteSize(1000, unit: SpeedUnit.mbPerSec), '1.0 KB');
+      expect(formatByteSize(1000, unit: SpeedUnit.mibPerSec), '1000 B');
+      expect(formatByteSize(1024, unit: SpeedUnit.mibPerSec), '1.0 KiB');
+      expect(formatByteSize(1000 * 1000, unit: SpeedUnit.mbPerSec), '1.0 MB');
+      expect(formatByteSize(1024 * 1024, unit: SpeedUnit.mibPerSec), '1.0 MiB');
+      expect(formatByteSize(1000 * 1000 * 1000, unit: SpeedUnit.mbPerSec), '1.00 GB');
+      expect(formatByteSize(1000 * 1000 * 1000, unit: SpeedUnit.mbps), '1.00 GB');
+      expect(formatByteSize(1024 * 1024 * 1024, unit: SpeedUnit.mibPerSec), '1.00 GiB');
+      expect(formatByteSize(1000 * 1000 * 1000, unit: SpeedUnit.mibPerSec), '953.7 MiB');
+      expect(formatByteSize(1024 * 1024 * 1024, unit: SpeedUnit.mbPerSec), '1.07 GB');
+    });
+
     test('buildTransferNotification respects SpeedUnit and uses decimal MB/s for ETA', () {
       final notifMbps = buildTransferNotification(
         session: 9,
@@ -53,6 +67,7 @@ void main() {
         speedUnit: SpeedUnit.mbps,
       );
       // 100,000,000 remaining bytes at 25,000,000 B/s = exactly 4s left; 25 MB/s = 200.0 Mbps.
+      expect(notifMbps.content, contains('50.0 MB / 150.0 MB'));
       expect(notifMbps.content, contains('200.0 Mbps'));
       expect(notifMbps.content, contains('4s left'));
 
@@ -67,6 +82,7 @@ void main() {
         filesTotal: 1,
         speedUnit: SpeedUnit.mibPerSec,
       );
+      expect(notifMiB.content, contains('0 B / 95.4 MiB'));
       expect(notifMiB.content, contains('95.4 MiB/s'));
     });
 

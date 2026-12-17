@@ -1206,3 +1206,120 @@ async fn test_nested_small_file_pack_cancel_and_delete_zero_leak() {
     engine_a.shutdown_and_wait().await;
     engine_b.shutdown_and_wait().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn test_blocked_peer_rejected_immediately_under_everyone_visibility() {
+    use pb_crypto::{IdentityKeyPair, PeerRecord, TrustStore};
+
+    let temp_dir = tempdir().unwrap();
+    let src_dir = temp_dir.path().join("src");
+    let dst_dir = temp_dir.path().join("dst");
+    std::fs::create_dir_all(&src_dir).unwrap();
+    std::fs::create_dir_all(&dst_dir).unwrap();
+    let file_path = src_dir.join("spam.txt");
+    std::fs::write(&file_path, b"unwanted payload").unwrap();
+
+    let id_a = IdentityKeyPair::generate().unwrap();
+    let id_b = IdentityKeyPair::generate().unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+
+    let mut store_b = TrustStore::new();
+    store_b.insert(PeerRecord {
+        peer_id: id_a.peer_id(),
+        static_pub: *id_a.public_key(),
+        first_seen: now,
+        last_seen: now,
+        last_display_name: "OriginalBlockedName".into(),
+        level: TrustLevel::Blocked,
+        auto_accept_policy: None,
+        pair_secret: None,
+    });
+
+    let engine_a = PeerboltEngine::start_with_state(
+        EngineConfig {
+            display_name: "RenamedSpammer".into(),
+            bind_addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            listen_port: 0,
+            default_dest_dir: temp_dir.path().join("dst_a"),
+            ..Default::default()
+        },
+        id_a,
+        TrustStore::new(),
+    )
+    .await
+    .unwrap();
+
+    let engine_b = PeerboltEngine::start_with_state(
+        EngineConfig {
+            display_name: "ReceiverB".into(),
+            bind_addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            listen_port: 0,
+            default_dest_dir: dst_dir.clone(),
+            ..Default::default()
+        },
+        id_b,
+        store_b,
+    )
+    .await
+    .unwrap();
+
+    engine_b.set_incoming_visibility(pb_core::IncomingVisibility::Everyone);
+    let mut events_b = engine_b.subscribe_events();
+    let mut events_a = engine_a.subscribe_events();
+
+    let candidate = CandidateAddr {
+        local_if_index: None,
+        local_if_name: None,
+        local_addr: None,
+        remote_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), engine_b.local_port()),
+        link_class: LinkClass::Wifi5or6GHz,
+        est_bps: 200_000_000,
+    };
+
+    let _ = engine_a
+        .send_files(vec![candidate], vec![file_path], None)
+        .await;
+
+    let _ = timeout(Duration::from_millis(500), async {
+        loop {
+            tokio::select! {
+                ev = events_b.recv() => {
+                    match ev {
+                        Ok(EngineEvent::SasReady { .. }) => {
+                            panic!("Blocked peer must NEVER reach SasReady!");
+                        }
+                        Ok(EngineEvent::IncomingOffer { .. }) => {
+                            panic!("Blocked peer must NEVER reach IncomingOffer!");
+                        }
+                        Ok(EngineEvent::SessionCompleted { .. }) => {
+                            panic!("Blocked peer must NEVER complete a session!");
+                        }
+                        _ => {}
+                    }
+                }
+                ev = events_a.recv() => {
+                    if let Ok(EngineEvent::SessionCompleted { .. }) = ev {
+                        panic!("Blocked sender must NEVER complete a session!");
+                    }
+                }
+            }
+        }
+    })
+    .await;
+
+    let rec = engine_b
+        .trust_store()
+        .lock()
+        .unwrap()
+        .get(&engine_a.peer_id())
+        .cloned()
+        .unwrap();
+    assert_eq!(rec.last_display_name, "OriginalBlockedName");
+    assert!(!dst_dir.join("spam.txt").exists());
+
+    engine_a.shutdown();
+    engine_b.shutdown();
+}

@@ -284,8 +284,8 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                     _MetricPill(
                       label: ctx.l10n.metricSize,
                       value: rec.totalBytes > 0 && rec.bytesTransferred != rec.totalBytes
-                          ? '${formatTransferBytes(rec.bytesTransferred)} / ${formatTransferBytes(rec.totalBytes)}'
-                          : formatTransferBytes(rec.bytesTransferred),
+                          ? '${formatTransferBytes(rec.bytesTransferred, unit: ref.read(appSettingsProvider).speedUnit)} / ${formatTransferBytes(rec.totalBytes, unit: ref.read(appSettingsProvider).speedUnit)}'
+                          : formatTransferBytes(rec.bytesTransferred, unit: ref.read(appSettingsProvider).speedUnit),
                     ),
                     _MetricPill(label: ctx.l10n.metricDuration, value: formatDurationMs(rec.durationMs)),
                     _MetricPill(
@@ -393,14 +393,14 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                       _MetricPill(
                         label: ctx.l10n.metricCompression,
                         value:
-                            'Zstd (${formatTransferBytes(rec.wireBytes!)} wire)',
+                            'Zstd (${formatTransferBytes(rec.wireBytes!, unit: ref.read(appSettingsProvider).speedUnit)} wire)',
                       )
                     else if (rec.zstdUsed == false)
                       _MetricPill(label: ctx.l10n.metricCompression, value: ctx.l10n.metricCompressionRaw),
                     if (rec.wasResumed)
                       _MetricPill(
                         label: ctx.l10n.metricResumed,
-                        value: ctx.l10n.metricResumedReused(formatTransferBytes(rec.resumedBytes!)),
+                        value: ctx.l10n.metricResumedReused(formatTransferBytes(rec.resumedBytes!, unit: ref.read(appSettingsProvider).speedUnit)),
                       ),
                     if ((rec.hashRetries ?? 0) > 0)
                       _MetricPill(label: ctx.l10n.metricHashRetries, value: '${rec.hashRetries}'),
@@ -590,7 +590,7 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                               Text(
                                 context.l10n.activityCompletedTotal(
                                   completedCount,
-                                  formatTransferBytes(totalBytes),
+                                  formatTransferBytes(totalBytes, unit: speedUnit),
                                 ),
                                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
                               ),
@@ -751,7 +751,7 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                           const SizedBox(height: 2),
                           Text(
                             context.l10n.activityRowMetrics(
-                              formatTransferBytes(rec.bytesTransferred),
+                              formatTransferBytes(rec.bytesTransferred, unit: speedUnit),
                               formatSpeedFromMBps(rec.avgSpeedMBps, speedUnit),
                               formatSpeedFromMBps(rec.peakSpeedMBps, speedUnit),
                               formatDurationMs(rec.durationMs),
@@ -966,7 +966,7 @@ class _ReceivedFilesTabState extends ConsumerState<_ReceivedFilesTab> {
         content: Text(
           ctx.l10n.activityDeleteFileBody(
             entry.name,
-            formatTransferBytes(entry.sizeBytes),
+            formatTransferBytes(entry.sizeBytes, unit: ref.read(appSettingsProvider).speedUnit),
           ),
         ),
         actions: [
@@ -1034,6 +1034,7 @@ class _ReceivedFilesTabState extends ConsumerState<_ReceivedFilesTab> {
 
   @override
   Widget build(BuildContext context) {
+    final receivedSpeedUnit = ref.watch(appSettingsProvider.select((s) => s.speedUnit));
     final activeDir = ref.watch(appSettingsProvider).downloadDir;
     if (activeDir.isNotEmpty && activeDir != _loadedDir && !_loading) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _loadFiles());
@@ -1084,7 +1085,7 @@ class _ReceivedFilesTabState extends ConsumerState<_ReceivedFilesTab> {
                       Text(
                         context.l10n.activityItemsWithSize(
                           _entries.length,
-                          formatTransferBytes(totalSize),
+                          formatTransferBytes(totalSize, unit: receivedSpeedUnit),
                         ),
                         style: TextStyle(
                           fontSize: 12,
@@ -1146,7 +1147,7 @@ class _ReceivedFilesTabState extends ConsumerState<_ReceivedFilesTab> {
                               style: const TextStyle(fontWeight: FontWeight.w500),
                             ),
                             subtitle: Text(
-                              '${entry.isDir ? context.l10n.activityFolderLabel : formatTransferBytes(entry.sizeBytes)} · '
+                              '${entry.isDir ? context.l10n.activityFolderLabel : formatTransferBytes(entry.sizeBytes, unit: receivedSpeedUnit)} · '
                               '${formatRelativeTime(entry.modified)}',
                               style: const TextStyle(fontSize: 12),
                             ),

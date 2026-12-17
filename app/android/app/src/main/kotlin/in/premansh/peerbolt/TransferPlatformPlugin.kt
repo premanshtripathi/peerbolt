@@ -2187,7 +2187,7 @@ class TransferPlatformPlugin :
                 }
             }
             if (lastModifiedMs != null && outFile.exists()) {
-                outFile.setLastModified(lastModifiedMs!!)
+                outFile.setLastModified(lastModifiedMs)
             }
             if (outFile.exists()) outFile.absolutePath else null
         } catch (_: Exception) {

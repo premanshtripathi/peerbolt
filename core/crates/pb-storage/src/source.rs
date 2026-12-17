@@ -759,18 +759,27 @@ impl SourceReader {
             let is_changed = match source {
                 SourceBacking::Path(path) => match std::fs::metadata(path) {
                     Ok(meta) => {
-                        let changed =
+                        let mut changed =
                             meta.len() != entry.size || get_mtime_ns(&meta) != entry.mtime_ns;
-                        if let Ok(mut file) = File::open(path) {
-                            use std::io::Read;
-                            let mut read_total = 0;
-                            while read_total < target_len {
-                                match file.read(&mut member_bytes[read_total..]) {
-                                    Ok(0) => break, // EOF reached early
-                                    Ok(n) => read_total += n,
-                                    Err(_) => break,
+                        match File::open(path) {
+                            Ok(mut file) => {
+                                use std::io::Read;
+                                let mut read_total = 0;
+                                while read_total < target_len {
+                                    match file.read(&mut member_bytes[read_total..]) {
+                                        Ok(0) => {
+                                            changed = true;
+                                            break; // EOF reached early
+                                        }
+                                        Ok(n) => read_total += n,
+                                        Err(_) => {
+                                            changed = true;
+                                            break;
+                                        }
+                                    }
                                 }
                             }
+                            Err(_) => changed = true,
                         }
                         changed
                     }

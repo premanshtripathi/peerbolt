@@ -1,6 +1,6 @@
 [package]
 name = "pb-transfer"
-version = "0.0.1-dev"
+version.workspace = true
 edition = "2021"
 authors = ["Peerbolt Contributors"]
 license.workspace = true

@@ -321,7 +321,7 @@ public class PeerBoltPlugin: NSObject, FlutterPlugin, UNUserNotificationCenterDe
                     img.isTemplate = true
                     button.image = img
                 } else {
-                    button.title = "SS"
+                    button.title = "PB"
                 }
                 button.toolTip = "PeerBolt"
             }

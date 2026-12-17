@@ -12,6 +12,7 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <sys/wait.h>
 #include <dlfcn.h>
 #include <cstdlib>
 #include <cstring>
@@ -193,15 +194,55 @@ void ReleaseSleepInhibit(int fd) {
 // MARK: - NetworkManager D-Bus Hotspot Activation (§8.5)
 
 bool ActivateNmHotspot(const std::string& ssid, const std::string& psk, const std::string& band) {
-    // Uses nmcli / D-Bus to activate AP mode with band 'a' (5 GHz) and ipv4.method=shared
-    std::string cmd = "nmcli device wifi hotspot ssid \"" + ssid + "\" password \"" + psk + "\"";
-    if (band == "a") {
-        cmd += " band a";
+    // Validate inputs and spawn nmcli directly via execvp (no shell interpolation, CWE-78 safe).
+    auto isSafeArg = [](const std::string& s, size_t minLen, size_t maxLen) {
+        if (s.size() < minLen || s.size() > maxLen) return false;
+        for (unsigned char c : s) {
+            if (c < 0x20 || c == 0x7f) return false;
+        }
+        return true;
+    };
+    if (!isSafeArg(ssid, 1, 32) || !isSafeArg(psk, 8, 63)) {
+        return false;
     }
-    cmd += " > /dev/null 2>&1";
+    if (!band.empty() && band != "a" && band != "bg") {
+        return false;
+    }
 
-    int ret = system(cmd.c_str());
-    return ret == 0;
+    pid_t pid = fork();
+    if (pid < 0) {
+        return false;
+    }
+    if (pid == 0) {
+        int devnull = open("/dev/null", O_WRONLY);
+        if (devnull >= 0) {
+            dup2(devnull, STDOUT_FILENO);
+            dup2(devnull, STDERR_FILENO);
+            close(devnull);
+        }
+        std::vector<char*> argv;
+        argv.push_back(const_cast<char*>("nmcli"));
+        argv.push_back(const_cast<char*>("device"));
+        argv.push_back(const_cast<char*>("wifi"));
+        argv.push_back(const_cast<char*>("hotspot"));
+        argv.push_back(const_cast<char*>("ssid"));
+        argv.push_back(const_cast<char*>(ssid.c_str()));
+        argv.push_back(const_cast<char*>("password"));
+        argv.push_back(const_cast<char*>(psk.c_str()));
+        if (band == "a" || band == "bg") {
+            argv.push_back(const_cast<char*>("band"));
+            argv.push_back(const_cast<char*>(band.c_str()));
+        }
+        argv.push_back(nullptr);
+        execvp("nmcli", argv.data());
+        _exit(127);
+    }
+
+    int status = 0;
+    if (waitpid(pid, &status, 0) < 0) {
+        return false;
+    }
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
 // MARK: - Secure Identity Key File Storage ($XDG_DATA_HOME 0600 §5.1, §8.5)

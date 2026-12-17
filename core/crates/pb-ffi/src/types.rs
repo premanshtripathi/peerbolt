@@ -3,7 +3,7 @@
 
 //! FFI-safe flat data transfer objects and conversions.
 //!
-//! Defined in `docs/PLAN_V2.md` (§9.1, §9.2, §9.3).
+//! Defined in `docs/ARCHITECTURE.md`.
 //! All types are owned, flat structs and enums with zero lifetimes or generic parameters,
 //! ensuring clean and frictionless binding generation by `flutter_rust_bridge` v2.
 

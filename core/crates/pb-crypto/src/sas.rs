@@ -3,7 +3,7 @@
 
 //! Commit-before-reveal Short Authentication String (SAS).
 //!
-//! Normative according to `docs/PLAN_V2.md` (§5.5, Appendix B.4).
+//! Normative according to `docs/PROTOCOL.md`.
 
 use subtle::ConstantTimeEq;
 

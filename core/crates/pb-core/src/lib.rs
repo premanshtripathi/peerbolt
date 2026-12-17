@@ -4,7 +4,7 @@
 //! `pb-core` — Top-level engine facade, multi-connection session coordinator,
 //! pre-authentication DoS limiter, and telemetry stream for Peerbolt.
 //!
-//! Normative implementation of `docs/PLAN_V2.md` (§3.3, §3.5, §5.3–§5.7, §6.5, §6.6, §6.12, §9.1–§9.5):
+//! Normative implementation of `docs/ARCHITECTURE.md`:
 //! - `engine`: Top-level async engine facade (`PeerboltEngine`) and panic containment (§3.5).
 //! - `limiter`: Pre-authentication rate and concurrency limiter enforcing strict DoS bounds (§5.7).
 //! - `events`: Discrete low-rate engine event stream and decoupled 10 Hz progress stream (§9.1, §9.2).

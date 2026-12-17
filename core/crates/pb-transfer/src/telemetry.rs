@@ -3,7 +3,7 @@
 
 //! Decoupled atomic telemetry counters and 10 Hz progress ticker.
 //!
-//! Defined in `docs/PLAN_V2.md` (§9.2).
+//! Defined in `docs/ARCHITECTURE.md`.
 
 use crossbeam_utils::CachePadded;
 use serde::{Deserialize, Serialize};

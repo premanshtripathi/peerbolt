@@ -3,7 +3,7 @@
 
 //! `pb-net` — Interfaces, discovery, scoring, and connection racing for Peerbolt.
 //!
-//! Normative implementation of `docs/PLAN_V2.md` (§4.1–§4.8, Appendix A, Appendix B.1):
+//! Normative implementation of `docs/ARCHITECTURE.md`:
 //! - Interface inventory, filtering, and watcher (`interfaces`).
 //! - Link classification, priority scoring, and goodput estimation (`scoring`).
 //! - Tiered discovery engine: T1 mDNS, T2 UDP broadcast, T3 sweep (`discovery`).

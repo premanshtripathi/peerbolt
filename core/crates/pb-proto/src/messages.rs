@@ -3,7 +3,7 @@
 
 //! CBOR control and manifest payload definitions.
 //!
-//! Defined in `docs/PLAN_V2.md` (§6.7, §6.8).
+//! Defined in `docs/PROTOCOL.md`.
 //! Payloads are serialized using CBOR maps for extensible forward compatibility.
 
 use serde::de::DeserializeOwned;

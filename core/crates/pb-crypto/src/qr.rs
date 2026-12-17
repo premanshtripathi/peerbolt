@@ -3,7 +3,7 @@
 
 //! QR pairing payload formatting, parsing, key pinning, and single-use nonce registry.
 //!
-//! Normative according to `docs/PLAN_V2.md` (§4.8, §5.5).
+//! Normative according to `docs/PROTOCOL.md`.
 
 use std::collections::HashMap;
 use std::fmt;

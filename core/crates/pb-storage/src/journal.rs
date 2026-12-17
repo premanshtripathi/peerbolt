@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Premansh Tripathi
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Sidecar resume journal per `docs/PLAN_V2.md` §6.11.
+//! Sidecar resume journal per `docs/PROTOCOL.md`
 //!
 //! Provides durable crash-resilient tracking of completed transfer units (segments,
 //! files, packs) using an append-only binary journal with CRC32C checksums.

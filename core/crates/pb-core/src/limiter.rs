@@ -3,7 +3,7 @@
 
 //! Pre-authentication DoS limiter and admission controller.
 //!
-//! Defined in `docs/PLAN_V2.md` (§5.7).
+//! Defined in `docs/SECURITY_MODEL.md`.
 //! Enforces:
 //! - Caps concurrent unauthenticated connections at 16 total and 2 per source key (/32 IPv4, /64 IPv6).
 //! - Handshake rate limits: 20 per second globally and 3 per second per source key using monotonic `Instant` sliding windows.

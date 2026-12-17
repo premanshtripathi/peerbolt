@@ -3,7 +3,7 @@
 
 //! `pb-crypto` — Cryptographic identity, Noise handshakes, SAS, and key derivation for Peerbolt.
 //!
-//! Normative implementation of `docs/PLAN_V2.md` (§4.3, §4.8, §5.1–§5.8, §6.2, §6.10,
+//! Normative implementation of `docs/PROTOCOL.md` (§4.3, §4.8, §5.1–§5.8, §6.2, §6.10,
 //! Appendix A, Appendix B.1, B.3, B.4, B.5).
 //!
 //! - Enforces Zero-I/O: no `tokio`, no networking, no filesystem operations.

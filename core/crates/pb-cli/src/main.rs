@@ -3,7 +3,7 @@
 
 //! `pb-cli` — Command-line interface and performance benchmark harness for Peerbolt.
 //!
-//! Normative implementation of `docs/PLAN_V2.md` (§3.2, §11.1, §11.2, §12.1):
+//! Normative implementation of `docs/ARCHITECTURE.md`:
 //! - `send`: Send files/directories to target peer with interactive/automated SAS confirmation and 10 Hz progress.
 //! - `recv`: Receive files with optional QR pairing URI, mDNS/UDP discovery, and SAS/Offer gate.
 //! - `discover`: Scan local network interfaces and run discovery tier listeners.

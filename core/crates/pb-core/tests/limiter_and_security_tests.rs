@@ -3,7 +3,7 @@
 
 //! Pre-Auth DoS Limiter and rogue connection rejection tests.
 //!
-//! Defined in `docs/PLAN_V2.md` (§5.4, §5.7).
+//! Defined in `docs/SECURITY_MODEL.md`.
 //! Tests according to TASK 1.6:
 //! - Test 3: Pre-Auth DoS Limiter & Rogue Data Connection Rejection.
 

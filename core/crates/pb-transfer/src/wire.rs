@@ -3,7 +3,7 @@
 
 //! L2 Record & L3 Frame encrypted transport stream.
 //!
-//! Defined in `docs/PLAN_V2.md` (§6.1, §6.2, §6.3, Appendix B.2).
+//! Defined in `docs/ARCHITECTURE.md`.
 
 use bytes::{Buf, Bytes, BytesMut};
 use pb_crypto::noise::RecordSession;

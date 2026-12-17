@@ -3,7 +3,7 @@
 
 //! Multi-stream transfer session engine (Sender and Receiver pipelines).
 //!
-//! Defined in `docs/PLAN_V2.md` (§6.5–§6.12, §7.1, §7.2, §7.6).
+//! Defined in `docs/ARCHITECTURE.md`.
 
 use futures_util::future::BoxFuture;
 use std::collections::{BTreeMap, HashMap, HashSet};

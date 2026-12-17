@@ -3,7 +3,7 @@
 
 //! Discrete engine events and decoupled 10 Hz telemetry tick structures.
 //!
-//! Defined in `docs/PLAN_V2.md` (§9.1, §9.2).
+//! Defined in `docs/ARCHITECTURE.md`.
 
 use pb_crypto::identity::PeerId;
 use pb_crypto::trust::TrustLevel;

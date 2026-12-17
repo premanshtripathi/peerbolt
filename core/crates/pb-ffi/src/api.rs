@@ -3,7 +3,7 @@
 
 //! High-level FFI API, hot-restart-safe engine singleton, and telemetry streams.
 //!
-//! Normative implementation of `docs/PLAN_V2.md` (§9.1, §9.3, §9.4).
+//! Normative implementation of `docs/ARCHITECTURE.md`.
 
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};

@@ -3,7 +3,7 @@
 
 //! Multi-connection session coordinator and authentication gate.
 //!
-//! Defined in `docs/PLAN_V2.md` (§5.3–§5.7, §6.6, §6.12).
+//! Defined in `docs/ARCHITECTURE.md`.
 //! Manages:
 //! - Decoupled Transport Role (Dialer/Listener) vs Data Role (Sender/Receiver).
 //! - Control handshake with Hello negotiation, Noise XX, and SAS commit-reveal.
@@ -164,7 +164,7 @@ fn to_transfer_link_class(class: pb_net::scoring::LinkClass) -> pb_transfer::Lin
 
 /// Applies normative TCP options (`TCP_NODELAY`, keepalive, and Linux/Android `TCP_USER_TIMEOUT`)
 /// to any dialed or accepted socket while deliberately preserving OS TCP receive/send-window
-/// autotuning (`SO_SNDBUF`/`SO_RCVBUF` left unset per `docs/PLAN_V2.md` §7.4, #22).
+/// autotuning (`SO_SNDBUF`/`SO_RCVBUF` left unset per `docs/ARCHITECTURE.md`#22).
 pub(crate) fn tune_tcp_stream(stream: &TcpStream) {
     let _ = stream.set_nodelay(true);
     let sock = socket2::SockRef::from(stream);

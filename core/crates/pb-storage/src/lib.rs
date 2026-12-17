@@ -3,7 +3,7 @@
 
 //! `pb-storage` — Normative storage engine, safe path sanitization, and sidecar journal for Peerbolt.
 //!
-//! Normative implementation of `docs/PLAN_V2.md` (§6.8, §6.9, §6.11, §7.1, §7.2, §7.6, §7.7, §7.8, §8.2, Appendix B.1, Appendix B.6):
+//! Normative implementation of `docs/ARCHITECTURE.md`:
 //! - Path and filename sanitization against adversarial traversal, bidi overrides, and DOS device names.
 //! - Positional file sinks and source readers with atomic renames and `cap-std` rooted isolation.
 //! - Crash-consistent sidecar resume journal with CRC32C verification.

@@ -3,7 +3,7 @@
 
 //! Device identity, Peer IDs, safety codes, and key wrapping.
 //!
-//! Normative according to `docs/PLAN_V2.md` (§5.1, Appendix B.1).
+//! Normative according to `docs/PROTOCOL.md`.
 
 use std::fmt;
 use std::str::FromStr;

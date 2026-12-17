@@ -3,7 +3,7 @@
 
 //! 20-byte Frame Header, Frame Registry, and Wire Error Codes.
 //!
-//! Defined in `docs/PLAN_V2.md` (§6.3, §6.4, §6.14, Appendix B.2).
+//! Defined in `docs/PROTOCOL.md`.
 
 use serde::{Deserialize, Serialize};
 

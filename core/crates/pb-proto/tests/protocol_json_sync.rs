@@ -3,7 +3,7 @@
 
 //! Sync verification test asserting `docs/protocol.json` matches `pb-proto` 100%.
 //!
-//! Normative implementation of `docs/PLAN_V2.md` (§6.16 & Appendix D.5).
+//! Normative implementation of `docs/PROTOCOL.md`.
 //! If `docs/protocol.json` and `pb-proto` constants/frames ever drift, this test fails immediately!
 
 use std::path::PathBuf;

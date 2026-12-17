@@ -3,7 +3,7 @@
 
 //! Fault-tolerance and failover integration tests for `PeerboltEngine`.
 //!
-//! Defined in `docs/PLAN_V2.md` (§6.12, §11.1):
+//! Defined in `docs/ARCHITECTURE.md`:
 //! - Test 1: Single data-connection drop survival mid-transfer.
 //!   3 data streams transfer a 32 MiB file. 1 data connection is forcibly aborted via `FaultyStream`
 //!   (`drop_after_bytes`). The surviving connections seamlessly re-queue and finish the transfer

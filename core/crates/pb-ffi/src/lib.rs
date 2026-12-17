@@ -4,7 +4,7 @@
 //! `pb-ffi` — Thin FFI bridge, hot-restart-safe engine singleton,
 //! and platform bridge adapters for Peerbolt.
 //!
-//! Normative implementation of `docs/PLAN_V2.md` (§3.2, §3.3, §3.6, §8.1, §8.2, §9.1–§9.5):
+//! Normative implementation of `docs/ARCHITECTURE.md`:
 //! - `types`: FFI-safe flat data transfer objects without lifetimes or generic parameters.
 //! - `loopback_bridge`: Apple AWDL / Wi-Fi Aware loopback bridge with 16-byte hijack token defense (§8.1).
 //! - `android_bridge`: Android MediaStore raw file descriptor bridge adapters (§8.2).

@@ -3,7 +3,7 @@
 
 //! Work-queue scheduler, reorder window enforcement, and adaptive parallelism controller.
 //!
-//! Defined in `docs/PLAN_V2.md` (§6.9, §6.10, §6.12, §7.3, §7.5, Appendix B.7).
+//! Defined in `docs/ARCHITECTURE.md`.
 
 use pb_proto::limits::SEGMENT_LEN;
 use pb_proto::messages::{Entry, EntryDisposition, EntryKind, Lane, ManifestAckPayload, PackDesc};
@@ -495,7 +495,7 @@ impl WorkQueue {
     }
 }
 
-/// Link classification rank per `docs/PLAN_V2.md` §4.5 & §7.3.
+/// Link classification rank per `docs/ARCHITECTURE.md`
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
 pub enum LinkClass {

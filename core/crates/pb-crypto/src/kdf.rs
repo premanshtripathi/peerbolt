@@ -3,7 +3,7 @@
 
 //! Key derivation functions (KDF), data-connection PSK derivation, and rotating discovery tokens.
 //!
-//! Normative according to `docs/PLAN_V2.md` (§4.3, §5.4, Appendix A, Appendix B.3).
+//! Normative according to `docs/PROTOCOL.md`.
 
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;

@@ -3,7 +3,7 @@
 
 //! Connection racing and path selector (Happy Eyeballs v2 LAN).
 //!
-//! Defined in `docs/PLAN_V2.md` (§4.6, Appendix A, Appendix B.1).
+//! Defined in `docs/ARCHITECTURE.md`.
 //! Orders candidates by estimated goodput (`est_bps`), prioritizing IPv6 link-local addresses
 //! on direct links, applies 50 ms staggers between attempts, tunes TCP options (`TCP_NODELAY`,
 //! `SO_KEEPALIVE`, `TCP_USER_TIMEOUT`), and completes a 64-byte pre-handshake `Hello` exchange

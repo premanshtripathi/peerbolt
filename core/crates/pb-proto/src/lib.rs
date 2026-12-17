@@ -3,7 +3,7 @@
 
 //! `pb-proto` — Wire types, codecs, limits, and safety validators for Peerbolt.
 //!
-//! According to `docs/PLAN_V2.md` (§3.2, §3.3, §4.3, §5.2, §6.1–§6.15, §7.7,
+//! According to `docs/PROTOCOL.md` (§3.2, §3.3, §4.3, §5.2, §6.1–§6.15, §7.7,
 //! Appendix A, Appendix B.2, Appendix B.6):
 //! - Zero-I/O leaf crate: no `tokio`, no networking, no filesystem calls.
 //! - Defines fixed-binary codecs (`Hello`, `FrameHeader`, `Beacon`).

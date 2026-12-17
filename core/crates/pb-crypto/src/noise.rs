@@ -3,7 +3,7 @@
 
 //! Noise handshakes (`XX` and `NNpsk0`) and L2 encrypted record layer.
 //!
-//! Normative according to `docs/PLAN_V2.md` (§5.2–§5.4, §5.8, §6.2, Appendix B.3).
+//! Normative according to `docs/PROTOCOL.md`.
 
 use std::fmt;
 

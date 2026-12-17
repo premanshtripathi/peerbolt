@@ -3,7 +3,7 @@
 
 //! Protocol constants and limits for Peerbolt.
 //!
-//! Defined in `docs/PLAN_V2.md` (§6.15 & Appendix A).
+//! Defined in `docs/PROTOCOL.md`.
 
 /// Peerbolt wire protocol version.
 pub const PROTO_VERSION: u16 = 1;

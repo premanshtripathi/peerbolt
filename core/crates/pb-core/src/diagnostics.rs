@@ -3,7 +3,7 @@
 
 //! Redacted logging wrapper, rolling local log file, and in-memory ring buffer for diagnostics export.
 //!
-//! Defined in `docs/PLAN_V2.md` (§9.5) and Phase 6 (`#37`–`#39`).
+//! Defined in `docs/ARCHITECTURE.md` and Phase 6 (`#37`–`#39`).
 //! Ensures sensitive privacy fields (usernames, file paths, IP addresses, display names) are
 //! sanitized by default, while capping `peerbolt.log` (+ rotated `.1`) strictly to 5 MB.
 

@@ -3,7 +3,7 @@
 
 //! `pb-testkit` — Test harness, fault injection streams, and corpus generators for Peerbolt.
 //!
-//! Normative implementation of `docs/PLAN_V2.md` (§11.1, §11.2):
+//! Normative implementation of `docs/ARCHITECTURE.md`:
 //! - `fault_stream`: Fault-injecting asynchronous stream wrapper for drop, corruption, latency, and throttling simulations.
 //! - `corpus`: Deterministic corpus generators for pack-lane and multi-segment benchmarks, and recursive BLAKE3 verification.
 

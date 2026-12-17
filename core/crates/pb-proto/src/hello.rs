@@ -3,7 +3,7 @@
 
 //! Pre-handshake Hello codec and parameter negotiation.
 //!
-//! Defined in `docs/PLAN_V2.md` (§5.2).
+//! Defined in `docs/PROTOCOL.md`.
 //! Sent by both sides immediately after TCP connection establishment (dialer first).
 //! Exactly 64 bytes with a fixed binary layout.
 

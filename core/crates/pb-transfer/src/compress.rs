@@ -3,7 +3,7 @@
 
 //! Adaptive `zstd` compression and decompression bomb defense.
 //!
-//! Defined in `docs/PLAN_V2.md` (§2.4 TM-08, §6.13).
+//! Defined in `docs/ARCHITECTURE.md`.
 
 use std::io::Read;
 

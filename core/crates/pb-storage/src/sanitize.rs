@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Premansh Tripathi
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Normative path and filename sanitizer per `docs/PLAN_V2.md` §7.7.
+//! Normative path and filename sanitizer per `docs/ARCHITECTURE.md`
 //!
 //! Enforces wire path validation, Unicode NFC normalization, OS-specific forbidden
 //! character replacement, DOS/Win32 reserved name masking, trailing space/dot stripping,

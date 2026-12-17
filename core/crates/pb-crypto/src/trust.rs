@@ -3,7 +3,7 @@
 
 //! Peer trust store, auto-accept policies, and key-change warning detection.
 //!
-//! Normative according to `docs/PLAN_V2.md` (§5.6).
+//! Normative according to `docs/PROTOCOL.md`.
 
 use std::collections::HashMap;
 

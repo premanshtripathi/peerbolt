@@ -3,7 +3,7 @@
 
 //! Network interface inventory, filtering, and watcher.
 //!
-//! Defined in `docs/PLAN_V2.md` (§4.4).
+//! Defined in `docs/ARCHITECTURE.md`.
 //! Polls local interfaces every 2 seconds by default, excludes loopback, cellular,
 //! VPN/tunnels (unless enabled), container/VM bridges, and Apple-internal interfaces.
 //! Extracts IPv6 link-local addresses and interface scope IDs.

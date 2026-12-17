@@ -3,7 +3,7 @@
 
 //! Top-level engine facade for Peerbolt.
 //!
-//! Defined in `docs/PLAN_V2.md` (§3.5, §9.1, §9.3).
+//! Defined in `docs/ARCHITECTURE.md`.
 //! Integrates:
 //! - Local TCP listener with fallback across ports 41330..=41349.
 //! - Pre-Authentication DoS limiter and admission control.

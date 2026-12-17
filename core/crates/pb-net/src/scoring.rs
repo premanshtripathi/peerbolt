@@ -3,7 +3,7 @@
 
 //! Link classification, priority scoring, and goodput estimation.
 //!
-//! Defined in `docs/PLAN_V2.md` (§4.5).
+//! Defined in `docs/ARCHITECTURE.md`.
 //! Assigns deterministic priority ranks (1 through 7) and estimates theoretical goodput
 //! `est_bps` using local/peer link speeds and empirical class efficiency factors.
 

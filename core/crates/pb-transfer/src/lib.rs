@@ -3,7 +3,7 @@
 
 //! `pb-transfer` — Streaming manifest, pack/segment pipeline, scheduler, and encrypted wire transport for Peerbolt.
 //!
-//! Normative implementation of `docs/PLAN_V2.md` (§6.1–§6.15, §7.1–§7.6, §9.2, Appendix B.2, B.5, B.7):
+//! Normative implementation of `docs/ARCHITECTURE.md`:
 //! - Decoupled roles: transport role (dialer/listener) independent of data role (sender/receiver).
 //! - L2 Noise record encryption and 20-byte L3 big-endian frame transport (`FramedRecordStream`).
 //! - Adaptive Zstandard compression with streaming decompression bomb defense.

@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 
 # PeerBolt Android 16 KB ELF Alignment Verification Script
-# Defined in docs/PLAN_V2.md (§8.2, §13.2 & F-40)
+# Defined in `docs/BUILD_AND_DEV.md`
 #
 # Inspects an ELF shared library (.so) using readelf -lW (or objdump -p)
 # and asserts that all LOAD program header segments have alignment >= 16384 (0x4000).

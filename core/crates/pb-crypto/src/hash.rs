@@ -3,7 +3,7 @@
 
 //! BLAKE3 subtree chaining values (CV) and Merkle root folding.
 //!
-//! Normative according to `docs/PLAN_V2.md` (§6.10, Appendix B.5).
+//! Normative according to `docs/PROTOCOL.md`.
 
 use blake3::hazmat::{self, HasherExt, Mode};
 use blake3::{Hash, Hasher};

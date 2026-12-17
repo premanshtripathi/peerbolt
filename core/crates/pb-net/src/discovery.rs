@@ -3,7 +3,7 @@
 
 //! Tiered discovery engine (T1 mDNS, T2 UDP broadcast, T3 subnet sweep).
 //!
-//! Defined in `docs/PLAN_V2.md` (§4.1, §4.2, §4.3).
+//! Defined in `docs/ARCHITECTURE.md`.
 //! Runs multi-tiered discovery in parallel, performs deduplication into a unified peer table,
 //! and emits streaming peer events.
 

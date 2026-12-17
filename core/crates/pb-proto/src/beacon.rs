@@ -3,7 +3,7 @@
 
 //! UDP discovery beacon codec.
 //!
-//! Defined in `docs/PLAN_V2.md` (§4.3).
+//! Defined in `docs/PROTOCOL.md`.
 //! Beacons are fixed 128-byte unauthenticated hint packets broadcast over UDP.
 
 use serde::{Deserialize, Serialize};

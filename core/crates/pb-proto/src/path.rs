@@ -3,7 +3,7 @@
 
 //! Wire path validator for Peerbolt manifest entries.
 //!
-//! Defined in `docs/PLAN_V2.md` (§7.7 & Appendix B.6).
+//! Defined in `docs/PROTOCOL.md`.
 //! Every wire path is untrusted remote input and must pass validation
 //! before any destination or storage processing.
 

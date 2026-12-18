@@ -35,6 +35,16 @@ using AppIndicatorPtr = void*;
 using FnAppIndicatorNew = AppIndicatorPtr (*)(const char* id,
                                               const char* icon_name,
                                               int category);
+using FnAppIndicatorNewWithPath = AppIndicatorPtr (*)(
+    const char* id,
+    const char* icon_name,
+    int category,
+    const char* icon_theme_path);
+using FnAppIndicatorSetIconThemePath = void (*)(AppIndicatorPtr self,
+                                                const char* icon_theme_path);
+using FnAppIndicatorSetIconFull = void (*)(AppIndicatorPtr self,
+                                           const char* icon_name,
+                                           const char* icon_desc);
 using FnAppIndicatorSetStatus = void (*)(AppIndicatorPtr self, int status);
 using FnAppIndicatorSetMenu = void (*)(AppIndicatorPtr self, GtkMenu* menu);
 using FnAppIndicatorSetTitle = void (*)(AppIndicatorPtr self, const char* title);
@@ -777,6 +787,49 @@ void on_tray_quit_clicked(GtkMenuItem* item, gpointer user_data) {
   }
 }
 
+std::string resolve_linux_tray_icon_dir() {
+  g_autofree gchar* exe_path = g_file_read_link("/proc/self/exe", nullptr);
+  if (exe_path != nullptr) {
+    g_autofree gchar* exe_dir = g_path_get_dirname(exe_path);
+    if (exe_dir != nullptr) {
+      g_autofree gchar* bundled_icons =
+          g_build_filename(exe_dir, "data", "icons", nullptr);
+      g_autofree gchar* probe_png =
+          g_build_filename(bundled_icons, "in.premansh.peerbolt.png", nullptr);
+      g_autofree gchar* probe_svg =
+          g_build_filename(bundled_icons, "in.premansh.peerbolt.svg", nullptr);
+      if (g_file_test(probe_png, G_FILE_TEST_IS_REGULAR) ||
+          g_file_test(probe_svg, G_FILE_TEST_IS_REGULAR)) {
+        return std::string(bundled_icons);
+      }
+      g_autofree gchar* share_icons = g_build_filename(
+          exe_dir, "..", "share", "icons", "hicolor", "256x256", "apps",
+          nullptr);
+      g_autofree gchar* share_png =
+          g_build_filename(share_icons, "in.premansh.peerbolt.png", nullptr);
+      if (g_file_test(share_png, G_FILE_TEST_IS_REGULAR)) {
+        return std::string(share_icons);
+      }
+    }
+  }
+  const char* system_dirs[] = {
+      "/usr/share/icons/hicolor/256x256/apps",
+      "/usr/share/icons/hicolor/scalable/apps",
+      "/usr/local/share/icons/hicolor/256x256/apps",
+  };
+  for (const char* dir : system_dirs) {
+    g_autofree gchar* probe_png =
+        g_build_filename(dir, "in.premansh.peerbolt.png", nullptr);
+    g_autofree gchar* probe_svg =
+        g_build_filename(dir, "in.premansh.peerbolt.svg", nullptr);
+    if (g_file_test(probe_png, G_FILE_TEST_IS_REGULAR) ||
+        g_file_test(probe_svg, G_FILE_TEST_IS_REGULAR)) {
+      return std::string(dir);
+    }
+  }
+  return std::string();
+}
+
 bool ensure_linux_tray_initialized() {
   if (g_indicator != nullptr) {
     return g_tray_available;
@@ -796,6 +849,12 @@ bool ensure_linux_tray_initialized() {
 
   auto fn_new = reinterpret_cast<FnAppIndicatorNew>(
       dlsym(g_indicator_lib, "app_indicator_new"));
+  auto fn_new_with_path = reinterpret_cast<FnAppIndicatorNewWithPath>(
+      dlsym(g_indicator_lib, "app_indicator_new_with_path"));
+  auto fn_set_icon_theme_path = reinterpret_cast<FnAppIndicatorSetIconThemePath>(
+      dlsym(g_indicator_lib, "app_indicator_set_icon_theme_path"));
+  auto fn_set_icon_full = reinterpret_cast<FnAppIndicatorSetIconFull>(
+      dlsym(g_indicator_lib, "app_indicator_set_icon_full"));
   auto fn_set_status = reinterpret_cast<FnAppIndicatorSetStatus>(
       dlsym(g_indicator_lib, "app_indicator_set_status"));
   auto fn_set_menu = reinterpret_cast<FnAppIndicatorSetMenu>(
@@ -811,8 +870,27 @@ bool ensure_linux_tray_initialized() {
   }
 
   g_fn_set_status = fn_set_status;
-  g_indicator = fn_new("in.premansh.peerbolt.tray", "network-transmit-receive",
-                       kAppIndicatorCategoryCommunications);
+  const std::string icon_dir = resolve_linux_tray_icon_dir();
+  if (!icon_dir.empty()) {
+    if (fn_new_with_path != nullptr) {
+      g_indicator = fn_new_with_path("in.premansh.peerbolt.tray",
+                                     "in.premansh.peerbolt",
+                                     kAppIndicatorCategoryCommunications,
+                                     icon_dir.c_str());
+    } else {
+      g_indicator = fn_new("in.premansh.peerbolt.tray", "in.premansh.peerbolt",
+                           kAppIndicatorCategoryCommunications);
+      if (g_indicator != nullptr && fn_set_icon_theme_path != nullptr) {
+        fn_set_icon_theme_path(g_indicator, icon_dir.c_str());
+      }
+    }
+    if (g_indicator != nullptr && fn_set_icon_full != nullptr) {
+      fn_set_icon_full(g_indicator, "in.premansh.peerbolt", "PeerBolt");
+    }
+  } else {
+    g_indicator = fn_new("in.premansh.peerbolt.tray", "network-transmit-receive",
+                         kAppIndicatorCategoryCommunications);
+  }
   if (g_indicator == nullptr) {
     g_tray_available = false;
     return false;

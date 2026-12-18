@@ -294,6 +294,44 @@ public class PeerBoltPlugin: NSObject, FlutterPlugin, UNUserNotificationCenterDe
 
     // MARK: - Menu-Bar System Tray (#35)
 
+    private func makePeerBoltStatusBarImage() -> NSImage {
+        if let asset = NSImage(named: NSImage.Name("TrayIcon")) {
+            let img = asset.copy() as? NSImage ?? asset
+            img.size = NSSize(width: 18, height: 18)
+            img.isTemplate = true
+            img.accessibilityDescription = "PeerBolt"
+            return img
+        }
+        let img = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { rect in
+            NSColor.black.setFill()
+            let scale = min(rect.width, rect.height) / 76.0
+            let ox = (rect.width - 108.0 * scale) / 2.0
+            let oy = (rect.height - 108.0 * scale) / 2.0
+            func pt(_ x: CGFloat, _ y: CGFloat) -> NSPoint {
+                NSPoint(x: ox + x * scale, y: oy + y * scale)
+            }
+            let bolt = NSBezierPath()
+            bolt.move(to: pt(60, 24))
+            bolt.line(to: pt(35, 57))
+            bolt.line(to: pt(52, 57))
+            bolt.line(to: pt(48, 84))
+            bolt.line(to: pt(73, 51))
+            bolt.line(to: pt(56, 51))
+            bolt.close()
+            bolt.fill()
+
+            let r: CGFloat = 6.2 * scale
+            for center in [pt(34, 35), pt(74, 73)] {
+                let dotRect = NSRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)
+                NSBezierPath(ovalIn: dotRect).fill()
+            }
+            return true
+        }
+        img.isTemplate = true
+        img.accessibilityDescription = "PeerBolt"
+        return img
+    }
+
     private func configureSystemTrayInternal(
         enabled: Bool,
         statusLabel: String,
@@ -316,13 +354,8 @@ public class PeerBoltPlugin: NSObject, FlutterPlugin, UNUserNotificationCenterDe
         if statusItem == nil {
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
             if let button = item.button {
-                if #available(macOS 11.0, *),
-                   let img = NSImage(systemSymbolName: "paperplane.fill", accessibilityDescription: "PeerBolt") {
-                    img.isTemplate = true
-                    button.image = img
-                } else {
-                    button.title = "PB"
-                }
+                button.image = makePeerBoltStatusBarImage()
+                button.imagePosition = .imageOnly
                 button.toolTip = "PeerBolt"
             }
             let menu = NSMenu()

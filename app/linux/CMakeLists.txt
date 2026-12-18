@@ -127,6 +127,14 @@ if(NOT CMAKE_BUILD_TYPE MATCHES "Debug")
     COMPONENT Runtime)
 endif()
 
+# Bundle PeerBolt app icons for runtime AppIndicator system tray & window icon
+set(INSTALL_BUNDLE_ICON_DIR "${INSTALL_BUNDLE_DATA_DIR}/icons")
+install(FILES
+  "${CMAKE_CURRENT_SOURCE_DIR}/runner/resources/in.premansh.peerbolt.png"
+  "${CMAKE_CURRENT_SOURCE_DIR}/runner/resources/in.premansh.peerbolt.svg"
+  DESTINATION "${INSTALL_BUNDLE_ICON_DIR}"
+  COMPONENT Runtime)
+
 # Bundle PeerBolt Rust FFI library
 set(PB_FFI_LIB "${CMAKE_CURRENT_SOURCE_DIR}/../../core/target/release/libpeerbolt_ffi.so")
 if(EXISTS "${PB_FFI_LIB}")

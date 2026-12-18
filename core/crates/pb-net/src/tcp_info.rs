@@ -146,11 +146,10 @@ pub fn dup_tcp_fd(stream: &TcpStream) -> Option<std::os::fd::OwnedFd> {
     stream.as_fd().try_clone_to_owned().ok()
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "linux", target_os = "android")))]
 mod tests {
     use super::*;
 
-    #[cfg(any(target_os = "linux", target_os = "android"))]
     #[tokio::test]
     async fn test_sample_tcp_info_on_loopback_socket() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

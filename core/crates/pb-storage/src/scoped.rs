@@ -9,7 +9,7 @@
 
 use std::fs::File;
 use std::path::Path;
-#[cfg(any(unix, test))]
+#[cfg(unix)]
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, RwLock};
 

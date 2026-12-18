@@ -197,14 +197,18 @@ void main() {
   group('Phase 8 Step B1 — Signed Manifest, Cooldown, Fallback & Play Channel', () {
     test('verifies real Ed25519 signed manifest via pb-ffi and enables future domain migration', () async {
       // Generate an ephemeral keypair + signed manifest via compiled pb-cli binary
-      final cli = File('../core/target/release/peerbolt');
+      final cli = File(
+        Platform.isWindows
+            ? '../core/target/release/peerbolt.exe'
+            : '../core/target/release/peerbolt',
+      );
       expect(cli.existsSync(), isTrue, reason: 'Release peerbolt CLI must be built');
 
       final keygenRes = await Process.run(cli.path, ['manifest', 'keygen']);
       expect(keygenRes.exitCode, 0, reason: '${keygenRes.stderr}');
-      final outLines = (keygenRes.stdout as String).trim().split('\n');
-      final seedHex = outLines.firstWhere((l) => l.startsWith('PRIVATE_SEED_HEX=')).split('=')[1];
-      final pubkeyHex = outLines.firstWhere((l) => l.startsWith('PUBLIC_KEY_HEX=')).split('=')[1];
+      final outLines = (keygenRes.stdout as String).trim().split(RegExp(r'\r?\n'));
+      final seedHex = outLines.firstWhere((l) => l.startsWith('PRIVATE_SEED_HEX=')).split('=')[1].trim();
+      final pubkeyHex = outLines.firstWhere((l) => l.startsWith('PUBLIC_KEY_HEX=')).split('=')[1].trim();
 
       final tmp = await Directory.systemTemp.createTemp('pb_manifest_sig_test_');
       addTearDown(() => tmp.delete(recursive: true));

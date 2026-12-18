@@ -439,20 +439,14 @@ impl FfiEngine {
             FfiVisibilityMode::Hidden => IncomingVisibility::Hidden,
         });
 
-        // Restart DiscoveryEngine live if running so contacts_only/advertise updates immediately
-        // (Hidden mode keeps browsing/listening active with advertise = false so user can still send).
-        let was_running = run_async(self.runtime, async {
-            let mut guard = self.discovery_engine.lock().await;
-            if let Some(mut disc) = guard.take() {
-                disc.shutdown();
-                true
-            } else {
-                false
-            }
+        // Restart DiscoveryEngine asynchronously off the UI thread so visibility toggles
+        // never stall Flutter (especially during Windows WinSock/mDNS teardown).
+        let restart_params = self.discovery_start_params();
+        let restart_gen = Arc::clone(&self.visibility_gen);
+        self.runtime.spawn(async move {
+            let _ =
+                Self::start_discovery_with_mode(restart_params, Some((restart_gen, my_gen))).await;
         });
-        if was_running {
-            let _ = self.start_discovery();
-        }
 
         if let Some(secs) = duration_secs {
             let params = self.discovery_start_params();
@@ -467,18 +461,8 @@ impl FfiEngine {
                         }
                         *params.visibility.lock().unwrap() = FfiVisibilityMode::Contacts;
                         params.core_engine.set_incoming_visibility(IncomingVisibility::TrustedOnly);
-                        let was_running = {
-                            let mut guard = params.discovery_engine.lock().await;
-                            if let Some(mut disc) = guard.take() {
-                                disc.shutdown();
-                                true
-                            } else {
-                                false
-                            }
-                        };
-                        if was_running && gen_arc.load(std::sync::atomic::Ordering::SeqCst) == my_gen {
-                            let _ = Self::start_discovery_inner(params).await;
-                        }
+                        let _ = Self::start_discovery_with_mode(params, Some((gen_arc, my_gen)))
+                            .await;
                     }
                 }
             });
@@ -493,27 +477,52 @@ impl FfiEngine {
     }
 
     async fn start_discovery_inner(params: DiscoveryStartParams) -> Result<(), FfiCoreError> {
-        let mut iface_addrs: Vec<String> = pb_net::interfaces::scan_interfaces(
-            &pb_net::interfaces::InterfaceFilterPolicy::default(),
-        )
-        .into_iter()
-        .flat_map(|i| i.ipv4.into_iter().map(|v| v.addr.to_string()))
-        .collect();
+        Self::start_discovery_with_mode(params, None).await
+    }
+
+    async fn start_discovery_with_mode(
+        params: DiscoveryStartParams,
+        restart_if_running: Option<(Arc<std::sync::atomic::AtomicU64>, u64)>,
+    ) -> Result<(), FfiCoreError> {
+        let mut disc_guard = params.discovery_engine.lock().await;
+        if *params.cancel_tx.borrow() {
+            return Ok(());
+        }
+        if let Some((ref gen_arc, expected_gen)) = restart_if_running {
+            if disc_guard.is_none()
+                || gen_arc.load(std::sync::atomic::Ordering::SeqCst) != expected_gen
+            {
+                return Ok(());
+            }
+        }
+
+        let mut iface_addrs: Vec<String> = tokio::task::spawn_blocking(|| {
+            pb_net::interfaces::scan_interfaces(
+                &pb_net::interfaces::InterfaceFilterPolicy::default(),
+            )
+            .into_iter()
+            .flat_map(|i| i.ipv4.into_iter().map(|v| v.addr.to_string()))
+            .collect()
+        })
+        .await
+        .unwrap_or_default();
         iface_addrs.sort();
         iface_addrs.dedup();
         let iface_sig = iface_addrs.join(",");
 
         let epoch = current_discovery_epoch();
-        let mut disc_guard = params.discovery_engine.lock().await;
         if disc_guard.is_some() {
             let prev_sig = params.last_discovery_ifaces.lock().unwrap().clone();
             let prev_epoch = *params.last_discovery_epoch.lock().unwrap();
-            if prev_sig == iface_sig && prev_epoch == epoch {
+            if restart_if_running.is_none() && prev_sig == iface_sig && prev_epoch == epoch {
                 return Ok(());
             }
             if let Some(mut old_disc) = disc_guard.take() {
-                old_disc.shutdown();
+                let _ = tokio::task::spawn_blocking(move || old_disc.shutdown()).await;
             }
+        }
+        if *params.cancel_tx.borrow() {
+            return Ok(());
         }
         *params.last_discovery_ifaces.lock().unwrap() = iface_sig;
         *params.last_discovery_epoch.lock().unwrap() = epoch;
@@ -725,6 +734,8 @@ impl FfiEngine {
 
     /// Stops local discovery services.
     pub fn stop_discovery(&self) -> Result<(), FfiCoreError> {
+        self.visibility_gen
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         run_async(self.runtime, async {
             *self.last_discovery_ifaces.lock().unwrap() = String::new();
             *self.last_discovery_epoch.lock().unwrap() = 0;

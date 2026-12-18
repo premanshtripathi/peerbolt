@@ -47,8 +47,46 @@ fn test_hyper_v_and_vm_filtering() {
         false
     ));
 
-    // Allowed Hyper-V External switch
+    assert!(is_excluded_interface_name(
+        "vEthernet (Multipass vNetwork (zone1))",
+        false
+    ));
+    assert!(is_excluded_interface_name(
+        "VMware Network Adapter VMnet8",
+        false
+    ));
+    assert!(is_excluded_interface_name(
+        "VirtualBox Host-Only Ethernet Adapter",
+        false
+    ));
+
+    // Allowed Hyper-V External switch and real physical/tether/Thunderbolt mediums across all OSes
     assert!(!is_excluded_interface_name("vEthernet (External)", false));
+    assert!(!is_excluded_interface_name("Thunderbolt Bridge", false));
+    assert!(!is_excluded_interface_name("Thunderbolt Networking", false));
+    assert!(!is_excluded_interface_name(
+        "Apple Thunderbolt Ethernet",
+        false
+    ));
+    assert!(!is_excluded_interface_name(
+        "Apple USB Ethernet Adapter",
+        false
+    ));
+    assert!(!is_excluded_interface_name(
+        "Microsoft Wi-Fi Direct Virtual Adapter",
+        false
+    ));
+    assert!(!is_excluded_interface_name(
+        "Local Area Connection* 10",
+        false
+    ));
+    assert!(!is_excluded_interface_name("Ethernet 2", false));
+    assert!(!is_excluded_interface_name("Wi-Fi", false));
+    assert!(!is_excluded_interface_name("bridge0", false));
+    assert!(!is_excluded_interface_name("en5", false));
+    assert!(!is_excluded_interface_name("usb0", false));
+    assert!(!is_excluded_interface_name("rndis0", false));
+    assert!(!is_excluded_interface_name("ncm0", false));
 }
 
 #[test]

@@ -128,9 +128,20 @@ pub fn is_excluded_interface_name(name: &str, allow_vpn: bool) -> bool {
         return true;
     }
 
-    // 4. Containers and VM bridges (docker*, br-*, veth*, virbr*, vmnet*, vboxnet*, Hyper-V WSL & Default Switch)
+    // 4. Containers and VM bridges (docker*, br-*, veth*, virbr*, vmnet*, vboxnet*, Hyper-V/VM switches)
     if lower.starts_with("vethernet") {
-        return lower.contains("wsl") || lower.contains("default switch");
+        return lower.contains("wsl")
+            || lower.contains("default switch")
+            || lower.contains("multipass")
+            || lower.contains("vnetwork")
+            || lower.contains("docker")
+            || lower.contains("(nat)")
+            || lower.contains("internal switch")
+            || lower.contains("(internal)")
+            || lower.contains("minikube")
+            || lower.contains("podman")
+            || lower.contains("vbox")
+            || lower.contains("vmware");
     }
 
     if lower.starts_with("docker")
@@ -139,20 +150,24 @@ pub fn is_excluded_interface_name(name: &str, allow_vpn: bool) -> bool {
         || lower.starts_with("virbr")
         || lower.starts_with("vmnet")
         || lower.starts_with("vboxnet")
+        || lower.contains("multipass")
+        || lower.contains("virtualbox")
+        || lower.contains("vmware")
     {
         return true;
     }
 
-    // 5. Apple internal (awdl*, llw*, anpi*; gate `ap*` to Apple so Android hotspot `ap0` works)
-    if lower.starts_with("awdl")
+    // 5. Apple internal (awdl*, llw*, anpi*; gate `ap<digit>*` to Apple so Android hotspot `ap0`
+    // works and macOS friendly names like "Apple USB/Thunderbolt Ethernet" are never excluded)
+    let is_apple_ap = cfg!(any(target_os = "macos", target_os = "ios"))
+        && lower
+            .strip_prefix("ap")
+            .and_then(|rest| rest.as_bytes().first())
+            .is_some_and(|b| b.is_ascii_digit());
+    lower.starts_with("awdl")
         || lower.starts_with("llw")
         || lower.starts_with("anpi")
-        || (cfg!(any(target_os = "macos", target_os = "ios")) && lower.starts_with("ap"))
-    {
-        return true;
-    }
-
-    false
+        || is_apple_ap
 }
 
 /// Calculates the directed broadcast address for an IPv4 address and prefix length.
@@ -201,15 +216,38 @@ impl InterfaceFilterPolicy {
 pub fn scan_interfaces(policy: &InterfaceFilterPolicy) -> Vec<NetworkInterface> {
     let raw_ifaces = netdev::get_interfaces();
     let mut result = Vec::new();
+    // Track adapters that `netdev` already inspected with active IPs (included or filtered),
+    // while leaving IP-less/missed interfaces eligible for `if_addrs` fallback (e.g. Android `ap0`).
+    let mut seen_names: HashSet<String> = HashSet::new();
+    let mut seen_ipv4: HashSet<Ipv4Addr> = HashSet::new();
 
     for iface in raw_ifaces {
         let is_up = iface.is_up();
         let is_loopback = iface.is_loopback();
         let has_ips = !iface.ipv4.is_empty() || !iface.ipv6.is_empty();
 
+        if is_up && has_ips {
+            seen_names.insert(iface.name.clone());
+            if let Some(ref friendly) = iface.friendly_name {
+                seen_names.insert(friendly.clone());
+            }
+            for v4 in &iface.ipv4 {
+                seen_ipv4.insert(v4.addr());
+            }
+        }
+
         if !policy.should_include(&iface.name, is_up, is_loopback, has_ips) {
             trace!("Filtering out interface: {}", iface.name);
             continue;
+        }
+        if let Some(ref friendly) = iface.friendly_name {
+            if policy.whitelist.is_none()
+                && (policy.blacklist.contains(friendly)
+                    || is_excluded_interface_name(friendly, policy.allow_vpn))
+            {
+                trace!("Filtering out interface by friendly name: {}", friendly);
+                continue;
+            }
         }
 
         let mut ipv4_list = Vec::new();
@@ -267,13 +305,17 @@ pub fn scan_interfaces(policy: &InterfaceFilterPolicy) -> Vec<NetworkInterface> 
     // Supplement `netdev` with `if_addrs` for any active interfaces missed by netlink
     // (e.g. Android hotspot `ap0`/`swlan0` or restricted netlink environments).
     {
-        let existing_names: HashSet<String> = result.iter().map(|i| i.name.clone()).collect();
         if let Ok(addrs) = if_addrs::get_if_addrs() {
             let mut by_name: std::collections::BTreeMap<String, NetworkInterface> =
                 std::collections::BTreeMap::new();
             for (idx_fallback, ifa) in addrs.into_iter().enumerate() {
-                if existing_names.contains(&ifa.name) {
+                if seen_names.contains(&ifa.name) {
                     continue;
+                }
+                if let if_addrs::IfAddr::V4(ref v4) = ifa.addr {
+                    if seen_ipv4.contains(&v4.ip) {
+                        continue;
+                    }
                 }
                 let is_loopback = ifa.is_loopback();
                 if !policy.should_include(&ifa.name, true, is_loopback, true) {

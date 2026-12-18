@@ -197,6 +197,22 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
         lower.startsWith('docker') ||
         lower.startsWith('br-') ||
         (lower.startsWith('veth') && !lower.startsWith('vethernet')) ||
+        (lower.startsWith('vethernet') &&
+            (lower.contains('wsl') ||
+                lower.contains('default switch') ||
+                lower.contains('multipass') ||
+                lower.contains('vnetwork') ||
+                lower.contains('docker') ||
+                lower.contains('(nat)') ||
+                lower.contains('internal switch') ||
+                lower.contains('(internal)') ||
+                lower.contains('minikube') ||
+                lower.contains('podman') ||
+                lower.contains('vbox') ||
+                lower.contains('vmware'))) ||
+        lower.contains('multipass') ||
+        lower.contains('virtualbox') ||
+        lower.contains('vmware') ||
         lower.startsWith('virbr') ||
         lower.startsWith('vmnet') ||
         lower.startsWith('vboxnet') ||

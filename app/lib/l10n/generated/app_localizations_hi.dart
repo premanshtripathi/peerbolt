@@ -2060,4 +2060,181 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get startupRetryAction => 'पुनः प्रयास करें';
+
+  @override
+  String get errTrustedOnlyTitle => 'केवल विश्वस्त मोड द्वारा रोका गया';
+
+  @override
+  String get errTrustedOnlyBody =>
+      'दूसरा डिवाइस केवल विश्वस्त डिवाइस से ट्रांसफर स्वीकार करता है। पहले उसे \'सभी\' पर बदलें या QR कोड स्कैन करके पेयर करें।';
+
+  @override
+  String get errHiddenTitle => 'डिवाइस छिपा हुआ है';
+
+  @override
+  String get errHiddenBody =>
+      'दूसरे डिवाइस की दृश्यता बंद है। कनेक्ट करने के लिए उसे \'सभी\' या \'केवल विश्वस्त\' पर बदलें।';
+
+  @override
+  String get errBlockedTitle => 'डिवाइस ब्लॉक किया गया है';
+
+  @override
+  String get errBlockedBody =>
+      'इस डिवाइस से कनेक्शन ब्लॉक हैं। कनेक्ट करने के लिए इसे विश्वस्त डिवाइस में अनब्लॉक करें।';
+
+  @override
+  String get errSasCancelledTitle => 'सत्यापन रद्द हुआ';
+
+  @override
+  String get errSasCancelledBody =>
+      'सुरक्षा कोड समय पर कन्फर्म नहीं हुआ या अस्वीकार कर दिया गया। फिर से प्रयास करें और दोनों स्क्रीन पर 6-अंकों का कोड मिलाएँ।';
+
+  @override
+  String get errConnectionDeclinedTitle => 'कनेक्शन अस्वीकार किया गया';
+
+  @override
+  String get errConnectionDeclinedBody =>
+      'पेयरिंग पूरी होने से पहले दूसरे डिवाइस ने कनेक्शन बंद कर दिया। यदि वह \'केवल विश्वस्त\' या \'छिपा हुआ\' पर है, तो उसे \'सभी\' पर बदलें या QR कोड स्कैन करें।';
+
+  @override
+  String get errQrInvalidTitle => 'QR कोड समाप्त या अमान्य है';
+
+  @override
+  String get errQrInvalidBody =>
+      'यह पेयरिंग QR कोड समाप्त हो चुका है या पहले उपयोग हो चुका है। नया कोड बनाने के लिए दूसरे डिवाइस पर \'पेयरिंग QR दिखाएँ\' खोलें।';
+
+  @override
+  String get errKeyChangedTitle => 'डिवाइस की पहचान बदल गई है';
+
+  @override
+  String get errKeyChangedBody =>
+      'इस डिवाइस की सुरक्षा कुंजी बदल गई है (जैसे PeerBolt दोबारा इंस्टॉल करने के बाद)। भरोसा करने से पहले सुरक्षा कोड फिर से सत्यापित करें।';
+
+  @override
+  String get errAuthFailedTitle => 'सुरक्षा जांच विफल';
+
+  @override
+  String get errAuthFailedBody =>
+      'एन्क्रिप्टेड कनेक्शन सत्यापित नहीं हो सका। जांचें कि दूसरा डिवाइस कनेक्शन की अनुमति देता है और फिर से पेयर करें।';
+
+  @override
+  String get errUnreachableTitle => 'डिवाइस तक नहीं पहुँच सके';
+
+  @override
+  String get errUnreachableBody =>
+      'सुनिश्चित करें कि दोनों डिवाइस पर PeerBolt खुला है, दोनों एक ही Wi-Fi या केबल पर हैं, और कोई फ़ायरवॉल या गेस्ट Wi-Fi आइसोलेशन कनेक्शन को ब्लॉक नहीं कर रहा है।';
+
+  @override
+  String get errConnectionDroppedTitle => 'कनेक्शन बीच में टूट गया';
+
+  @override
+  String get errConnectionDroppedBody =>
+      'पूरा होने से पहले नेटवर्क कनेक्शन टूट गया। दोनों डिवाइस को एक ही नेटवर्क पर रखें और फिर से भेजें — पूरा हिस्सा अपने आप आगे बढ़ेगा।';
+
+  @override
+  String get errTimeoutTitle => 'कनेक्शन का समय समाप्त';
+
+  @override
+  String get errTimeoutBody =>
+      'दूसरे डिवाइस ने जवाब देना बंद कर दिया। Wi-Fi सिग्नल जांचें या स्क्रीन चालू रखें, फिर पुनः प्रयास करें।';
+
+  @override
+  String get errProtocolTitle => 'अप्रत्याशित ट्रांसफर त्रुटि';
+
+  @override
+  String get errProtocolBody =>
+      'दूसरे डिवाइस से अप्रत्याशित डेटा मिला। सुनिश्चित करें कि दोनों डिवाइस पर PeerBolt का समान वर्ज़न है और फिर प्रयास करें।';
+
+  @override
+  String get errUpdateRequiredTitle => 'अपडेट आवश्यक है';
+
+  @override
+  String get errUpdateRequiredBody =>
+      'दूसरा डिवाइस असंगत प्रोटोकॉल वर्ज़न का उपयोग कर रहा है। कनेक्ट करने के लिए पुराने ऐप को अपडेट करें।';
+
+  @override
+  String get errDeclinedTitle => 'ट्रांसफर अस्वीकार किया गया';
+
+  @override
+  String get errDeclinedBody =>
+      'दूसरे व्यक्ति ने आने वाला ट्रांसफर अस्वीकार कर दिया।';
+
+  @override
+  String get errBusyTitle => 'डिवाइस व्यस्त है';
+
+  @override
+  String get errBusyBody =>
+      'दूसरा डिवाइस अभी किसी अन्य ट्रांसफर को संभाल रहा है। थोड़ा इंतज़ार करें और फिर प्रयास करें।';
+
+  @override
+  String get errNoSpaceTitle => 'पर्याप्त स्टोरेज नहीं है';
+
+  @override
+  String get errNoSpaceBody =>
+      'प्राप्त करने वाले ड्राइव में पर्याप्त खाली जगह नहीं है। जगह खाली करें या सेटिंग्स में दूसरा फ़ोल्डर चुनें।';
+
+  @override
+  String get errInvalidPathTitle => 'अमान्य फ़ाइल नाम';
+
+  @override
+  String get errInvalidPathBody =>
+      'किसी फ़ाइल का नाम या पथ प्राप्त करने वाले डिवाइस पर अनुमत नहीं है। उसका नाम बदलें और फिर प्रयास करें।';
+
+  @override
+  String get errLimitExceededTitle => 'ट्रांसफर सीमा पार हो गई';
+
+  @override
+  String get errLimitExceededBody =>
+      'यह ट्रांसफर सुरक्षा आकार या फ़ोल्डर गहराई सीमा से अधिक है। एक साथ कम आइटम भेजने का प्रयास करें।';
+
+  @override
+  String get errIntegrityFailedTitle => 'फ़ाइल सत्यापन विफल';
+
+  @override
+  String get errIntegrityFailedBody =>
+      'ट्रांसफर का एक हिस्सा सुरक्षा चेकसम से मेल नहीं खाया। फिर से सत्यापित करने के लिए फ़ाइल दोबारा भेजें।';
+
+  @override
+  String get errStorageIoTitle => 'स्टोरेज एक्सेस त्रुटि';
+
+  @override
+  String get errStorageIoBody =>
+      'चुने गए फ़ोल्डर में फ़ाइलें पढ़ी या सहेजी नहीं जा सकीं। फ़ोल्डर की अनुमति जांचें या सेटिंग्स में दूसरा डाउनलोड फ़ोल्डर चुनें।';
+
+  @override
+  String get errCancelledTitle => 'ट्रांसफर रद्द किया गया';
+
+  @override
+  String get errCancelledBody => 'पूरा होने से पहले ट्रांसफर रद्द कर दिया गया।';
+
+  @override
+  String get errSourceModifiedTitle => 'भेजते समय फ़ाइल बदल गई';
+
+  @override
+  String get errSourceModifiedBody =>
+      'भेजे जाने के दौरान एक फ़ाइल बदल गई या हटा दी गई। सुनिश्चित करें कि वह संपादित नहीं हो रही है और फिर से भेजें।';
+
+  @override
+  String get errFsLimitTitle => 'ड्राइव फ़ाइल-आकार सीमा';
+
+  @override
+  String get errFsLimitBody =>
+      'एक फ़ाइल गंतव्य ड्राइव की सीमा से बड़ी है (जैसे FAT32 पर अधिकतम 4 GB)। कोई दूसरा ड्राइव या फ़ोल्डर चुनें।';
+
+  @override
+  String errUnknownWireTitle(String hex) {
+    return 'असमर्थित त्रुटि (0x$hex)';
+  }
+
+  @override
+  String errUnknownWireBody(String hex) {
+    return 'दूसरे डिवाइस ने एक नया त्रुटि कोड (0x$hex) भेजा है। यदि यह समस्या बनी रहे तो ऐप अपडेट करें।';
+  }
+
+  @override
+  String get errGenericTitle => 'ट्रांसफर विफल';
+
+  @override
+  String get errGenericBody =>
+      'ट्रांसफर के दौरान कुछ गलत हो गया। जांचें कि दोनों डिवाइस जुड़े हुए हैं और फिर प्रयास करें।';
 }

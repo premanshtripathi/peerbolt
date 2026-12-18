@@ -868,7 +868,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(context.l10n.nearbyPairingFailed('$e')), backgroundColor: Colors.red),
+            SnackBar(content: Text(context.l10n.nearbyPairingFailed(formatUserFacingError(e, l10n: context.l10n))), backgroundColor: Colors.red),
           );
         }
       }
@@ -1241,7 +1241,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
               } catch (e) {
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text(context.l10n.nearbyPairingFailed('$e')), backgroundColor: Colors.red),
+                    SnackBar(content: Text(context.l10n.nearbyPairingFailed(formatUserFacingError(e, l10n: context.l10n))), backgroundColor: Colors.red),
                   );
                 }
               }
@@ -1472,7 +1472,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(context.l10n.nearbyTransferInitFailed('$e')), backgroundColor: Colors.red),
+          SnackBar(content: Text(context.l10n.nearbyTransferInitFailed(formatUserFacingError(e, l10n: context.l10n))), backgroundColor: Colors.red),
         );
       }
     }
@@ -1520,7 +1520,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(context.l10n.nearbyTransferInitFailed('$e')), backgroundColor: Colors.red),
+          SnackBar(content: Text(context.l10n.nearbyTransferInitFailed(formatUserFacingError(e, l10n: context.l10n))), backgroundColor: Colors.red),
         );
       }
     }
@@ -1550,7 +1550,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(context.l10n.nearbyFolderTransferInitFailed('$e')), backgroundColor: Colors.red),
+          SnackBar(content: Text(context.l10n.nearbyFolderTransferInitFailed(formatUserFacingError(e, l10n: context.l10n))), backgroundColor: Colors.red),
         );
       }
     }
@@ -1670,7 +1670,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
       Navigator.of(context, rootNavigator: true).pop();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(context.l10n.nearbyLinkTestFailed('$e')),
+          content: Text(context.l10n.nearbyLinkTestFailed(formatUserFacingError(e, l10n: context.l10n))),
           backgroundColor: Colors.red,
         ),
       );
@@ -2238,7 +2238,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                                       if (!context.mounted) return;
                                       ScaffoldMessenger.of(context).showSnackBar(
                                         SnackBar(
-                                          content: Text('Pairing failed: $e'),
+                                          content: Text(context.l10n.nearbyPairingFailed(formatUserFacingError(e, l10n: context.l10n))),
                                           backgroundColor: Colors.red,
                                         ),
                                       );

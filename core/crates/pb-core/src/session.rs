@@ -1084,6 +1084,11 @@ pub async fn execute_session(
         };
 
         let Some(sas_res) = sas_decision else {
+            if transport_role == TransportRole::Dialer {
+                return Err(CoreError::Auth(
+                    "Connection closed by remote device before verification".into(),
+                ));
+            }
             return Err(CoreError::Cancelled);
         };
 

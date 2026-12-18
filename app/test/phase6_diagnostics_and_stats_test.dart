@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:peerbolt/l10n/generated/app_localizations_hi.dart';
 import 'package:peerbolt/bridge_generated/models.dart';
 import 'package:peerbolt/core/anonymous_stats.dart';
 import 'package:peerbolt/core/brand_config.dart';
@@ -211,5 +212,38 @@ void main() {
     ));
     expect(future.title, 'Unsupported Error (0x42)');
     expect(future.shortExplanation, contains('0x42'));
+  });
+
+  test('mapWireErrorToUserRemedy maps TrustedOnly, unreachable, and Hindi remedies cleanly', () {
+    const trustedErr = FfiCoreError(
+      code: 'Auth',
+      wireCode: 0x03,
+      retryable: false,
+      messageKey: 'error.wire.auth',
+      detail: 'Device visibility is Trusted Only; untrusted peer rejected',
+    );
+    expect(isLocalPrivacyRejectionError(trustedErr), isTrue);
+    final enTrusted = mapWireErrorToUserRemedy(trustedErr);
+    expect(enTrusted.title, 'Blocked by Trusted Only');
+    expect(enTrusted.shortExplanation, contains('Everyone'));
+
+    final hiTrusted = mapWireErrorToUserRemedy(trustedErr, l10n: AppLocalizationsHi());
+    expect(hiTrusted.title, contains('विश्वस्त'));
+
+    const refusedErr = FfiCoreError(
+      code: 'CONNECTION_ERROR',
+      wireCode: 0x0C,
+      retryable: true,
+      messageKey: 'error.connection',
+      detail: 'All 2 candidates failed: Connection refused (os error 111)',
+    );
+    expect(isLocalPrivacyRejectionError(refusedErr), isFalse);
+    final formatted = formatUserFacingError(refusedErr);
+    expect(formatted, contains("Couldn't Reach Device"));
+    expect(formatted, isNot(contains('FfiCoreError')));
+    expect(formatted, isNot(contains('Protocol Violation')));
+
+    final sockFormatted = formatUserFacingError(const SocketException('Connection refused'));
+    expect(sockFormatted, contains("Couldn't Reach Device"));
   });
 }

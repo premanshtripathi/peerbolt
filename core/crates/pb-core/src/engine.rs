@@ -1442,13 +1442,47 @@ impl EngineInner {
                     "Session failed",
                     Some(err.to_string()),
                 );
+                let (wire_code, retryable) = match &err {
+                    CoreError::Wire {
+                        code, retryable, ..
+                    } => (*code, *retryable),
+                    CoreError::Auth(_) | CoreError::Handshake(_) => (WireErrorCode::Auth, false),
+                    CoreError::Connection(_) => (WireErrorCode::Timeout, true),
+                    CoreError::Limiter(_) => (WireErrorCode::Busy, true),
+                    CoreError::Cancelled => (WireErrorCode::Cancelled, false),
+                    CoreError::Storage(msg) => {
+                        let lower = msg.to_ascii_lowercase();
+                        if lower.contains("enospc")
+                            || lower.contains("no space")
+                            || lower.contains("disk full")
+                        {
+                            (WireErrorCode::NoSpace, false)
+                        } else {
+                            (WireErrorCode::Io, false)
+                        }
+                    }
+                    CoreError::Transfer(msg) => {
+                        let lower = msg.to_ascii_lowercase();
+                        if lower.contains("timed out")
+                            || lower.contains("timeout")
+                            || lower.contains("connection reset")
+                            || lower.contains("broken pipe")
+                            || lower.contains("unexpected eof")
+                        {
+                            (WireErrorCode::Timeout, true)
+                        } else {
+                            (WireErrorCode::Protocol, false)
+                        }
+                    }
+                    CoreError::SessionNotFound(_)
+                    | CoreError::InvalidState(_)
+                    | CoreError::Panic(_)
+                    | CoreError::Other(_) => (WireErrorCode::Protocol, false),
+                };
                 let _ = event_tx.send(EngineEvent::Error {
                     session: Some(session_handle),
-                    code: match &err {
-                        CoreError::Wire { code, .. } => *code,
-                        _ => WireErrorCode::Protocol,
-                    },
-                    retryable: false,
+                    code: wire_code,
+                    retryable,
                     message: err.to_string(),
                 });
                 let _ = event_tx.send(EngineEvent::SessionStateChanged {

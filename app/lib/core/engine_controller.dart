@@ -27,6 +27,7 @@ import 'share_intent_model.dart';
 import 'speed_units.dart';
 import 'speed_timeline.dart';
 import 'link_intelligence.dart';
+import '../l10n/generated/app_localizations.dart';
 
 /// User actionable remedy mapping from §10.4 Error Catalog.
 class UserRemedy {
@@ -43,160 +44,306 @@ class UserRemedy {
   });
 }
 
-/// Localized Error Catalog mapper per §10.4.
-UserRemedy mapWireErrorToUserRemedy(FfiCoreError error) {
-  // First check protocol wire codes 0x01..0x0E
+/// Returns true when the local receiver intentionally rejected an incoming
+/// connection due to its own privacy/block policy (`Trusted Only`, `Hidden`, or `Blocked`).
+bool isLocalPrivacyRejectionError(FfiCoreError? error, {String? stateDetail}) {
+  final combined = '${error?.detail ?? ''} ${stateDetail ?? ''}'.toLowerCase();
+  if (combined.trim().isEmpty) return false;
+  return combined.contains('device visibility is trusted only') ||
+      combined.contains('device visibility is hidden') ||
+      combined.contains('peer is blocked');
+}
+
+/// Localized Error Catalog mapper per §10.4 with contextual detail inspection.
+UserRemedy mapWireErrorToUserRemedy(
+  FfiCoreError error, {
+  AppLocalizations? l10n,
+}) {
+  final detailLower = (error.detail ?? '').toLowerCase();
+  final codeUpper = error.code.toUpperCase();
+
+  // 1. High-specificity semantic matches first (so Auth/Timeout/Connection details
+  //    never get flattened into vague or misleading messages).
+  if (detailLower.contains('trusted only')) {
+    return UserRemedy(
+      title: l10n?.errTrustedOnlyTitle ?? 'Blocked by Trusted Only',
+      shortExplanation: l10n?.errTrustedOnlyBody ??
+          'The other device only accepts transfers from trusted devices. Switch it to Everyone or scan its QR code to pair first.',
+      actionLabel: 'Pair via QR',
+    );
+  }
+  if (detailLower.contains('visibility is hidden') ||
+      detailLower.contains('device is hidden')) {
+    return UserRemedy(
+      title: l10n?.errHiddenTitle ?? 'Device Is Hidden',
+      shortExplanation: l10n?.errHiddenBody ??
+          "The other device's visibility is turned off. Switch it to Everyone or Trusted Only to connect.",
+      actionLabel: 'Dismiss',
+    );
+  }
+  if (detailLower.contains('peer is blocked') || codeUpper.contains('BLOCKED')) {
+    return UserRemedy(
+      title: l10n?.errBlockedTitle ?? 'Device Blocked',
+      shortExplanation: l10n?.errBlockedBody ??
+          'Connections from this device are blocked. Unblock it in Trusted Devices if you want to connect.',
+      actionLabel: 'Dismiss',
+    );
+  }
+  if (codeUpper.contains('KEY_CHANGED') || detailLower.contains('key changed')) {
+    return UserRemedy(
+      title: l10n?.errKeyChangedTitle ?? 'Device Identity Changed',
+      shortExplanation: l10n?.errKeyChangedBody ??
+          "This device's security key changed (for example, after reinstalling PeerBolt). Verify the security code again before trusting it.",
+      actionLabel: 'Verify Again',
+    );
+  }
+  if (detailLower.contains('before verification') ||
+      detailLower.contains('cancelled or rejected pairing')) {
+    return UserRemedy(
+      title: l10n?.errConnectionDeclinedTitle ?? 'Connection Declined',
+      shortExplanation: l10n?.errConnectionDeclinedBody ??
+          'The other device closed the connection before pairing finished. If it is set to Trusted Only or Hidden, switch it to Everyone or scan its QR code.',
+      actionLabel: 'Pair Again',
+    );
+  }
+  if (codeUpper.contains('CODE_MISMATCH') ||
+      codeUpper.contains('SAS_MISMATCH') ||
+      detailLower.contains('sas verification') ||
+      detailLower.contains('sas rejected') ||
+      detailLower.contains('timed out waiting for remote pairing')) {
+    return UserRemedy(
+      title: l10n?.errSasCancelledTitle ?? 'Verification Cancelled',
+      shortExplanation: l10n?.errSasCancelledBody ??
+          "The security code wasn't confirmed in time or was declined. Try again and confirm the 6-digit code on both screens.",
+      actionLabel: 'Pair Again',
+    );
+  }
+  if (detailLower.contains('qr ') ||
+      detailLower.contains('pair_nonce') ||
+      detailLower.contains('nonce expired') ||
+      detailLower.contains('nonce already used') ||
+      detailLower.contains('host key hash mismatch') ||
+      detailLower.contains('invalid qr')) {
+    return UserRemedy(
+      title: l10n?.errQrInvalidTitle ?? 'QR Code Expired or Invalid',
+      shortExplanation: l10n?.errQrInvalidBody ??
+          'This pairing QR code has expired or was already used. Open Show Pairing QR on the other device for a fresh code.',
+      actionLabel: 'Show QR Code',
+    );
+  }
+  if (codeUpper.contains('ENOSPC') ||
+      detailLower.contains('enospc') ||
+      detailLower.contains('no space left') ||
+      detailLower.contains('disk full')) {
+    return UserRemedy(
+      title: l10n?.errNoSpaceTitle ?? 'Not Enough Storage',
+      shortExplanation: l10n?.errNoSpaceBody ??
+          "The receiving drive doesn't have enough free space. Free up space or pick another folder in Settings.",
+      actionLabel: 'Choose Another Folder',
+    );
+  }
+  if (codeUpper.contains('CONNECTION_ERROR') ||
+      codeUpper.contains('CONNECT_FAILED') ||
+      codeUpper.contains('HOST_UNREACHABLE') ||
+      detailLower.contains('connection refused') ||
+      detailLower.contains('all candidates failed') ||
+      detailLower.contains('candidates failed') ||
+      detailLower.contains('no route to host') ||
+      detailLower.contains('network is unreachable') ||
+      detailLower.contains('host is down') ||
+      detailLower.contains('connection failed') ||
+      detailLower.contains('no candidate addresses') ||
+      detailLower.contains('failed to join') ||
+      detailLower.contains('joindata connect timeout') ||
+      detailLower.contains('hello packet timed out')) {
+    return UserRemedy(
+      title: l10n?.errUnreachableTitle ?? "Couldn't Reach Device",
+      shortExplanation: l10n?.errUnreachableBody ??
+          'Make sure PeerBolt is open on both devices, both are on the same Wi-Fi or cable, and no firewall or guest-Wi-Fi isolation is blocking the connection.',
+      actionLabel: 'Fix Firewall',
+      secondaryActionLabel: 'Pair via QR',
+    );
+  }
+  if (detailLower.contains('connection reset') ||
+      detailLower.contains('broken pipe') ||
+      detailLower.contains('unexpected eof') ||
+      detailLower.contains('early eof') ||
+      detailLower.contains('forcibly closed') ||
+      detailLower.contains('software caused connection abort')) {
+    return UserRemedy(
+      title: l10n?.errConnectionDroppedTitle ?? 'Connection Interrupted',
+      shortExplanation: l10n?.errConnectionDroppedBody ??
+          'The network connection dropped before finishing. Keep both devices on the same network and send again — completed parts resume automatically.',
+      actionLabel: 'Retry Transfer',
+    );
+  }
+  if (detailLower.contains('permission denied') ||
+      detailLower.contains('access is denied') ||
+      detailLower.contains('read-only file system') ||
+      detailLower.contains('operation not permitted')) {
+    return UserRemedy(
+      title: l10n?.errStorageIoTitle ?? 'Storage Access Error',
+      shortExplanation: l10n?.errStorageIoBody ??
+          "Couldn't read or save files in the selected folder. Check folder permissions or choose a different download folder in Settings.",
+      actionLabel: 'Check Storage Permissions',
+    );
+  }
+
+  // 2. Protocol wire codes 0x01..0x0E
   if (error.wireCode != null) {
     switch (error.wireCode) {
       case 0x01:
-        return const UserRemedy(
-          title: 'Protocol Violation',
-          shortExplanation: 'A malformed or unsupported frame was received.',
+        return UserRemedy(
+          title: l10n?.errProtocolTitle ?? 'Unexpected Transfer Error',
+          shortExplanation: l10n?.errProtocolBody ??
+              'Received unexpected data from the other device. Make sure both devices are running the same version of PeerBolt and try again.',
           actionLabel: 'Restart Transfer',
         );
       case 0x02:
-        return const UserRemedy(
-          title: 'Update Required',
-          shortExplanation:
+        return UserRemedy(
+          title: l10n?.errUpdateRequiredTitle ?? 'Update Required',
+          shortExplanation: l10n?.errUpdateRequiredBody ??
               'The other device uses an incompatible protocol version. Update the older app to connect.',
           actionLabel: 'Check for Updates',
         );
       case 0x03:
-        return const UserRemedy(
-          title: 'Authentication Failed',
-          shortExplanation: 'Handshake, QR pairing, or verification code check failed.',
+        return UserRemedy(
+          title: l10n?.errAuthFailedTitle ?? 'Security Check Failed',
+          shortExplanation: l10n?.errAuthFailedBody ??
+              'Could not verify the encrypted connection. Check that the other device allows connections and try pairing again.',
           actionLabel: 'Pair Again',
         );
       case 0x04:
-        return const UserRemedy(
-          title: 'Transfer Declined',
-          shortExplanation: 'The recipient declined the incoming transfer offer.',
+        return UserRemedy(
+          title: l10n?.errDeclinedTitle ?? 'Transfer Declined',
+          shortExplanation: l10n?.errDeclinedBody ??
+              'The other person declined the incoming transfer.',
           actionLabel: 'Dismiss',
         );
       case 0x05:
-        return const UserRemedy(
-          title: 'Device Busy',
-          shortExplanation: 'The remote device is currently processing another transfer.',
+        return UserRemedy(
+          title: l10n?.errBusyTitle ?? 'Device Is Busy',
+          shortExplanation: l10n?.errBusyBody ??
+              'The other device is handling another transfer right now. Wait a moment and try again.',
           actionLabel: 'Try Again Later',
         );
       case 0x06:
-        return const UserRemedy(
-          title: 'Not Enough Storage',
-          shortExplanation: 'The receiving drive does not have enough free space.',
+        return UserRemedy(
+          title: l10n?.errNoSpaceTitle ?? 'Not Enough Storage',
+          shortExplanation: l10n?.errNoSpaceBody ??
+              "The receiving drive doesn't have enough free space. Free up space or pick another folder in Settings.",
           actionLabel: 'Choose Another Folder',
         );
       case 0x07:
-        return const UserRemedy(
-          title: 'Invalid File Path',
-          shortExplanation: 'An unsafe or invalid file path was rejected.',
+        return UserRemedy(
+          title: l10n?.errInvalidPathTitle ?? 'Unsupported File Name',
+          shortExplanation: l10n?.errInvalidPathBody ??
+              "A file name or folder path isn't allowed on the receiving device. Rename it and try again.",
           actionLabel: 'Review Files',
         );
       case 0x08:
-        return const UserRemedy(
-          title: 'Limit Exceeded',
-          shortExplanation: 'A protocol size, entry count, or decompression limit was exceeded.',
+        return UserRemedy(
+          title: l10n?.errLimitExceededTitle ?? 'Transfer Limit Exceeded',
+          shortExplanation: l10n?.errLimitExceededBody ??
+              'This transfer exceeded a safety size or folder-depth limit. Try sending fewer items at once.',
           actionLabel: 'Cancel Transfer',
         );
       case 0x09:
-        return const UserRemedy(
-          title: 'Integrity Verification Failed',
-          shortExplanation: 'Data was damaged in transit and failed BLAKE3 verification.',
+        return UserRemedy(
+          title: l10n?.errIntegrityFailedTitle ?? 'File Verification Failed',
+          shortExplanation: l10n?.errIntegrityFailedBody ??
+              "Part of the transfer didn't match its security checksum. Send the file again to re-verify it.",
           actionLabel: 'Retry Transfer',
         );
       case 0x0A:
-        return const UserRemedy(
-          title: 'Storage I/O Error',
-          shortExplanation: 'A disk read/write error occurred on the filesystem.',
+        return UserRemedy(
+          title: l10n?.errStorageIoTitle ?? 'Storage Access Error',
+          shortExplanation: l10n?.errStorageIoBody ??
+              "Couldn't read or save files in the selected folder. Check folder permissions or choose a different download folder in Settings.",
           actionLabel: 'Check Storage Permissions',
         );
       case 0x0B:
-        return const UserRemedy(
-          title: 'Transfer Cancelled',
-          shortExplanation: 'The remote peer cancelled the transfer.',
+        return UserRemedy(
+          title: l10n?.errCancelledTitle ?? 'Transfer Cancelled',
+          shortExplanation: l10n?.errCancelledBody ??
+              'The transfer was cancelled before finishing.',
           actionLabel: 'Dismiss',
         );
       case 0x0C:
-        return const UserRemedy(
-          title: 'Connection Timed Out',
-          shortExplanation: 'The network link timed out before completion.',
+        return UserRemedy(
+          title: l10n?.errTimeoutTitle ?? 'Connection Timed Out',
+          shortExplanation: l10n?.errTimeoutBody ??
+              'The other device stopped responding. Check Wi-Fi signal or keep the screen awake, then retry.',
           actionLabel: 'Resume from Partials',
         );
       case 0x0D:
-        return const UserRemedy(
-          title: 'Source File Modified',
-          shortExplanation: 'A source file changed while it was being sent.',
+        return UserRemedy(
+          title: l10n?.errSourceModifiedTitle ?? 'File Changed While Sending',
+          shortExplanation: l10n?.errSourceModifiedBody ??
+              "A file was modified or moved while being sent. Make sure it isn't being edited and send again.",
           actionLabel: 'Send Again',
         );
       case 0x0E:
-        return const UserRemedy(
-          title: 'Unsupported by Filesystem',
-          shortExplanation: 'A file exceeds destination filesystem limits (e.g. 4 GB on FAT32).',
+        return UserRemedy(
+          title: l10n?.errFsLimitTitle ?? 'Drive File-Size Limit',
+          shortExplanation: l10n?.errFsLimitBody ??
+              "A file exceeds the destination drive's limit (for example, 4 GB max on FAT32). Choose a different drive or folder.",
           actionLabel: 'Choose Another Drive',
         );
       default:
         final hex = error.wireCode!.toRadixString(16).toUpperCase().padLeft(2, '0');
         return UserRemedy(
-          title: 'Unsupported Error (0x$hex)',
-          shortExplanation:
+          title: l10n?.errUnknownWireTitle(hex) ?? 'Unsupported Error (0x$hex)',
+          shortExplanation: l10n?.errUnknownWireBody(hex) ??
               'The other device reported a newer error code (0x$hex). Update the app if this keeps happening.',
           actionLabel: 'Dismiss',
         );
     }
   }
 
-  // Next check high-level error codes
-  final code = error.code.toUpperCase();
-  if (code.contains('NO_DEVICES') || code.contains('DISCOVERY_TIMEOUT')) {
+  // 3. High-level non-wire FFI/platform error codes
+  if (codeUpper.contains('NO_DEVICES') || codeUpper.contains('DISCOVERY_TIMEOUT')) {
     return const UserRemedy(
       title: 'No Devices Found',
       shortExplanation: 'Check that both devices are on the same Wi-Fi, or connect with a cable.',
       actionLabel: 'Show QR Code',
       secondaryActionLabel: 'Enter Address',
     );
-  } else if (code.contains('CONNECT_FAILED') || code.contains('HOST_UNREACHABLE')) {
-    return const UserRemedy(
-      title: "Can't Connect to Device",
-      shortExplanation: 'Check firewall settings and guest-network isolation.',
-      actionLabel: 'Fix Firewall',
-      secondaryActionLabel: 'Pair via QR',
-    );
-  } else if (code.contains('LOCAL_NETWORK_PERMISSION') || code.contains('PERMISSION_DENIED')) {
+  } else if (codeUpper.contains('LOCAL_NETWORK_PERMISSION') ||
+      codeUpper.contains('PERMISSION_DENIED')) {
     return const UserRemedy(
       title: 'Local Network Access is Off',
       shortExplanation: 'PeerBolt requires Local Network permissions to find peers.',
       actionLabel: 'Open Settings',
     );
-  } else if (code.contains('CODE_MISMATCH') || code.contains('SAS_MISMATCH')) {
-    return const UserRemedy(
-      title: "Codes Don't Match",
-      shortExplanation: "Stopped for your safety: pairing codes didn't match.",
-      actionLabel: 'Pair with QR Code',
+  } else if (codeUpper.contains('STORAGE_ERROR') || codeUpper.contains('IO_ERROR')) {
+    return UserRemedy(
+      title: l10n?.errStorageIoTitle ?? 'Storage Access Error',
+      shortExplanation: l10n?.errStorageIoBody ??
+          "Couldn't read or save files in the selected folder. Check folder permissions or choose a different download folder in Settings.",
+      actionLabel: 'Check Storage Permissions',
     );
-  } else if (code.contains('KEY_CHANGED')) {
-    return const UserRemedy(
-      title: "Device Identity Changed",
-      shortExplanation: "This device's cryptographic identity has changed. Re-verify to proceed.",
-      actionLabel: 'Verify Again',
+  } else if (codeUpper.contains('AUTH_ERROR') || codeUpper.contains('HANDSHAKE_ERROR')) {
+    return UserRemedy(
+      title: l10n?.errAuthFailedTitle ?? 'Security Check Failed',
+      shortExplanation: l10n?.errAuthFailedBody ??
+          'Could not verify the encrypted connection. Check that the other device allows connections and try pairing again.',
+      actionLabel: 'Pair Again',
     );
-  } else if (code.contains('ENOSPC')) {
-    return const UserRemedy(
-      title: 'Not Enough Disk Space',
-      shortExplanation: 'The destination drive does not have enough space to finish writing.',
-      actionLabel: 'Choose Another Folder',
-    );
-  } else if (code.contains('LINK_LOST') || code.contains('DISCONNECTED')) {
-    return const UserRemedy(
-      title: 'Connection Lost',
-      shortExplanation: 'Link lost — attempting to reconnect for up to 2 minutes.',
+  } else if (codeUpper.contains('LINK_LOST') || codeUpper.contains('DISCONNECTED')) {
+    return UserRemedy(
+      title: l10n?.errConnectionDroppedTitle ?? 'Connection Interrupted',
+      shortExplanation: l10n?.errConnectionDroppedBody ??
+          'The network connection dropped before finishing. Keep both devices on the same network and send again — completed parts resume automatically.',
       actionLabel: 'Cancel',
     );
-  } else if (code.contains('ANDROID_LIMIT') || code.contains('FGS_TIMEOUT')) {
+  } else if (codeUpper.contains('ANDROID_LIMIT') || codeUpper.contains('FGS_TIMEOUT')) {
     return const UserRemedy(
       title: 'Background Limit Reached',
       shortExplanation: 'Android paused the background transfer. Open the app to resume.',
       actionLabel: 'Resume Transfer',
     );
-  } else if (code.contains('BACKGROUNDED') || code.contains('IOS_SUSPENDED')) {
+  } else if (codeUpper.contains('BACKGROUNDED') || codeUpper.contains('IOS_SUSPENDED')) {
     return const UserRemedy(
       title: 'Transfer Paused',
       shortExplanation: 'Paused because PeerBolt left the screen. Return to continue.',
@@ -205,10 +352,65 @@ UserRemedy mapWireErrorToUserRemedy(FfiCoreError error) {
   }
 
   return UserRemedy(
-    title: 'Transfer Error',
-    shortExplanation: error.detail ?? error.messageKey,
+    title: l10n?.errGenericTitle ?? 'Transfer Failed',
+    shortExplanation: l10n?.errGenericBody ??
+        'Something went wrong during the transfer. Check that both devices are connected and try again.',
     actionLabel: 'Dismiss',
   );
+}
+
+/// Converts any thrown Dart, OS, or FFI error into a clean, user-actionable remedy.
+UserRemedy mapAnyErrorToUserRemedy(Object error, {AppLocalizations? l10n}) {
+  if (error is FfiCoreError) {
+    return mapWireErrorToUserRemedy(error, l10n: l10n);
+  }
+  if (error is TimeoutException) {
+    return UserRemedy(
+      title: l10n?.errTimeoutTitle ?? 'Connection Timed Out',
+      shortExplanation: l10n?.errTimeoutBody ??
+          'The other device stopped responding. Check Wi-Fi signal or keep the screen awake, then retry.',
+      actionLabel: 'Retry',
+    );
+  }
+  if (error is SocketException) {
+    return mapWireErrorToUserRemedy(
+      FfiCoreError(
+        code: 'CONNECTION_ERROR',
+        retryable: true,
+        messageKey: 'error.connection',
+        detail: error.message,
+      ),
+      l10n: l10n,
+    );
+  }
+  if (error is FileSystemException) {
+    final msg = '${error.message} ${error.osError?.message ?? ''}'.trim();
+    return mapWireErrorToUserRemedy(
+      FfiCoreError(
+        code: 'STORAGE_ERROR',
+        retryable: false,
+        messageKey: 'error.storage',
+        detail: msg,
+      ),
+      l10n: l10n,
+    );
+  }
+  final raw = error.toString().trim();
+  return mapWireErrorToUserRemedy(
+    FfiCoreError(
+      code: 'UNKNOWN',
+      retryable: false,
+      messageKey: 'error.unknown',
+      detail: raw,
+    ),
+    l10n: l10n,
+  );
+}
+
+/// Formats any caught error as concise, plain-language guidance without raw FFI/stack text.
+String formatUserFacingError(Object error, {AppLocalizations? l10n}) {
+  final remedy = mapAnyErrorToUserRemedy(error, l10n: l10n);
+  return '${remedy.title} — ${remedy.shortExplanation}';
 }
 
 /// Primary Flutter Engine Service wrapping C-ABI FFI bindings (§9.1, §9.2, §9.3).
@@ -613,6 +815,7 @@ class PeerBoltEngineService {
   int _lastDiscoveryEpoch = 0;
   int _emptyPeerTicks = 0;
   FfiCoreError? _lastError;
+  DateTime? _lastErrorAt;
   final Set<int> _declinedSessions = <int>{};
   final Set<int> _pairingSessions = <int>{};
   final Set<int> _terminalSessions = <int>{};
@@ -718,6 +921,8 @@ class PeerBoltEngineService {
     _sessionPeerIdShort.clear();
     _sessionHasExecutables.clear();
     _sessionErrors.clear();
+    _lastError = null;
+    _lastErrorAt = null;
     _recordedHistorySessions.clear();
     _completedRecordsBySession.clear();
     _recentClipboardMedia.clear();
@@ -795,7 +1000,16 @@ class PeerBoltEngineService {
   List<String> fileNamesForSession(int session) =>
       _sessionFileNames[session] ?? const <String>[];
   String? collisionPolicyForSession(int session) => _sessionCollisionPolicy[session];
-  FfiCoreError? errorForSession(int session) => _sessionErrors[session] ?? _lastError;
+  FfiCoreError? errorForSession(int session) {
+    final direct = _sessionErrors[session];
+    if (direct != null) return direct;
+    if (_lastError != null &&
+        _lastErrorAt != null &&
+        DateTime.now().difference(_lastErrorAt!) <= const Duration(seconds: 3)) {
+      return _lastError;
+    }
+    return null;
+  }
   ReceivedQuickTextEvent? recentQuickTextForSession(int session) =>
       _recentQuickTexts[session];
   ReceivedClipboardMediaEvent? recentClipboardMediaForSession(int session) =>
@@ -2071,6 +2285,7 @@ class PeerBoltEngineService {
       }
     } else if (event is ErrorEvent) {
       _lastError = event.error;
+      _lastErrorAt = DateTime.now();
       for (final activeSession in {..._activeTransferSessions, ..._liveSessions}) {
         _sessionErrors[activeSession] = event.error;
       }
@@ -2228,19 +2443,30 @@ class PeerBoltEngineService {
           _syncTransferKeepAlive();
           if (!_sessionErrors.containsKey(event.session)) {
             final detail = event.detail?.trim();
+            final freshLast = (_lastError != null &&
+                    _lastErrorAt != null &&
+                    DateTime.now().difference(_lastErrorAt!) <= const Duration(seconds: 3))
+                ? _lastError
+                : null;
             if (detail != null && detail.isNotEmpty) {
+              final sameDetail = freshLast != null &&
+                  (freshLast.detail?.trim() == detail);
               _sessionErrors[event.session] = FfiCoreError(
-                code: _lastError?.code ?? 'SESSION_FAILED',
-                wireCode: _lastError?.wireCode,
-                retryable: _lastError?.retryable ?? false,
-                messageKey: _lastError?.messageKey ?? 'error.session.failed',
+                code: sameDetail ? freshLast.code : 'SESSION_FAILED',
+                wireCode: sameDetail ? freshLast.wireCode : null,
+                retryable: sameDetail ? freshLast.retryable : false,
+                messageKey: sameDetail ? freshLast.messageKey : 'error.session.failed',
                 detail: detail,
               );
-            } else if (_lastError != null) {
-              _sessionErrors[event.session] = _lastError!;
+            } else if (freshLast != null) {
+              _sessionErrors[event.session] = freshLast;
             }
           }
-          if (!_pairingSessions.contains(event.session)) {
+          final localPrivacyRejected = isLocalPrivacyRejectionError(
+            _sessionErrors[event.session],
+            stateDetail: event.detail,
+          );
+          if (!_pairingSessions.contains(event.session) && !localPrivacyRejected) {
             _recordSessionHistory(
               session: event.session,
               status: TransferStatus.failed,
@@ -2938,7 +3164,7 @@ class PeerBoltEngineService {
     } catch (e) {
       unawaited(PeerBoltPlatformChannel.showNotification(
         title: 'Clipboard send failed',
-        body: 'Could not reach $raw: ${e.toString().replaceFirst('Exception: ', '')}',
+        body: formatUserFacingError(e),
       ));
     }
   }
@@ -2980,7 +3206,7 @@ class PeerBoltEngineService {
     } catch (e) {
       unawaited(PeerBoltPlatformChannel.showNotification(
         title: 'Clipboard send failed',
-        body: e.toString(),
+        body: formatUserFacingError(e),
       ));
     }
   }
@@ -3080,7 +3306,7 @@ class PeerBoltEngineService {
     } catch (e) {
       unawaited(PeerBoltPlatformChannel.showNotification(
         title: 'Clipboard send failed',
-        body: e.toString(),
+        body: formatUserFacingError(e),
       ));
     }
   }

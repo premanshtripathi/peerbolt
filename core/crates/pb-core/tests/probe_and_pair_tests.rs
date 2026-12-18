@@ -573,3 +573,56 @@ async fn test_pair_peer_never_leaves_stale_handshaking_progress_tick() {
     dialer.shutdown_and_wait().await;
     listener.shutdown_and_wait().await;
 }
+
+#[tokio::test]
+async fn test_trusted_only_rejection_emits_auth_not_protocol_error() {
+    use pb_proto::frame::WireErrorCode;
+
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let dialer = make_engine("MacBook Air", dir_a.path()).await;
+    let listener = make_engine("Windows PC", dir_b.path()).await;
+    listener.set_incoming_visibility(IncomingVisibility::TrustedOnly);
+
+    let addr = addr_for(&listener);
+    let mut dialer_rx = dialer.subscribe_events();
+    let mut listener_rx = listener.subscribe_events();
+
+    let _session = dialer.pair_peer(candidate(addr), None).await.unwrap();
+
+    let rx_code = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while let Ok(evt) = listener_rx.recv().await {
+            if let EngineEvent::Error { code, message, .. } = evt {
+                assert!(
+                    message.to_ascii_lowercase().contains("trusted only"),
+                    "expected Trusted Only detail, got: {message}"
+                );
+                return Some(code);
+            }
+        }
+        None
+    })
+    .await
+    .unwrap();
+    assert_eq!(rx_code, Some(WireErrorCode::Auth));
+
+    let tx_err = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while let Ok(evt) = dialer_rx.recv().await {
+            if let EngineEvent::Error { code, message, .. } = evt {
+                return Some((code, message));
+            }
+        }
+        None
+    })
+    .await
+    .unwrap();
+    let (tx_code, tx_msg) = tx_err.expect("dialer should receive Auth error when rejected");
+    assert_eq!(tx_code, WireErrorCode::Auth);
+    assert!(
+        tx_msg.to_ascii_lowercase().contains("before verification")
+            || tx_msg.to_ascii_lowercase().contains("rejected"),
+        "unexpected dialer error detail: {tx_msg}"
+    );
+
+    dialer.shutdown_and_wait().await;
+    listener.shutdown_and_wait().await;
+}

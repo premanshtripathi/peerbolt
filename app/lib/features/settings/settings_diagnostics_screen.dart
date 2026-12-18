@@ -513,7 +513,7 @@ class _SettingsDiagnosticsScreenState
                         if (mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
-                              content: Text(context.l10n.diagnosticsSaveFailed('$e')),
+                              content: Text(context.l10n.diagnosticsSaveFailed(formatUserFacingError(e, l10n: context.l10n))),
                               backgroundColor: Colors.red,
                             ),
                           );

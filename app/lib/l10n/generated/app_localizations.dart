@@ -3357,6 +3357,306 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Retry'**
   String get startupRetryAction;
+
+  /// No description provided for @errTrustedOnlyTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Blocked by Trusted Only'**
+  String get errTrustedOnlyTitle;
+
+  /// No description provided for @errTrustedOnlyBody.
+  ///
+  /// In en, this message translates to:
+  /// **'The other device only accepts transfers from trusted devices. Switch it to Everyone or scan its QR code to pair first.'**
+  String get errTrustedOnlyBody;
+
+  /// No description provided for @errHiddenTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Device Is Hidden'**
+  String get errHiddenTitle;
+
+  /// No description provided for @errHiddenBody.
+  ///
+  /// In en, this message translates to:
+  /// **'The other device\'s visibility is turned off. Switch it to Everyone or Trusted Only to connect.'**
+  String get errHiddenBody;
+
+  /// No description provided for @errBlockedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Device Blocked'**
+  String get errBlockedTitle;
+
+  /// No description provided for @errBlockedBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Connections from this device are blocked. Unblock it in Trusted Devices if you want to connect.'**
+  String get errBlockedBody;
+
+  /// No description provided for @errSasCancelledTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Verification Cancelled'**
+  String get errSasCancelledTitle;
+
+  /// No description provided for @errSasCancelledBody.
+  ///
+  /// In en, this message translates to:
+  /// **'The security code wasn\'t confirmed in time or was declined. Try again and confirm the 6-digit code on both screens.'**
+  String get errSasCancelledBody;
+
+  /// No description provided for @errConnectionDeclinedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Connection Declined'**
+  String get errConnectionDeclinedTitle;
+
+  /// No description provided for @errConnectionDeclinedBody.
+  ///
+  /// In en, this message translates to:
+  /// **'The other device closed the connection before pairing finished. If it is set to Trusted Only or Hidden, switch it to Everyone or scan its QR code.'**
+  String get errConnectionDeclinedBody;
+
+  /// No description provided for @errQrInvalidTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'QR Code Expired or Invalid'**
+  String get errQrInvalidTitle;
+
+  /// No description provided for @errQrInvalidBody.
+  ///
+  /// In en, this message translates to:
+  /// **'This pairing QR code has expired or was already used. Open Show Pairing QR on the other device for a fresh code.'**
+  String get errQrInvalidBody;
+
+  /// No description provided for @errKeyChangedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Device Identity Changed'**
+  String get errKeyChangedTitle;
+
+  /// No description provided for @errKeyChangedBody.
+  ///
+  /// In en, this message translates to:
+  /// **'This device\'s security key changed (for example, after reinstalling PeerBolt). Verify the security code again before trusting it.'**
+  String get errKeyChangedBody;
+
+  /// No description provided for @errAuthFailedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Security Check Failed'**
+  String get errAuthFailedTitle;
+
+  /// No description provided for @errAuthFailedBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not verify the encrypted connection. Check that the other device allows connections and try pairing again.'**
+  String get errAuthFailedBody;
+
+  /// No description provided for @errUnreachableTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t Reach Device'**
+  String get errUnreachableTitle;
+
+  /// No description provided for @errUnreachableBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Make sure PeerBolt is open on both devices, both are on the same Wi-Fi or cable, and no firewall or guest-Wi-Fi isolation is blocking the connection.'**
+  String get errUnreachableBody;
+
+  /// No description provided for @errConnectionDroppedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Connection Interrupted'**
+  String get errConnectionDroppedTitle;
+
+  /// No description provided for @errConnectionDroppedBody.
+  ///
+  /// In en, this message translates to:
+  /// **'The network connection dropped before finishing. Keep both devices on the same network and send again — completed parts resume automatically.'**
+  String get errConnectionDroppedBody;
+
+  /// No description provided for @errTimeoutTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Connection Timed Out'**
+  String get errTimeoutTitle;
+
+  /// No description provided for @errTimeoutBody.
+  ///
+  /// In en, this message translates to:
+  /// **'The other device stopped responding. Check Wi-Fi signal or keep the screen awake, then retry.'**
+  String get errTimeoutBody;
+
+  /// No description provided for @errProtocolTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Unexpected Transfer Error'**
+  String get errProtocolTitle;
+
+  /// No description provided for @errProtocolBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Received unexpected data from the other device. Make sure both devices are running the same version of PeerBolt and try again.'**
+  String get errProtocolBody;
+
+  /// No description provided for @errUpdateRequiredTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Update Required'**
+  String get errUpdateRequiredTitle;
+
+  /// No description provided for @errUpdateRequiredBody.
+  ///
+  /// In en, this message translates to:
+  /// **'The other device uses an incompatible protocol version. Update the older app to connect.'**
+  String get errUpdateRequiredBody;
+
+  /// No description provided for @errDeclinedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Transfer Declined'**
+  String get errDeclinedTitle;
+
+  /// No description provided for @errDeclinedBody.
+  ///
+  /// In en, this message translates to:
+  /// **'The other person declined the incoming transfer.'**
+  String get errDeclinedBody;
+
+  /// No description provided for @errBusyTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Device Is Busy'**
+  String get errBusyTitle;
+
+  /// No description provided for @errBusyBody.
+  ///
+  /// In en, this message translates to:
+  /// **'The other device is handling another transfer right now. Wait a moment and try again.'**
+  String get errBusyBody;
+
+  /// No description provided for @errNoSpaceTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Not Enough Storage'**
+  String get errNoSpaceTitle;
+
+  /// No description provided for @errNoSpaceBody.
+  ///
+  /// In en, this message translates to:
+  /// **'The receiving drive doesn\'t have enough free space. Free up space or pick another folder in Settings.'**
+  String get errNoSpaceBody;
+
+  /// No description provided for @errInvalidPathTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Unsupported File Name'**
+  String get errInvalidPathTitle;
+
+  /// No description provided for @errInvalidPathBody.
+  ///
+  /// In en, this message translates to:
+  /// **'A file name or folder path isn\'t allowed on the receiving device. Rename it and try again.'**
+  String get errInvalidPathBody;
+
+  /// No description provided for @errLimitExceededTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Transfer Limit Exceeded'**
+  String get errLimitExceededTitle;
+
+  /// No description provided for @errLimitExceededBody.
+  ///
+  /// In en, this message translates to:
+  /// **'This transfer exceeded a safety size or folder-depth limit. Try sending fewer items at once.'**
+  String get errLimitExceededBody;
+
+  /// No description provided for @errIntegrityFailedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'File Verification Failed'**
+  String get errIntegrityFailedTitle;
+
+  /// No description provided for @errIntegrityFailedBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Part of the transfer didn\'t match its security checksum. Send the file again to re-verify it.'**
+  String get errIntegrityFailedBody;
+
+  /// No description provided for @errStorageIoTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Storage Access Error'**
+  String get errStorageIoTitle;
+
+  /// No description provided for @errStorageIoBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t read or save files in the selected folder. Check folder permissions or choose a different download folder in Settings.'**
+  String get errStorageIoBody;
+
+  /// No description provided for @errCancelledTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Transfer Cancelled'**
+  String get errCancelledTitle;
+
+  /// No description provided for @errCancelledBody.
+  ///
+  /// In en, this message translates to:
+  /// **'The transfer was cancelled before finishing.'**
+  String get errCancelledBody;
+
+  /// No description provided for @errSourceModifiedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'File Changed While Sending'**
+  String get errSourceModifiedTitle;
+
+  /// No description provided for @errSourceModifiedBody.
+  ///
+  /// In en, this message translates to:
+  /// **'A file was modified or moved while being sent. Make sure it isn\'t being edited and send again.'**
+  String get errSourceModifiedBody;
+
+  /// No description provided for @errFsLimitTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Drive File-Size Limit'**
+  String get errFsLimitTitle;
+
+  /// No description provided for @errFsLimitBody.
+  ///
+  /// In en, this message translates to:
+  /// **'A file exceeds the destination drive\'s limit (for example, 4 GB max on FAT32). Choose a different drive or folder.'**
+  String get errFsLimitBody;
+
+  /// No description provided for @errUnknownWireTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Unsupported Error (0x{hex})'**
+  String errUnknownWireTitle(String hex);
+
+  /// No description provided for @errUnknownWireBody.
+  ///
+  /// In en, this message translates to:
+  /// **'The other device reported a newer error code (0x{hex}). Update the app if this keeps happening.'**
+  String errUnknownWireBody(String hex);
+
+  /// No description provided for @errGenericTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Transfer Failed'**
+  String get errGenericTitle;
+
+  /// No description provided for @errGenericBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Something went wrong during the transfer. Check that both devices are connected and try again.'**
+  String get errGenericBody;
 }
 
 class _AppLocalizationsDelegate

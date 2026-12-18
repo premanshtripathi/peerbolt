@@ -2073,4 +2073,181 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get startupRetryAction => 'Retry';
+
+  @override
+  String get errTrustedOnlyTitle => 'Blocked by Trusted Only';
+
+  @override
+  String get errTrustedOnlyBody =>
+      'The other device only accepts transfers from trusted devices. Switch it to Everyone or scan its QR code to pair first.';
+
+  @override
+  String get errHiddenTitle => 'Device Is Hidden';
+
+  @override
+  String get errHiddenBody =>
+      'The other device\'s visibility is turned off. Switch it to Everyone or Trusted Only to connect.';
+
+  @override
+  String get errBlockedTitle => 'Device Blocked';
+
+  @override
+  String get errBlockedBody =>
+      'Connections from this device are blocked. Unblock it in Trusted Devices if you want to connect.';
+
+  @override
+  String get errSasCancelledTitle => 'Verification Cancelled';
+
+  @override
+  String get errSasCancelledBody =>
+      'The security code wasn\'t confirmed in time or was declined. Try again and confirm the 6-digit code on both screens.';
+
+  @override
+  String get errConnectionDeclinedTitle => 'Connection Declined';
+
+  @override
+  String get errConnectionDeclinedBody =>
+      'The other device closed the connection before pairing finished. If it is set to Trusted Only or Hidden, switch it to Everyone or scan its QR code.';
+
+  @override
+  String get errQrInvalidTitle => 'QR Code Expired or Invalid';
+
+  @override
+  String get errQrInvalidBody =>
+      'This pairing QR code has expired or was already used. Open Show Pairing QR on the other device for a fresh code.';
+
+  @override
+  String get errKeyChangedTitle => 'Device Identity Changed';
+
+  @override
+  String get errKeyChangedBody =>
+      'This device\'s security key changed (for example, after reinstalling PeerBolt). Verify the security code again before trusting it.';
+
+  @override
+  String get errAuthFailedTitle => 'Security Check Failed';
+
+  @override
+  String get errAuthFailedBody =>
+      'Could not verify the encrypted connection. Check that the other device allows connections and try pairing again.';
+
+  @override
+  String get errUnreachableTitle => 'Couldn\'t Reach Device';
+
+  @override
+  String get errUnreachableBody =>
+      'Make sure PeerBolt is open on both devices, both are on the same Wi-Fi or cable, and no firewall or guest-Wi-Fi isolation is blocking the connection.';
+
+  @override
+  String get errConnectionDroppedTitle => 'Connection Interrupted';
+
+  @override
+  String get errConnectionDroppedBody =>
+      'The network connection dropped before finishing. Keep both devices on the same network and send again — completed parts resume automatically.';
+
+  @override
+  String get errTimeoutTitle => 'Connection Timed Out';
+
+  @override
+  String get errTimeoutBody =>
+      'The other device stopped responding. Check Wi-Fi signal or keep the screen awake, then retry.';
+
+  @override
+  String get errProtocolTitle => 'Unexpected Transfer Error';
+
+  @override
+  String get errProtocolBody =>
+      'Received unexpected data from the other device. Make sure both devices are running the same version of PeerBolt and try again.';
+
+  @override
+  String get errUpdateRequiredTitle => 'Update Required';
+
+  @override
+  String get errUpdateRequiredBody =>
+      'The other device uses an incompatible protocol version. Update the older app to connect.';
+
+  @override
+  String get errDeclinedTitle => 'Transfer Declined';
+
+  @override
+  String get errDeclinedBody =>
+      'The other person declined the incoming transfer.';
+
+  @override
+  String get errBusyTitle => 'Device Is Busy';
+
+  @override
+  String get errBusyBody =>
+      'The other device is handling another transfer right now. Wait a moment and try again.';
+
+  @override
+  String get errNoSpaceTitle => 'Not Enough Storage';
+
+  @override
+  String get errNoSpaceBody =>
+      'The receiving drive doesn\'t have enough free space. Free up space or pick another folder in Settings.';
+
+  @override
+  String get errInvalidPathTitle => 'Unsupported File Name';
+
+  @override
+  String get errInvalidPathBody =>
+      'A file name or folder path isn\'t allowed on the receiving device. Rename it and try again.';
+
+  @override
+  String get errLimitExceededTitle => 'Transfer Limit Exceeded';
+
+  @override
+  String get errLimitExceededBody =>
+      'This transfer exceeded a safety size or folder-depth limit. Try sending fewer items at once.';
+
+  @override
+  String get errIntegrityFailedTitle => 'File Verification Failed';
+
+  @override
+  String get errIntegrityFailedBody =>
+      'Part of the transfer didn\'t match its security checksum. Send the file again to re-verify it.';
+
+  @override
+  String get errStorageIoTitle => 'Storage Access Error';
+
+  @override
+  String get errStorageIoBody =>
+      'Couldn\'t read or save files in the selected folder. Check folder permissions or choose a different download folder in Settings.';
+
+  @override
+  String get errCancelledTitle => 'Transfer Cancelled';
+
+  @override
+  String get errCancelledBody => 'The transfer was cancelled before finishing.';
+
+  @override
+  String get errSourceModifiedTitle => 'File Changed While Sending';
+
+  @override
+  String get errSourceModifiedBody =>
+      'A file was modified or moved while being sent. Make sure it isn\'t being edited and send again.';
+
+  @override
+  String get errFsLimitTitle => 'Drive File-Size Limit';
+
+  @override
+  String get errFsLimitBody =>
+      'A file exceeds the destination drive\'s limit (for example, 4 GB max on FAT32). Choose a different drive or folder.';
+
+  @override
+  String errUnknownWireTitle(String hex) {
+    return 'Unsupported Error (0x$hex)';
+  }
+
+  @override
+  String errUnknownWireBody(String hex) {
+    return 'The other device reported a newer error code (0x$hex). Update the app if this keeps happening.';
+  }
+
+  @override
+  String get errGenericTitle => 'Transfer Failed';
+
+  @override
+  String get errGenericBody =>
+      'Something went wrong during the transfer. Check that both devices are connected and try again.';
 }

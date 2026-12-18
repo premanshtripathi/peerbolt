@@ -999,7 +999,7 @@ class _ReceivedFilesTabState extends ConsumerState<_ReceivedFilesTab> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(context.l10n.activityDeleteFailed('$e')), backgroundColor: Colors.red),
+          SnackBar(content: Text(context.l10n.activityDeleteFailed(formatUserFacingError(e, l10n: context.l10n))), backgroundColor: Colors.red),
         );
       }
     }

@@ -563,7 +563,7 @@ class _FailureRemedyBanner extends ConsumerWidget {
 
     final err = ref.read(engineServiceProvider).errorForSession(session);
     if (err == null) return const SizedBox.shrink();
-    final remedy = mapWireErrorToUserRemedy(err);
+    final remedy = mapWireErrorToUserRemedy(err, l10n: context.l10n);
     final cs = Theme.of(context).colorScheme;
 
     return Container(
@@ -932,7 +932,11 @@ class _ControlsRow extends ConsumerWidget {
                           if (context.mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
-                                content: Text(l10n.clipboardMediaSaveFailed('$e')),
+                                content: Text(
+                                  l10n.clipboardMediaSaveFailed(
+                                    formatUserFacingError(e, l10n: l10n),
+                                  ),
+                                ),
                                 backgroundColor: Colors.red,
                               ),
                             );

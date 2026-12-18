@@ -485,7 +485,14 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(context.l10n.mainDirectShareFailed('$e')), backgroundColor: Colors.red),
+          SnackBar(
+            content: Text(
+              context.l10n.mainDirectShareFailed(
+                formatUserFacingError(e, l10n: context.l10n),
+              ),
+            ),
+            backgroundColor: Colors.red,
+          ),
         );
       }
     }
@@ -878,7 +885,14 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
     }
 
     final err = engine.errorForSession(session);
-    final remedy = err != null ? mapWireErrorToUserRemedy(err) : null;
+    final conn = ref.read(sessionConnectionProvider);
+    final connDetail = (conn != null && conn.session == session) ? conn.detail : null;
+    if (!cancelled && isLocalPrivacyRejectionError(err, stateDetail: connDetail)) {
+      return;
+    }
+    final remedy = err != null
+        ? mapWireErrorToUserRemedy(err, l10n: mounted ? context.l10n : null)
+        : null;
     final nonResumable = !cancelled && _isNonResumableError(err);
 
     final partials = engine.activeDownloadDir.isNotEmpty

@@ -614,7 +614,12 @@ class PeerBoltEngineService {
   int _emptyPeerTicks = 0;
   FfiCoreError? _lastError;
   final Set<int> _declinedSessions = <int>{};
+  final Set<int> _pairingSessions = <int>{};
+  final Set<int> _terminalSessions = <int>{};
+  final Set<int> _liveSessions = <int>{};
   final Map<int, bool> _userCancelledSessions = <int, bool>{};
+
+  bool isPairingSession(int session) => _pairingSessions.contains(session);
   final Map<int, bool> _userCancelledForHistory = <int, bool>{};
   String? _localPeerIdHex;
   final Map<int, DateTime> _sessionStartTimes = <int, DateTime>{};
@@ -677,6 +682,9 @@ class PeerBoltEngineService {
     _activeTransferSessions.clear();
     _receiveSessions.clear();
     _declinedSessions.clear();
+    _pairingSessions.clear();
+    _terminalSessions.clear();
+    _liveSessions.clear();
     _userCancelledSessions.clear();
     _userCancelledForHistory.clear();
     _sessionStartTimes.clear();
@@ -2063,9 +2071,15 @@ class PeerBoltEngineService {
       }
     } else if (event is ErrorEvent) {
       _lastError = event.error;
-      for (final activeSession in _activeTransferSessions) {
+      for (final activeSession in {..._activeTransferSessions, ..._liveSessions}) {
         _sessionErrors[activeSession] = event.error;
       }
+    } else if (event is PeerPairedEvent) {
+      _pairingSessions.add(event.session);
+      _terminalSessions.add(event.session);
+      _liveSessions.remove(event.session);
+      _activeTransferSessions.remove(event.session);
+      _syncTransferKeepAlive();
     } else if (event is SasReadyEvent) {
       if (event.peerName.trim().isNotEmpty) {
         _sessionPeerNames[event.session] = event.peerName.trim();
@@ -2148,8 +2162,19 @@ class PeerBoltEngineService {
           // Non-JSON detail; ignore
         }
       }
+      if (event.state == FfiSessionState.connecting &&
+          (event.detail?.toLowerCase().contains('pair') ?? false)) {
+        _pairingSessions.add(event.session);
+      }
       switch (event.state) {
+        case FfiSessionState.connecting:
+        case FfiSessionState.handshaking:
+        case FfiSessionState.waitingForSas:
+        case FfiSessionState.waitingForAccept:
+          _liveSessions.add(event.session);
+          break;
         case FfiSessionState.manifest:
+          _liveSessions.add(event.session);
           _sessionManifestTimes.putIfAbsent(event.session, () => DateTime.now());
           _activeTransferSessions.add(event.session);
           _syncTransferKeepAlive();
@@ -2175,30 +2200,52 @@ class PeerBoltEngineService {
           _syncTransferKeepAlive();
           break;
         case FfiSessionState.completed:
+          _terminalSessions.add(event.session);
+          _liveSessions.remove(event.session);
           _sessionEndTimes.putIfAbsent(event.session, () => DateTime.now());
           _activeTransferSessions.remove(event.session);
           _syncTransferKeepAlive();
           break;
         case FfiSessionState.cancelled:
+          _terminalSessions.add(event.session);
+          _liveSessions.remove(event.session);
           _sessionEndTimes.putIfAbsent(event.session, () => DateTime.now());
           _activeTransferSessions.remove(event.session);
           _syncTransferKeepAlive();
           final delFlag = _userCancelledForHistory.remove(event.session);
-          _recordSessionHistory(
-            session: event.session,
-            status: delFlag == false ? TransferStatus.paused : TransferStatus.cancelled,
-          );
+          if (!_pairingSessions.contains(event.session)) {
+            _recordSessionHistory(
+              session: event.session,
+              status: delFlag == false ? TransferStatus.paused : TransferStatus.cancelled,
+            );
+          }
           break;
         case FfiSessionState.failed:
+          _terminalSessions.add(event.session);
+          _liveSessions.remove(event.session);
           _sessionEndTimes.putIfAbsent(event.session, () => DateTime.now());
           _activeTransferSessions.remove(event.session);
           _syncTransferKeepAlive();
-          _recordSessionHistory(
-            session: event.session,
-            status: TransferStatus.failed,
-          );
-          break;
-        default:
+          if (!_sessionErrors.containsKey(event.session)) {
+            final detail = event.detail?.trim();
+            if (detail != null && detail.isNotEmpty) {
+              _sessionErrors[event.session] = FfiCoreError(
+                code: _lastError?.code ?? 'SESSION_FAILED',
+                wireCode: _lastError?.wireCode,
+                retryable: _lastError?.retryable ?? false,
+                messageKey: _lastError?.messageKey ?? 'error.session.failed',
+                detail: detail,
+              );
+            } else if (_lastError != null) {
+              _sessionErrors[event.session] = _lastError!;
+            }
+          }
+          if (!_pairingSessions.contains(event.session)) {
+            _recordSessionHistory(
+              session: event.session,
+              status: TransferStatus.failed,
+            );
+          }
           break;
       }
     } else if (event is SessionCompletedEvent) {
@@ -2214,6 +2261,8 @@ class PeerBoltEngineService {
       if (event.bytesTotal != null && event.bytesTotal! > 0) {
         _sessionTotalBytes[event.session] = event.bytesTotal!;
       }
+      _terminalSessions.add(event.session);
+      _liveSessions.remove(event.session);
       _sessionEndTimes.putIfAbsent(event.session, () => DateTime.now());
       _activeTransferSessions.remove(event.session);
       _syncTransferKeepAlive();
@@ -2376,6 +2425,13 @@ class PeerBoltEngineService {
     try {
       final tick = _bindings.latestProgressTick();
       if (tick != null) {
+        final tickIsTerminal = tick.state == FfiSessionState.completed ||
+            tick.state == FfiSessionState.cancelled ||
+            tick.state == FfiSessionState.failed;
+        if (_pairingSessions.contains(tick.session) ||
+            (_terminalSessions.contains(tick.session) && !tickIsTerminal)) {
+          return;
+        }
         if (tick.state == FfiSessionState.streaming) {
           _sessionStartTimes.putIfAbsent(tick.session, () => DateTime.now());
         } else if (tick.state == FfiSessionState.manifest) {
@@ -3303,12 +3359,14 @@ class PeerBoltEngineService {
   Future<int> pairPeer({
     required List<String> targetAddrs,
     String? qrUri,
-  }) {
+  }) async {
     final addrs = List<String>.from(targetAddrs);
-    return Isolate.run(() => PbFfiBindings().pairPeer(
+    final session = await Isolate.run(() => PbFfiBindings().pairPeer(
           targetAddrs: addrs,
           qrUri: qrUri,
         ));
+    _pairingSessions.add(session);
+    return session;
   }
 
   void _recordOutgoingSessionMetadata({
@@ -3571,7 +3629,27 @@ class PeerBoltEngineService {
   void cancelSession(int session, {bool deletePartial = false}) {
     _userCancelledSessions[session] = deletePartial;
     _userCancelledForHistory[session] = deletePartial;
-    _bindings.cancelSession(session, deletePartial: deletePartial);
+    try {
+      _bindings.cancelSession(session, deletePartial: deletePartial);
+    } catch (e) {
+      if (e.toString().contains('SESSION_NOT_FOUND')) {
+        _terminalSessions.add(session);
+        _liveSessions.remove(session);
+        _activeTransferSessions.remove(session);
+        _syncTransferKeepAlive();
+        if (!_engineEventsController.isClosed) {
+          _engineEventsController.add(
+            SessionStateEvent(
+              session: session,
+              state: FfiSessionState.cancelled,
+              detail: 'Session already ended',
+            ),
+          );
+        }
+        return;
+      }
+      rethrow;
+    }
   }
 
   String generateQrUri({
@@ -3678,6 +3756,7 @@ final engineServiceProvider = Provider<PeerBoltEngineService>((ref) {
 /// Holds the latest 10 Hz progress tick and clears synchronously on engine restart.
 class ProgressTickNotifier extends StateNotifier<FfiProgressTick?> {
   StreamSubscription<FfiProgressTick>? _tickSub;
+  StreamSubscription<FfiEngineEvent>? _eventSub;
   StreamSubscription<int>? _restartSub;
 
   ProgressTickNotifier(PeerBoltEngineService engine) : super(null) {
@@ -3687,11 +3766,27 @@ class ProgressTickNotifier extends StateNotifier<FfiProgressTick?> {
     _tickSub = engine.progressStream.listen((tick) {
       state = tick;
     });
+    _eventSub = engine.eventsStream.listen((event) {
+      final cur = state;
+      if (cur == null) return;
+      if (event is PeerPairedEvent && cur.session == event.session) {
+        state = null;
+      } else if (event is SessionStateEvent &&
+          cur.session == event.session &&
+          (event.state == FfiSessionState.completed ||
+              event.state == FfiSessionState.cancelled ||
+              event.state == FfiSessionState.failed)) {
+        if (cur.bytesTotal == 0 && event.state != FfiSessionState.completed) {
+          state = null;
+        }
+      }
+    });
   }
 
   @override
   void dispose() {
     _tickSub?.cancel();
+    _eventSub?.cancel();
     _restartSub?.cancel();
     super.dispose();
   }
@@ -3977,6 +4072,16 @@ class SessionOutcomesNotifier extends StateNotifier<Map<int, SessionOutcome>> {
             peakSpeedMBps: rec?.peakSpeedMBps ?? 0.0,
           ),
         };
+      } else if (event is PeerPairedEvent) {
+        state = {
+          ...state,
+          event.session: SessionOutcome(
+            session: event.session,
+            state: FfiSessionState.completed,
+            bytesTransferred: 0,
+            filesTransferred: 0,
+          ),
+        };
       } else if (event is SessionStateEvent &&
           (event.state == FfiSessionState.completed ||
               event.state == FfiSessionState.cancelled ||
@@ -4122,6 +4227,11 @@ class SessionConnectionNotifier extends StateNotifier<SessionConnectionStatus?> 
         reconnectAttempts: attempts,
         detail: event.detail,
       );
+    } else if (event is PeerPairedEvent) {
+      final prev = state;
+      if (prev != null && prev.session == event.session) {
+        state = null;
+      }
     } else if (event is SessionCompletedEvent) {
       final prev = state;
       if (prev != null && prev.session == event.session) {

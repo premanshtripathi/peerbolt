@@ -486,3 +486,90 @@ async fn test_same_name_devices_coexist_and_paired_rename_syncs() {
     phone_b.shutdown_and_wait().await;
     receiver.shutdown_and_wait().await;
 }
+
+#[tokio::test]
+async fn test_pair_peer_never_leaves_stale_handshaking_progress_tick() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let dialer = make_engine("MacBook Air", dir_a.path()).await;
+    let listener = make_engine("Windows PC", dir_b.path()).await;
+    listener.set_incoming_visibility(IncomingVisibility::Everyone);
+
+    let addr = addr_for(&listener);
+    let mut dialer_rx = dialer.subscribe_events();
+    let mut listener_rx = listener.subscribe_events();
+    let dialer_prog = dialer.subscribe_progress();
+    let listener_prog = listener.subscribe_progress();
+
+    let _session = dialer.pair_peer(candidate(addr), None).await.unwrap();
+    let (d_handle, l_handle) = (dialer.clone(), listener.clone());
+
+    let d_task = tokio::spawn(async move {
+        while let Ok(evt) = dialer_rx.recv().await {
+            match evt {
+                EngineEvent::SasReady { session, .. } => {
+                    d_handle.confirm_sas(session, true).unwrap();
+                }
+                EngineEvent::PeerPaired { .. } => return true,
+                _ => {}
+            }
+        }
+        false
+    });
+    let l_task = tokio::spawn(async move {
+        while let Ok(evt) = listener_rx.recv().await {
+            match evt {
+                EngineEvent::SasReady { session, .. } => {
+                    l_handle.confirm_sas(session, true).unwrap();
+                }
+                EngineEvent::PeerPaired { .. } => return true,
+                _ => {}
+            }
+        }
+        false
+    });
+
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_secs(5), d_task)
+            .await
+            .unwrap()
+            .unwrap()
+    );
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_secs(5), l_task)
+            .await
+            .unwrap()
+            .unwrap()
+    );
+
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    assert!(
+        dialer_prog.borrow().is_none(),
+        "dialer must not emit transfer progress tick for zero-file pairing"
+    );
+    assert!(
+        listener_prog.borrow().is_none(),
+        "listener must not emit transfer progress tick for zero-file pairing"
+    );
+
+    // Re-pair while listener is on TrustedOnly (already trusted): still zero stuck ticks.
+    listener.set_incoming_visibility(IncomingVisibility::TrustedOnly);
+    let mut d_rx2 = dialer.subscribe_events();
+    let _session2 = dialer.pair_peer(candidate(addr), None).await.unwrap();
+    let paired_again = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while let Ok(evt) = d_rx2.recv().await {
+            if matches!(evt, EngineEvent::PeerPaired { .. }) {
+                return true;
+            }
+        }
+        false
+    })
+    .await
+    .unwrap();
+    assert!(paired_again);
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    assert!(dialer_prog.borrow().is_none());
+    assert!(listener_prog.borrow().is_none());
+
+    dialer.shutdown_and_wait().await;
+    listener.shutdown_and_wait().await;
+}

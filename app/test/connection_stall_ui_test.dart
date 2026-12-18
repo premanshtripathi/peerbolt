@@ -97,4 +97,30 @@ void main() {
     await events.close();
     await restarts.close();
   });
+
+  test('SessionConnectionNotifier clears pairing state on PeerPairedEvent', () async {
+    final events = StreamController<FfiEngineEvent>.broadcast();
+    final notifier = SessionConnectionNotifier.fromStreams(events.stream);
+
+    events.add(const SessionStateEvent(
+      session: 77,
+      state: FfiSessionState.handshaking,
+      detail: 'Pairing',
+    ));
+    await Future<void>.delayed(Duration.zero);
+    expect(notifier.state?.session, 77);
+    expect(notifier.state?.state, FfiSessionState.handshaking);
+
+    events.add(const PeerPairedEvent(
+      session: 77,
+      peerId: '0123456789abcdef0123456789abcdef',
+      peerName: 'Windows PC',
+      trustLevel: FfiTrustLevel.trusted,
+    ));
+    await Future<void>.delayed(Duration.zero);
+    expect(notifier.state, isNull);
+
+    notifier.dispose();
+    await events.close();
+  });
 }

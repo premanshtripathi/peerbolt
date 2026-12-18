@@ -1133,10 +1133,12 @@ impl EngineInner {
                     .lock()
                     .unwrap()
                     .insert(session_handle, session_cancel.clone());
-                self.active_telemetry
-                    .lock()
-                    .unwrap()
-                    .insert(session_handle, Arc::clone(&telemetry));
+                if (dialer_hello.feature_bits & FEATURE_PAIR_ONLY) == 0 {
+                    self.active_telemetry
+                        .lock()
+                        .unwrap()
+                        .insert(session_handle, Arc::clone(&telemetry));
+                }
 
                 let primary_link = ConnectedLink {
                     stream,
@@ -1373,6 +1375,38 @@ impl EngineInner {
             if let Some((dest_dir, started_at)) = dest_info {
                 Self::cleanup_session_partials(&dest_dir, started_at);
             }
+        }
+
+        // Prevent progress_tx from staying frozen on a non-terminal state (e.g. Handshaking)
+        // after finalize_session removes this session from active_telemetry.
+        let final_state = if was_cancelled {
+            SessionState::Cancelled
+        } else {
+            match result.as_ref() {
+                Some(Ok(Ok(()))) => SessionState::Completed,
+                None | Some(Ok(Err(CoreError::Cancelled))) => SessionState::Cancelled,
+                Some(Ok(Err(_)) | Err(_)) => SessionState::Failed,
+            }
+        };
+        let next_progress = {
+            let current = self.progress_tx.borrow();
+            match current.as_ref() {
+                Some(prev) if prev.session == session_handle => {
+                    if prev.bytes_total > 0 || final_state == SessionState::Completed {
+                        let mut done_tick = prev.clone();
+                        done_tick.state = final_state;
+                        done_tick.speed_bps = 0;
+                        done_tick.eta_seconds = None;
+                        Some(Some(done_tick))
+                    } else {
+                        Some(None)
+                    }
+                }
+                _ => None,
+            }
+        };
+        if let Some(tick_update) = next_progress {
+            let _ = self.progress_tx.send(tick_update);
         }
 
         let Some(result) = result else {
@@ -2217,11 +2251,6 @@ impl PeerboltEngine {
             .lock()
             .unwrap()
             .insert(session_handle, session_cancel.clone());
-        self.inner
-            .active_telemetry
-            .lock()
-            .unwrap()
-            .insert(session_handle, Arc::clone(&telemetry));
 
         let ctx = SessionContext {
             session_handle,
@@ -2347,8 +2376,23 @@ impl PeerboltEngine {
             .lock()
             .unwrap()
             .insert(session_handle, delete_partial);
-        let tokens = self.inner.session_cancel_tokens.lock().unwrap();
-        if let Some(token) = tokens.get(&session_handle) {
+        let cancelled_token = self
+            .inner
+            .session_cancel_tokens
+            .lock()
+            .unwrap()
+            .get(&session_handle)
+            .cloned();
+        if let Some(token) = cancelled_token {
+            if let Some(st) = self
+                .inner
+                .session_states
+                .lock()
+                .unwrap()
+                .get(&session_handle)
+            {
+                *st.lock().unwrap() = SessionState::Cancelled;
+            }
             token.cancel();
             let _ = self.inner.event_tx.send(EngineEvent::SessionStateChanged {
                 session: session_handle,

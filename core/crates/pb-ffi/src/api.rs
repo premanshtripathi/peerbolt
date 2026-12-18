@@ -213,7 +213,7 @@ impl FfiEngine {
 
         let (cancel_tx, _) = tokio::sync::watch::channel(false);
         let event_queue = Arc::new(Mutex::new(VecDeque::new()));
-        let latest_tick = Arc::new(RwLock::new(None));
+        let latest_tick: Arc<RwLock<Option<FfiProgressTick>>> = Arc::new(RwLock::new(None));
         let event_listeners: EventListenerList = Arc::new(Mutex::new(Vec::new()));
         let progress_listeners: ProgressListenerList = Arc::new(Mutex::new(Vec::new()));
         let visibility = Arc::new(Mutex::new(config.visibility));
@@ -229,6 +229,7 @@ impl FfiEngine {
         let trust_clone = core_engine.trust_store();
         let data_dir_evt = data_dir.clone();
         let core_evt_engine = core_engine.clone();
+        let tick_slot_evt = Arc::clone(&latest_tick);
 
         runtime.spawn(async move {
             loop {
@@ -252,6 +253,39 @@ impl FfiEngine {
                                     | EngineEvent::SessionCompleted { .. } => {
                                         let store = trust_clone.lock().unwrap();
                                         PeerboltEngine::save_trust_store(&data_dir_evt, &trust_mac_key, &store);
+                                    }
+                                    _ => {}
+                                }
+                                // Keep latest_tick consistent with terminal/pairing lifecycle events
+                                match &core_evt {
+                                    EngineEvent::PeerPaired { session, .. } => {
+                                        let mut slot = tick_slot_evt.write().unwrap();
+                                        if slot.as_ref().is_some_and(|t| t.session == *session) {
+                                            *slot = None;
+                                        }
+                                    }
+                                    EngineEvent::SessionStateChanged {
+                                        session,
+                                        state:
+                                            state @ (pb_core::SessionState::Completed
+                                            | pb_core::SessionState::Cancelled
+                                            | pb_core::SessionState::Failed),
+                                        ..
+                                    } => {
+                                        let mut slot = tick_slot_evt.write().unwrap();
+                                        if let Some(ref mut t) = *slot {
+                                            if t.session == *session {
+                                                if t.bytes_total == 0
+                                                    && *state != pb_core::SessionState::Completed
+                                                {
+                                                    *slot = None;
+                                                } else {
+                                                    t.state = (*state).into();
+                                                    t.speed_bps = 0;
+                                                    t.eta_seconds = None;
+                                                }
+                                            }
+                                        }
                                     }
                                     _ => {}
                                 }
@@ -367,6 +401,8 @@ impl FfiEngine {
                             for cb in cbs.iter() {
                                 cb(ffi_tick.clone());
                             }
+                        } else {
+                            *tick_slot.write().unwrap() = None;
                         }
                     }
                 }

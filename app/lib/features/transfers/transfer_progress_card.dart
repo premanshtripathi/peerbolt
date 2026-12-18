@@ -22,6 +22,24 @@ bool _isTerminalState(FfiSessionState state) =>
     state == FfiSessionState.cancelled ||
     state == FfiSessionState.failed;
 
+FfiSessionState _resolveEffectiveState({
+  required int? session,
+  required SessionOutcome? outcome,
+  required int? tickSession,
+  required FfiSessionState? tickState,
+  required SessionConnectionStatus? conn,
+}) {
+  if (outcome != null && _isTerminalState(outcome.state)) {
+    return outcome.state;
+  }
+  final connState = (conn != null && conn.session == session) ? conn.state : null;
+  if (connState != null && _isTerminalState(connState)) {
+    return connState;
+  }
+  final matchingTickState = (tickSession == session) ? tickState : null;
+  return outcome?.state ?? matchingTickState ?? connState ?? FfiSessionState.streaming;
+}
+
 /// Decoupled 10 Hz real-time transfer progress card (§9.2, §10.2).
 class TransferProgressCard extends ConsumerWidget {
   const TransferProgressCard({super.key});
@@ -43,11 +61,33 @@ class TransferProgressCard extends ConsumerWidget {
     );
     final activeSession = tickSession ?? connSession;
     final dismissedSession = ref.watch(dismissedSessionProvider);
+    final activeOutcome = activeSession == null
+        ? null
+        : ref.watch(sessionOutcomesProvider.select((m) => m[activeSession]));
+    final activeConn = ref.watch(sessionConnectionProvider);
+    final activeTickBytes = ref.watch(
+      progressTickProvider.select(
+        (t) => (t != null && t.session == activeSession) ? t.bytesTotal : 0,
+      ),
+    );
 
     if (activeSession == null || activeSession == dismissedSession) {
       return const SizedBox.shrink();
     }
-    if (ref.read(engineServiceProvider).isDeclinedSession(activeSession)) {
+    final engine = ref.read(engineServiceProvider);
+    if (engine.isDeclinedSession(activeSession)) {
+      return const SizedBox.shrink();
+    }
+    final isTerminalOutcome = activeOutcome != null && _isTerminalState(activeOutcome.state);
+    final isTerminalConn = activeConn != null &&
+        activeConn.session == activeSession &&
+        _isTerminalState(activeConn.state);
+    if (engine.isPairingSession(activeSession) && (isTerminalOutcome || isTerminalConn)) {
+      return const SizedBox.shrink();
+    }
+    if (activeTickBytes == 0 &&
+        (isTerminalOutcome || isTerminalConn) &&
+        activeOutcome?.state != FfiSessionState.completed) {
       return const SizedBox.shrink();
     }
 
@@ -100,7 +140,13 @@ class _HeaderRow extends ConsumerWidget {
     final outcome = session == null
         ? null
         : ref.watch(sessionOutcomesProvider.select((m) => m[session]));
-    final state = outcome?.state ?? tickState ?? conn?.state ?? FfiSessionState.streaming;
+    final state = _resolveEffectiveState(
+      session: session,
+      outcome: outcome,
+      tickSession: tickSession,
+      tickState: tickState,
+      conn: conn,
+    );
     final reconnectAttempts =
         (conn != null && conn.session == session) ? conn.reconnectAttempts : 0;
 
@@ -320,7 +366,13 @@ class _AnimatedProgressBarState extends ConsumerState<_AnimatedProgressBar>
     final outcome = session == null
         ? null
         : ref.watch(sessionOutcomesProvider.select((m) => m[session]));
-    final state = outcome?.state ?? tickState ?? conn?.state ?? FfiSessionState.streaming;
+    final state = _resolveEffectiveState(
+      session: session,
+      outcome: outcome,
+      tickSession: tickSession,
+      tickState: tickState,
+      conn: conn,
+    );
     final fraction = state == FfiSessionState.completed ? 1.0 : rawFraction;
     final isIndeterminate = tickBytesTotal == 0 &&
         (state == FfiSessionState.connecting ||
@@ -398,7 +450,13 @@ class _StatsRow extends ConsumerWidget {
     final speedUnit = ref.watch(
       appSettingsProvider.select((s) => s.speedUnit),
     );
-    final state = outcome?.state ?? tickState ?? conn?.state ?? FfiSessionState.streaming;
+    final state = _resolveEffectiveState(
+      session: session,
+      outcome: outcome,
+      tickSession: tickSession,
+      tickState: tickState,
+      conn: conn,
+    );
     final l10n = context.l10n;
 
     final displayBytesDone = state == FfiSessionState.completed
@@ -762,15 +820,21 @@ class _ControlsRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final (tickSession, tickState) = ref.watch(
+    final (tickSession, tickState, tickBytesDone) = ref.watch(
       progressTickProvider.select(
-        (t) => (t?.session, t?.state),
+        (t) => (t?.session, t?.state, t?.bytesDone ?? 0),
       ),
     );
     final conn = ref.watch(sessionConnectionProvider);
     final session = tickSession ?? conn?.session ?? 0;
     final outcome = ref.watch(sessionOutcomesProvider.select((m) => m[session]));
-    final state = outcome?.state ?? tickState ?? conn?.state ?? FfiSessionState.streaming;
+    final state = _resolveEffectiveState(
+      session: session,
+      outcome: outcome,
+      tickSession: tickSession,
+      tickState: tickState,
+      conn: conn,
+    );
     final engine = ref.read(engineServiceProvider);
     final l10n = context.l10n;
     final isRecv = session > 0 && engine.isReceiveSession(session);
@@ -1054,6 +1118,34 @@ class _ControlsRow extends ConsumerWidget {
       if (confirmed == true && session > 0) {
         engine.cancelSession(session, deletePartial: deletePartial);
       }
+    }
+
+    final isPreTransfer = tickBytesDone == 0 &&
+        (state == FfiSessionState.connecting ||
+            state == FfiSessionState.handshaking ||
+            state == FfiSessionState.waitingForSas ||
+            state == FfiSessionState.waitingForAccept ||
+            state == FfiSessionState.manifest);
+    if (isPreTransfer) {
+      return SizedBox(
+        width: double.infinity,
+        child: Wrap(
+          alignment: WrapAlignment.end,
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            TextButton(
+              onPressed: session > 0
+                  ? () {
+                      engine.cancelSession(session, deletePartial: false);
+                      ref.read(dismissedSessionProvider.notifier).state = session;
+                    }
+                  : null,
+              child: Text(l10n.actionCancel, style: const TextStyle(color: Colors.red)),
+            ),
+          ],
+        ),
+      );
     }
 
     return SizedBox(

@@ -19,6 +19,7 @@ import 'persisted_formats.dart';
 import 'safe_http.dart';
 import 'update_checker.dart';
 import 'anonymous_stats.dart';
+import 'app_theme.dart';
 import 'brand_config.dart';
 import 'diagnostics_export.dart';
 import 'pairing_code.dart';
@@ -2033,8 +2034,7 @@ class PeerBoltEngineService {
     _localeCode = (saved['localeCode'] as String?)?.trim().isNotEmpty == true
         ? (saved['localeCode'] as String).trim()
         : 'system';
-    final rawTheme = (saved['themeMode'] as String?)?.trim().toLowerCase();
-    _themeMode = (rawTheme == 'light' || rawTheme == 'dark') ? rawTheme! : 'system';
+    _themeMode = normalizeThemeId(saved['themeMode'] as String?);
     final resolvedVis = VisibilityPolicy.resolveInitial(saved);
     _activeVisibility = resolvedVis.mode;
     _everyoneExpiresAtMs = resolvedVis.expiresAtMs;
@@ -2177,8 +2177,7 @@ class PeerBoltEngineService {
       _localeCode = localeCode.trim().toLowerCase();
     }
     if (themeMode != null && themeMode.trim().isNotEmpty) {
-      final cleanTheme = themeMode.trim().toLowerCase();
-      _themeMode = (cleanTheme == 'light' || cleanTheme == 'dark') ? cleanTheme : 'system';
+      _themeMode = normalizeThemeId(themeMode);
     }
 
     await _writePersistedSettings();

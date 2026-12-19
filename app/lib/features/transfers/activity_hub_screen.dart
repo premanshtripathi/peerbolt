@@ -63,6 +63,7 @@ class _ActivityHubScreenState extends ConsumerState<ActivityHubScreen>
 
     final l10n = context.l10n;
     return Scaffold(
+      backgroundColor: context.pbColors.hasAmbientBackdrop ? Colors.transparent : null,
       appBar: AppBar(
         title: Text(l10n.navTransfers),
         bottom: TabBar(

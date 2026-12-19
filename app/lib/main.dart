@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Premansh Tripathi
 // SPDX-License-Identifier: GPL-3.0-only
 
-import 'dart:ui' show AppExitResponse;
+import 'dart:ui' show AppExitResponse, ImageFilter;
 import 'dart:async';
 import 'dart:io';
 // ignore: deprecated_member_use
@@ -142,6 +142,13 @@ class _PeerBoltAppState extends ConsumerState<PeerBoltApp>
   Widget build(BuildContext context) {
     final localeCode = ref.watch(appSettingsProvider.select((s) => s.localeCode));
     final themeModeCode = ref.watch(appSettingsProvider.select((s) => s.themeMode));
+    final themePreset = resolveThemePreset(themeModeCode);
+    final lightTheme = themePreset == PeerBoltThemePreset.system
+        ? _buildAppTheme(Brightness.light)
+        : buildPeerBoltThemeForPreset(themePreset);
+    final darkTheme = themePreset == PeerBoltThemePreset.system
+        ? _buildAppTheme(Brightness.dark)
+        : buildPeerBoltThemeForPreset(themePreset);
     final startupError = ref.watch(engineStartupErrorProvider);
     return MaterialApp(
       title: BrandConfig.appName,
@@ -149,8 +156,8 @@ class _PeerBoltAppState extends ConsumerState<PeerBoltApp>
       locale: resolveAppLocale(localeCode),
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      theme: _buildAppTheme(Brightness.light),
-      darkTheme: _buildAppTheme(Brightness.dark),
+      theme: lightTheme,
+      darkTheme: darkTheme,
       themeMode: resolveAppThemeMode(themeModeCode),
       home: startupError != null
           ? EngineStartupErrorScreen(
@@ -1569,121 +1576,157 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
         final pb = context.pbColors;
 
         if (useRail) {
-          return Scaffold(
-            body: Row(
-              children: [
-                NavigationRail(
-                  selectedIndex: _currentIndex,
-                  extended: extendedRail,
-                  minWidth: 76,
-                  minExtendedWidth: 216,
-                  labelType: extendedRail
-                      ? NavigationRailLabelType.none
-                      : NavigationRailLabelType.all,
-                  leading: Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      extendedRail ? 14 : 0,
-                      16,
-                      extendedRail ? 14 : 0,
-                      18,
-                    ),
-                    child: extendedRail
-                        ? Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const PeerBoltBrandMark(size: 30),
-                              const SizedBox(width: 10),
-                              Text(
-                                BrandConfig.appName,
-                                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                                      fontWeight: FontWeight.w800,
-                                      letterSpacing: -0.3,
-                                    ),
+          Widget rail = NavigationRail(
+            selectedIndex: _currentIndex,
+            extended: extendedRail,
+            minWidth: 76,
+            minExtendedWidth: 216,
+            labelType: extendedRail
+                ? NavigationRailLabelType.none
+                : NavigationRailLabelType.all,
+            leading: Padding(
+              padding: EdgeInsets.fromLTRB(
+                extendedRail ? 14 : 0,
+                16,
+                extendedRail ? 14 : 0,
+                18,
+              ),
+              child: extendedRail
+                  ? Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const PeerBoltBrandMark(size: 30),
+                        const SizedBox(width: 10),
+                        Text(
+                          BrandConfig.appName,
+                          style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -0.3,
                               ),
-                            ],
-                          )
-                        : const PeerBoltBrandMark(size: 32),
-                  ),
-                  onDestinationSelected: onNavSelected,
-                  destinations: [
-                    NavigationRailDestination(
-                      icon: const Icon(Icons.radar_rounded),
-                      selectedIcon: const Icon(Icons.radar_rounded),
-                      label: Text(l10n.navNearby),
-                    ),
-                    NavigationRailDestination(
-                      icon: Badge(
-                        isLabelVisible: partials.isNotEmpty,
-                        label: Text('${partials.length}'),
-                        child: const Icon(Icons.swap_vert_circle_outlined),
-                      ),
-                      selectedIcon: Badge(
-                        isLabelVisible: partials.isNotEmpty,
-                        label: Text('${partials.length}'),
-                        child: const Icon(Icons.swap_vert_circle),
-                      ),
-                      label: Text(l10n.navTransfers),
-                    ),
-                    NavigationRailDestination(
-                      icon: const Icon(Icons.verified_user_outlined),
-                      selectedIcon: const Icon(Icons.verified_user),
-                      label: Text(l10n.navTrusted),
-                    ),
-                    NavigationRailDestination(
-                      icon: const Icon(Icons.settings_outlined),
-                      selectedIcon: const Icon(Icons.settings),
-                      label: Text(l10n.navSettings),
-                    ),
+                        ),
+                      ],
+                    )
+                  : const PeerBoltBrandMark(size: 32),
+            ),
+            onDestinationSelected: onNavSelected,
+            destinations: [
+              NavigationRailDestination(
+                icon: const Icon(Icons.radar_rounded),
+                selectedIcon: const Icon(Icons.radar_rounded),
+                label: Text(l10n.navNearby),
+              ),
+              NavigationRailDestination(
+                icon: Badge(
+                  isLabelVisible: partials.isNotEmpty,
+                  label: Text('${partials.length}'),
+                  child: const Icon(Icons.swap_vert_circle_outlined),
+                ),
+                selectedIcon: Badge(
+                  isLabelVisible: partials.isNotEmpty,
+                  label: Text('${partials.length}'),
+                  child: const Icon(Icons.swap_vert_circle),
+                ),
+                label: Text(l10n.navTransfers),
+              ),
+              NavigationRailDestination(
+                icon: const Icon(Icons.verified_user_outlined),
+                selectedIcon: const Icon(Icons.verified_user),
+                label: Text(l10n.navTrusted),
+              ),
+              NavigationRailDestination(
+                icon: const Icon(Icons.settings_outlined),
+                selectedIcon: const Icon(Icons.settings),
+                label: Text(l10n.navSettings),
+              ),
+            ],
+          );
+
+          if (pb.usesGlassBlur) {
+            rail = ClipRect(
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                child: rail,
+              ),
+            );
+          }
+
+          return Stack(
+            children: [
+              const Positioned.fill(child: PeerBoltAmbientBackdrop()),
+              Scaffold(
+                backgroundColor: Colors.transparent,
+                body: Row(
+                  children: [
+                    rail,
+                    VerticalDivider(width: 1, thickness: 1, color: pb.borderSubtle),
+                    Expanded(child: bodyStack),
                   ],
                 ),
-                VerticalDivider(width: 1, thickness: 1, color: pb.borderSubtle),
-                Expanded(child: bodyStack),
-              ],
+              ),
+            ],
+          );
+        }
+
+        Widget navBar = DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border(
+              top: BorderSide(color: pb.borderSubtle, width: pb.cardBorderWidth),
+            ),
+          ),
+          child: NavigationBar(
+            selectedIndex: _currentIndex,
+            onDestinationSelected: onNavSelected,
+            destinations: [
+              NavigationDestination(
+                icon: const Icon(Icons.radar_rounded),
+                selectedIcon: const Icon(Icons.radar_rounded),
+                label: l10n.navNearby,
+              ),
+              NavigationDestination(
+                icon: Badge(
+                  isLabelVisible: partials.isNotEmpty,
+                  label: Text('${partials.length}'),
+                  child: const Icon(Icons.swap_vert_circle_outlined),
+                ),
+                selectedIcon: Badge(
+                  isLabelVisible: partials.isNotEmpty,
+                  label: Text('${partials.length}'),
+                  child: const Icon(Icons.swap_vert_circle),
+                ),
+                label: l10n.navTransfers,
+              ),
+              NavigationDestination(
+                icon: const Icon(Icons.verified_user_outlined),
+                selectedIcon: const Icon(Icons.verified_user),
+                label: l10n.navTrusted,
+              ),
+              NavigationDestination(
+                icon: const Icon(Icons.settings_outlined),
+                selectedIcon: const Icon(Icons.settings),
+                label: l10n.navSettings,
+              ),
+            ],
+          ),
+        );
+
+        if (pb.usesGlassBlur) {
+          navBar = ClipRect(
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+              child: navBar,
             ),
           );
         }
 
-        return Scaffold(
-          body: bodyStack,
-          bottomNavigationBar: DecoratedBox(
-            decoration: BoxDecoration(
-              border: Border(top: BorderSide(color: pb.borderSubtle)),
+        return Stack(
+          children: [
+            const Positioned.fill(child: PeerBoltAmbientBackdrop()),
+            Scaffold(
+              backgroundColor: Colors.transparent,
+              body: bodyStack,
+              bottomNavigationBar: navBar,
             ),
-            child: NavigationBar(
-              selectedIndex: _currentIndex,
-              onDestinationSelected: onNavSelected,
-              destinations: [
-                NavigationDestination(
-                  icon: const Icon(Icons.radar_rounded),
-                  selectedIcon: const Icon(Icons.radar_rounded),
-                  label: l10n.navNearby,
-                ),
-                NavigationDestination(
-                  icon: Badge(
-                    isLabelVisible: partials.isNotEmpty,
-                    label: Text('${partials.length}'),
-                    child: const Icon(Icons.swap_vert_circle_outlined),
-                  ),
-                  selectedIcon: Badge(
-                    isLabelVisible: partials.isNotEmpty,
-                    label: Text('${partials.length}'),
-                    child: const Icon(Icons.swap_vert_circle),
-                  ),
-                  label: l10n.navTransfers,
-                ),
-                NavigationDestination(
-                  icon: const Icon(Icons.verified_user_outlined),
-                  selectedIcon: const Icon(Icons.verified_user),
-                  label: l10n.navTrusted,
-                ),
-                NavigationDestination(
-                  icon: const Icon(Icons.settings_outlined),
-                  selectedIcon: const Icon(Icons.settings),
-                  label: l10n.navSettings,
-                ),
-              ],
-            ),
-          ),
+          ],
         );
       },
     );

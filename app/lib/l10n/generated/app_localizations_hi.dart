@@ -2249,4 +2249,77 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get settingsAppearanceDark => 'डार्क';
+
+  @override
+  String get settingsAppearanceSubtitle =>
+      'अपनी पसंद की थीम और सरफ़ेस स्टाइल चुनें';
+
+  @override
+  String get themePresetSystem => 'सिस्टम ऑटो';
+
+  @override
+  String get themePresetLight => 'इलेक्ट्रिक डे';
+
+  @override
+  String get themePresetDark => 'मिडनाइट स्लेट';
+
+  @override
+  String get themePresetLiquidPrism => 'लिक्विड प्रिज़्म';
+
+  @override
+  String get themePresetAuroraFrost => 'अरोरा फ्रॉस्ट';
+
+  @override
+  String get themePresetFrutigerAero => 'फ्रूटिगर एयरो';
+
+  @override
+  String get themePresetHoloChrome => 'होलो क्रोम';
+
+  @override
+  String get themePresetSynthwaveVolt => 'सिंथवेव वोल्ट';
+
+  @override
+  String get themePresetBioAbyss => 'बायो एबिस';
+
+  @override
+  String get themePresetSunsetClay => 'सनसेट क्ले';
+
+  @override
+  String get themePresetPopBrutalist => 'पॉप ब्रूटलिस्ट';
+
+  @override
+  String get themePresetLavenderSoft => 'लैवेंडर सॉफ्ट';
+
+  @override
+  String get themeStyleAdaptive => 'एडाप्टिव';
+
+  @override
+  String get themeStyleClean => 'क्लीन M3';
+
+  @override
+  String get themeStyleLiquidGlass => 'लिक्विड ग्लास';
+
+  @override
+  String get themeStyleGlassmorphism => 'ग्लासमॉर्फिज़्म';
+
+  @override
+  String get themeStyleGlossyAqua => 'ग्लॉसी एक्वा';
+
+  @override
+  String get themeStyleIridescent => 'इरिडेसेंट';
+
+  @override
+  String get themeStyleNeonBloom => 'नियॉन ब्लूम';
+
+  @override
+  String get themeStyleBioGlass => 'बायो ग्लास';
+
+  @override
+  String get themeStyleClaymorphism => 'क्लेमॉर्फिज़्म';
+
+  @override
+  String get themeStyleNeoBrutalist => 'नियो-ब्रूटलिज़्म';
+
+  @override
+  String get themeStyleNeumorphism => 'न्यूमॉर्फिज़्म';
 }

@@ -578,6 +578,7 @@ class _SettingsDiagnosticsScreenState
 
     final hPad = pbResponsiveHorizontalPadding(context, maxContentWidth: 860, minPadding: 16);
     return Scaffold(
+      backgroundColor: context.pbColors.hasAmbientBackdrop ? Colors.transparent : null,
       appBar: AppBar(
         title: Text(context.l10n.settingsTitle),
       ),
@@ -963,47 +964,11 @@ class _SettingsDiagnosticsScreenState
               );
             },
           ),
-          Card(
-            child: ListTile(
-              leading: Icon(
-                Icons.contrast_rounded,
-                color: Theme.of(context).colorScheme.primary,
-              ),
-              title: Text(context.l10n.settingsAppearanceTitle),
-              subtitle: Text(
-                switch (settings.themeMode) {
-                  'light' => context.l10n.settingsAppearanceLight,
-                  'dark' => context.l10n.settingsAppearanceDark,
-                  _ => context.l10n.settingsAppearanceSystem,
-                },
-                style: const TextStyle(fontSize: 12),
-              ),
-              trailing: DropdownButton<String>(
-                value: const {'system', 'light', 'dark'}.contains(settings.themeMode)
-                    ? settings.themeMode
-                    : 'system',
-                underline: const SizedBox.shrink(),
-                items: [
-                  DropdownMenuItem(
-                    value: 'system',
-                    child: Text(context.l10n.settingsAppearanceSystem),
-                  ),
-                  DropdownMenuItem(
-                    value: 'light',
-                    child: Text(context.l10n.settingsAppearanceLight),
-                  ),
-                  DropdownMenuItem(
-                    value: 'dark',
-                    child: Text(context.l10n.settingsAppearanceDark),
-                  ),
-                ],
-                onChanged: (val) {
-                  if (val != null) {
-                    ref.read(appSettingsProvider.notifier).update(themeMode: val);
-                  }
-                },
-              ),
-            ),
+          PeerBoltThemeGallery(
+            selectedThemeId: settings.themeMode,
+            onSelect: (id) {
+              ref.read(appSettingsProvider.notifier).update(themeMode: id);
+            },
           ),
           Card(
             child: ListTile(

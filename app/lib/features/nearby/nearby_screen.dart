@@ -1717,6 +1717,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
     final compactAppBar = MediaQuery.sizeOf(context).width < 480;
 
     final scaffold = Scaffold(
+      backgroundColor: context.pbColors.hasAmbientBackdrop ? Colors.transparent : null,
       appBar: AppBar(
         title: Text(l10n.navNearby),
         actions: [
@@ -2514,64 +2515,52 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                           key: ValueKey(peer.peerIdHex),
                           container: true,
                           label: peerSemanticLabel,
-                          child: Card(
-                            margin: EdgeInsets.zero,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16),
-                              side: BorderSide(
-                                color: hasStagedShare ? cs.primary : pb.borderSubtle,
-                                width: hasStagedShare ? 1.5 : 1,
-                              ),
-                            ),
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(16),
-                              onTap: hasStagedShare
-                                  ? () => _pickAndSendFiles(targetAddrs: peer.addresses)
-                                  : null,
-                              child: Padding(
-                                padding: const EdgeInsets.all(14),
-                                child: LayoutBuilder(
-                                  builder: (tileCtx, tileConstraints) {
-                                    final stackActions = useTwoColumns ||
-                                        tileConstraints.maxWidth < 500 ||
-                                        MediaQuery.textScalerOf(tileCtx).scale(14) >= 20;
-                                    final header = Row(
-                                      crossAxisAlignment: CrossAxisAlignment.center,
-                                      children: [
-                                        avatar,
-                                        const SizedBox(width: 12),
-                                        peerDetails,
-                                        if (!stackActions) ...[
-                                          const SizedBox(width: 10),
-                                          Wrap(
-                                            spacing: 6,
-                                            crossAxisAlignment: WrapCrossAlignment.center,
-                                            children: actionButtons,
-                                          ),
-                                        ],
-                                      ],
-                                    );
-                                    if (!stackActions) return header;
-                                    return Column(
-                                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        header,
-                                        const SizedBox(height: 12),
-                                        Divider(height: 1, color: pb.borderSubtle),
-                                        const SizedBox(height: 10),
-                                        Wrap(
-                                          alignment: WrapAlignment.end,
-                                          crossAxisAlignment: WrapCrossAlignment.center,
-                                          spacing: 6,
-                                          runSpacing: 6,
-                                          children: actionButtons,
-                                        ),
-                                      ],
-                                    );
-                                  },
-                                ),
-                              ),
+                          child: PeerBoltSurface(
+                            accentBorderColor: hasStagedShare ? cs.primary : null,
+                            padding: const EdgeInsets.all(14),
+                            onTap: hasStagedShare
+                                ? () => _pickAndSendFiles(targetAddrs: peer.addresses)
+                                : null,
+                            child: LayoutBuilder(
+                              builder: (tileCtx, tileConstraints) {
+                                final stackActions = useTwoColumns ||
+                                    tileConstraints.maxWidth < 500 ||
+                                    MediaQuery.textScalerOf(tileCtx).scale(14) >= 20;
+                                final header = Row(
+                                  crossAxisAlignment: CrossAxisAlignment.center,
+                                  children: [
+                                    avatar,
+                                    const SizedBox(width: 12),
+                                    peerDetails,
+                                    if (!stackActions) ...[
+                                      const SizedBox(width: 10),
+                                      Wrap(
+                                        spacing: 6,
+                                        crossAxisAlignment: WrapCrossAlignment.center,
+                                        children: actionButtons,
+                                      ),
+                                    ],
+                                  ],
+                                );
+                                if (!stackActions) return header;
+                                return Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    header,
+                                    const SizedBox(height: 12),
+                                    Divider(height: 1, color: pb.borderSubtle),
+                                    const SizedBox(height: 10),
+                                    Wrap(
+                                      alignment: WrapAlignment.end,
+                                      crossAxisAlignment: WrapCrossAlignment.center,
+                                      spacing: 6,
+                                      runSpacing: 6,
+                                      children: actionButtons,
+                                    ),
+                                  ],
+                                );
+                              },
                             ),
                           ),
                         );

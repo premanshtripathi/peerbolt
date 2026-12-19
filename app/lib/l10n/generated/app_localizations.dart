@@ -3681,6 +3681,150 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Dark'**
   String get settingsAppearanceDark;
+
+  /// No description provided for @settingsAppearanceSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a visual theme and surface style'**
+  String get settingsAppearanceSubtitle;
+
+  /// No description provided for @themePresetSystem.
+  ///
+  /// In en, this message translates to:
+  /// **'System Auto'**
+  String get themePresetSystem;
+
+  /// No description provided for @themePresetLight.
+  ///
+  /// In en, this message translates to:
+  /// **'Electric Day'**
+  String get themePresetLight;
+
+  /// No description provided for @themePresetDark.
+  ///
+  /// In en, this message translates to:
+  /// **'Midnight Slate'**
+  String get themePresetDark;
+
+  /// No description provided for @themePresetLiquidPrism.
+  ///
+  /// In en, this message translates to:
+  /// **'Liquid Prism'**
+  String get themePresetLiquidPrism;
+
+  /// No description provided for @themePresetAuroraFrost.
+  ///
+  /// In en, this message translates to:
+  /// **'Aurora Frost'**
+  String get themePresetAuroraFrost;
+
+  /// No description provided for @themePresetFrutigerAero.
+  ///
+  /// In en, this message translates to:
+  /// **'Frutiger Aero'**
+  String get themePresetFrutigerAero;
+
+  /// No description provided for @themePresetHoloChrome.
+  ///
+  /// In en, this message translates to:
+  /// **'Holo Chrome'**
+  String get themePresetHoloChrome;
+
+  /// No description provided for @themePresetSynthwaveVolt.
+  ///
+  /// In en, this message translates to:
+  /// **'Synthwave Volt'**
+  String get themePresetSynthwaveVolt;
+
+  /// No description provided for @themePresetBioAbyss.
+  ///
+  /// In en, this message translates to:
+  /// **'Bio Abyss'**
+  String get themePresetBioAbyss;
+
+  /// No description provided for @themePresetSunsetClay.
+  ///
+  /// In en, this message translates to:
+  /// **'Sunset Clay'**
+  String get themePresetSunsetClay;
+
+  /// No description provided for @themePresetPopBrutalist.
+  ///
+  /// In en, this message translates to:
+  /// **'Pop Brutalist'**
+  String get themePresetPopBrutalist;
+
+  /// No description provided for @themePresetLavenderSoft.
+  ///
+  /// In en, this message translates to:
+  /// **'Lavender Soft'**
+  String get themePresetLavenderSoft;
+
+  /// No description provided for @themeStyleAdaptive.
+  ///
+  /// In en, this message translates to:
+  /// **'Adaptive'**
+  String get themeStyleAdaptive;
+
+  /// No description provided for @themeStyleClean.
+  ///
+  /// In en, this message translates to:
+  /// **'Clean M3'**
+  String get themeStyleClean;
+
+  /// No description provided for @themeStyleLiquidGlass.
+  ///
+  /// In en, this message translates to:
+  /// **'Liquid Glass'**
+  String get themeStyleLiquidGlass;
+
+  /// No description provided for @themeStyleGlassmorphism.
+  ///
+  /// In en, this message translates to:
+  /// **'Glassmorphism'**
+  String get themeStyleGlassmorphism;
+
+  /// No description provided for @themeStyleGlossyAqua.
+  ///
+  /// In en, this message translates to:
+  /// **'Glossy Aqua'**
+  String get themeStyleGlossyAqua;
+
+  /// No description provided for @themeStyleIridescent.
+  ///
+  /// In en, this message translates to:
+  /// **'Iridescent'**
+  String get themeStyleIridescent;
+
+  /// No description provided for @themeStyleNeonBloom.
+  ///
+  /// In en, this message translates to:
+  /// **'Neon Bloom'**
+  String get themeStyleNeonBloom;
+
+  /// No description provided for @themeStyleBioGlass.
+  ///
+  /// In en, this message translates to:
+  /// **'Bio Glass'**
+  String get themeStyleBioGlass;
+
+  /// No description provided for @themeStyleClaymorphism.
+  ///
+  /// In en, this message translates to:
+  /// **'Claymorphism'**
+  String get themeStyleClaymorphism;
+
+  /// No description provided for @themeStyleNeoBrutalist.
+  ///
+  /// In en, this message translates to:
+  /// **'Neo-Brutalism'**
+  String get themeStyleNeoBrutalist;
+
+  /// No description provided for @themeStyleNeumorphism.
+  ///
+  /// In en, this message translates to:
+  /// **'Neumorphism'**
+  String get themeStyleNeumorphism;
 }
 
 class _AppLocalizationsDelegate

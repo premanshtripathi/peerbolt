@@ -118,26 +118,12 @@ class TransferProgressCard extends ConsumerWidget {
           alignment: Alignment.bottomCenter,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 960),
-            child: Container(
+            child: PeerBoltSurface(
               margin: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-              decoration: BoxDecoration(
-                color: pb.cardSurface,
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(
-                  color: accentColor.withValues(alpha: 0.35),
-                  width: 1.2,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    blurRadius: 18,
-                    offset: const Offset(0, 6),
-                    color: Colors.black.withValues(
-                      alpha: Theme.of(context).brightness == Brightness.dark ? 0.32 : 0.08,
-                    ),
-                  ),
-                ],
-              ),
-              clipBehavior: Clip.antiAlias,
+              enableBlur: true,
+              accentBorderColor: pb.materialStyle == PeerBoltMaterialStyle.neoBrutalist
+                  ? null
+                  : accentColor.withValues(alpha: 0.48),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,

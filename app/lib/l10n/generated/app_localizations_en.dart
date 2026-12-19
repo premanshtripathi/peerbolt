@@ -2262,4 +2262,77 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsAppearanceDark => 'Dark';
+
+  @override
+  String get settingsAppearanceSubtitle =>
+      'Choose a visual theme and surface style';
+
+  @override
+  String get themePresetSystem => 'System Auto';
+
+  @override
+  String get themePresetLight => 'Electric Day';
+
+  @override
+  String get themePresetDark => 'Midnight Slate';
+
+  @override
+  String get themePresetLiquidPrism => 'Liquid Prism';
+
+  @override
+  String get themePresetAuroraFrost => 'Aurora Frost';
+
+  @override
+  String get themePresetFrutigerAero => 'Frutiger Aero';
+
+  @override
+  String get themePresetHoloChrome => 'Holo Chrome';
+
+  @override
+  String get themePresetSynthwaveVolt => 'Synthwave Volt';
+
+  @override
+  String get themePresetBioAbyss => 'Bio Abyss';
+
+  @override
+  String get themePresetSunsetClay => 'Sunset Clay';
+
+  @override
+  String get themePresetPopBrutalist => 'Pop Brutalist';
+
+  @override
+  String get themePresetLavenderSoft => 'Lavender Soft';
+
+  @override
+  String get themeStyleAdaptive => 'Adaptive';
+
+  @override
+  String get themeStyleClean => 'Clean M3';
+
+  @override
+  String get themeStyleLiquidGlass => 'Liquid Glass';
+
+  @override
+  String get themeStyleGlassmorphism => 'Glassmorphism';
+
+  @override
+  String get themeStyleGlossyAqua => 'Glossy Aqua';
+
+  @override
+  String get themeStyleIridescent => 'Iridescent';
+
+  @override
+  String get themeStyleNeonBloom => 'Neon Bloom';
+
+  @override
+  String get themeStyleBioGlass => 'Bio Glass';
+
+  @override
+  String get themeStyleClaymorphism => 'Claymorphism';
+
+  @override
+  String get themeStyleNeoBrutalist => 'Neo-Brutalism';
+
+  @override
+  String get themeStyleNeumorphism => 'Neumorphism';
 }

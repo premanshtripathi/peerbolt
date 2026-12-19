@@ -151,6 +151,7 @@ class _TrustedDevicesScreenState extends ConsumerState<TrustedDevicesScreen> {
     );
 
     return Scaffold(
+      backgroundColor: context.pbColors.hasAmbientBackdrop ? Colors.transparent : null,
       appBar: AppBar(
         title: Text(context.l10n.trustedTitle),
         actions: [

@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/l10n.dart';
 import '../../bridge_generated/models.dart';
+import '../../core/app_theme.dart';
 import '../../core/engine_controller.dart';
 import '../../native_channels/platform_channels.dart';
 import 'send_receive_sheets.dart';
@@ -91,34 +92,80 @@ class TransferProgressCard extends ConsumerWidget {
       return const SizedBox.shrink();
     }
 
+    final pb = context.pbColors;
+    final cs = Theme.of(context).colorScheme;
+    final activeState = _resolveEffectiveState(
+      session: activeSession,
+      outcome: activeOutcome,
+      tickSession: tickSession,
+      tickState: null,
+      conn: activeConn,
+    );
+    final accentColor = switch (activeState) {
+      FfiSessionState.completed => pb.success,
+      FfiSessionState.cancelled => pb.warning,
+      FfiSessionState.failed => cs.error,
+      FfiSessionState.reconnecting => pb.warning,
+      _ => cs.primary,
+    };
+
     return RepaintBoundary(
       child: Semantics(
         container: true,
         liveRegion: true,
         label: context.l10n.semanticsTransferProgressCard,
-        child: Card(
-          margin: const EdgeInsets.all(12),
-          elevation: 3,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          child: const Padding(
-            padding: EdgeInsets.all(16.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _HeaderRow(),
-                SizedBox(height: 12),
-                _AnimatedProgressBar(),
-                SizedBox(height: 8),
-                _StatsRow(),
-                _LiveSpeedSparkline(),
-                _ConnectionDiagnosticBanner(),
-                _FailureRemedyBanner(),
-                SizedBox(height: 12),
-                _ActivePathsRow(),
-                _SmartLinkHintBanner(),
-                SizedBox(height: 8),
-                _ControlsRow(),
-              ],
+        child: Align(
+          alignment: Alignment.bottomCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 960),
+            child: Container(
+              margin: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+              decoration: BoxDecoration(
+                color: pb.cardSurface,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: accentColor.withValues(alpha: 0.35),
+                  width: 1.2,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    blurRadius: 18,
+                    offset: const Offset(0, 6),
+                    color: Colors.black.withValues(
+                      alpha: Theme.of(context).brightness == Brightness.dark ? 0.32 : 0.08,
+                    ),
+                  ),
+                ],
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(height: 3, color: accentColor),
+                  const Padding(
+                    padding: EdgeInsets.all(16.0),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _HeaderRow(),
+                        SizedBox(height: 12),
+                        _AnimatedProgressBar(),
+                        SizedBox(height: 8),
+                        _StatsRow(),
+                        _LiveSpeedSparkline(),
+                        _ConnectionDiagnosticBanner(),
+                        _FailureRemedyBanner(),
+                        SizedBox(height: 12),
+                        _ActivePathsRow(),
+                        _SmartLinkHintBanner(),
+                        SizedBox(height: 8),
+                        _ControlsRow(),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -302,18 +349,19 @@ class _SpeedBadge extends ConsumerWidget {
     final cs = Theme.of(context).colorScheme;
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
         color: cs.primaryContainer,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: cs.primary.withValues(alpha: 0.3)),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: cs.primary.withValues(alpha: 0.25)),
       ),
       child: Text(
         formatSpeedFromMBps(speedMBps, speedUnit),
         style: TextStyle(
-          fontWeight: FontWeight.bold,
+          fontWeight: FontWeight.w700,
           fontSize: 12,
           color: cs.onPrimaryContainer,
+          fontFeatures: const [FontFeature.tabularFigures()],
         ),
       ),
     );
@@ -387,11 +435,12 @@ class _AnimatedProgressBarState extends ConsumerState<_AnimatedProgressBar>
     }
 
     final cs = Theme.of(context).colorScheme;
+    final pb = context.pbColors;
     final barColor = switch (state) {
-      FfiSessionState.completed => Colors.green,
-      FfiSessionState.cancelled => Colors.orange,
-      FfiSessionState.failed => Colors.red,
-      FfiSessionState.reconnecting => Colors.amber.shade700,
+      FfiSessionState.completed => pb.success,
+      FfiSessionState.cancelled => pb.warning,
+      FfiSessionState.failed => cs.error,
+      FfiSessionState.reconnecting => pb.warning,
       _ => cs.primary,
     };
     final trackColor = cs.surfaceContainerHighest;

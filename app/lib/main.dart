@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'bridge_generated/models.dart';
+import 'core/app_theme.dart';
 import 'core/brand_config.dart';
 import 'l10n/l10n.dart';
 import 'core/engine_controller.dart';
@@ -248,29 +249,7 @@ class EngineStartupErrorScreen extends StatelessWidget {
   }
 }
 
-ThemeData _buildAppTheme(Brightness brightness) {
-  final scheme = ColorScheme.fromSeed(
-    seedColor: const Color(0xFF1E88E5),
-    brightness: brightness,
-  );
-  return ThemeData(
-    useMaterial3: true,
-    colorScheme: scheme,
-    appBarTheme: AppBarTheme(
-      centerTitle: false,
-      scrolledUnderElevation: 1,
-      titleTextStyle: TextStyle(
-        fontSize: 20,
-        fontWeight: FontWeight.w600,
-        color: scheme.onSurface,
-      ),
-    ),
-    cardTheme: CardThemeData(
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-    ),
-  );
-}
+ThemeData _buildAppTheme(Brightness brightness) => buildPeerBoltTheme(brightness);
 
 class MainNavigationShell extends ConsumerStatefulWidget {
   const MainNavigationShell({super.key});
@@ -1504,38 +1483,54 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
             Positioned.fill(
               child: IgnorePointer(
                 child: Container(
-                  color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.14),
+                  color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.12),
                   alignment: Alignment.center,
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 22),
+                    padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
                     decoration: BoxDecoration(
-                      color: Theme.of(context).colorScheme.surface,
-                      borderRadius: BorderRadius.circular(20),
+                      color: context.pbColors.cardSurface,
+                      borderRadius: BorderRadius.circular(22),
                       border: Border.all(
                         color: Theme.of(context).colorScheme.primary,
                         width: 2,
                       ),
-                      boxShadow: const [
-                        BoxShadow(blurRadius: 20, color: Colors.black26),
+                      boxShadow: [
+                        BoxShadow(
+                          blurRadius: 28,
+                          offset: const Offset(0, 12),
+                          color: Colors.black.withValues(alpha: 0.18),
+                        ),
                       ],
                     ),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(
-                          Icons.file_upload_outlined,
-                          size: 42,
-                          color: Theme.of(context).colorScheme.primary,
+                        Container(
+                          width: 56,
+                          height: 56,
+                          decoration: BoxDecoration(
+                            color: Theme.of(context).colorScheme.primaryContainer,
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Icon(
+                            Icons.file_upload_outlined,
+                            size: 30,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
                         ),
-                        const SizedBox(height: 10),
+                        const SizedBox(height: 12),
                         Text(
                           l10n.dragDropTitle,
-                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                          style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
                         ),
                         const SizedBox(height: 4),
                         Text(
                           l10n.dragDropSubtitle,
-                          style: const TextStyle(fontSize: 12, color: Colors.grey),
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                              ),
                         ),
                       ],
                     ),
@@ -1550,6 +1545,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
       builder: (context, constraints) {
         final useRail = constraints.maxWidth >= 840;
         final extendedRail = constraints.maxWidth >= 1120;
+        final pb = context.pbColors;
 
         if (useRail) {
           return Scaffold(
@@ -1558,14 +1554,40 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
                 NavigationRail(
                   selectedIndex: _currentIndex,
                   extended: extendedRail,
+                  minWidth: 76,
+                  minExtendedWidth: 216,
                   labelType: extendedRail
                       ? NavigationRailLabelType.none
                       : NavigationRailLabelType.all,
+                  leading: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      extendedRail ? 14 : 0,
+                      16,
+                      extendedRail ? 14 : 0,
+                      18,
+                    ),
+                    child: extendedRail
+                        ? Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const PeerBoltBrandMark(size: 30),
+                              const SizedBox(width: 10),
+                              Text(
+                                BrandConfig.appName,
+                                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: -0.3,
+                                    ),
+                              ),
+                            ],
+                          )
+                        : const PeerBoltBrandMark(size: 32),
+                  ),
                   onDestinationSelected: onNavSelected,
                   destinations: [
                     NavigationRailDestination(
-                      icon: const Icon(Icons.radar),
-                      selectedIcon: const Icon(Icons.radar, color: Colors.blue),
+                      icon: const Icon(Icons.radar_rounded),
+                      selectedIcon: const Icon(Icons.radar_rounded),
                       label: Text(l10n.navNearby),
                     ),
                     NavigationRailDestination(
@@ -1577,23 +1599,23 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
                       selectedIcon: Badge(
                         isLabelVisible: partials.isNotEmpty,
                         label: Text('${partials.length}'),
-                        child: const Icon(Icons.swap_vert_circle, color: Colors.blue),
+                        child: const Icon(Icons.swap_vert_circle),
                       ),
                       label: Text(l10n.navTransfers),
                     ),
                     NavigationRailDestination(
                       icon: const Icon(Icons.verified_user_outlined),
-                      selectedIcon: const Icon(Icons.verified_user, color: Colors.blue),
+                      selectedIcon: const Icon(Icons.verified_user),
                       label: Text(l10n.navTrusted),
                     ),
                     NavigationRailDestination(
                       icon: const Icon(Icons.settings_outlined),
-                      selectedIcon: const Icon(Icons.settings, color: Colors.blue),
+                      selectedIcon: const Icon(Icons.settings),
                       label: Text(l10n.navSettings),
                     ),
                   ],
                 ),
-                const VerticalDivider(width: 1, thickness: 1),
+                VerticalDivider(width: 1, thickness: 1, color: pb.borderSubtle),
                 Expanded(child: bodyStack),
               ],
             ),
@@ -1602,39 +1624,44 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
 
         return Scaffold(
           body: bodyStack,
-          bottomNavigationBar: NavigationBar(
-            selectedIndex: _currentIndex,
-            onDestinationSelected: onNavSelected,
-            destinations: [
-              NavigationDestination(
-                icon: const Icon(Icons.radar),
-                selectedIcon: const Icon(Icons.radar, color: Colors.blue),
-                label: l10n.navNearby,
-              ),
-              NavigationDestination(
-                icon: Badge(
-                  isLabelVisible: partials.isNotEmpty,
-                  label: Text('${partials.length}'),
-                  child: const Icon(Icons.swap_vert_circle_outlined),
+          bottomNavigationBar: DecoratedBox(
+            decoration: BoxDecoration(
+              border: Border(top: BorderSide(color: pb.borderSubtle)),
+            ),
+            child: NavigationBar(
+              selectedIndex: _currentIndex,
+              onDestinationSelected: onNavSelected,
+              destinations: [
+                NavigationDestination(
+                  icon: const Icon(Icons.radar_rounded),
+                  selectedIcon: const Icon(Icons.radar_rounded),
+                  label: l10n.navNearby,
                 ),
-                selectedIcon: Badge(
-                  isLabelVisible: partials.isNotEmpty,
-                  label: Text('${partials.length}'),
-                  child: const Icon(Icons.swap_vert_circle, color: Colors.blue),
+                NavigationDestination(
+                  icon: Badge(
+                    isLabelVisible: partials.isNotEmpty,
+                    label: Text('${partials.length}'),
+                    child: const Icon(Icons.swap_vert_circle_outlined),
+                  ),
+                  selectedIcon: Badge(
+                    isLabelVisible: partials.isNotEmpty,
+                    label: Text('${partials.length}'),
+                    child: const Icon(Icons.swap_vert_circle),
+                  ),
+                  label: l10n.navTransfers,
                 ),
-                label: l10n.navTransfers,
-              ),
-              NavigationDestination(
-                icon: const Icon(Icons.verified_user_outlined),
-                selectedIcon: const Icon(Icons.verified_user, color: Colors.blue),
-                label: l10n.navTrusted,
-              ),
-              NavigationDestination(
-                icon: const Icon(Icons.settings_outlined),
-                selectedIcon: const Icon(Icons.settings, color: Colors.blue),
-                label: l10n.navSettings,
-              ),
-            ],
+                NavigationDestination(
+                  icon: const Icon(Icons.verified_user_outlined),
+                  selectedIcon: const Icon(Icons.verified_user),
+                  label: l10n.navTrusted,
+                ),
+                NavigationDestination(
+                  icon: const Icon(Icons.settings_outlined),
+                  selectedIcon: const Icon(Icons.settings),
+                  label: l10n.navSettings,
+                ),
+              ],
+            ),
           ),
         );
       },

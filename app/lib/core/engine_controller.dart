@@ -683,6 +683,7 @@ class PeerBoltEngineService {
   bool _anonymousStatsPromptDismissed = false;
   bool _onboardingCompleted = false;
   String _localeCode = 'system';
+  String _themeMode = 'system';
   late final AnonymousStatsClient _statsClient = AnonymousStatsClient();
   bool _autoUpdateCheckEnabled = !BrandConfig.updateCheckCompiledOut;
   DateTime? _lastUpdateCheckUtc;
@@ -1528,6 +1529,7 @@ class PeerBoltEngineService {
             !isUpdateCheckCompiledOut && _autoUpdateCheckEnabled,
         onboardingCompleted: _onboardingCompleted,
         localeCode: _localeCode,
+        themeMode: _themeMode,
       );
 
   File get _settingsFile => File('$_dataDir/settings.json');
@@ -1585,6 +1587,7 @@ class PeerBoltEngineService {
           'verifiedStatsEndpointUrl': _verifiedStatsEndpointUrl,
         'onboardingCompleted': _onboardingCompleted,
         'localeCode': _localeCode,
+        'themeMode': _themeMode,
         'visibility': _activeVisibility.toJson(),
         if (_activeVisibility == FfiVisibilityMode.everyone &&
             _everyoneExpiresAtMs != null)
@@ -2030,6 +2033,8 @@ class PeerBoltEngineService {
     _localeCode = (saved['localeCode'] as String?)?.trim().isNotEmpty == true
         ? (saved['localeCode'] as String).trim()
         : 'system';
+    final rawTheme = (saved['themeMode'] as String?)?.trim().toLowerCase();
+    _themeMode = (rawTheme == 'light' || rawTheme == 'dark') ? rawTheme! : 'system';
     final resolvedVis = VisibilityPolicy.resolveInitial(saved);
     _activeVisibility = resolvedVis.mode;
     _everyoneExpiresAtMs = resolvedVis.expiresAtMs;
@@ -2074,6 +2079,7 @@ class PeerBoltEngineService {
     bool? autoUpdateCheckEnabled,
     bool? onboardingCompleted,
     String? localeCode,
+    String? themeMode,
   }) async {
     bool needsEngineRestart = false;
 
@@ -2169,6 +2175,10 @@ class PeerBoltEngineService {
     }
     if (localeCode != null && localeCode.trim().isNotEmpty) {
       _localeCode = localeCode.trim().toLowerCase();
+    }
+    if (themeMode != null && themeMode.trim().isNotEmpty) {
+      final cleanTheme = themeMode.trim().toLowerCase();
+      _themeMode = (cleanTheme == 'light' || cleanTheme == 'dark') ? cleanTheme : 'system';
     }
 
     await _writePersistedSettings();
@@ -4642,6 +4652,7 @@ class AppSettings {
   final bool autoUpdateCheckEnabled;
   final bool onboardingCompleted;
   final String localeCode;
+  final String themeMode;
 
   const AppSettings({
     required this.deviceName,
@@ -4660,6 +4671,7 @@ class AppSettings {
     this.autoUpdateCheckEnabled = true,
     this.onboardingCompleted = true,
     this.localeCode = 'system',
+    this.themeMode = 'system',
   });
 }
 
@@ -4696,6 +4708,7 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
     bool? autoUpdateCheckEnabled,
     bool? onboardingCompleted,
     String? localeCode,
+    String? themeMode,
   }) async {
     final appliedImmediately = await _engine.updateSettings(
       deviceName: deviceName,
@@ -4715,6 +4728,7 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
       autoUpdateCheckEnabled: autoUpdateCheckEnabled,
       onboardingCompleted: onboardingCompleted,
       localeCode: localeCode,
+      themeMode: themeMode,
     );
     state = _engine.currentSettings;
     return appliedImmediately;

@@ -19,6 +19,48 @@ void main() {
     expect(dark.scaffoldBackgroundColor, equals(PeerBoltPalette.dark.canvas));
   });
 
+  test('resolveAppThemeMode maps persisted codes safely', () {
+    expect(resolveAppThemeMode('system'), ThemeMode.system);
+    expect(resolveAppThemeMode('light'), ThemeMode.light);
+    expect(resolveAppThemeMode('DARK'), ThemeMode.dark);
+    expect(resolveAppThemeMode('unexpected'), ThemeMode.system);
+  });
+
+  testWidgets('pbResponsiveHorizontalPadding adapts from mobile to wide desktop', (tester) async {
+    double? narrowPad;
+    double? widePad;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(size: Size(360, 800)),
+          child: Builder(
+            builder: (ctx) {
+              narrowPad = pbResponsiveHorizontalPadding(ctx, maxContentWidth: 860, minPadding: 16);
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      ),
+    );
+    expect(narrowPad, 16.0);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(size: Size(1440, 900)),
+          child: Builder(
+            builder: (ctx) {
+              widePad = pbResponsiveHorizontalPadding(ctx, maxContentWidth: 860, minPadding: 16);
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      ),
+    );
+    expect(widePad, greaterThan(100.0));
+  });
+
   testWidgets('PeerBoltBrandMark renders cleanly across Light and Dark themes', (tester) async {
     for (final brightness in [Brightness.light, Brightness.dark]) {
       await tester.pumpWidget(

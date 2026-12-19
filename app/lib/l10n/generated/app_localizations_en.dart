@@ -2250,4 +2250,16 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get errGenericBody =>
       'Something went wrong during the transfer. Check that both devices are connected and try again.';
+
+  @override
+  String get settingsAppearanceTitle => 'Appearance';
+
+  @override
+  String get settingsAppearanceSystem => 'System Default';
+
+  @override
+  String get settingsAppearanceLight => 'Light';
+
+  @override
+  String get settingsAppearanceDark => 'Dark';
 }

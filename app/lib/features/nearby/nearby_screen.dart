@@ -14,6 +14,7 @@ import '../../core/peer_sorting.dart';
 import 'qr_scanner_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/l10n.dart';
+import '../../core/app_theme.dart';
 import '../../core/brand_config.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -137,46 +138,62 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
   }
 
   Widget _buildLinkBadge(FfiLinkClass linkClass) {
-    Color badgeColor;
-    IconData icon;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final pb = context.pbColors;
+    final cs = Theme.of(context).colorScheme;
+    final Color badgeColor;
+    final IconData icon;
 
     switch (linkClass) {
       case FfiLinkClass.thunderboltOrUsb4:
-        badgeColor = Colors.purple;
-        icon = Icons.bolt;
+        badgeColor = isDark ? const Color(0xFFC084FC) : const Color(0xFF7E22CE);
+        icon = Icons.bolt_rounded;
         break;
       case FfiLinkClass.wiredEthernet2_5GPlus:
       case FfiLinkClass.wiredEthernet1G:
-        badgeColor = Colors.green;
-        icon = Icons.settings_ethernet;
+        badgeColor = pb.success;
+        icon = Icons.settings_ethernet_rounded;
         break;
       case FfiLinkClass.usbTether:
-        badgeColor = Colors.teal;
-        icon = Icons.usb;
+        badgeColor = cs.secondary;
+        icon = Icons.usb_rounded;
         break;
       case FfiLinkClass.wifiDirectOrP2p:
-        badgeColor = Colors.indigo;
-        icon = Icons.wifi_tethering;
+        badgeColor = isDark ? const Color(0xFF818CF8) : const Color(0xFF4338CA);
+        icon = Icons.wifi_tethering_rounded;
         break;
       case FfiLinkClass.wifi5or6GHz:
-        badgeColor = Colors.blue;
-        icon = Icons.wifi;
+        badgeColor = cs.primary;
+        icon = Icons.wifi_rounded;
         break;
       case FfiLinkClass.wifi2_4GHzOrFastEthernet:
-        badgeColor = Colors.orange;
-        icon = Icons.wifi_2_bar;
+        badgeColor = pb.warning;
+        icon = Icons.wifi_2_bar_rounded;
         break;
     }
 
-    return Chip(
-      avatar: Icon(icon, size: 14, color: Colors.white),
-      label: Text(
-        linkClass.displayName,
-        style: const TextStyle(fontSize: 11, color: Colors.white, fontWeight: FontWeight.bold),
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: badgeColor.withValues(alpha: isDark ? 0.18 : 0.11),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: badgeColor.withValues(alpha: isDark ? 0.36 : 0.26)),
       ),
-      backgroundColor: badgeColor,
-      visualDensity: VisualDensity.compact,
-      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 13, color: badgeColor),
+          const SizedBox(width: 4),
+          Text(
+            linkClass.displayName,
+            style: TextStyle(
+              fontSize: 11,
+              color: badgeColor,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1084,11 +1101,13 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
   }
 
   Widget _buildVisibilityPill(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final pb = context.pbColors;
     final isOff = _visibility == FfiVisibilityMode.hidden;
     final isEveryone = _visibility == FfiVisibilityMode.everyone;
     final color = isOff
-        ? Colors.grey
-        : (isEveryone ? Colors.green : Colors.blue);
+        ? cs.onSurfaceVariant
+        : (isEveryone ? pb.success : cs.primary);
     final icon = isOff
         ? Icons.visibility_off_rounded
         : (isEveryone ? Icons.public_rounded : Icons.verified_user_rounded);
@@ -1109,10 +1128,15 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
           avatar: Icon(icon, size: 15, color: color),
           label: Text(
             label,
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color),
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: color,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
           ),
-          side: BorderSide(color: color.withValues(alpha: 0.4)),
-          backgroundColor: color.withValues(alpha: 0.1),
+          side: BorderSide(color: color.withValues(alpha: 0.35)),
+          backgroundColor: color.withValues(alpha: 0.11),
           onPressed: () {
             if (isOff) {
               _setVisibility(_lastVisibleMode);
@@ -1962,7 +1986,12 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
             ),
           // One-tap Visibility Strip (#33)
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+            padding: EdgeInsets.fromLTRB(
+              pbResponsiveHorizontalPadding(context, maxContentWidth: 1080, minPadding: 14),
+              8,
+              pbResponsiveHorizontalPadding(context, maxContentWidth: 1080, minPadding: 14),
+              6,
+            ),
             child: SizedBox(
               width: double.infinity,
               child: SegmentedButton<FfiVisibilityMode>(
@@ -2065,13 +2094,58 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          const CircularProgressIndicator(),
-                          const SizedBox(height: 14),
+                          SizedBox(
+                            width: 84,
+                            height: 84,
+                            child: Stack(
+                              alignment: Alignment.center,
+                              children: [
+                                Container(
+                                  width: 84,
+                                  height: 84,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .primary
+                                        .withValues(alpha: 0.08),
+                                  ),
+                                ),
+                                Container(
+                                  width: 58,
+                                  height: 58,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: Theme.of(context).colorScheme.primaryContainer,
+                                  ),
+                                  child: Icon(
+                                    Icons.radar_rounded,
+                                    size: 28,
+                                    color: Theme.of(context).colorScheme.primary,
+                                  ),
+                                ),
+                                SizedBox(
+                                  width: 72,
+                                  height: 72,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.2,
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .primary
+                                        .withValues(alpha: 0.55),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 16),
                           Text(
                             context.l10n.nearbyLookingForDevices,
-                            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
                           ),
-                          const SizedBox(height: 12),
+                          const SizedBox(height: 14),
                           ConstrainedBox(
                             constraints: const BoxConstraints(maxWidth: 460),
                             child: Card(
@@ -2198,214 +2272,314 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                       ),
                     ),
                   )
-                : ListView.separated(
-                    padding: const EdgeInsets.all(12),
-                    itemCount: peers.length,
-                    separatorBuilder: (_, __) => const Divider(height: 1),
-                    itemBuilder: (ctx, idx) {
-                      final peer = peers[idx];
-                      final shortPeerId = PeerBoltEngineService.formatShortPeerId(peer.peerIdHex);
-                      final hasDuplicateName = peers
-                              .where((p) => p.displayName.toLowerCase() == peer.displayName.toLowerCase())
-                              .length >
-                          1;
-                      final hasStagedShare = pendingShare != null &&
-                          (pendingShare.hasFiles || pendingShare.hasText);
-                      final peerSemanticLabel =
-                          '${peer.displayName}, ${peer.isTrusted ? l10n.peerTrustedBadge : l10n.peerNearbyLabel}, '
-                          '${peer.linkClass}${peer.addresses.isNotEmpty ? ", ${peer.addresses.first}" : ""}';
-                      final actionButtons = <Widget>[
-                        if (!peer.isTrusted)
-                          IconButton(
-                            icon: const Icon(Icons.verified_user_outlined),
-                            tooltip: l10n.actionPairDevice,
+                : LayoutBuilder(
+                    builder: (listCtx, listConstraints) {
+                      final hPad = pbResponsiveHorizontalPadding(
+                        listCtx,
+                        maxContentWidth: 1080,
+                        minPadding: 14,
+                        availableWidth: listConstraints.maxWidth,
+                      );
+                      final contentWidth = listConstraints.maxWidth - (hPad * 2);
+                      final useTwoColumns = contentWidth >= 740 &&
+                          MediaQuery.textScalerOf(listCtx).scale(14) < 20;
+                      final cs = Theme.of(listCtx).colorScheme;
+                      final pb = listCtx.pbColors;
+
+                      Widget buildPeerCard(FfiPeerInfo peer) {
+                        final shortPeerId = PeerBoltEngineService.formatShortPeerId(peer.peerIdHex);
+                        final hasDuplicateName = peers
+                                .where((p) => p.displayName.toLowerCase() == peer.displayName.toLowerCase())
+                                .length >
+                            1;
+                        final hasStagedShare = pendingShare != null &&
+                            (pendingShare.hasFiles || pendingShare.hasText);
+                        final peerSemanticLabel =
+                            '${peer.displayName}, ${peer.isTrusted ? l10n.peerTrustedBadge : l10n.peerNearbyLabel}, '
+                            '${peer.linkClass}${peer.addresses.isNotEmpty ? ", ${peer.addresses.first}" : ""}';
+                        final isPhone = peer.deviceClass == 'phone';
+
+                        final actionButtons = <Widget>[
+                          if (!peer.isTrusted)
+                            IconButton.outlined(
+                              icon: const Icon(Icons.verified_user_outlined, size: 18),
+                              tooltip: l10n.actionPairDevice,
+                              visualDensity: VisualDensity.compact,
+                              onPressed: peer.addresses.isEmpty
+                                  ? null
+                                  : () async {
+                                      try {
+                                        final session = await ref
+                                            .read(engineServiceProvider)
+                                            .pairPeer(targetAddrs: peer.addresses);
+                                        if (!context.mounted) return;
+                                        ScaffoldMessenger.of(context).showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              context.l10n.nearbyPairingWithPeer(peer.displayName, session),
+                                            ),
+                                          ),
+                                        );
+                                      } catch (e) {
+                                        if (!context.mounted) return;
+                                        ScaffoldMessenger.of(context).showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              context.l10n.nearbyPairingFailed(
+                                                formatUserFacingError(e, l10n: context.l10n),
+                                              ),
+                                            ),
+                                            backgroundColor: Colors.red,
+                                          ),
+                                        );
+                                      }
+                                    },
+                            ),
+                          IconButton.outlined(
+                            icon: const Icon(Icons.speed_outlined, size: 18),
+                            tooltip: l10n.actionTestLinkSpeed,
+                            visualDensity: VisualDensity.compact,
                             onPressed: peer.addresses.isEmpty
                                 ? null
-                                : () async {
-                                    try {
-                                      final session = await ref
-                                          .read(engineServiceProvider)
-                                          .pairPeer(targetAddrs: peer.addresses);
-                                      if (!context.mounted) return;
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        SnackBar(
-                                          content: Text(
-                                            context.l10n.nearbyPairingWithPeer(peer.displayName, session),
-                                          ),
-                                        ),
-                                      );
-                                    } catch (e) {
-                                      if (!context.mounted) return;
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        SnackBar(
-                                          content: Text(context.l10n.nearbyPairingFailed(formatUserFacingError(e, l10n: context.l10n))),
-                                          backgroundColor: Colors.red,
-                                        ),
-                                      );
-                                    }
-                                  },
+                                : () => _runLinkSpeedTest(peer),
                           ),
-                        IconButton(
-                          icon: const Icon(Icons.speed_outlined),
-                          tooltip: l10n.actionTestLinkSpeed,
-                          onPressed: peer.addresses.isEmpty
-                              ? null
-                              : () => _runLinkSpeedTest(peer),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.drive_folder_upload_outlined),
-                          tooltip: l10n.actionSendFolder,
-                          onPressed: () => _pickAndSendFolder(targetAddrs: peer.addresses),
-                        ),
-                        ElevatedButton.icon(
-                          icon: const Icon(Icons.send, size: 16),
-                          label: Text(l10n.actionSend),
-                          onPressed: () => _pickAndSendFiles(targetAddrs: peer.addresses),
-                        ),
-                      ];
+                          IconButton.outlined(
+                            icon: const Icon(Icons.drive_folder_upload_outlined, size: 18),
+                            tooltip: l10n.actionSendFolder,
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () => _pickAndSendFolder(targetAddrs: peer.addresses),
+                          ),
+                          FilledButton.icon(
+                            icon: const Icon(Icons.send_rounded, size: 16),
+                            label: Text(l10n.actionSend),
+                            onPressed: () => _pickAndSendFiles(targetAddrs: peer.addresses),
+                          ),
+                        ];
 
-                      final peerDetails = Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Wrap(
-                              spacing: 6,
-                              runSpacing: 4,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                Text(
-                                  peer.displayName,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 15,
-                                  ),
-                                  overflow: TextOverflow.ellipsis,
+                        final avatar = ExcludeSemantics(
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              Container(
+                                width: 46,
+                                height: 46,
+                                decoration: BoxDecoration(
+                                  color: peer.isTrusted
+                                      ? cs.primaryContainer
+                                      : cs.surfaceContainerHigh,
+                                  borderRadius: BorderRadius.circular(13),
                                 ),
-                                if (hasDuplicateName && shortPeerId.isNotEmpty)
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                                    decoration: BoxDecoration(
-                                      color: Colors.blueGrey.withValues(alpha: 0.16),
-                                      borderRadius: BorderRadius.circular(5),
-                                    ),
-                                    child: Text(
-                                      '#$shortPeerId',
-                                      style: const TextStyle(
-                                        fontFamily: 'monospace',
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
+                                child: Icon(
+                                  isPhone ? Icons.smartphone_rounded : Icons.laptop_mac_rounded,
+                                  size: 23,
+                                  color: peer.isTrusted ? cs.primary : cs.onSurfaceVariant,
+                                ),
+                              ),
+                              Positioned(
+                                right: -2,
+                                bottom: -2,
+                                child: Container(
+                                  width: 12,
+                                  height: 12,
+                                  decoration: BoxDecoration(
+                                    color: pb.success,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(color: pb.cardSurface, width: 2),
                                   ),
-                                if (peer.isTrusted)
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                                    decoration: BoxDecoration(
-                                      color: Colors.green.withValues(alpha: 0.14),
-                                      borderRadius: BorderRadius.circular(6),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Icon(Icons.verified_user_rounded, size: 11, color: Colors.green),
-                                        const SizedBox(width: 3),
-                                        Text(
-                                          l10n.peerTrustedBadge,
-                                          style: const TextStyle(
-                                            fontSize: 10,
-                                            fontWeight: FontWeight.w700,
-                                            color: Colors.green,
-                                          ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+
+                        final peerDetails = Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text(
+                                    peer.displayName,
+                                    style: Theme.of(listCtx).textTheme.titleSmall?.copyWith(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 15,
                                         ),
-                                      ],
-                                    ),
-                                  ),
-                              ],
-                            ),
-                            const SizedBox(height: 4),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 4,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                _buildLinkBadge(peer.linkClass),
-                                if (shortPeerId.isNotEmpty)
-                                  Text(
-                                    'ID $shortPeerId',
-                                    style: const TextStyle(
-                                      fontFamily: 'monospace',
-                                      fontSize: 11,
-                                      color: Colors.grey,
-                                    ),
-                                  ),
-                                if (peer.addresses.isNotEmpty)
-                                  Text(
-                                    peer.addresses.first,
-                                    style: const TextStyle(fontSize: 12, color: Colors.grey),
                                     overflow: TextOverflow.ellipsis,
                                   ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      );
-
-                      return Semantics(
-                        key: ValueKey(peer.peerIdHex),
-                        container: true,
-                        label: peerSemanticLabel,
-                        child: InkWell(
-                          onTap: hasStagedShare
-                              ? () => _pickAndSendFiles(targetAddrs: peer.addresses)
-                              : null,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                            child: LayoutBuilder(
-                              builder: (tileCtx, tileConstraints) {
-                                final stackActions = tileConstraints.maxWidth < 460 ||
-                                    MediaQuery.textScalerOf(tileCtx).scale(14) >= 20;
-                                final header = Row(
-                                  children: [
-                                    ExcludeSemantics(
-                                      child: CircleAvatar(
-                                        child: Icon(
-                                          peer.deviceClass == 'phone'
-                                              ? Icons.phone_android
-                                              : Icons.computer,
+                                  if (hasDuplicateName && shortPeerId.isNotEmpty)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                                      decoration: BoxDecoration(
+                                        color: cs.surfaceContainerHigh,
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Text(
+                                        '#$shortPeerId',
+                                        style: TextStyle(
+                                          fontFamily: 'monospace',
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w700,
+                                          color: cs.onSurfaceVariant,
                                         ),
                                       ),
                                     ),
-                                    const SizedBox(width: 12),
-                                    peerDetails,
-                                    if (!stackActions) ...[
-                                      const SizedBox(width: 8),
-                                      Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: actionButtons,
+                                  if (peer.isTrusted)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: pb.successSoft,
+                                        borderRadius: BorderRadius.circular(7),
                                       ),
-                                    ],
-                                  ],
-                                );
-                                if (!stackActions) return header;
-                                return Column(
-                                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                                  children: [
-                                    header,
-                                    const SizedBox(height: 8),
-                                    Wrap(
-                                      alignment: WrapAlignment.end,
-                                      crossAxisAlignment: WrapCrossAlignment.center,
-                                      spacing: 4,
-                                      runSpacing: 6,
-                                      children: actionButtons,
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(Icons.verified_user_rounded, size: 11, color: pb.success),
+                                          const SizedBox(width: 3),
+                                          Text(
+                                            l10n.peerTrustedBadge,
+                                            style: TextStyle(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: pb.success,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
                                     ),
-                                  ],
-                                );
-                              },
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 5,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  _buildLinkBadge(peer.linkClass),
+                                  if (shortPeerId.isNotEmpty)
+                                    Text(
+                                      'ID $shortPeerId',
+                                      style: TextStyle(
+                                        fontFamily: 'monospace',
+                                        fontSize: 11,
+                                        color: cs.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  if (peer.addresses.isNotEmpty)
+                                    Text(
+                                      peer.addresses.first,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: cs.onSurfaceVariant,
+                                      ),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        );
+
+                        return Semantics(
+                          key: ValueKey(peer.peerIdHex),
+                          container: true,
+                          label: peerSemanticLabel,
+                          child: Card(
+                            margin: EdgeInsets.zero,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                              side: BorderSide(
+                                color: hasStagedShare ? cs.primary : pb.borderSubtle,
+                                width: hasStagedShare ? 1.5 : 1,
+                              ),
+                            ),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(16),
+                              onTap: hasStagedShare
+                                  ? () => _pickAndSendFiles(targetAddrs: peer.addresses)
+                                  : null,
+                              child: Padding(
+                                padding: const EdgeInsets.all(14),
+                                child: LayoutBuilder(
+                                  builder: (tileCtx, tileConstraints) {
+                                    final stackActions = useTwoColumns ||
+                                        tileConstraints.maxWidth < 500 ||
+                                        MediaQuery.textScalerOf(tileCtx).scale(14) >= 20;
+                                    final header = Row(
+                                      crossAxisAlignment: CrossAxisAlignment.center,
+                                      children: [
+                                        avatar,
+                                        const SizedBox(width: 12),
+                                        peerDetails,
+                                        if (!stackActions) ...[
+                                          const SizedBox(width: 10),
+                                          Wrap(
+                                            spacing: 6,
+                                            crossAxisAlignment: WrapCrossAlignment.center,
+                                            children: actionButtons,
+                                          ),
+                                        ],
+                                      ],
+                                    );
+                                    if (!stackActions) return header;
+                                    return Column(
+                                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        header,
+                                        const SizedBox(height: 12),
+                                        Divider(height: 1, color: pb.borderSubtle),
+                                        const SizedBox(height: 10),
+                                        Wrap(
+                                          alignment: WrapAlignment.end,
+                                          crossAxisAlignment: WrapCrossAlignment.center,
+                                          spacing: 6,
+                                          runSpacing: 6,
+                                          children: actionButtons,
+                                        ),
+                                      ],
+                                    );
+                                  },
+                                ),
+                              ),
                             ),
                           ),
-                        ),
+                        );
+                      }
+
+                      if (useTwoColumns) {
+                        final rowCount = (peers.length + 1) ~/ 2;
+                        return ListView.separated(
+                          padding: EdgeInsets.fromLTRB(hPad, 8, hPad, 16),
+                          itemCount: rowCount,
+                          separatorBuilder: (_, __) => const SizedBox(height: 12),
+                          itemBuilder: (_, rowIdx) {
+                            final leftIdx = rowIdx * 2;
+                            final rightIdx = leftIdx + 1;
+                            return Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(child: buildPeerCard(peers[leftIdx])),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: rightIdx < peers.length
+                                      ? buildPeerCard(peers[rightIdx])
+                                      : const SizedBox.shrink(),
+                                ),
+                              ],
+                            );
+                          },
+                        );
+                      }
+
+                      return ListView.separated(
+                        padding: EdgeInsets.fromLTRB(hPad, 8, hPad, 16),
+                        itemCount: peers.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 10),
+                        itemBuilder: (_, idx) => buildPeerCard(peers[idx]),
                       );
                     },
                   ),

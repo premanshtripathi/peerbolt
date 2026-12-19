@@ -592,5 +592,9 @@
   "errUnknownWireTitle": "असमर्थित त्रुटि (0x{hex})",
   "errUnknownWireBody": "दूसरे डिवाइस ने एक नया त्रुटि कोड (0x{hex}) भेजा है। यदि यह समस्या बनी रहे तो ऐप अपडेट करें।",
   "errGenericTitle": "ट्रांसफर विफल",
-  "errGenericBody": "ट्रांसफर के दौरान कुछ गलत हो गया। जांचें कि दोनों डिवाइस जुड़े हुए हैं और फिर प्रयास करें।"
+  "errGenericBody": "ट्रांसफर के दौरान कुछ गलत हो गया। जांचें कि दोनों डिवाइस जुड़े हुए हैं और फिर प्रयास करें।",
+  "settingsAppearanceTitle": "थीम और रूप",
+  "settingsAppearanceSystem": "सिस्टम डिफ़ॉल्ट",
+  "settingsAppearanceLight": "लाइट",
+  "settingsAppearanceDark": "डार्क"
 }

@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../../bridge_generated/models.dart';
+import '../../core/app_theme.dart';
 import '../../core/brand_config.dart';
 import '../../l10n/l10n.dart';
 import '../onboarding/onboarding_wizard_screen.dart';
@@ -575,12 +576,13 @@ class _SettingsDiagnosticsScreenState
     final isCustomDir = settings.defaultDownloadDir.isNotEmpty &&
         settings.downloadDir != settings.defaultDownloadDir;
 
+    final hPad = pbResponsiveHorizontalPadding(context, maxContentWidth: 860, minPadding: 16);
     return Scaffold(
       appBar: AppBar(
         title: Text(context.l10n.settingsTitle),
       ),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 16),
         children: [
           // Device Identity & Receive Storage
           Text(
@@ -960,6 +962,48 @@ class _SettingsDiagnosticsScreenState
                         ),
               );
             },
+          ),
+          Card(
+            child: ListTile(
+              leading: Icon(
+                Icons.contrast_rounded,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              title: Text(context.l10n.settingsAppearanceTitle),
+              subtitle: Text(
+                switch (settings.themeMode) {
+                  'light' => context.l10n.settingsAppearanceLight,
+                  'dark' => context.l10n.settingsAppearanceDark,
+                  _ => context.l10n.settingsAppearanceSystem,
+                },
+                style: const TextStyle(fontSize: 12),
+              ),
+              trailing: DropdownButton<String>(
+                value: const {'system', 'light', 'dark'}.contains(settings.themeMode)
+                    ? settings.themeMode
+                    : 'system',
+                underline: const SizedBox.shrink(),
+                items: [
+                  DropdownMenuItem(
+                    value: 'system',
+                    child: Text(context.l10n.settingsAppearanceSystem),
+                  ),
+                  DropdownMenuItem(
+                    value: 'light',
+                    child: Text(context.l10n.settingsAppearanceLight),
+                  ),
+                  DropdownMenuItem(
+                    value: 'dark',
+                    child: Text(context.l10n.settingsAppearanceDark),
+                  ),
+                ],
+                onChanged: (val) {
+                  if (val != null) {
+                    ref.read(appSettingsProvider.notifier).update(themeMode: val);
+                  }
+                },
+              ),
+            ),
           ),
           Card(
             child: ListTile(

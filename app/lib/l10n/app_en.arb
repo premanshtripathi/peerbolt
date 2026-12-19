@@ -1631,5 +1631,9 @@
     }
   },
   "errGenericTitle": "Transfer Failed",
-  "errGenericBody": "Something went wrong during the transfer. Check that both devices are connected and try again."
+  "errGenericBody": "Something went wrong during the transfer. Check that both devices are connected and try again.",
+  "settingsAppearanceTitle": "Appearance",
+  "settingsAppearanceSystem": "System Default",
+  "settingsAppearanceLight": "Light",
+  "settingsAppearanceDark": "Dark"
 }

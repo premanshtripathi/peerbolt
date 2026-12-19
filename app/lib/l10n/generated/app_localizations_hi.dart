@@ -2237,4 +2237,16 @@ class AppLocalizationsHi extends AppLocalizations {
   @override
   String get errGenericBody =>
       'ट्रांसफर के दौरान कुछ गलत हो गया। जांचें कि दोनों डिवाइस जुड़े हुए हैं और फिर प्रयास करें।';
+
+  @override
+  String get settingsAppearanceTitle => 'थीम और रूप';
+
+  @override
+  String get settingsAppearanceSystem => 'सिस्टम डिफ़ॉल्ट';
+
+  @override
+  String get settingsAppearanceLight => 'लाइट';
+
+  @override
+  String get settingsAppearanceDark => 'डार्क';
 }

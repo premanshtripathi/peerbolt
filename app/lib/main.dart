@@ -141,6 +141,7 @@ class _PeerBoltAppState extends ConsumerState<PeerBoltApp>
   @override
   Widget build(BuildContext context) {
     final localeCode = ref.watch(appSettingsProvider.select((s) => s.localeCode));
+    final themeModeCode = ref.watch(appSettingsProvider.select((s) => s.themeMode));
     final startupError = ref.watch(engineStartupErrorProvider);
     return MaterialApp(
       title: BrandConfig.appName,
@@ -150,6 +151,7 @@ class _PeerBoltAppState extends ConsumerState<PeerBoltApp>
       supportedLocales: AppLocalizations.supportedLocales,
       theme: _buildAppTheme(Brightness.light),
       darkTheme: _buildAppTheme(Brightness.dark),
+      themeMode: resolveAppThemeMode(themeModeCode),
       home: startupError != null
           ? EngineStartupErrorScreen(
               errorMessage: startupError,

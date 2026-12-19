@@ -375,6 +375,35 @@ ThemeData buildPeerBoltTheme(Brightness brightness) {
   );
 }
 
+/// Resolves persisted `themeMode` preference (`system` | `light` | `dark`).
+ThemeMode resolveAppThemeMode(String code) {
+  switch (code.trim().toLowerCase()) {
+    case 'light':
+      return ThemeMode.light;
+    case 'dark':
+      return ThemeMode.dark;
+    default:
+      return ThemeMode.system;
+  }
+}
+
+/// Computes horizontal content padding that keeps wide desktop screens readable
+/// without moving scrollbars inward or constraining mobile layouts.
+double pbResponsiveHorizontalPadding(
+  BuildContext context, {
+  double maxContentWidth = 960,
+  double minPadding = 16,
+  double? availableWidth,
+}) {
+  final width = availableWidth ?? () {
+    final screenW = MediaQuery.sizeOf(context).width;
+    final railW = screenW >= 1120 ? 216.0 : (screenW >= 840 ? 76.0 : 0.0);
+    return screenW - railW;
+  }();
+  final side = (width - maxContentWidth) / 2.0;
+  return side > minPadding ? side : minPadding;
+}
+
 /// Resolution-independent PeerBolt emblem matching `assets/brand/peerbolt_icon.svg`.
 class PeerBoltBrandMark extends StatelessWidget {
   final double size;

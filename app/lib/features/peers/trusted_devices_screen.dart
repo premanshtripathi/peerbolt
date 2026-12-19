@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/l10n.dart';
 import '../../bridge_generated/models.dart';
+import '../../core/app_theme.dart';
 import '../../core/engine_controller.dart';
 import '../../core/speed_units.dart';
 
@@ -83,16 +84,18 @@ class _TrustedDevicesScreenState extends ConsumerState<TrustedDevicesScreen> {
     });
   }
 
-  Color _levelColor(FfiTrustLevel level) {
+  Color _levelColor(BuildContext context, FfiTrustLevel level) {
+    final cs = Theme.of(context).colorScheme;
+    final pb = context.pbColors;
     switch (level) {
       case FfiTrustLevel.trusted:
-        return Colors.green;
+        return pb.success;
       case FfiTrustLevel.verified:
-        return Colors.blue;
+        return cs.primary;
       case FfiTrustLevel.blocked:
-        return Colors.red;
+        return cs.error;
       case FfiTrustLevel.unknown:
-        return Colors.grey;
+        return cs.onSurfaceVariant;
     }
   }
 
@@ -139,6 +142,14 @@ class _TrustedDevicesScreenState extends ConsumerState<TrustedDevicesScreen> {
     final speedUnit = ref.watch(appSettingsProvider.select((s) => s.speedUnit));
     final trustedPeers = ref.watch(trustedPeersProvider);
 
+    final cs = Theme.of(context).colorScheme;
+    final pb = context.pbColors;
+    final hPad = pbResponsiveHorizontalPadding(
+      context,
+      maxContentWidth: 900,
+      minPadding: 14,
+    );
+
     return Scaffold(
       appBar: AppBar(
         title: Text(context.l10n.trustedTitle),
@@ -152,24 +163,42 @@ class _TrustedDevicesScreenState extends ConsumerState<TrustedDevicesScreen> {
       ),
       body: trustedPeers.isEmpty
           ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24.0),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.verified_user_outlined, size: 48, color: Colors.grey),
-                    const SizedBox(height: 12),
-                    Text(
-                      context.l10n.trustedEmptyTitle,
-                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      context.l10n.trustedEmptyBody,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.grey, fontSize: 13),
-                    ),
-                  ],
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: Padding(
+                  padding: const EdgeInsets.all(24.0),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 64,
+                        height: 64,
+                        decoration: BoxDecoration(
+                          color: cs.primaryContainer,
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                        child: Icon(
+                          Icons.verified_user_outlined,
+                          size: 32,
+                          color: cs.primary,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        context.l10n.trustedEmptyTitle,
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        context.l10n.trustedEmptyBody,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             )
@@ -177,18 +206,16 @@ class _TrustedDevicesScreenState extends ConsumerState<TrustedDevicesScreen> {
               children: [
                 Container(
                   width: double.infinity,
-                  margin: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+                  margin: EdgeInsets.fromLTRB(hPad, 12, hPad, 6),
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                   decoration: BoxDecoration(
-                    color: Theme.of(context)
-                        .colorScheme
-                        .surfaceContainerHighest
-                        .withValues(alpha: 0.45),
+                    color: pb.successSoft,
                     borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: pb.success.withValues(alpha: 0.28)),
                   ),
                   child: Row(
                     children: [
-                      const Icon(Icons.shield_outlined, size: 18, color: Colors.green),
+                      Icon(Icons.shield_outlined, size: 18, color: pb.success),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
@@ -201,12 +228,12 @@ class _TrustedDevicesScreenState extends ConsumerState<TrustedDevicesScreen> {
                 ),
                 Expanded(
                   child: ListView.separated(
-                    padding: const EdgeInsets.all(12),
+                    padding: EdgeInsets.fromLTRB(hPad, 6, hPad, 16),
                     itemCount: trustedPeers.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 8),
+                    separatorBuilder: (_, __) => const SizedBox(height: 10),
                     itemBuilder: (context, index) {
                       final peer = trustedPeers[index];
-                      final color = _levelColor(peer.trustLevel);
+                      final color = _levelColor(context, peer.trustLevel);
                       final isTrusted = peer.trustLevel == FfiTrustLevel.trusted;
                       final isBlocked = peer.trustLevel == FfiTrustLevel.blocked;
                       final lastSeenDate = DateTime.fromMillisecondsSinceEpoch(
@@ -221,7 +248,7 @@ class _TrustedDevicesScreenState extends ConsumerState<TrustedDevicesScreen> {
                       );
 
                       return Card(
-                        elevation: 1.5,
+                        margin: EdgeInsets.zero,
                         child: Padding(
                           padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
                           child: Column(

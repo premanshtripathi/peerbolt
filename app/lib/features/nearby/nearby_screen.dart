@@ -1820,7 +1820,12 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
               (_windowsFirewallStatus == WindowsFirewallStatus.missing ||
                   _windowsFirewallStatus == WindowsFirewallStatus.blocked))
             Card(
-              margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+              margin: EdgeInsets.fromLTRB(
+                pbResponsiveHorizontalPadding(context, maxContentWidth: 1080, minPadding: 14),
+                12,
+                pbResponsiveHorizontalPadding(context, maxContentWidth: 1080, minPadding: 14),
+                0,
+              ),
               color: Theme.of(context).colorScheme.errorContainer,
               child: Padding(
                 padding: const EdgeInsets.all(12),
@@ -1903,7 +1908,12 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
           // Staged Share Sheet / Deep-Link Banner (#30)
           if (pendingShare != null && !pendingShare.isEmpty)
             Card(
-              margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+              margin: EdgeInsets.fromLTRB(
+                pbResponsiveHorizontalPadding(context, maxContentWidth: 1080, minPadding: 14),
+                12,
+                pbResponsiveHorizontalPadding(context, maxContentWidth: 1080, minPadding: 14),
+                0,
+              ),
               color: Theme.of(context).colorScheme.primaryContainer,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -2029,7 +2039,12 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
 
           if (_visibility == FfiVisibilityMode.hidden)
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+              padding: EdgeInsets.fromLTRB(
+                pbResponsiveHorizontalPadding(context, maxContentWidth: 1080, minPadding: 14),
+                4,
+                pbResponsiveHorizontalPadding(context, maxContentWidth: 1080, minPadding: 14),
+                0,
+              ),
               child: Material(
                 color: Theme.of(context)
                     .colorScheme
@@ -2040,12 +2055,19 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
                   child: Row(
                     children: [
-                      const Icon(Icons.visibility_off_rounded, size: 15, color: Colors.grey),
+                      Icon(
+                        Icons.visibility_off_rounded,
+                        size: 15,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
                           context.l10n.nearbyHiddenBanner,
-                          style: const TextStyle(fontSize: 11.5, color: Colors.grey),
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: Theme.of(context).colorScheme.onSurfaceVariant,
+                          ),
                         ),
                       ),
                     ],
@@ -2056,7 +2078,12 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
 
           if (mutedPeers.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+              padding: EdgeInsets.fromLTRB(
+                pbResponsiveHorizontalPadding(context, maxContentWidth: 1080, minPadding: 14),
+                4,
+                pbResponsiveHorizontalPadding(context, maxContentWidth: 1080, minPadding: 14),
+                0,
+              ),
               child: Material(
                 color: Theme.of(context).colorScheme.surfaceContainerHighest,
                 borderRadius: BorderRadius.circular(10),

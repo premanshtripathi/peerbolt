@@ -9,6 +9,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../bridge_generated/models.dart';
+import '../../core/app_theme.dart';
 import '../../core/engine_controller.dart';
 import '../../l10n/l10n.dart';
 import '../../native_channels/platform_channels.dart';
@@ -184,65 +185,87 @@ class _PartialTransfersScreenState
 
     final totalAllocated =
         partials.fold<int>(0, (sum, item) => sum + item.bytesTotal);
+    final cs = Theme.of(context).colorScheme;
+    final pb = context.pbColors;
+    final hPad = pbResponsiveHorizontalPadding(
+      context,
+      maxContentWidth: 960,
+      minPadding: 14,
+    );
 
     final content = Column(
         children: [
           // Allocated Space Summary Banner
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
+            padding: EdgeInsets.fromLTRB(hPad, 12, hPad, 6),
             child: Card(
-              color: totalAllocated > 0
-                  ? Colors.orange.withValues(alpha: 0.12)
-                  : Colors.green.withValues(alpha: 0.10),
+              margin: EdgeInsets.zero,
+              color: totalAllocated > 0 ? pb.warningSoft : pb.successSoft,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+                side: BorderSide(
+                  color: (totalAllocated > 0 ? pb.warning : pb.success)
+                      .withValues(alpha: 0.3),
+                ),
+              ),
               child: Padding(
                 padding: const EdgeInsets.all(14.0),
-                child: Row(
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 12,
+                  runSpacing: 10,
                   children: [
-                    Icon(
-                      totalAllocated > 0
-                          ? Icons.storage_rounded
-                          : Icons.check_circle_outline,
-                      color: totalAllocated > 0 ? Colors.orange.shade800 : Colors.green,
-                      size: 28,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            totalAllocated > 0
-                                ? context.l10n.partialsReservedOnDisk(formatStorageBytes(totalAllocated, unit: speedUnit))
-                                : context.l10n.partialsNoReservedSpace,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 15,
-                            ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          totalAllocated > 0
+                              ? Icons.storage_rounded
+                              : Icons.check_circle_outline,
+                          color: totalAllocated > 0 ? pb.warning : pb.success,
+                          size: 26,
+                        ),
+                        const SizedBox(width: 12),
+                        Flexible(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                totalAllocated > 0
+                                    ? context.l10n.partialsReservedOnDisk(
+                                        formatStorageBytes(totalAllocated, unit: speedUnit),
+                                      )
+                                    : context.l10n.partialsNoReservedSpace,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 15,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                totalAllocated > 0
+                                    ? context.l10n.partialsIncompleteCountHint(partials.length)
+                                    : context.l10n.partialsAllSpaceClean,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: cs.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
                           ),
-                          const SizedBox(height: 2),
-                          Text(
-                            totalAllocated > 0
-                                ? context.l10n.partialsIncompleteCountHint(partials.length)
-                                : context.l10n.partialsAllSpaceClean,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: Theme.of(context).colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
-                    if (partials.isNotEmpty) ...[
-                      const SizedBox(width: 8),
+                    if (partials.isNotEmpty)
                       FilledButton.tonal(
                         style: FilledButton.styleFrom(
-                          foregroundColor: Colors.red.shade700,
+                          foregroundColor: cs.error,
                         ),
                         onPressed: () =>
                             _confirmCleanAll(totalAllocated, partials.length),
                         child: Text(context.l10n.partialsCleanAll),
                       ),
-                    ],
                   ],
                 ),
               ),
@@ -251,7 +274,7 @@ class _PartialTransfersScreenState
 
           // Active folder bar
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 6),
             child: Row(
               children: [
                 Expanded(
@@ -271,7 +294,7 @@ class _PartialTransfersScreenState
                   tooltip: context.l10n.partialsBrowseFolder,
                   onPressed: _pickFolderToScan,
                 ),
-                ElevatedButton(
+                FilledButton.tonal(
                   onPressed: () {
                     ref
                         .read(partialTransfersProvider.notifier)
@@ -288,11 +311,11 @@ class _PartialTransfersScreenState
             child: partials.isEmpty
                 ? Center(
                     child: Padding(
-                      padding: const EdgeInsets.all(24.0),
+                      padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 24),
                       child: Text(
                         context.l10n.partialsEmptyFolder,
                         textAlign: TextAlign.center,
-                        style: const TextStyle(color: Colors.grey),
+                        style: TextStyle(color: cs.onSurfaceVariant),
                       ),
                     ),
                   )
@@ -302,7 +325,7 @@ class _PartialTransfersScreenState
                       final showHeaders =
                           groups.length > 1 || (groups.length == 1 && !groups.first.isRoot);
                       return ListView.builder(
-                        padding: const EdgeInsets.all(12),
+                        padding: EdgeInsets.fromLTRB(hPad, 8, hPad, 16),
                         itemCount: groups.length,
                         itemBuilder: (ctx, gIdx) {
                           final group = groups[gIdx];

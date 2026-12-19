@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/l10n.dart';
+import '../../core/app_theme.dart';
 import '../../core/engine_controller.dart';
 import '../../native_channels/platform_channels.dart';
 import 'partial_transfers_screen.dart';
@@ -131,6 +132,7 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      constraints: const BoxConstraints(maxWidth: 640),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -245,6 +247,7 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      constraints: const BoxConstraints(maxWidth: 640),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -532,11 +535,53 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
     final selectedRecords =
         history.where((r) => _selectedIds.contains(r.id)).toList();
 
+    final cs = Theme.of(context).colorScheme;
+    final pb = context.pbColors;
+    final hPad = pbResponsiveHorizontalPadding(
+      context,
+      maxContentWidth: 960,
+      minPadding: 14,
+    );
+
+    final historyActions = <Widget>[
+      TextButton.icon(
+        icon: const Icon(Icons.checklist_rounded, size: 18),
+        label: Text(context.l10n.activitySelectAction),
+        onPressed: () => setState(() => _selectionMode = true),
+      ),
+      TextButton(
+        onPressed: () async {
+          final ok = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: Text(ctx.l10n.activityClearHistoryTitle),
+              content: Text(ctx.l10n.activityClearHistoryBody),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: Text(ctx.l10n.actionCancel),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: Text(ctx.l10n.activityClearLog),
+                ),
+              ],
+            ),
+          );
+          if (ok == true) {
+            await ref.read(transferHistoryProvider.notifier).clearAll();
+          }
+        },
+        child: Text(context.l10n.activityClearAction),
+      ),
+    ];
+
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
+          padding: EdgeInsets.fromLTRB(hPad, 12, hPad, 6),
           child: Card(
+            margin: EdgeInsets.zero,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               child: _selectionMode
@@ -579,64 +624,61 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                         ),
                       ],
                     )
-                  : Row(
-                      children: [
-                        const Icon(Icons.speed_rounded, color: Colors.blue),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                context.l10n.activityCompletedTotal(
-                                  completedCount,
-                                  formatTransferBytes(totalBytes, unit: speedUnit),
-                                ),
-                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                  : LayoutBuilder(
+                      builder: (hdrCtx, hdrConstraints) {
+                        final stackHdr = hdrConstraints.maxWidth < 460 ||
+                            MediaQuery.textScalerOf(hdrCtx).scale(14) >= 20;
+                        final summaryRow = Row(
+                          children: [
+                            Container(
+                              width: 38,
+                              height: 38,
+                              decoration: BoxDecoration(
+                                color: cs.primaryContainer,
+                                borderRadius: BorderRadius.circular(11),
                               ),
-                              Text(
-                                context.l10n.activityRecordedTransfers(history.length),
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                                ),
+                              child: Icon(Icons.speed_rounded, color: cs.primary, size: 20),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    context.l10n.activityCompletedTotal(
+                                      completedCount,
+                                      formatTransferBytes(totalBytes, unit: speedUnit),
+                                    ),
+                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                                  ),
+                                  Text(
+                                    context.l10n.activityRecordedTransfers(history.length),
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: cs.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ],
-                          ),
-                        ),
-                        if (history.isNotEmpty) ...[
-                          TextButton.icon(
-                            icon: const Icon(Icons.checklist_rounded, size: 18),
-                            label: Text(context.l10n.activitySelectAction),
-                            onPressed: () => setState(() => _selectionMode = true),
-                          ),
-                          TextButton(
-                            onPressed: () async {
-                              final ok = await showDialog<bool>(
-                                context: context,
-                                builder: (ctx) => AlertDialog(
-                                  title: Text(ctx.l10n.activityClearHistoryTitle),
-                                  content: Text(ctx.l10n.activityClearHistoryBody),
-                                  actions: [
-                                    TextButton(
-                                      onPressed: () => Navigator.pop(ctx, false),
-                                      child: Text(ctx.l10n.actionCancel),
-                                    ),
-                                    FilledButton(
-                                      onPressed: () => Navigator.pop(ctx, true),
-                                      child: Text(ctx.l10n.activityClearLog),
-                                    ),
-                                  ],
-                                ),
-                              );
-                              if (ok == true) {
-                                await ref.read(transferHistoryProvider.notifier).clearAll();
-                              }
-                            },
-                            child: Text(context.l10n.activityClearAction),
-                          ),
-                        ],
-                      ],
+                            ),
+                            if (!stackHdr && history.isNotEmpty) ...historyActions,
+                          ],
+                        );
+                        if (!stackHdr || history.isEmpty) return summaryRow;
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            summaryRow,
+                            const SizedBox(height: 6),
+                            Wrap(
+                              alignment: WrapAlignment.end,
+                              spacing: 4,
+                              runSpacing: 4,
+                              children: historyActions,
+                            ),
+                          ],
+                        );
+                      },
                     ),
             ),
           ),
@@ -645,16 +687,31 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
           child: history.isEmpty
               ? Center(
                   child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text(
-                      context.l10n.activityHistoryEmpty,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.grey),
+                    padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 56,
+                          height: 56,
+                          decoration: BoxDecoration(
+                            color: cs.surfaceContainerHigh,
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Icon(Icons.history_rounded, size: 28, color: cs.onSurfaceVariant),
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          context.l10n.activityHistoryEmpty,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: cs.onSurfaceVariant),
+                        ),
+                      ],
                     ),
                   ),
                 )
               : ListView.separated(
-                  padding: const EdgeInsets.all(12),
+                  padding: EdgeInsets.fromLTRB(hPad, 6, hPad, 16),
                   itemCount: history.length,
                   separatorBuilder: (_, __) => const Divider(height: 1),
                   itemBuilder: (ctx, idx) {
@@ -663,12 +720,12 @@ class _TransferHistoryTabState extends ConsumerState<_TransferHistoryTab> {
                     final isSelected = _selectedIds.contains(rec.id);
                     final (Color statusColor, IconData statusIcon) = switch (rec.status) {
                       TransferStatus.completed => (
-                          Colors.green,
+                          pb.success,
                           isSent ? Icons.upload_rounded : Icons.download_rounded
                         ),
-                      TransferStatus.paused => (Colors.orange, Icons.pause_circle_outline),
-                      TransferStatus.cancelled => (Colors.orange.shade800, Icons.cancel_outlined),
-                      TransferStatus.failed => (Colors.red, Icons.error_outline),
+                      TransferStatus.paused => (pb.warning, Icons.pause_circle_outline),
+                      TransferStatus.cancelled => (pb.warning, Icons.cancel_outlined),
+                      TransferStatus.failed => (cs.error, Icons.error_outline),
                     };
                     final metaLine = rec.metadataSummary;
 
@@ -1048,26 +1105,92 @@ class _ReceivedFilesTabState extends ConsumerState<_ReceivedFilesTab> {
 
     final totalSize = _entries.fold<int>(0, (sum, e) => sum + e.sizeBytes);
 
+    final cs = Theme.of(context).colorScheme;
+    final hPad = pbResponsiveHorizontalPadding(
+      context,
+      maxContentWidth: 960,
+      minPadding: 14,
+    );
+
+    Widget buildEntryCard(BuildContext ctx, _ReceivedEntry entry) {
+      return Card(
+        margin: EdgeInsets.zero,
+        child: ListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          leading: Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: entry.isDir ? cs.primaryContainer : cs.surfaceContainerHigh,
+              borderRadius: BorderRadius.circular(11),
+            ),
+            child: Icon(
+              _iconForFile(entry.name, entry.isDir),
+              color: entry.isDir ? cs.primary : cs.onSurfaceVariant,
+              size: 20,
+            ),
+          ),
+          title: Text(
+            entry.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+          ),
+          subtitle: Text(
+            '${entry.isDir ? context.l10n.activityFolderLabel : formatTransferBytes(entry.sizeBytes, unit: receivedSpeedUnit)} · '
+            '${formatRelativeTime(entry.modified)}',
+            style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+          ),
+          onTap: () async {
+            final opened = entry.isDir
+                ? await PeerBoltPlatformChannel.openFolder(entry.path)
+                : await PeerBoltPlatformChannel.openFile(entry.path);
+            if (!opened && ctx.mounted) {
+              ScaffoldMessenger.of(ctx).showSnackBar(
+                SnackBar(
+                  content: Text(context.l10n.activityNoAppToOpen),
+                ),
+              );
+            }
+          },
+          trailing: IconButton(
+            icon: Icon(Icons.delete_outline, color: cs.error),
+            tooltip: context.l10n.activityDeleteFileTooltip,
+            onPressed: () => _deleteEntry(entry),
+          ),
+        ),
+      );
+    }
+
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
+          padding: EdgeInsets.fromLTRB(hPad, 12, hPad, 6),
           child: Card(
+            margin: EdgeInsets.zero,
             child: Padding(
               padding: const EdgeInsets.all(12),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.folder_special_outlined, color: Colors.blue),
-                      const SizedBox(width: 8),
+                      Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: cs.primaryContainer,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Icon(Icons.folder_special_outlined, color: cs.primary, size: 20),
+                      ),
+                      const SizedBox(width: 10),
                       Expanded(
                         child: Text(
                           _loadedDir.isNotEmpty
                               ? PeerBoltEngineService.formatDisplayDownloadDir(_loadedDir)
                               : 'Receive folder',
-                          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
+                          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -1079,8 +1202,12 @@ class _ReceivedFilesTabState extends ConsumerState<_ReceivedFilesTab> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 6),
-                  Row(
+                  const SizedBox(height: 8),
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 8,
                     children: [
                       Text(
                         context.l10n.activityItemsWithSize(
@@ -1089,24 +1216,30 @@ class _ReceivedFilesTabState extends ConsumerState<_ReceivedFilesTab> {
                         ),
                         style: TextStyle(
                           fontSize: 12,
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                          color: cs.onSurfaceVariant,
                         ),
                       ),
-                      const Spacer(),
-                      if (Platform.isAndroid &&
-                          _entries.isNotEmpty &&
-                          !PeerBoltEngineService.isAndroidScopedStorageUri(_loadedDir))
-                        TextButton.icon(
-                          icon: const Icon(Icons.photo_library_outlined, size: 16),
-                          label: Text(context.l10n.activityScanGallery),
-                          onPressed: _rescanGallery,
-                        ),
-                      FilledButton.tonalIcon(
-                        icon: const Icon(Icons.open_in_new, size: 16),
-                        label: Text(context.l10n.activityOpenFolder),
-                        onPressed: _loadedDir.isEmpty
-                            ? null
-                            : () => PeerBoltPlatformChannel.openFolder(_loadedDir),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (Platform.isAndroid &&
+                              _entries.isNotEmpty &&
+                              !PeerBoltEngineService.isAndroidScopedStorageUri(_loadedDir))
+                            TextButton.icon(
+                              icon: const Icon(Icons.photo_library_outlined, size: 16),
+                              label: Text(context.l10n.activityScanGallery),
+                              onPressed: _rescanGallery,
+                            ),
+                          FilledButton.tonalIcon(
+                            icon: const Icon(Icons.open_in_new, size: 16),
+                            label: Text(context.l10n.activityOpenFolder),
+                            onPressed: _loadedDir.isEmpty
+                                ? null
+                                : () => PeerBoltPlatformChannel.openFolder(_loadedDir),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -1121,56 +1254,83 @@ class _ReceivedFilesTabState extends ConsumerState<_ReceivedFilesTab> {
               : _entries.isEmpty
                   ? Center(
                       child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Text(
-                          context.l10n.activityReceivedEmpty,
-                          style: const TextStyle(color: Colors.grey),
+                        padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 56,
+                              height: 56,
+                              decoration: BoxDecoration(
+                                color: cs.surfaceContainerHigh,
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                              child: Icon(
+                                Icons.folder_copy_outlined,
+                                size: 28,
+                                color: cs.onSurfaceVariant,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              context.l10n.activityReceivedEmpty,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: cs.onSurfaceVariant),
+                            ),
+                          ],
                         ),
                       ),
                     )
-                  : RefreshIndicator(
-                      onRefresh: _loadFiles,
-                      child: ListView.separated(
-                        padding: const EdgeInsets.all(12),
-                        itemCount: _entries.length,
-                        separatorBuilder: (_, __) => const Divider(height: 1),
-                        itemBuilder: (ctx, idx) {
-                          final entry = _entries[idx];
-                          return ListTile(
-                            leading: CircleAvatar(
-                              child: Icon(_iconForFile(entry.name, entry.isDir)),
-                            ),
-                            title: Text(
-                              entry.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontWeight: FontWeight.w500),
-                            ),
-                            subtitle: Text(
-                              '${entry.isDir ? context.l10n.activityFolderLabel : formatTransferBytes(entry.sizeBytes, unit: receivedSpeedUnit)} · '
-                              '${formatRelativeTime(entry.modified)}',
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                            onTap: () async {
-                              final opened = entry.isDir
-                                  ? await PeerBoltPlatformChannel.openFolder(entry.path)
-                                  : await PeerBoltPlatformChannel.openFile(entry.path);
-                              if (!opened && ctx.mounted) {
-                                ScaffoldMessenger.of(ctx).showSnackBar(
-                                  SnackBar(
-                                    content: Text(context.l10n.activityNoAppToOpen),
-                                  ),
+                  : LayoutBuilder(
+                      builder: (listCtx, listConstraints) {
+                        final listHPad = pbResponsiveHorizontalPadding(
+                          listCtx,
+                          maxContentWidth: 960,
+                          minPadding: 14,
+                          availableWidth: listConstraints.maxWidth,
+                        );
+                        final contentWidth = listConstraints.maxWidth - (listHPad * 2);
+                        final useTwoColumns = contentWidth >= 760 &&
+                            MediaQuery.textScalerOf(listCtx).scale(14) < 20;
+
+                        if (useTwoColumns) {
+                          final rowCount = (_entries.length + 1) ~/ 2;
+                          return RefreshIndicator(
+                            onRefresh: _loadFiles,
+                            child: ListView.separated(
+                              padding: EdgeInsets.fromLTRB(listHPad, 6, listHPad, 16),
+                              itemCount: rowCount,
+                              separatorBuilder: (_, __) => const SizedBox(height: 10),
+                              itemBuilder: (ctx, rowIdx) {
+                                final leftIdx = rowIdx * 2;
+                                final rightIdx = leftIdx + 1;
+                                return Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(child: buildEntryCard(ctx, _entries[leftIdx])),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: rightIdx < _entries.length
+                                          ? buildEntryCard(ctx, _entries[rightIdx])
+                                          : const SizedBox.shrink(),
+                                    ),
+                                  ],
                                 );
-                              }
-                            },
-                            trailing: IconButton(
-                              icon: const Icon(Icons.delete_outline, color: Colors.red),
-                              tooltip: context.l10n.activityDeleteFileTooltip,
-                              onPressed: () => _deleteEntry(entry),
+                              },
                             ),
                           );
-                        },
-                      ),
+                        }
+
+                        return RefreshIndicator(
+                          onRefresh: _loadFiles,
+                          child: ListView.separated(
+                            padding: EdgeInsets.fromLTRB(listHPad, 6, listHPad, 16),
+                            itemCount: _entries.length,
+                            separatorBuilder: (_, __) => const SizedBox(height: 8),
+                            itemBuilder: (ctx, idx) => buildEntryCard(ctx, _entries[idx]),
+                          ),
+                        );
+                      },
                     ),
         ),
       ],

@@ -1235,7 +1235,14 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
                       ? Theme.of(context).colorScheme.errorContainer
                       : Theme.of(context).colorScheme.primaryContainer,
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    padding: EdgeInsets.symmetric(
+                      horizontal: pbResponsiveHorizontalPadding(
+                        context,
+                        maxContentWidth: 1080,
+                        minPadding: 12,
+                      ),
+                      vertical: 6,
+                    ),
                     child: Row(
                       children: [
                         Icon(
@@ -1279,7 +1286,12 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
                 ),
               if (showStatsConsent)
                 Card(
-                  margin: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+                  margin: EdgeInsets.fromLTRB(
+                    pbResponsiveHorizontalPadding(context, maxContentWidth: 1080, minPadding: 12),
+                    6,
+                    pbResponsiveHorizontalPadding(context, maxContentWidth: 1080, minPadding: 12),
+                    4,
+                  ),
                   color: Theme.of(context).colorScheme.surfaceContainerHighest,
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
@@ -1334,7 +1346,14 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
             Material(
               color: Theme.of(context).colorScheme.secondaryContainer,
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                padding: EdgeInsets.symmetric(
+                  horizontal: pbResponsiveHorizontalPadding(
+                    context,
+                    maxContentWidth: 1080,
+                    minPadding: 12,
+                  ),
+                  vertical: 6,
+                ),
                 child: Row(
                   children: [
                     Icon(

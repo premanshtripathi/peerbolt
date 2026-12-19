@@ -982,7 +982,7 @@ class _SettingsDiagnosticsScreenState
                 },
                 style: const TextStyle(fontSize: 12),
               ),
-              trailing: DropdownButton<String>(
+              trailing: PeerBoltDropdownButton<String>(
                 value: const {'system', 'en', 'hi'}.contains(settings.localeCode)
                     ? settings.localeCode
                     : 'system',

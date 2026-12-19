@@ -241,4 +241,55 @@ void main() {
     await tester.pump();
     expect(picked, equals('synthwave_volt'));
   });
+
+  testWidgets('PeerBoltDropdownButton clears pointer focus after select and cancel', (tester) async {
+    String selected = 'system';
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildPeerBoltThemeForPreset(PeerBoltThemePreset.liquidPrism),
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (ctx, setState) => Center(
+              child: PeerBoltDropdownButton<String>(
+                value: selected,
+                underline: const SizedBox.shrink(),
+                items: const [
+                  DropdownMenuItem(value: 'system', child: Text('System Default')),
+                  DropdownMenuItem(value: 'en', child: Text('English')),
+                  DropdownMenuItem(value: 'hi', child: Text('Hindi')),
+                ],
+                onChanged: (val) {
+                  if (val != null) setState(() => selected = val);
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    // 1. Pointer tap -> select new item -> focus must not remain stuck.
+    await tester.tap(find.byType(PeerBoltDropdownButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Hindi').last);
+    await tester.pumpAndSettle();
+
+    expect(selected, equals('hi'));
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      isNot(equals('PeerBoltDropdownButton')),
+    );
+
+    // 2. Pointer tap -> dismiss by tapping outside -> focus must still clear.
+    await tester.tap(find.byType(PeerBoltDropdownButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      isNot(equals('PeerBoltDropdownButton')),
+    );
+  });
 }

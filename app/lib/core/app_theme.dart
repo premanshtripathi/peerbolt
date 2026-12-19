@@ -737,7 +737,12 @@ ThemeData buildPeerBoltThemeForPreset(
     useMaterial3: true,
     brightness: brightness,
     colorScheme: scheme,
+    canvasColor: solidCard,
     scaffoldBackgroundColor: palette.canvas,
+    hoverColor: scheme.primary.withValues(alpha: isDark ? 0.10 : 0.06),
+    focusColor: scheme.primary.withValues(alpha: isDark ? 0.16 : 0.11),
+    highlightColor: scheme.primary.withValues(alpha: isDark ? 0.12 : 0.08),
+    splashColor: scheme.primary.withValues(alpha: isDark ? 0.16 : 0.10),
     extensions: <ThemeExtension<dynamic>>[palette],
     appBarTheme: AppBarTheme(
       centerTitle: false,
@@ -1318,6 +1323,117 @@ class PeerBoltSurface extends StatelessWidget {
       child: ClipRRect(
         borderRadius: BorderRadius.circular((radius - pb.cardBorderWidth).clamp(0, radius)),
         child: inner,
+      ),
+    );
+  }
+}
+
+/// Desktop-safe themed [DropdownButton] wrapper that clears stuck primary focus
+/// after a pointer-opened menu closes (selection or cancel) while preserving
+/// keyboard `Tab` / `Enter` focus accessibility.
+class PeerBoltDropdownButton<T> extends StatefulWidget {
+  final T? value;
+  final List<DropdownMenuItem<T>> items;
+  final ValueChanged<T?>? onChanged;
+  final Widget? underline;
+  final bool isExpanded;
+  final double? itemHeight;
+  final EdgeInsetsGeometry? padding;
+
+  const PeerBoltDropdownButton({
+    super.key,
+    required this.value,
+    required this.items,
+    required this.onChanged,
+    this.underline,
+    this.isExpanded = false,
+    this.itemHeight = kMinInteractiveDimension,
+    this.padding,
+  });
+
+  @override
+  State<PeerBoltDropdownButton<T>> createState() =>
+      _PeerBoltDropdownButtonState<T>();
+}
+
+class _PeerBoltDropdownButtonState<T> extends State<PeerBoltDropdownButton<T>> {
+  late final FocusNode _focusNode;
+  DateTime? _lastPointerDownAt;
+  bool _unfocusOnMenuClose = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _focusNode = FocusNode(debugLabel: 'PeerBoltDropdownButton');
+    _focusNode.addListener(_onFocusChange);
+  }
+
+  @override
+  void dispose() {
+    _focusNode.removeListener(_onFocusChange);
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  void _onFocusChange() {
+    if (!_focusNode.hasPrimaryFocus || !_unfocusOnMenuClose) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_unfocusOnMenuClose || !_focusNode.hasPrimaryFocus) {
+        return;
+      }
+      final route = ModalRoute.of(context);
+      if (route == null || route.isCurrent) {
+        _unfocusOnMenuClose = false;
+        _focusNode.unfocus();
+      }
+    });
+  }
+
+  void _handleTap() {
+    final downAt = _lastPointerDownAt;
+    if (downAt != null &&
+        DateTime.now().difference(downAt) < const Duration(milliseconds: 800)) {
+      _unfocusOnMenuClose = true;
+    } else {
+      _unfocusOnMenuClose = false;
+    }
+    _lastPointerDownAt = null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pb = context.pbColors;
+    final cs = Theme.of(context).colorScheme;
+    final solidCard = Color.alphaBlend(pb.cardSurface, pb.canvas);
+    final radius = pb.materialStyle == PeerBoltMaterialStyle.neoBrutalist
+        ? 8.0
+        : (pb.materialStyle == PeerBoltMaterialStyle.claymorphism ? 16.0 : 12.0);
+
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (_) {
+        if (widget.onChanged != null) {
+          _lastPointerDownAt = DateTime.now();
+        }
+      },
+      child: DropdownButton<T>(
+        focusNode: _focusNode,
+        value: widget.value,
+        items: widget.items,
+        onChanged: widget.onChanged,
+        onTap: _handleTap,
+        underline: widget.underline,
+        isExpanded: widget.isExpanded,
+        itemHeight: widget.itemHeight,
+        padding: widget.padding ??
+            const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        borderRadius: BorderRadius.circular(radius),
+        dropdownColor: solidCard,
+        focusColor: cs.primary.withValues(alpha: 0.14),
+        icon: Icon(
+          Icons.keyboard_arrow_down_rounded,
+          color: cs.onSurfaceVariant,
+        ),
       ),
     );
   }

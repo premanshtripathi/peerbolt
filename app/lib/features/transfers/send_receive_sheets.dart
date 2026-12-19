@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/l10n.dart';
 import '../../bridge_generated/models.dart';
+import '../../core/app_theme.dart';
 import '../../core/engine_controller.dart';
 import '../../core/quick_text_helper.dart';
 import '../../native_channels/platform_channels.dart';
@@ -446,9 +447,10 @@ Future<void> showIncomingOfferSheet(
                   children: [
                     Text(ctx.l10n.offerIfFileExists),
                     const SizedBox(height: 4),
-                    DropdownButton<FfiCollisionPolicy>(
+                    PeerBoltDropdownButton<FfiCollisionPolicy>(
                       isExpanded: true,
                       itemHeight: null,
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                       value: selectedPolicy,
                       onChanged: (p) {
                         if (p != null) setSheetState(() => selectedPolicy = p);

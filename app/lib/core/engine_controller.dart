@@ -483,56 +483,23 @@ class PeerBoltEngineService {
       _pollProgressTick();
     });
 
-    // Sweep stale ephemeral clipboard staging files on boot and every 5 minutes
-    try {
-      _bindings.sweepClipboardPending(maxAgeSecs: 900);
-    } catch (_) {}
+    // Sweep stale ephemeral clipboard staging files off the UI isolate
+    unawaited(Isolate.run(() => PbFfiBindings().sweepClipboardPending(maxAgeSecs: 900))
+        .catchError((_) => 0));
     _ifaceWatchTimer?.cancel();
-    _lastWatchedIfaceSig = _currentIfaceSig();
+    _ifaceScanInFlight = false;
     _lastDiscoveryEpoch = DateTime.now().millisecondsSinceEpoch ~/ 600000;
     _emptyPeerTicks = 0;
+    unawaited(_refreshInterfaceCacheOffUiThread(initialSeed: true));
     _ifaceWatchTimer = Timer.periodic(const Duration(seconds: 4), (_) {
       if (!_initialized) return;
-      final sig = _currentIfaceSig();
-      final epoch = DateTime.now().millisecondsSinceEpoch ~/ 600000;
-      final ifaceChanged = sig != _lastWatchedIfaceSig;
-      if (ifaceChanged || epoch != _lastDiscoveryEpoch) {
-        _lastWatchedIfaceSig = sig;
-        _lastDiscoveryEpoch = epoch;
-        _emptyPeerTicks = 0;
-        if (ifaceChanged) {
-          final staleIds = _peersById.keys.toList();
-          _peersById.clear();
-          _peersByAddr.clear();
-          _peersByName.clear();
-          for (final id in staleIds) {
-            if (!_engineEventsController.isClosed) {
-              _engineEventsController.add(PeerLostEvent(id));
-            }
-          }
-          _syncDesktopTray();
-        }
-        if (sig.isNotEmpty) {
-          try { startDiscovery(); } catch (_) {}
-        }
-        return;
-      }
-      if (_activeVisibility != FfiVisibilityMode.hidden && _peersById.isEmpty) {
-        _emptyPeerTicks++;
-        if (_emptyPeerTicks >= 6) {
-          _emptyPeerTicks = 0;
-          restartDiscovery();
-        }
-      } else {
-        _emptyPeerTicks = 0;
-      }
+      unawaited(_refreshInterfaceCacheOffUiThread(initialSeed: false));
     });
     _clipboardSweepTimer?.cancel();
     _clipboardSweepTimer = Timer.periodic(const Duration(minutes: 5), (_) {
       if (!_initialized) return;
-      try {
-        _bindings.sweepClipboardPending(maxAgeSecs: 900);
-      } catch (_) {}
+      unawaited(Isolate.run(() => PbFfiBindings().sweepClipboardPending(maxAgeSecs: 900))
+          .catchError((_) => 0));
     });
 
     return peerId;
@@ -811,6 +778,8 @@ class PeerBoltEngineService {
   Timer? _androidThermalTimer;
   Timer? _clipboardSweepTimer;
   Timer? _ifaceWatchTimer;
+  bool _ifaceScanInFlight = false;
+  List<FfiInterfaceInfo> _cachedInterfaces = const <FfiInterfaceInfo>[];
   String _lastWatchedIfaceSig = '';
   int _lastDiscoveryEpoch = 0;
   int _emptyPeerTicks = 0;
@@ -2609,7 +2578,8 @@ class PeerBoltEngineService {
     if (ownPort > 0 && peer.addresses.isNotEmpty) {
       try {
         final ownIps = <String>{};
-        for (final iface in scanInterfaces()) {
+        final cached = _cachedInterfaces;
+        for (final iface in cached) {
           for (final ip in iface.ipAddresses) {
             ownIps.add(ip.split('/').first);
           }
@@ -3537,20 +3507,73 @@ class PeerBoltEngineService {
     unawaited(_writePersistedSettings());
   }
 
-  List<FfiInterfaceInfo> scanInterfaces() => _bindings.scanInterfaces();
+  List<FfiInterfaceInfo> scanInterfaces() {
+    final res = _bindings.scanInterfaces();
+    _cachedInterfaces = res;
+    return res;
+  }
 
-  String _currentIfaceSig() {
-    try {
-      final ips = <String>[];
-      for (final iface in scanInterfaces()) {
-        for (final ip in iface.ipv4Cidrs) {
-          if (ip.isNotEmpty) ips.add(ip);
-        }
+  static String _computeIfaceSig(List<FfiInterfaceInfo> ifaces) {
+    final ips = <String>[];
+    for (final iface in ifaces) {
+      for (final ip in iface.ipv4Cidrs) {
+        if (ip.isNotEmpty) ips.add(ip);
       }
-      ips.sort();
-      return ips.join(',');
+    }
+    ips.sort();
+    return ips.join(',');
+  }
+
+  Future<void> _refreshInterfaceCacheOffUiThread({required bool initialSeed}) async {
+    if (!_initialized || _ifaceScanInFlight) return;
+    _ifaceScanInFlight = true;
+    try {
+      final ifaces = await Isolate.run(() => PbFfiBindings().scanInterfaces());
+      if (!_initialized) return;
+      _cachedInterfaces = ifaces;
+      final sig = _computeIfaceSig(ifaces);
+      if (initialSeed) {
+        _lastWatchedIfaceSig = sig;
+        return;
+      }
+      final epoch = DateTime.now().millisecondsSinceEpoch ~/ 600000;
+      final ifaceChanged = sig != _lastWatchedIfaceSig;
+      if (ifaceChanged || epoch != _lastDiscoveryEpoch) {
+        _lastWatchedIfaceSig = sig;
+        _lastDiscoveryEpoch = epoch;
+        _emptyPeerTicks = 0;
+        if (ifaceChanged) {
+          final staleIds = _peersById.keys.toList();
+          _peersById.clear();
+          _peersByAddr.clear();
+          _peersByName.clear();
+          for (final id in staleIds) {
+            if (!_engineEventsController.isClosed) {
+              _engineEventsController.add(PeerLostEvent(id));
+            }
+          }
+          _syncDesktopTray();
+        }
+        if (sig.isNotEmpty) {
+          try {
+            startDiscovery();
+          } catch (_) {}
+        }
+        return;
+      }
+      if (_activeVisibility != FfiVisibilityMode.hidden && _peersById.isEmpty) {
+        _emptyPeerTicks++;
+        if (_emptyPeerTicks >= 6) {
+          _emptyPeerTicks = 0;
+          restartDiscovery();
+        }
+      } else {
+        _emptyPeerTicks = 0;
+      }
     } catch (_) {
-      return '';
+      // Ignore transient isolate/FFI scan errors
+    } finally {
+      _ifaceScanInFlight = false;
     }
   }
 

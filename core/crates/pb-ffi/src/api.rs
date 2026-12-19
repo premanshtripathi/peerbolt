@@ -506,10 +506,20 @@ impl FfiEngine {
         Ok(())
     }
 
-    /// Starts local mDNS and UDP broadcast discovery.
+    /// Starts local mDNS and UDP broadcast discovery asynchronously off the UI thread.
     pub fn start_discovery(&self) -> Result<(), FfiCoreError> {
+        let vis_gen = self
+            .visibility_gen
+            .load(std::sync::atomic::Ordering::SeqCst);
+        let gen_arc = Arc::clone(&self.visibility_gen);
         let params = self.discovery_start_params();
-        run_async(self.runtime, Self::start_discovery_inner(params))
+        self.runtime.spawn(async move {
+            if gen_arc.load(std::sync::atomic::Ordering::SeqCst) != vis_gen {
+                return;
+            }
+            let _ = Self::start_discovery_inner(params).await;
+        });
+        Ok(())
     }
 
     async fn start_discovery_inner(params: DiscoveryStartParams) -> Result<(), FfiCoreError> {
@@ -768,19 +778,24 @@ impl FfiEngine {
         Ok(())
     }
 
-    /// Stops local discovery services.
+    /// Stops local discovery services asynchronously off the UI thread.
     pub fn stop_discovery(&self) -> Result<(), FfiCoreError> {
         self.visibility_gen
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        run_async(self.runtime, async {
-            *self.last_discovery_ifaces.lock().unwrap() = String::new();
-            *self.last_discovery_epoch.lock().unwrap() = 0;
-            let mut disc_guard = self.discovery_engine.lock().await;
+        *self.last_discovery_ifaces.lock().unwrap() = String::new();
+        *self.last_discovery_epoch.lock().unwrap() = 0;
+        let last_epoch = Arc::clone(&self.last_discovery_epoch);
+        let disc_engine = Arc::clone(&self.discovery_engine);
+        self.runtime.spawn(async move {
+            let mut disc_guard = disc_engine.lock().await;
+            if *last_epoch.lock().unwrap() != 0 {
+                return;
+            }
             if let Some(mut disc) = disc_guard.take() {
                 disc.shutdown();
             }
-            Ok(())
-        })
+        });
+        Ok(())
     }
 
     /// Initiates file transfer session targeting candidate addresses or a QR URI.

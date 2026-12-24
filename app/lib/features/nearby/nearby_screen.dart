@@ -1427,14 +1427,15 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                 label: Text(ctx.l10n.nearbyPairAction),
                 onPressed: () => submit(mode: 'pair'),
               ),
-              TextButton.icon(
+              OutlinedButton.icon(
                 icon: const Icon(Icons.drive_folder_upload_outlined, size: 18),
-                label: Text(ctx.l10n.nearbyFolderAction),
+                label: Text(ctx.l10n.actionSendFolder),
                 onPressed: () => submit(mode: 'folder'),
               ),
-              ElevatedButton(
+              ElevatedButton.icon(
+                icon: const Icon(Icons.send_rounded, size: 16),
                 onPressed: () => submit(mode: 'files'),
-                child: Text(ctx.l10n.nearbySendFilesAction),
+                label: Text(ctx.l10n.nearbySendFilesAction),
               ),
             ],
           );
@@ -2371,15 +2372,14 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                                 ? null
                                 : () => _runLinkSpeedTest(peer),
                           ),
-                          IconButton.outlined(
+                          OutlinedButton.icon(
                             icon: const Icon(Icons.drive_folder_upload_outlined, size: 18),
-                            tooltip: l10n.actionSendFolder,
-                            visualDensity: VisualDensity.compact,
+                            label: Text(l10n.actionSendFolder),
                             onPressed: () => _pickAndSendFolder(targetAddrs: peer.addresses),
                           ),
                           FilledButton.icon(
                             icon: const Icon(Icons.send_rounded, size: 16),
-                            label: Text(l10n.actionSend),
+                            label: Text(l10n.nearbySendFilesAction),
                             onPressed: () => _pickAndSendFiles(targetAddrs: peer.addresses),
                           ),
                         ];
@@ -2524,7 +2524,7 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                             child: LayoutBuilder(
                               builder: (tileCtx, tileConstraints) {
                                 final stackActions = useTwoColumns ||
-                                    tileConstraints.maxWidth < 500 ||
+                                    tileConstraints.maxWidth < 660 ||
                                     MediaQuery.textScalerOf(tileCtx).scale(14) >= 20;
                                 final header = Row(
                                   crossAxisAlignment: CrossAxisAlignment.center,
@@ -2535,7 +2535,8 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                                     if (!stackActions) ...[
                                       const SizedBox(width: 10),
                                       Wrap(
-                                        spacing: 6,
+                                        spacing: 8,
+                                        runSpacing: 6,
                                         crossAxisAlignment: WrapCrossAlignment.center,
                                         children: actionButtons,
                                       ),
@@ -2554,8 +2555,8 @@ class _NearbyScreenState extends ConsumerState<NearbyScreen> {
                                     Wrap(
                                       alignment: WrapAlignment.end,
                                       crossAxisAlignment: WrapCrossAlignment.center,
-                                      spacing: 6,
-                                      runSpacing: 6,
+                                      spacing: 8,
+                                      runSpacing: 8,
                                       children: actionButtons,
                                     ),
                                   ],

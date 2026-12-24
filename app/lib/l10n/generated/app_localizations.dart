@@ -1163,7 +1163,7 @@ abstract class AppLocalizations {
   /// No description provided for @partialsEmptyFolder.
   ///
   /// In en, this message translates to:
-  /// **'No incomplete (.part) files found in this folder.'**
+  /// **'No incomplete (.pbpart) files found in this folder.'**
   String get partialsEmptyFolder;
 
   /// No description provided for @partialsReceivedAllocated.
@@ -1188,7 +1188,7 @@ abstract class AppLocalizations {
   /// No description provided for @partialsDeletedFreed.
   ///
   /// In en, this message translates to:
-  /// **'Deleted {fileName}.part — freed {size}'**
+  /// **'Deleted {fileName}.pbpart — freed {size}'**
   String partialsDeletedFreed(String fileName, String size);
 
   /// No description provided for @partialsScreenTitle.
@@ -1488,8 +1488,14 @@ abstract class AppLocalizations {
   /// No description provided for @settingsConflictOverwriteSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Atomically replaces existing files with the incoming version'**
+  /// **'Replaces existing files after verification; re-transfers completed files instead of skipping them on re-send'**
   String get settingsConflictOverwriteSubtitle;
+
+  /// No description provided for @settingsConflictOverwriteWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'Warning: Overwrite replaces existing files with matching names once the new file finishes verifying, and re-transfers already-completed files in a re-sent folder from scratch instead of skipping them.'**
+  String get settingsConflictOverwriteWarning;
 
   /// No description provided for @settingsSectionSpeedUnits.
   ///
@@ -1922,6 +1928,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Overwrite'**
   String get offerPolicyOverwrite;
+
+  /// No description provided for @offerPolicyOverwriteWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'Existing files with the same name will be replaced after verification. Already-completed files in a re-sent folder will also be transferred again.'**
+  String get offerPolicyOverwriteWarning;
 
   /// No description provided for @offerPolicySkip.
   ///

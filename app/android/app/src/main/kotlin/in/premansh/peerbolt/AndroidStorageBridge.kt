@@ -98,11 +98,18 @@ object ScopedStorageHelper {
         }
     }
 
+    const val PARTIAL_EXTENSION = ".pbpart"
+
     /**
-     * Strips a trailing `.part` or `.pbpart` suffix used by the receiver pipeline.
+     * Builds the PeerBolt partial staging filename (`<name>.pbpart`).
+     */
+    fun toPartFileName(name: String): String = "$name$PARTIAL_EXTENSION"
+
+    /**
+     * Strips a trailing `.pbpart` (or legacy `.part`) suffix used by the receiver pipeline.
      */
     fun stripPartSuffix(path: String): String = when {
-        path.endsWith(".pbpart") -> path.removeSuffix(".pbpart")
+        path.endsWith(PARTIAL_EXTENSION) -> path.removeSuffix(PARTIAL_EXTENSION)
         path.endsWith(".part") -> path.removeSuffix(".part")
         else -> path
     }
@@ -250,7 +257,7 @@ class AndroidStorageBridge private constructor(private val appContext: Context) 
                 val (parents, fileName) = ScopedStorageHelper.splitRelativePath(logicalRel) ?: return -1
                 val treeUri = Uri.parse(rootUri)
                 val parentDocId = resolveSafDirDocIdIfExists(treeUri, parents) ?: return -1
-                val partDocId = findChildDocumentId(treeUri, parentDocId, "$fileName.pbpart") ?: return -1
+                val partDocId = findChildDocumentId(treeUri, parentDocId, ScopedStorageHelper.toPartFileName(fileName)) ?: return -1
                 val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, partDocId)
                 val pfd = appContext.contentResolver.openFileDescriptor(docUri, "r")
                 if (pfd != null) return pfd.detachFd()
@@ -287,23 +294,63 @@ class AndroidStorageBridge private constructor(private val appContext: Context) 
         return try {
             if (record.isMediaStore) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    // Delete any pre-existing completed row ONLY after transfer + verification succeed.
+                    val baseRel = ScopedStorageHelper.parseMediaStoreBaseRelativePath(record.rootUri)
+                    val parents = ScopedStorageHelper.splitRelativePath(record.relPath)?.first
+                    if (baseRel != null && parents != null) {
+                        val relDir = ScopedStorageHelper.buildMediaStoreRelativePath(baseRel, parents)
+                        val relDirSlash = if (relDir.endsWith("/")) relDir else "$relDir/"
+                        val selfId = try { ContentUris.parseId(record.uri) } catch (_: Exception) { -1L }
+                        val sel = if (selfId >= 0L) {
+                            "${MediaStore.Downloads.DISPLAY_NAME} = ? AND (${MediaStore.Downloads.RELATIVE_PATH} = ? OR ${MediaStore.Downloads.RELATIVE_PATH} = ?) AND ${MediaStore.Downloads.IS_PENDING} = 0 AND ${MediaStore.Downloads._ID} != ?"
+                        } else {
+                            "${MediaStore.Downloads.DISPLAY_NAME} = ? AND (${MediaStore.Downloads.RELATIVE_PATH} = ? OR ${MediaStore.Downloads.RELATIVE_PATH} = ?) AND ${MediaStore.Downloads.IS_PENDING} = 0"
+                        }
+                        val args = if (selfId >= 0L) {
+                            arrayOf(record.finalDisplayName, relDirSlash, relDir, selfId.toString())
+                        } else {
+                            arrayOf(record.finalDisplayName, relDirSlash, relDir)
+                        }
+                        try {
+                            resolver.delete(MediaStore.Downloads.EXTERNAL_CONTENT_URI, sel, args)
+                        } catch (e: Exception) {
+                            Log.w(TAG, "MediaStore finalize overwrite delete for $relDir/${record.finalDisplayName} failed: ${e.message}")
+                        }
+                    }
+
+                    val dot = record.finalDisplayName.lastIndexOf('.')
+                    val extNoDot = if (dot >= 0 && dot < record.finalDisplayName.length - 1) {
+                        record.finalDisplayName.substring(dot + 1).lowercase()
+                    } else {
+                        ""
+                    }
+                    val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extNoDot)
+                        ?: "application/octet-stream"
                     val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, record.finalDisplayName)
+                        put(MediaStore.Downloads.MIME_TYPE, mime)
                         put(MediaStore.Downloads.IS_PENDING, 0)
                     }
-                    resolver.update(record.uri, values, null, null)
+                    val updated = resolver.update(record.uri, values, null, null)
+                    if (updated <= 0) {
+                        Log.e(TAG, "MediaStore finalize update affected $updated rows for ${record.uri}")
+                        return null
+                    }
                 }
                 removePersistedPartial(record.rootUri, record.relPath)
                 record.uri.toString()
             } else {
                 val treeUri = Uri.parse(record.rootUri)
-                // If an existing target file with finalDisplayName already exists (Overwrite policy), remove it first
+                // Remove any existing target file ONLY after .pbpart transfer + verification succeed.
+                val selfDocId = try { DocumentsContract.getDocumentId(record.uri) } catch (_: Exception) { null }
                 if (record.parentDocId != null) {
                     val existingDocId = findChildDocumentId(treeUri, record.parentDocId, record.finalDisplayName)
-                    if (existingDocId != null) {
+                    if (existingDocId != null && existingDocId != selfDocId) {
                         val existingUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, existingDocId)
                         try {
                             DocumentsContract.deleteDocument(resolver, existingUri)
-                        } catch (_: Exception) {
+                        } catch (e: Exception) {
+                            Log.w(TAG, "SAF finalize overwrite delete for ${record.finalDisplayName} failed: ${e.message}")
                         }
                     }
                 }
@@ -349,7 +396,7 @@ class AndroidStorageBridge private constructor(private val appContext: Context) 
                 continue
             }
             val obj = JSONObject()
-            obj.put("file_name", "${item.relPath}.part")
+            obj.put("file_name", ScopedStorageHelper.toPartFileName(item.relPath))
             obj.put("bytes_on_disk", size)
             obj.put("modified_unix_secs", item.updatedAtSecs)
             arr.put(obj)
@@ -364,6 +411,11 @@ class AndroidStorageBridge private constructor(private val appContext: Context) 
 
     fun deletePartial(rootUri: String, partName: String): Boolean {
         val logicalRel = ScopedStorageHelper.stripPartSuffix(partName).trim('/')
+        for ((tok, rec) in activeSinks.entries) {
+            if (rec.rootUri == rootUri && rec.relPath == logicalRel) {
+                activeSinks.remove(tok)
+            }
+        }
         val tracked = findPersistedPartial(rootUri, logicalRel) ?: return true
         removePersistedPartial(rootUri, logicalRel)
         val resolver = appContext.contentResolver
@@ -703,24 +755,13 @@ class AndroidStorageBridge private constructor(private val appContext: Context) 
                 removePersistedPartial(rootUri, normalizedRel)
             }
 
-            // Delete any existing completed entry with the exact same RELATIVE_PATH + DISPLAY_NAME
-            // so Overwrite policy replaces in-place instead of MediaStore auto-renaming to "file (1)".
-            try {
-                val relDirSlash = if (relativePath.endsWith("/")) relativePath else "$relativePath/"
-                val sel =
-                    "${MediaStore.Downloads.DISPLAY_NAME} = ? AND (${MediaStore.Downloads.RELATIVE_PATH} = ? OR ${MediaStore.Downloads.RELATIVE_PATH} = ?) AND ${MediaStore.Downloads.IS_PENDING} = 0"
-                resolver.delete(
-                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                    sel,
-                    arrayOf(fileName, relDirSlash, relativePath),
-                )
-            } catch (e: Exception) {
-                Log.w(TAG, "Overwrite cleanup for $relativePath/$fileName failed: ${e.message}")
-            }
-
+            // Stage pending writes as `<fileName>.pbpart` with IS_PENDING = 1 so existing completed
+            // files stay untouched until finalizeSink() runs after full verification.
+            val partDisplayName = ScopedStorageHelper.toPartFileName(fileName)
             val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                put(MediaStore.Downloads.DISPLAY_NAME, partDisplayName)
                 put(MediaStore.Downloads.RELATIVE_PATH, relativePath)
+                put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }
             uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
@@ -814,7 +855,7 @@ class AndroidStorageBridge private constructor(private val appContext: Context) 
         }
         val parentDocId = resolveOrCreateSafDirDocId(treeUri, parents)
             ?: return errorJson("could not create SAF parent directories for $normalizedRel")
-        val partName = "$fileName.pbpart"
+        val partName = ScopedStorageHelper.toPartFileName(fileName)
         val resolver = appContext.contentResolver
 
         var docUri: Uri? = null
@@ -832,18 +873,8 @@ class AndroidStorageBridge private constructor(private val appContext: Context) 
         }
 
         if (docUri == null) {
-            // If overwriting an existing completed SAF document with the same name, remove it first.
-            val existingCompletedId = findChildDocumentId(treeUri, parentDocId, fileName)
-            if (existingCompletedId != null) {
-                try {
-                    DocumentsContract.deleteDocument(
-                        resolver,
-                        DocumentsContract.buildDocumentUriUsingTree(treeUri, existingCompletedId),
-                    )
-                } catch (e: Exception) {
-                    Log.w(TAG, "SAF overwrite cleanup for $fileName failed: ${e.message}")
-                }
-            }
+            // Do NOT delete any existing completed SAF document here — finalizeSink() replaces it
+            // only after the `.pbpart` transfer completes and passes verification.
             val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
             docUri = DocumentsContract.createDocument(
                 resolver,

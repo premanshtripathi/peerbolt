@@ -2430,7 +2430,7 @@ where
 
                     // Check if .part file exists for resume strictly inside cap_std root (§6.11)
                     let mut part_os = resolved_path.as_path().as_os_str().to_os_string();
-                    part_os.push(".part");
+                    part_os.push(".pbpart");
                     let part_rel_path = PathBuf::from(part_os);
 
                     if let Ok(part_file) = prov_batch.open_existing_file(&part_rel_path) {

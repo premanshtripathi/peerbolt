@@ -615,7 +615,7 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get partialsEmptyFolder =>
-      'इस फ़ोल्डर में कोई अधूरी (.part) फ़ाइल नहीं मिली।';
+      'इस फ़ोल्डर में कोई अधूरी (.pbpart) फ़ाइल नहीं मिली।';
 
   @override
   String partialsReceivedAllocated(
@@ -635,7 +635,7 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String partialsDeletedFreed(String fileName, String size) {
-    return '$fileName.part हटाया गया — $size खाली हुआ';
+    return '$fileName.pbpart हटाया गया — $size खाली हुआ';
   }
 
   @override
@@ -818,7 +818,11 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get settingsConflictOverwriteSubtitle =>
-      'मौजूदा फ़ाइलों को आने वाले संस्करण से सुरक्षित रूप से बदल देता है';
+      'सत्यापन के बाद मौजूदा फ़ाइलों को बदल देता है; दोबारा भेजने पर पूरी हुई फ़ाइलें छोड़ने के बजाय फिर से भेजी जाएँगी';
+
+  @override
+  String get settingsConflictOverwriteWarning =>
+      'चेतावनी: ओवरराइट करने पर नया ट्रांसफर सत्यापित होते ही समान नाम वाली मौजूदा फ़ाइलें बदल दी जाएँगी, और दोबारा भेजे गए फ़ोल्डर की पहले से पूरी हुई फ़ाइलें छोड़ने के बजाय शुरू से फिर से भेजी जाएँगी।';
 
   @override
   String get settingsSectionSpeedUnits => 'गति प्रदर्शन इकाइयाँ';
@@ -1113,6 +1117,10 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get offerPolicyOverwrite => 'ओवरराइट करें';
+
+  @override
+  String get offerPolicyOverwriteWarning =>
+      'सत्यापन के बाद समान नाम वाली मौजूदा फ़ाइलें बदल दी जाएँगी। दोबारा भेजे गए फ़ोल्डर की पहले से पूरी हुई फ़ाइलें भी फिर से ट्रांसफर होंगी।';
 
   @override
   String get offerPolicySkip => 'मौजूदा फ़ाइलें छोड़ें';

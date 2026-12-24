@@ -36,6 +36,7 @@ class AndroidStorageBridgeTest {
         assertNull(ScopedStorageHelper.splitRelativePath("../escape.txt"))
         assertEquals("movie.mp4", ScopedStorageHelper.stripPartSuffix("movie.mp4.part"))
         assertEquals("movie.mp4", ScopedStorageHelper.stripPartSuffix("movie.mp4.pbpart"))
+        assertEquals("movie.mp4.pbpart", ScopedStorageHelper.toPartFileName("movie.mp4"))
     }
 
     @Test

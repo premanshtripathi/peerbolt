@@ -465,9 +465,22 @@ Future<void> showIncomingOfferSheet(
                         ),
                         DropdownMenuItem(
                           value: FfiCollisionPolicy.overwrite,
-                          child: Text(
-                            ctx.l10n.offerPolicyOverwrite,
-                            overflow: TextOverflow.ellipsis,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.warning_amber_rounded,
+                                size: 16,
+                                color: Theme.of(ctx).colorScheme.error,
+                              ),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  ctx.l10n.offerPolicyOverwrite,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                         DropdownMenuItem(
@@ -479,6 +492,38 @@ Future<void> showIncomingOfferSheet(
                         ),
                       ],
                     ),
+                    if (selectedPolicy == FfiCollisionPolicy.overwrite) ...[
+                      const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: Theme.of(ctx).colorScheme.errorContainer.withValues(alpha: 0.45),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: Theme.of(ctx).colorScheme.error.withValues(alpha: 0.5),
+                          ),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              Icons.warning_amber_rounded,
+                              size: 18,
+                              color: Theme.of(ctx).colorScheme.error,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                ctx.l10n.offerPolicyOverwriteWarning,
+                                style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                                      color: Theme.of(ctx).colorScheme.onErrorContainer,
+                                    ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ],
                 ),
 

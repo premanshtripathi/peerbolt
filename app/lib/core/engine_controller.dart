@@ -1435,7 +1435,7 @@ class PeerBoltEngineService {
               in Directory(full).list(recursive: true, followLinks: false)) {
             if (child is File) {
               final base = child.path.split(Platform.pathSeparator).last;
-              if (base.endsWith('.part') || base == '.peerbolt.journal') continue;
+              if (base.endsWith('.pbpart') || base == '.peerbolt.journal') continue;
               pathsToScan.add(child.path);
             }
           }
@@ -1446,7 +1446,7 @@ class PeerBoltEngineService {
         await for (final entity in dir.list(recursive: true, followLinks: false)) {
           if (entity is File) {
             final base = entity.path.split(Platform.pathSeparator).last;
-            if (base.endsWith('.part') || base == '.peerbolt.journal') continue;
+            if (base.endsWith('.pbpart') || base == '.peerbolt.journal') continue;
             final stat = await entity.stat();
             if (!stat.modified.isBefore(startCutoff)) {
               pathsToScan.add(entity.path);

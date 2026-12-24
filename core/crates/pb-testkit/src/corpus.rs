@@ -27,7 +27,7 @@ pub struct CorpusVerifyStats {
 /// Checks whether a given file name should be ignored during corpus verification.
 pub fn is_file_ignored(name: &str) -> bool {
     name.starts_with('.')
-        || name.ends_with(".part")
+        || name.ends_with(".pbpart")
         || pb_storage::source::is_ignored_filename(name)
 }
 

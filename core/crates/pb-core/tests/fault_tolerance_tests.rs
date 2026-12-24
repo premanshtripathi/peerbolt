@@ -308,7 +308,7 @@ async fn test_auto_resume_on_reconnect() {
     drop(proxy);
 
     // Verify .part file exists on disk after mid-transfer drop
-    let part_file = dst_temp.path().join("autoresume_24mb.bin.part");
+    let part_file = dst_temp.path().join("autoresume_24mb.bin.pbpart");
     assert!(
         part_file.exists(),
         ".part file must exist after phase 1 partial commit"

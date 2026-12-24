@@ -610,7 +610,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get partialsEmptyFolder =>
-      'No incomplete (.part) files found in this folder.';
+      'No incomplete (.pbpart) files found in this folder.';
 
   @override
   String partialsReceivedAllocated(
@@ -630,7 +630,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String partialsDeletedFreed(String fileName, String size) {
-    return 'Deleted $fileName.part — freed $size';
+    return 'Deleted $fileName.pbpart — freed $size';
   }
 
   @override
@@ -810,7 +810,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsConflictOverwriteSubtitle =>
-      'Atomically replaces existing files with the incoming version';
+      'Replaces existing files after verification; re-transfers completed files instead of skipping them on re-send';
+
+  @override
+  String get settingsConflictOverwriteWarning =>
+      'Warning: Overwrite replaces existing files with matching names once the new file finishes verifying, and re-transfers already-completed files in a re-sent folder from scratch instead of skipping them.';
 
   @override
   String get settingsSectionSpeedUnits => 'Speed Display Units';
@@ -1105,6 +1109,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get offerPolicyOverwrite => 'Overwrite';
+
+  @override
+  String get offerPolicyOverwriteWarning =>
+      'Existing files with the same name will be replaced after verification. Already-completed files in a re-sent folder will also be transferred again.';
 
   @override
   String get offerPolicySkip => 'Skip Existing';

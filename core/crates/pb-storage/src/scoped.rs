@@ -473,7 +473,7 @@ mod tests {
             resume: bool,
         ) -> Result<ScopedOpenedSink, StorageError> {
             let final_p = self.root.join(rel_path);
-            let part_p = self.root.join(format!("{rel_path}.part"));
+            let part_p = self.root.join(format!("{rel_path}.pbpart"));
             if let Some(parent) = part_p.parent() {
                 std::fs::create_dir_all(parent)?;
             }
@@ -526,7 +526,7 @@ mod tests {
             for entry in std::fs::read_dir(&self.root)? {
                 let entry = entry?;
                 let name = entry.file_name().to_string_lossy().into_owned();
-                if name.ends_with(".part") {
+                if name.ends_with(".pbpart") {
                     let meta = entry.metadata()?;
                     out.push(ScopedPartialEntry {
                         file_name: name,
@@ -587,7 +587,7 @@ mod tests {
             .unwrap();
         del_sink.write_at(0, b"abcdefgh").unwrap();
         del_sink.abort(false).unwrap();
-        assert!(!tmp.path().join("drop.bin.part").exists());
+        assert!(!tmp.path().join("drop.bin.pbpart").exists());
 
         // 3. Abort with keep_partial=true retains .part and surfaces via list_partials + delete_partial
         let keep_rel = SafeRelativePath::from_wire_path("keep.bin", TargetOsProfile::Unix).unwrap();
@@ -600,9 +600,9 @@ mod tests {
             .list_partials("mediastore://Download/PeerBolt")
             .unwrap();
         assert_eq!(partials.len(), 1);
-        assert_eq!(partials[0].file_name, "keep.bin.part");
+        assert_eq!(partials[0].file_name, "keep.bin.pbpart");
         backend
-            .delete_partial("mediastore://Download/PeerBolt", "keep.bin.part")
+            .delete_partial("mediastore://Download/PeerBolt", "keep.bin.pbpart")
             .unwrap();
         assert!(backend
             .list_partials("mediastore://Download/PeerBolt")

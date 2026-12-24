@@ -623,9 +623,9 @@ impl LocalDirStorageProvider {
     ) -> Result<Box<dyn FileSink>, StorageError> {
         let final_path = safe_rel_path.as_path().to_path_buf();
 
-        // Construct .part path: `<final_path>.part`
+        // Construct .pbpart path: `<final_path>.pbpart`
         let mut part_os = final_path.as_os_str().to_os_string();
-        part_os.push(".part");
+        part_os.push(".pbpart");
         let part_path = PathBuf::from(part_os);
 
         // Reject any pre-existing symlink on parent directories, target, or .part path
@@ -795,7 +795,7 @@ mod tests {
         let sink1 = provider
             .create_sink(&path1, 1024, false, DurabilityMode::Safe)
             .unwrap();
-        let part_file1 = temp_dir.path().join("deleted.part.part");
+        let part_file1 = temp_dir.path().join("deleted.part.pbpart");
         assert!(part_file1.exists());
         sink1.abort(false).unwrap();
         assert!(
@@ -807,7 +807,7 @@ mod tests {
         let sink2 = provider
             .create_sink(&path2, 1024, false, DurabilityMode::Safe)
             .unwrap();
-        let part_file2 = temp_dir.path().join("kept.part.part");
+        let part_file2 = temp_dir.path().join("kept.part.pbpart");
         assert!(part_file2.exists());
         sink2.abort(true).unwrap();
         assert!(
@@ -855,5 +855,43 @@ mod tests {
 
         let caps = provider.fs_caps();
         assert_eq!(caps.max_file_size, u64::MAX);
+    }
+
+    #[test]
+    fn test_overwrite_abort_preserves_original_until_finalize() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let provider = LocalDirStorageProvider::open(temp_dir.path()).unwrap();
+        let target_file = temp_dir.path().join("report.pdf");
+        let part_file = temp_dir.path().join("report.pdf.pbpart");
+        std::fs::write(&target_file, b"original-v1").unwrap();
+
+        let rel = SafeRelativePath::from_wire_path("report.pdf", TargetOsProfile::Unix).unwrap();
+
+        // 1. Pause/cancel keeping partial must leave original untouched and keep .pbpart
+        let sink_keep = provider
+            .create_sink(&rel, 11, false, DurabilityMode::Safe)
+            .unwrap();
+        sink_keep.write_at(0, b"partial-v2!").unwrap();
+        sink_keep.abort(true).unwrap();
+        assert_eq!(std::fs::read(&target_file).unwrap(), b"original-v1");
+        assert!(part_file.exists());
+
+        // 2. Cancel & delete partial must delete .pbpart while keeping original intact
+        let sink_del = provider
+            .create_sink(&rel, 11, false, DurabilityMode::Safe)
+            .unwrap();
+        sink_del.write_at(0, b"partial-v3!").unwrap();
+        sink_del.abort(false).unwrap();
+        assert_eq!(std::fs::read(&target_file).unwrap(), b"original-v1");
+        assert!(!part_file.exists());
+
+        // 3. Finalize replaces original atomically and removes .pbpart
+        let sink_fin = provider
+            .create_sink(&rel, 11, false, DurabilityMode::Safe)
+            .unwrap();
+        sink_fin.write_at(0, b"verified-v4").unwrap();
+        sink_fin.finalize(None, false).unwrap();
+        assert_eq!(std::fs::read(&target_file).unwrap(), b"verified-v4");
+        assert!(!part_file.exists());
     }
 }

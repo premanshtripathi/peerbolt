@@ -502,7 +502,7 @@ async fn test_mid_transfer_crash_and_journal_resume() {
 
     // Verify .part file exists on disk
     let received_root = dst_dir.join(src_dir.file_name().unwrap());
-    let part_path = received_root.join("large_20mb.dat.part");
+    let part_path = received_root.join("large_20mb.dat.pbpart");
     assert!(part_path.exists());
     assert_eq!(
         std::fs::metadata(&part_path).unwrap().len(),

@@ -10,7 +10,7 @@ void main() {
   test('fresh partial transfers within 7 days are not flagged', () async {
     final tmp = await Directory.systemTemp.createTemp('pb_stale_fresh_');
     try {
-      final part = File('${tmp.path}/movie.mkv.part');
+      final part = File('${tmp.path}/movie.mkv.pbpart');
       await part.writeAsBytes(List<int>.filled(64, 1));
       final now = DateTime.now();
       await part.setLastModified(now.subtract(const Duration(days: 2)));
@@ -20,7 +20,7 @@ void main() {
           FfiPartialTransfer(
             fileKeyHex: 'aa',
             fileName: 'movie.mkv',
-            partPath: 'movie.mkv.part',
+            partPath: 'movie.mkv.pbpart',
             completedSegments: 1,
             totalSegments: 4,
             bytesTotal: 1024 * 1024,
@@ -43,7 +43,7 @@ void main() {
     try {
       final nested = Directory('${tmp.path}/album');
       await nested.create(recursive: true);
-      final oldPart = File('${nested.path}/clip.mp4.part');
+      final oldPart = File('${nested.path}/clip.mp4.pbpart');
       await oldPart.writeAsBytes(List<int>.filled(128, 2));
       final now = DateTime.now();
       await oldPart.setLastModified(now.subtract(const Duration(days: 9)));
@@ -53,7 +53,7 @@ void main() {
           FfiPartialTransfer(
             fileKeyHex: 'bb',
             fileName: 'clip.mp4',
-            partPath: 'album/clip.mp4.part',
+            partPath: 'album/clip.mp4.pbpart',
             completedSegments: 2,
             totalSegments: 8,
             bytesTotal: 5 * 1024 * 1024,
@@ -77,7 +77,7 @@ void main() {
         FfiPartialTransfer(
           fileKeyHex: 'cc',
           fileName: 'missing.bin',
-          partPath: 'missing.bin.part',
+          partPath: 'missing.bin.pbpart',
           completedSegments: 0,
           totalSegments: 1,
           bytesTotal: 4096,

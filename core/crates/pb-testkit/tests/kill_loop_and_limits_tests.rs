@@ -186,7 +186,7 @@ async fn test_crash_consistency_kill_loop_25_iterations() {
         }
 
         // If incomplete, part file must exist or no data written yet
-        let part_file = recv_root.join("large_segmented_16mb.bin.part");
+        let part_file = recv_root.join("large_segmented_16mb.bin.pbpart");
         if !final_large_file.exists() && part_file.exists() {
             let part_meta = std::fs::metadata(&part_file).unwrap();
             assert!(
@@ -314,7 +314,7 @@ async fn test_crash_consistency_kill_loop_25_iterations() {
         receiver_final.shutdown();
 
         // Assert that in-progress .part files have all been finalized
-        let part_file = recv_root.join("large_segmented_16mb.bin.part");
+        let part_file = recv_root.join("large_segmented_16mb.bin.pbpart");
         assert!(
             !part_file.exists(),
             "Final transfer must rename .part to final destination file"

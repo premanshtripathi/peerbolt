@@ -66,7 +66,7 @@ fn test_out_of_order_positional_writes_and_finalize() {
         .expect("finalize failed");
 
     // 1. Verify that .part file no longer exists
-    let part_path = temp_dir.path().join("payloads/large_blob.bin.part");
+    let part_path = temp_dir.path().join("payloads/large_blob.bin.pbpart");
     assert!(!part_path.exists(), ".part file should be renamed away");
 
     // 2. Verify that final file exists

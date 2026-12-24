@@ -1275,7 +1275,7 @@ impl EngineInner {
                 Self::remove_recent_parts_recursive(&path, cutoff, depth + 1);
             } else if ft.is_file() {
                 if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                    if name.ends_with(".part") && name != ".peerbolt.journal" {
+                    if name.ends_with(".pbpart") && name != ".peerbolt.journal" {
                         let is_recent = entry
                             .metadata()
                             .ok()
@@ -1322,10 +1322,37 @@ impl EngineInner {
         false
     }
 
-    fn cleanup_session_partials(dest_dir: &std::path::Path, started_at: std::time::SystemTime) {
+    fn cleanup_session_partials(
+        dest_dir: &std::path::Path,
+        started_at: std::time::SystemTime,
+        scoped_journal_dir: Option<&std::path::Path>,
+    ) {
         let cutoff = started_at
             .checked_sub(Duration::from_secs(2))
             .unwrap_or(std::time::UNIX_EPOCH);
+        if pb_storage::is_scoped_storage_root(dest_dir) {
+            if let (Some(uri), Some(backend)) = (
+                dest_dir.to_str(),
+                pb_storage::active_scoped_storage_backend(),
+            ) {
+                let cutoff_secs = cutoff
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                if let Ok(entries) = backend.list_partials(uri) {
+                    for entry in entries {
+                        if entry.modified_unix_secs == 0 || entry.modified_unix_secs >= cutoff_secs
+                        {
+                            let _ = backend.delete_partial(uri, &entry.file_name);
+                        }
+                    }
+                }
+            }
+            if let Some(jdir) = scoped_journal_dir {
+                cleanup_orphan_scoped_journal(dest_dir, jdir);
+            }
+            return;
+        }
         Self::remove_recent_parts_recursive(dest_dir, cutoff, 0);
         Self::prune_empty_dirs_recursive(dest_dir, true, 0);
         cleanup_orphan_journal_if_no_parts(dest_dir);
@@ -1373,7 +1400,14 @@ impl EngineInner {
 
         if was_cancelled && delete_partial {
             if let Some((dest_dir, started_at)) = dest_info {
-                Self::cleanup_session_partials(&dest_dir, started_at);
+                let scoped_journal_dir = {
+                    let clip_dir = self.clipboard_pending_dir.lock().unwrap();
+                    clip_dir
+                        .parent()
+                        .map(|p| p.join("journals"))
+                        .unwrap_or_else(|| std::env::temp_dir().join("peerbolt_journals"))
+                };
+                Self::cleanup_session_partials(&dest_dir, started_at, Some(&scoped_journal_dir));
             }
         }
 
@@ -2477,7 +2511,7 @@ fn has_any_part_files_recursive(dir: &std::path::Path, depth: usize) -> bool {
             && entry
                 .file_name()
                 .to_str()
-                .is_some_and(|n| n.ends_with(".part") && n != ".peerbolt.journal")
+                .is_some_and(|n| n.ends_with(".pbpart") && n != ".peerbolt.journal")
         {
             return true;
         }
@@ -2529,10 +2563,13 @@ pub(crate) fn cleanup_orphan_scoped_journal(
     let Some(uri) = dest_dir.to_str() else {
         return;
     };
-    let has_parts = pb_storage::active_scoped_storage_backend()
-        .and_then(|b| b.list_partials(uri).ok())
-        .is_some_and(|list| !list.is_empty());
-    if !has_parts {
+    let Some(backend) = pb_storage::active_scoped_storage_backend() else {
+        return;
+    };
+    let Ok(list) = backend.list_partials(uri) else {
+        return;
+    };
+    if list.is_empty() {
         let jpath = resolve_journal_path(dest_dir, scoped_journal_dir);
         if jpath.exists() {
             let _ = std::fs::remove_file(&jpath);
@@ -2557,7 +2594,7 @@ mod tests {
         let nested = base.join("folder_a").join("sub");
         std::fs::create_dir_all(&nested).unwrap();
 
-        let part_file = nested.join("video.mkv.part");
+        let part_file = nested.join("video.mkv.pbpart");
         let keep_file = base.join("finished.txt");
         let journal = base.join(".peerbolt.journal");
         std::fs::write(&part_file, b"partial-data").unwrap();
@@ -2594,8 +2631,8 @@ mod tests {
         std::fs::create_dir_all(&keep_tree).unwrap();
 
         let started_at = std::time::SystemTime::now();
-        let part_a = empty_tree.join("clip.mp4.part");
-        let part_b = keep_tree.join("clip2.mp4.part");
+        let part_a = empty_tree.join("clip.mp4.pbpart");
+        let part_b = keep_tree.join("clip2.mp4.pbpart");
         let finalized = keep_tree.join("done.txt");
         let journal = base.join(".peerbolt.journal");
         std::fs::write(&part_a, b"partial-a").unwrap();
@@ -2603,7 +2640,7 @@ mod tests {
         std::fs::write(&finalized, b"keep-me").unwrap();
         std::fs::write(&journal, b"journal").unwrap();
 
-        EngineInner::cleanup_session_partials(&base, started_at);
+        EngineInner::cleanup_session_partials(&base, started_at, None);
 
         assert!(!part_a.exists());
         assert!(!part_b.exists());

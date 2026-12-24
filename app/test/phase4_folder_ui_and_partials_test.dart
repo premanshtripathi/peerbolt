@@ -48,7 +48,7 @@ void main() {
     FfiPartialTransfer makePartial(String name, int bytes) => FfiPartialTransfer(
           fileKeyHex: 'deadbeef',
           fileName: name,
-          partPath: '/tmp/dest/$name.part',
+          partPath: '/tmp/dest/$name.pbpart',
           completedSegments: 1,
           totalSegments: 4,
           bytesTotal: bytes,

@@ -100,7 +100,7 @@ fn test_nested_partial_list_delete_and_journal_cleanup() {
 
     let nested_dir = dest.join("folder").join("sub");
     std::fs::create_dir_all(&nested_dir).unwrap();
-    let nested_part = nested_dir.join("movie.mp4.part");
+    let nested_part = nested_dir.join("movie.mp4.pbpart");
     std::fs::write(&nested_part, vec![0u8; 4096]).unwrap();
     let journal = dest.join(".peerbolt.journal");
     std::fs::write(&journal, b"dummy").unwrap();
@@ -115,7 +115,10 @@ fn test_nested_partial_list_delete_and_journal_cleanup() {
 
     // 2. Traversal attempt is rejected
     assert!(engine
-        .delete_partial_transfer(dest.to_string_lossy().to_string(), "../outside.part".into(),)
+        .delete_partial_transfer(
+            dest.to_string_lossy().to_string(),
+            "../outside.pbpart".into(),
+        )
         .is_err());
 
     // 3. Full part_path (as passed by Flutter UI) deletes nested .part + orphan journal

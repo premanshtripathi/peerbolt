@@ -307,7 +307,7 @@
   "partialsScannedFolderLabel": "Scanned Receive Folder",
   "partialsBrowseFolder": "Browse folder",
   "partialsScanAction": "Scan",
-  "partialsEmptyFolder": "No incomplete (.part) files found in this folder.",
+  "partialsEmptyFolder": "No incomplete (.pbpart) files found in this folder.",
   "partialsReceivedAllocated": "{received} received ({percent}%) · {allocated} allocated",
   "@partialsReceivedAllocated": {
     "placeholders": {
@@ -341,7 +341,7 @@
       }
     }
   },
-  "partialsDeletedFreed": "Deleted {fileName}.part — freed {size}",
+  "partialsDeletedFreed": "Deleted {fileName}.pbpart — freed {size}",
   "@partialsDeletedFreed": {
     "placeholders": {
       "fileName": {
@@ -463,7 +463,8 @@
   "settingsConflictSkipTitle": "Skip existing files",
   "settingsConflictSkipSubtitle": "Keeps existing files untouched and skips transferring duplicates",
   "settingsConflictOverwriteTitle": "Overwrite existing files",
-  "settingsConflictOverwriteSubtitle": "Atomically replaces existing files with the incoming version",
+  "settingsConflictOverwriteSubtitle": "Replaces existing files after verification; re-transfers completed files instead of skipping them on re-send",
+  "settingsConflictOverwriteWarning": "Warning: Overwrite replaces existing files with matching names once the new file finishes verifying, and re-transfers already-completed files in a re-sent folder from scratch instead of skipping them.",
   "settingsSectionSpeedUnits": "Speed Display Units",
   "settingsSectionLinkPrefs": "Link Preferences",
   "settingsLinkAllTitle": "Use all available links (Aggressive LAN)",
@@ -736,6 +737,7 @@
   },
   "offerPolicyAutoRename": "Auto Rename (name (1))",
   "offerPolicyOverwrite": "Overwrite",
+  "offerPolicyOverwriteWarning": "Existing files with the same name will be replaced after verification. Already-completed files in a re-sent folder will also be transferred again.",
   "offerPolicySkip": "Skip Existing",
   "offerAllowStorageHint": "Allow file access to save in Downloads/PeerBolt, then tap Accept again.",
   "offerDeclineAndMute": "Decline & Mute for this session",

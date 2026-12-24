@@ -64,7 +64,7 @@ fn test_journal_crash_torn_write_and_resume_verification() {
     }
 
     // 5. Create the actual .part file on disk with the 4 valid segments
-    let part_file_path = temp_dir.path().join("large.bin.part");
+    let part_file_path = temp_dir.path().join("large.bin.pbpart");
     {
         let mut part_f = File::create(&part_file_path).unwrap();
         part_f.write_all(&full_file_data).unwrap();

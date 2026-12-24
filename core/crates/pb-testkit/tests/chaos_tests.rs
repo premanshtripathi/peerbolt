@@ -241,7 +241,7 @@ async fn test_chaos_mid_transfer_cancellation_and_journal_resume() {
         );
 
         let root_name = src_dir.file_name().unwrap();
-        let part_file = dst_dir.join(root_name).join("resume_24mb.bin.part");
+        let part_file = dst_dir.join(root_name).join("resume_24mb.bin.pbpart");
         assert!(
             part_file.exists(),
             ".part file must exist after cancellation"
@@ -346,7 +346,7 @@ async fn test_chaos_mid_transfer_cancellation_and_journal_resume() {
         assert_eq!(stats.total_bytes, 24 * 1024 * 1024);
 
         // Ensure .part file is now gone (renamed to final)
-        let part_file = recv_root.join("resume_24mb.bin.part");
+        let part_file = recv_root.join("resume_24mb.bin.pbpart");
         assert!(
             !part_file.exists(),
             ".part file must have been finalized and renamed"

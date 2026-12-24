@@ -950,7 +950,7 @@ class _ReceivedFilesTabState extends ConsumerState<_ReceivedFilesTab> {
         if (await dir.exists()) {
           await for (final entity in dir.list(followLinks: false)) {
             final name = entity.path.split(Platform.pathSeparator).last;
-            if (name.startsWith('.') || name.endsWith('.part')) continue;
+            if (name.startsWith('.') || name.endsWith('.pbpart')) continue;
             final stat = await entity.stat();
             items.add(
               _ReceivedEntry(
@@ -1074,7 +1074,7 @@ class _ReceivedFilesTabState extends ConsumerState<_ReceivedFilesTab> {
               in Directory(e.path).list(recursive: true, followLinks: false)) {
             if (child is File) {
               final base = child.path.split(Platform.pathSeparator).last;
-              if (base.endsWith('.part') || base == '.peerbolt.journal') continue;
+              if (base.endsWith('.pbpart') || base == '.peerbolt.journal') continue;
               filePaths.add(child.path);
             }
           }

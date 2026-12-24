@@ -188,7 +188,7 @@ fn test_c_api_lifecycle_and_features() {
     let part_list_json: serde_json::Value = serde_json::from_str(&part_list_str).unwrap();
     assert_eq!(part_list_json["ok"].as_array().unwrap().len(), 0);
 
-    let mock_part = temp_dir.path().join("test_file.iso.part");
+    let mock_part = temp_dir.path().join("test_file.iso.pbpart");
     std::fs::write(&mock_part, vec![0u8; 1024]).unwrap();
 
     let part_list2_ptr = unsafe { pb_ffi_list_partial_transfers(dir_cstr.as_ptr()) };
@@ -198,7 +198,7 @@ fn test_c_api_lifecycle_and_features() {
     assert_eq!(partials.len(), 1);
     assert_eq!(partials[0]["file_name"], "test_file.iso");
 
-    let part_name_cstr = CString::new("test_file.iso.part").unwrap();
+    let part_name_cstr = CString::new("test_file.iso.pbpart").unwrap();
     let del_ptr =
         unsafe { pb_ffi_delete_partial_transfer(dir_cstr.as_ptr(), part_name_cstr.as_ptr()) };
     let del_str = unsafe { c_to_string(del_ptr) };

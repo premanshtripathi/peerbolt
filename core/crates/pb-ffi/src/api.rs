@@ -1265,8 +1265,8 @@ impl FfiEngine {
                 .map(|e| {
                     let orig_name = e
                         .file_name
-                        .strip_suffix(".part")
-                        .or_else(|| e.file_name.strip_suffix(".pbpart"))
+                        .strip_suffix(".pbpart")
+                        .or_else(|| e.file_name.strip_suffix(".part"))
                         .unwrap_or(&e.file_name)
                         .to_string();
                     let bytes_total = e.bytes_on_disk;
@@ -1351,14 +1351,14 @@ impl FfiEngine {
                     collect_partials_recursive(root, &path, journal_state, out, depth + 1);
                 } else if ft.is_file() {
                     if let Some(file_name) = path.file_name().and_then(|n| n.to_str()) {
-                        if file_name.ends_with(".part") && file_name != ".peerbolt.journal" {
+                        if file_name.ends_with(".pbpart") && file_name != ".peerbolt.journal" {
                             let rel_display = path
                                 .strip_prefix(root)
                                 .unwrap_or(&path)
                                 .to_string_lossy()
                                 .replace('\\', "/");
                             let orig_name = rel_display
-                                .strip_suffix(".part")
+                                .strip_suffix(".pbpart")
                                 .unwrap_or(&rel_display)
                                 .to_string();
                             let meta = entry.metadata().ok();
@@ -1493,9 +1493,9 @@ impl FfiEngine {
         if leaf_os == ".peerbolt.journal" {
             return Err(invalid_err());
         }
-        if !leaf_os.ends_with(".part") {
+        if !leaf_os.ends_with(".pbpart") {
             let mut s = normalized.into_os_string();
-            s.push(".part");
+            s.push(".pbpart");
             normalized = PathBuf::from(s);
         }
 
@@ -1591,7 +1591,7 @@ impl FfiEngine {
                     && entry
                         .file_name()
                         .to_str()
-                        .is_some_and(|n| n.ends_with(".part") && n != ".peerbolt.journal")
+                        .is_some_and(|n| n.ends_with(".pbpart") && n != ".peerbolt.journal")
                 {
                     return true;
                 }

@@ -366,7 +366,7 @@ class TransferPlatformPlugin :
                 bindSocketToNetworkInternal(netHandle, fd, result)
             }
             "openMediaStoreDownloadFd" -> {
-                val displayName = call.argument<String>("displayName") ?: "file.part"
+                val displayName = call.argument<String>("displayName") ?: "file.pbpart"
                 val subdir = call.argument<String>("subdir") ?: ""
                 openMediaStoreDownloadFdInternal(displayName, subdir, result)
             }
@@ -821,7 +821,7 @@ class TransferPlatformPlugin :
             try {
                 val results = items.map { item ->
                     async(tierBPrecreateDispatcher) {
-                        val displayName = item["displayName"] ?: "file.part"
+                        val displayName = item["displayName"] ?: "file.pbpart"
                         val subdir = item["subdir"] ?: ""
                         val relativePath = if (subdir.isEmpty()) "Download/PeerBolt" else "Download/PeerBolt/$subdir"
 

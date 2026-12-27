@@ -73,6 +73,12 @@ public class PeerBoltPlugin: NSObject, FlutterPlugin {
             }
             wrapIdentityKeyInternal(rawKeyHex: rawKeyHex, result: result)
 
+        case "hasNotificationPermission":
+            hasNotificationPermissionInternal(result: result)
+
+        case "requestNotificationPermission":
+            requestNotificationPermissionInternal(result: result)
+
         case "unwrapIdentityKey":
             guard let args = call.arguments as? [String: Any],
                   let wrappedHex = args["wrappedHex"] as? String else {
@@ -83,6 +89,45 @@ public class PeerBoltPlugin: NSObject, FlutterPlugin {
 
         default:
             result(FlutterMethodNotImplemented)
+        }
+    }
+
+    // MARK: - Notification Permissions (UNUserNotificationCenter)
+
+    private func hasNotificationPermissionInternal(result: @escaping FlutterResult) {
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            let granted: Bool
+            if #available(iOS 14.0, *) {
+                granted = settings.authorizationStatus == .authorized ||
+                    settings.authorizationStatus == .provisional ||
+                    settings.authorizationStatus == .ephemeral
+            } else {
+                granted = settings.authorizationStatus == .authorized ||
+                    settings.authorizationStatus == .provisional
+            }
+            DispatchQueue.main.async {
+                result(granted)
+            }
+        }
+    }
+
+    private func requestNotificationPermissionInternal(result: @escaping FlutterResult) {
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { settings in
+            switch settings.authorizationStatus {
+            case .authorized, .provisional:
+                DispatchQueue.main.async { result(true) }
+            case .notDetermined:
+                center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+                    DispatchQueue.main.async { result(granted) }
+                }
+            default:
+                if #available(iOS 14.0, *), settings.authorizationStatus == .ephemeral {
+                    DispatchQueue.main.async { result(true) }
+                } else {
+                    DispatchQueue.main.async { result(false) }
+                }
+            }
         }
     }
 

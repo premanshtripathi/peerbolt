@@ -40,6 +40,7 @@ class OnboardingPlatformAdapter {
   final bool isLinux;
   final bool isWindows;
   final bool isMacOS;
+  final bool isIOS;
   final Future<OnboardingStatusSnapshot> Function() loadStatus;
   final Future<bool> Function() requestNotifications;
   final Future<bool> Function() requestStorage;
@@ -53,6 +54,7 @@ class OnboardingPlatformAdapter {
     required this.isLinux,
     required this.isWindows,
     required this.isMacOS,
+    this.isIOS = false,
     required this.loadStatus,
     required this.requestNotifications,
     required this.requestStorage,
@@ -70,10 +72,14 @@ class OnboardingPlatformAdapter {
       isLinux: Platform.isLinux,
       isWindows: Platform.isWindows,
       isMacOS: Platform.isMacOS,
+      isIOS: Platform.isIOS,
       loadStatus: () async {
         if (!Platform.isAndroid) {
-          return const OnboardingStatusSnapshot(
-            notificationsGranted: true,
+          final notifGranted = (Platform.isMacOS || Platform.isIOS)
+              ? await PeerBoltPlatformChannel.hasNotificationPermission()
+              : true;
+          return OnboardingStatusSnapshot(
+            notificationsGranted: notifGranted,
             storageGranted: true,
             nearbyWifiGranted: true,
             batteryUnrestricted: true,
@@ -200,6 +206,9 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
   int _stepIndex = 0;
   bool _finishing = false;
   bool _firewallConfigured = false;
+  bool _statusLoaded = false;
+  bool _autoPromptInFlight = false;
+  final Set<_WizardStepKind> _autoPromptedSteps = <_WizardStepKind>{};
   OnboardingStatusSnapshot _status = const OnboardingStatusSnapshot();
 
   @override
@@ -209,7 +218,9 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
     _deviceNameCtrl = TextEditingController(text: widget.initialDeviceName);
     _downloadDir = widget.initialDownloadDir;
     _selectedLocale = widget.initialLocaleCode;
-    _steps = widget.adapter.isAndroid
+    final hasNotificationsStep =
+        widget.adapter.isAndroid || widget.adapter.isMacOS || widget.adapter.isIOS;
+    _steps = hasNotificationsStep
         ? const [
             _WizardStepKind.welcome,
             _WizardStepKind.storage,
@@ -250,10 +261,62 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
     if (!mounted) return;
     setState(() {
       _status = snap;
+      _statusLoaded = true;
       if (refreshedDir != null && refreshedDir.isNotEmpty) {
         _downloadDir = refreshedDir;
       }
     });
+    _scheduleAutoPromptForCurrentStep();
+  }
+
+  bool _shouldAutoPromptStep(_WizardStepKind kind) {
+    switch (kind) {
+      case _WizardStepKind.notifications:
+        return (widget.adapter.isAndroid ||
+                widget.adapter.isMacOS ||
+                widget.adapter.isIOS) &&
+            !_status.notificationsGranted;
+      case _WizardStepKind.networkAndPower:
+        return widget.adapter.isAndroid && !_status.nearbyWifiGranted;
+      case _WizardStepKind.welcome:
+      case _WizardStepKind.storage:
+        // Never auto-redirect to external Settings screens or OS file pickers.
+        return false;
+    }
+  }
+
+  void _scheduleAutoPromptForCurrentStep() {
+    if (!mounted || !_statusLoaded || _finishing || _autoPromptInFlight) return;
+    final kind = _steps[_stepIndex];
+    if (_autoPromptedSteps.contains(kind)) return;
+    if (!_shouldAutoPromptStep(kind)) return;
+    _autoPromptedSteps.add(kind);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _finishing || _steps[_stepIndex] != kind) return;
+      unawaited(_runAutoPromptForStep(kind));
+    });
+  }
+
+  Future<void> _runAutoPromptForStep(_WizardStepKind kind) async {
+    if (!mounted || _autoPromptInFlight) return;
+    _autoPromptInFlight = true;
+    try {
+      switch (kind) {
+        case _WizardStepKind.notifications:
+          await widget.adapter.requestNotifications();
+          await _refreshStatus();
+          break;
+        case _WizardStepKind.networkAndPower:
+          await widget.adapter.requestNearbyWifi();
+          await _refreshStatus();
+          break;
+        case _WizardStepKind.welcome:
+        case _WizardStepKind.storage:
+          break;
+      }
+    } finally {
+      _autoPromptInFlight = false;
+    }
   }
 
   Future<void> _finish({required bool skipped}) async {
@@ -274,6 +337,7 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
   void _nextStep() {
     if (_stepIndex + 1 < _steps.length) {
       setState(() => _stepIndex += 1);
+      _scheduleAutoPromptForCurrentStep();
     } else {
       unawaited(_finish(skipped: false));
     }
@@ -503,6 +567,7 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
                       onPressed: _status.notificationsGranted
                           ? null
                           : () async {
+                              _autoPromptedSteps.add(_WizardStepKind.notifications);
                               await widget.adapter.requestNotifications();
                               await _refreshStatus();
                             },
@@ -665,6 +730,7 @@ class _OnboardingWizardScreenState extends State<OnboardingWizardScreen>
                         onPressed: _status.nearbyWifiGranted
                             ? null
                             : () async {
+                                _autoPromptedSteps.add(_WizardStepKind.networkAndPower);
                                 await widget.adapter.requestNearbyWifi();
                                 await _refreshStatus();
                               },

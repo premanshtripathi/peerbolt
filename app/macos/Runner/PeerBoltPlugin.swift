@@ -155,6 +155,16 @@ public class PeerBoltPlugin: NSObject, FlutterPlugin, UNUserNotificationCenterDe
                 result(focused)
             }
 
+        case "hasNotificationPermission":
+            DispatchQueue.main.async {
+                self.hasNotificationPermissionInternal(result: result)
+            }
+
+        case "requestNotificationPermission":
+            DispatchQueue.main.async {
+                self.requestNotificationPermissionInternal(result: result)
+            }
+
         case "showNotification":
             let args = call.arguments as? [String: Any] ?? [:]
             DispatchQueue.main.async {
@@ -490,6 +500,42 @@ public class PeerBoltPlugin: NSObject, FlutterPlugin, UNUserNotificationCenterDe
             return "pb_cat_clip_media"
         default:
             return nil
+        }
+    }
+
+    private func hasNotificationPermissionInternal(result: @escaping FlutterResult) {
+        guard Bundle.main.bundleIdentifier != nil else {
+            result(true)
+            return
+        }
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            let granted = settings.authorizationStatus == .authorized ||
+                settings.authorizationStatus == .provisional
+            DispatchQueue.main.async {
+                result(granted)
+            }
+        }
+    }
+
+    private func requestNotificationPermissionInternal(result: @escaping FlutterResult) {
+        guard Bundle.main.bundleIdentifier != nil else {
+            result(true)
+            return
+        }
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        center.getNotificationSettings { settings in
+            switch settings.authorizationStatus {
+            case .authorized, .provisional:
+                DispatchQueue.main.async { result(true) }
+            case .notDetermined:
+                self.notifAuthRequested = true
+                center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+                    DispatchQueue.main.async { result(granted) }
+                }
+            default:
+                DispatchQueue.main.async { result(false) }
+            }
         }
     }
 

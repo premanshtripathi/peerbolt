@@ -178,9 +178,9 @@ class PeerBoltPlatformChannel {
     }
   }
 
-  /// Requests Android 13+ `POST_NOTIFICATIONS` permission gracefully (#29).
+  /// Checks runtime notification permission on Android 13+, macOS, and iOS.
   static Future<bool> hasNotificationPermission() async {
-    if (!Platform.isAndroid) return true;
+    if (!Platform.isAndroid && !Platform.isMacOS && !Platform.isIOS) return true;
     try {
       final granted = await _channel.invokeMethod<bool>('hasNotificationPermission');
       return granted ?? false;
@@ -189,8 +189,9 @@ class PeerBoltPlatformChannel {
     }
   }
 
+  /// Requests runtime notification permission on Android 13+, macOS, and iOS.
   static Future<bool> requestNotificationPermission() async {
-    if (!Platform.isAndroid) return true;
+    if (!Platform.isAndroid && !Platform.isMacOS && !Platform.isIOS) return true;
     try {
       final granted = await _channel.invokeMethod<bool>('requestNotificationPermission');
       return granted ?? false;

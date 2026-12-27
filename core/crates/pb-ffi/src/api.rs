@@ -49,10 +49,18 @@ pub fn get_runtime() -> Result<&'static tokio::runtime::Runtime, FfiCoreError> {
     if let Some(rt) = RUNTIME.get() {
         return Ok(rt);
     }
+    let host_threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let worker_threads = host_threads.clamp(2, 4);
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let worker_threads = host_threads.clamp(4, 8);
+
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_name("pb-worker")
-        .worker_threads(4)
+        .worker_threads(worker_threads)
         .build()
         .map_err(|e| FfiCoreError {
             code: "RUNTIME_INIT_FAILED".into(),

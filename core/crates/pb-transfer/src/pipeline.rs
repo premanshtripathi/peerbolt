@@ -1798,8 +1798,39 @@ struct ReceiverSharedState {
     unflushed_bytes: usize,
     last_flush: Instant,
     pending_records: Vec<JournalRecord>,
+    /// Verified segments buffered in the Windows sequential reorder buffer, awaiting OS write.
+    pending_seg_journal: HashMap<(u32, u64), JournalRecord>,
+    /// Offsets already written to the OS file handle (paired with `pending_seg_journal` for race-free handoff).
+    flushed_seg_offsets: HashMap<u32, HashSet<u64>>,
     touched_sinks: HashSet<u32>,
     pending_flush: Option<tokio::task::JoinHandle<Result<(), TransferError>>>,
+}
+
+impl ReceiverSharedState {
+    fn drain_ready_seg_records(&mut self, file_id: u32) -> Vec<JournalRecord> {
+        let mut ready_offsets: Vec<u64> = Vec::new();
+        if let Some(offsets) = self.flushed_seg_offsets.get(&file_id) {
+            for &off in offsets {
+                if self.pending_seg_journal.contains_key(&(file_id, off)) {
+                    ready_offsets.push(off);
+                }
+            }
+        }
+        ready_offsets.sort_unstable();
+        let mut records = Vec::with_capacity(ready_offsets.len());
+        if let Some(offsets) = self.flushed_seg_offsets.get_mut(&file_id) {
+            for off in ready_offsets {
+                offsets.remove(&off);
+                if let Some(rec) = self.pending_seg_journal.remove(&(file_id, off)) {
+                    records.push(rec);
+                }
+            }
+            if offsets.is_empty() {
+                self.flushed_seg_offsets.remove(&file_id);
+            }
+        }
+        records
+    }
 }
 
 async fn flush_group_commit_if_needed(
@@ -1819,35 +1850,63 @@ async fn flush_group_commit_if_needed(
                 .map_err(|e| TransferError::Protocol(e.to_string()))??;
         }
 
-        let (touched_sink_arcs, records) = {
+        let (touched_sink_entries, mut records) = {
             let mut s = shared.lock().await;
-            if s.unflushed_bytes == 0 && s.pending_records.is_empty() {
+            if s.unflushed_bytes == 0
+                && s.pending_records.is_empty()
+                && s.pending_seg_journal.is_empty()
+            {
                 return Ok(false);
             }
 
-            let touched_sink_arcs: Vec<SharedSink> = s
-                .touched_sinks
-                .iter()
-                .filter_map(|id| s.sinks.get(id).cloned())
+            let mut sink_ids: HashSet<u32> = s.touched_sinks.drain().collect();
+            for &(fid, _) in s.pending_seg_journal.keys() {
+                sink_ids.insert(fid);
+            }
+            let touched_sink_entries: Vec<(u32, SharedSink)> = sink_ids
+                .into_iter()
+                .filter_map(|id| s.sinks.get(&id).cloned().map(|arc| (id, arc)))
                 .collect();
             let records = std::mem::take(&mut s.pending_records);
-            s.touched_sinks.clear();
             s.unflushed_bytes = 0;
             s.last_flush = Instant::now();
-            (touched_sink_arcs, records)
+            (touched_sink_entries, records)
         };
 
-        let j_arc = journal.clone();
-        tokio::task::spawn_blocking(move || {
-            if durability != DurabilityMode::Fast {
-                for sink_arc in touched_sink_arcs {
-                    let guard = sink_arc.blocking_read();
-                    if let Some(ref sink) = *guard {
-                        sink.sync_data()?;
+        // 1. Drain all buffered writes to OS page cache (even in Fast mode) and sync data before journaling.
+        let flushed_ranges = tokio::task::spawn_blocking(move || {
+            let mut flushed: Vec<(u32, u64)> = Vec::new();
+            for (fid, sink_arc) in touched_sink_entries {
+                let guard = sink_arc.blocking_read();
+                if let Some(ref sink) = *guard {
+                    for (off, _len) in sink.flush_buffered_tracked()? {
+                        flushed.push((fid, off));
+                    }
+                    if durability != DurabilityMode::Fast {
+                        sink.sync_committed_data()?;
                     }
                 }
             }
+            Ok::<_, TransferError>(flushed)
+        })
+        .await
+        .map_err(|e| TransferError::Protocol(e.to_string()))??;
 
+        if !flushed_ranges.is_empty() {
+            let mut s = shared.lock().await;
+            let mut affected_files: HashSet<u32> = HashSet::new();
+            for (fid, off) in flushed_ranges {
+                s.flushed_seg_offsets.entry(fid).or_default().insert(off);
+                affected_files.insert(fid);
+            }
+            for fid in affected_files {
+                records.extend(s.drain_ready_seg_records(fid));
+            }
+        }
+
+        // 2. Persist journal records & sync journal after file data is flushed/synced.
+        let j_arc = journal.clone();
+        tokio::task::spawn_blocking(move || {
             if !records.is_empty() {
                 let mut j = j_arc.blocking_lock();
                 let sync_journal = durability != DurabilityMode::Fast;
@@ -1905,7 +1964,9 @@ async fn flush_group_commit_if_needed(
                         for sink_arc in touched_sink_arcs {
                             let guard = sink_arc.blocking_read();
                             if let Some(ref sink) = *guard {
-                                sink.sync_data()?;
+                                // Sync already-written sequential data without forcing buffered
+                                // Windows out-of-order writes ahead of NTFS VDL.
+                                sink.sync_committed_data()?;
                             }
                         }
                     }
@@ -2172,6 +2233,8 @@ where
         unflushed_bytes: 0,
         last_flush: Instant::now(),
         pending_records: Vec::new(),
+        pending_seg_journal: HashMap::new(),
+        flushed_seg_offsets: HashMap::new(),
         touched_sinks: HashSet::new(),
         pending_flush: None,
     }));
@@ -2774,23 +2837,23 @@ where
                                     .stage_timers()
                                     .add_hash_us(t_hash.elapsed().as_micros() as u64);
                                 if computed_cv != expected_cv {
-                                    return Ok::<Option<[u8; 32]>, TransferError>(None);
+                                    return Ok::<Option<([u8; 32], Vec<(u64, usize)>)>, TransferError>(None);
                                 }
                                 let t_write = Instant::now();
                                 let guard = sink_arc.blocking_read();
                                 let sink = guard
                                     .as_ref()
                                     .ok_or(TransferError::Wire(WireErrorCode::Protocol))?;
-                                sink.write_at(seg_offset, &seg_bytes)?;
+                                let written_ranges = sink.write_at_tracked(seg_offset, &seg_bytes)?;
                                 telem_blk
                                     .stage_timers()
                                     .add_write_us(t_write.elapsed().as_micros() as u64);
-                                Ok(Some(computed_cv))
+                                Ok(Some((computed_cv, written_ranges)))
                             })
                             .await
                             .map_err(|e| TransferError::Protocol(e.to_string()))??;
 
-                            let Some(computed_cv) = verified_cv else {
+                            let Some((computed_cv, written_ranges)) = verified_cv else {
                                 telem.sub_bytes(conn_id, seg_len as u64);
                                 hash_retries_r.fetch_add(1, Ordering::Relaxed);
                                 let nack_hdr = FrameHeader {
@@ -2806,7 +2869,7 @@ where
                                 continue;
                             };
 
-                            let (count, force_flush) = {
+                            let (count, force_flush, ready_seg_recs) = {
                                 let mut s = shared.lock().await;
                                 if s.received_cvs
                                     .get(&hdr.unit_id)
@@ -2841,25 +2904,48 @@ where
                                 s.unflushed_bytes += seg_len;
                                 s.touched_sinks.insert(hdr.unit_id);
 
-                                let force = if let Some(abort_limit) = abort_cap {
-                                    s.completed_segments_count >= abort_limit
-                                } else {
-                                    false
-                                };
-                                (s.completed_segments_count, force)
-                            };
-
-                            // Persist SegDone immediately to OS page cache (no fsync stall) so
-                            // pausing transfers under 128 MiB / 3s always preserves resume state.
-                            {
                                 let seg_rec = JournalRecord {
                                     record_type: JournalRecordType::SegDone,
                                     key: file_key,
                                     seg_index,
                                     hash: computed_cv,
                                 };
+                                // Strict data-before-journal invariant: only emit SegDone records
+                                // once their bytes have been written to the OS file handle.
+                                let ready_recs = if written_ranges.len() == 1
+                                    && written_ranges[0].0 == seg_offset
+                                    && s.pending_seg_journal.is_empty()
+                                    && s.flushed_seg_offsets.is_empty()
+                                {
+                                    vec![seg_rec]
+                                } else {
+                                    s.pending_seg_journal
+                                        .insert((hdr.unit_id, seg_offset), seg_rec);
+                                    if !written_ranges.is_empty() {
+                                        let set = s
+                                            .flushed_seg_offsets
+                                            .entry(hdr.unit_id)
+                                            .or_default();
+                                        for (off, _len) in written_ranges {
+                                            set.insert(off);
+                                        }
+                                    }
+                                    s.drain_ready_seg_records(hdr.unit_id)
+                                };
+
+                                let force = if let Some(abort_limit) = abort_cap {
+                                    s.completed_segments_count >= abort_limit
+                                } else {
+                                    false
+                                };
+                                (s.completed_segments_count, force, ready_recs)
+                            };
+
+                            // Persist SegDone immediately to OS page cache (no fsync stall) for
+                            // every segment whose bytes are now written to the OS handle.
+                            if !ready_seg_recs.is_empty() {
                                 let mut j = journal.lock().await;
-                                j.append_batch(&[seg_rec], false)?;
+                                j.append_batch(&ready_seg_recs, false)?;
                             }
 
                             // Group Commit Invariant J1: Flush every 64 MiB, 1s, or abort trigger
@@ -2964,6 +3050,13 @@ where
                                     expected: hex::encode(expected_root),
                                     actual: hex::encode(computed_root),
                                 });
+                            }
+
+                            // Clear any per-file reorder journal tracking before finalizing
+                            {
+                                let mut s = shared.lock().await;
+                                s.flushed_seg_offsets.remove(&hdr.unit_id);
+                                s.pending_seg_journal.retain(|&(fid, _), _| fid != hdr.unit_id);
                             }
 
                             // Finalize sink in spawn_blocking with durability fsync

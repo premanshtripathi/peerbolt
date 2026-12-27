@@ -902,14 +902,14 @@ pub async fn execute_session(
     }
     let transfer_link_class = to_transfer_link_class(detected_link_class);
     // `num_data_conns == 0` enables live AdaptiveParallelismController (§7.3, #21);
-    // explicit `1..=8` keeps deterministic fixed parallelism for tests and CLI benchmarks.
+    // explicit `1..=16` keeps deterministic fixed parallelism for tests and CLI benchmarks.
     let (initial_data_conns, max_data_conns) = if num_data_conns == 0 {
         (
             transfer_link_class.initial_connections() as usize,
             transfer_link_class.max_connections() as usize,
         )
     } else {
-        let fixed = num_data_conns.clamp(1, 8);
+        let fixed = num_data_conns.clamp(1, 16);
         (fixed, fixed)
     };
 

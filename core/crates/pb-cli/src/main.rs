@@ -39,6 +39,10 @@ use pb_testkit::corpus::{generate_large_file, generate_small_file_tree, verify_d
     version
 )]
 struct Cli {
+    /// Override Tokio async worker thread count (0 = all logical CPU cores)
+    #[arg(long, global = true, default_value_t = 0)]
+    worker_threads: usize,
+
     #[command(subcommand)]
     command: Commands,
 }
@@ -157,7 +161,7 @@ enum BenchAction {
         #[arg(long)]
         stages: Option<String>,
 
-        /// Parallel data connections: 0 = dynamic adaptive scaling, 1..=8 = fixed (default: 0)
+        /// Parallel data connections: 0 = dynamic adaptive scaling, 1..=16 = fixed (default: 0)
         #[arg(short, long, default_value_t = 0)]
         connections: usize,
 
@@ -209,9 +213,18 @@ enum ManifestAction {
     },
 }
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
+    let mut builder = tokio::runtime::Builder::new_multi_thread();
+    builder.enable_all();
+    if cli.worker_threads > 0 {
+        builder.worker_threads(cli.worker_threads);
+    }
+    let rt = builder.build()?;
+    rt.block_on(async_main(cli))
+}
+
+async fn async_main(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
 
     match cli.command {
         Commands::Send { target, paths, yes } => {
@@ -1256,7 +1269,7 @@ async fn run_local_transfer_bench(
         num_data_connections: if connections == 0 {
             0
         } else {
-            connections.clamp(1, 8)
+            connections.clamp(1, 16)
         },
         durability,
     };
@@ -1271,7 +1284,7 @@ async fn run_local_transfer_bench(
         num_data_connections: if connections == 0 {
             0
         } else {
-            connections.clamp(1, 8)
+            connections.clamp(1, 16)
         },
         durability,
     };
@@ -1430,7 +1443,7 @@ async fn cmd_bench_run(opts: BenchRunOpts) -> Result<(), Box<dyn std::error::Err
     let conn_label = if opts.connections == 0 {
         "dynamic (0 / AdaptiveParallelism)".to_string()
     } else {
-        format!("fixed ({})", opts.connections.clamp(1, 8))
+        format!("fixed ({})", opts.connections.clamp(1, 16))
     };
     println!(
         "  PeerBolt Clean Disk Benchmark (profile: {}, durability: {}, streams: {})",

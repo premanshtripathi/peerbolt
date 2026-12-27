@@ -7,8 +7,10 @@
 //! preallocated positional `.part` writers, atomic finalizers with modification time
 //! restoration, and raw file descriptor sinks for Android MediaStore.
 
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use pb_proto::messages::FsCaps;
 
@@ -37,13 +39,41 @@ pub trait FileSink: Send + Sync {
     /// Returns `StorageError::Io` on write failure.
     fn write_at(&self, offset: u64, buf: &[u8]) -> Result<(), StorageError>;
 
+    /// Writes `buf` at `offset` (or buffers it when sequential VDL reordering is active)
+    /// and returns every `(offset, len)` range actually written to the OS file handle.
+    ///
+    /// # Errors
+    /// Returns `StorageError::Io` on write failure.
+    fn write_at_tracked(&self, offset: u64, buf: &[u8]) -> Result<Vec<(u64, usize)>, StorageError> {
+        self.write_at(offset, buf)?;
+        Ok(vec![(offset, buf.len())])
+    }
+
     /// Reads up to `buf.len()` bytes at `offset` into `buf`.
     ///
     /// # Errors
     /// Returns `StorageError::Io` on read failure.
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<usize, StorageError>;
 
-    /// Flushes unwritten data to durable storage according to `DurabilityMode`.
+    /// Flushes any in-memory write-reordering buffer to the OS page cache without issuing
+    /// an `fsync`, returning every `(offset, len)` range flushed.
+    ///
+    /// # Errors
+    /// Returns `StorageError::Io` on write failure.
+    fn flush_buffered_tracked(&self) -> Result<Vec<(u64, usize)>, StorageError> {
+        Ok(Vec::new())
+    }
+
+    /// Syncs data already written to the OS file handle without draining buffered
+    /// out-of-order writes ahead of the sequential VDL frontier.
+    ///
+    /// # Errors
+    /// Returns `StorageError::Io` on sync failure.
+    fn sync_committed_data(&self) -> Result<(), StorageError> {
+        self.sync_data()
+    }
+
+    /// Flushes all buffered writes and syncs data to durable storage according to `DurabilityMode`.
     ///
     /// # Errors
     /// Returns `StorageError::Io` on sync failure.
@@ -67,6 +97,269 @@ pub trait FileSink: Send + Sync {
     fn abort(self: Box<Self>, keep_partial: bool) -> Result<(), StorageError>;
 }
 
+/// Minimum file size on Windows to enable the sequential VDL reorder buffer (1 segment = 8 MiB).
+#[cfg(windows)]
+const WINDOWS_REORDER_MIN_FILE_SIZE: u64 = 8 * 1024 * 1024;
+
+/// Hard memory ceiling per Windows large-file sink for out-of-order segment buffering (8 x 8 MiB).
+#[cfg(windows)]
+const WINDOWS_REORDER_MAX_BYTES: usize = 64 * 1024 * 1024;
+
+/// Reserves storage blocks and sets logical EOF to `size` without triggering
+/// userspace zero-fill loops on filesystems that lack native preallocation.
+pub(crate) fn preallocate_file(file: &File, size: u64) -> std::io::Result<()> {
+    if size == 0 {
+        return Ok(());
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        use std::os::unix::io::AsRawFd;
+        if let Ok(len) = libc::off_t::try_from(size) {
+            loop {
+                // SAFETY: Calling Linux/Android `fallocate` with mode 0 on a valid open FD.
+                let ret = unsafe { libc::fallocate(file.as_raw_fd(), 0, 0, len) };
+                if ret == 0 {
+                    if file.metadata().map(|m| m.len() != size).unwrap_or(true) {
+                        file.set_len(size)?;
+                    }
+                    return Ok(());
+                }
+                let err = std::io::Error::last_os_error();
+                if err.kind() == std::io::ErrorKind::Interrupted {
+                    continue;
+                }
+                // Unsupported filesystem (exFAT, FAT32, FUSE, etc.): fall back directly to
+                // `set_len` rather than glibc/bionic's zero-filling `posix_fallocate` emulation.
+                return file.set_len(size);
+            }
+        }
+        return file.set_len(size);
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    {
+        use std::os::unix::io::AsRawFd;
+        if let Ok(len) = libc::off_t::try_from(size) {
+            let mut fstore = libc::fstore_t {
+                fst_flags: libc::F_ALLOCATECONTIG | libc::F_ALLOCATEALL,
+                fst_posmode: libc::F_PEOFPOSMODE,
+                fst_offset: 0,
+                fst_length: len,
+                fst_bytesalloc: 0,
+            };
+            // SAFETY: Valid open FD and initialized `fstore_t` struct.
+            let ret = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_PREALLOCATE, &mut fstore) };
+            if ret == -1 {
+                fstore.fst_flags = libc::F_ALLOCATEALL;
+                fstore.fst_bytesalloc = 0;
+                // SAFETY: Retry non-contiguous full allocation on the same open FD.
+                let _ = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_PREALLOCATE, &mut fstore) };
+            }
+        }
+        if file.metadata().map(|m| m.len() < size).unwrap_or(true) {
+            file.set_len(size)?;
+        }
+        return Ok(());
+    }
+
+    #[cfg(windows)]
+    {
+        if fs2::FileExt::allocate(file, size).is_err() {
+            file.set_len(size)?;
+        }
+        return Ok(());
+    }
+
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "ios",
+        windows
+    )))]
+    {
+        file.set_len(size)
+    }
+}
+
+/// Bounded in-order write reorder buffer used on Windows NTFS to prevent out-of-order
+/// parallel writes from jumping ahead of Valid Data Length (VDL) and triggering
+/// synchronous kernel zero-filling across the gap.
+///
+/// Never blocks waiting for earlier segments: exceeding `max_bytes` flushes the
+/// lowest-offset pending chunks immediately so RAM stays strictly bounded and deadlocks
+/// are structurally impossible.
+pub(crate) struct SequentialWriteReorderBuffer {
+    frontier: u64,
+    pending: BTreeMap<u64, Vec<u8>>,
+    buffered_bytes: usize,
+    max_bytes: usize,
+}
+
+impl SequentialWriteReorderBuffer {
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+    pub(crate) fn new(max_bytes: usize) -> Self {
+        Self {
+            frontier: 0,
+            pending: BTreeMap::new(),
+            buffered_bytes: 0,
+            max_bytes: max_bytes.max(1),
+        }
+    }
+
+    fn emit<F>(
+        &mut self,
+        offset: u64,
+        data: &[u8],
+        write_fn: &mut F,
+        written: &mut Vec<(u64, usize)>,
+    ) -> Result<(), StorageError>
+    where
+        F: FnMut(u64, &[u8]) -> Result<(), StorageError>,
+    {
+        write_fn(offset, data)?;
+        written.push((offset, data.len()));
+        let end = offset.saturating_add(data.len() as u64);
+        if end > self.frontier {
+            self.frontier = end;
+        }
+        Ok(())
+    }
+
+    fn drain_contiguous<F>(
+        &mut self,
+        write_fn: &mut F,
+        written: &mut Vec<(u64, usize)>,
+    ) -> Result<(), StorageError>
+    where
+        F: FnMut(u64, &[u8]) -> Result<(), StorageError>,
+    {
+        while let Some((&k, _)) = self.pending.first_key_value() {
+            if k > self.frontier {
+                break;
+            }
+            let (off, data) = self.pending.pop_first().unwrap();
+            self.buffered_bytes = self.buffered_bytes.saturating_sub(data.len());
+            self.emit(off, &data, write_fn, written)?;
+        }
+        Ok(())
+    }
+
+    fn flush_overlapping_before<F>(
+        &mut self,
+        offset: u64,
+        end: u64,
+        write_fn: &mut F,
+        written: &mut Vec<(u64, usize)>,
+    ) -> Result<(), StorageError>
+    where
+        F: FnMut(u64, &[u8]) -> Result<(), StorageError>,
+    {
+        // Entries in `pending` are maintained strictly disjoint and sorted by offset.
+        // Any overlap with `[offset, end)` must either be the last entry starting `< end`
+        // extending past `offset`, or an entry starting within `offset..end`.
+        let has_overlap = self
+            .pending
+            .range(..end)
+            .next_back()
+            .is_some_and(|(&k, v)| k.saturating_add(v.len() as u64) > offset)
+            || self.pending.range(offset..end).next().is_some();
+
+        if has_overlap {
+            while let Some((&k, _)) = self.pending.first_key_value() {
+                if k >= end {
+                    break;
+                }
+                let (off, data) = self.pending.pop_first().unwrap();
+                self.buffered_bytes = self.buffered_bytes.saturating_sub(data.len());
+                self.emit(off, &data, write_fn, written)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn write_at<F>(
+        &mut self,
+        offset: u64,
+        buf: &[u8],
+        mut write_fn: F,
+    ) -> Result<Vec<(u64, usize)>, StorageError>
+    where
+        F: FnMut(u64, &[u8]) -> Result<(), StorageError>,
+    {
+        let mut written = Vec::new();
+        if buf.is_empty() {
+            return Ok(written);
+        }
+        let end = offset.saturating_add(buf.len() as u64);
+
+        if offset <= self.frontier {
+            self.flush_overlapping_before(offset, end, &mut write_fn, &mut written)?;
+            self.emit(offset, buf, &mut write_fn, &mut written)?;
+            self.drain_contiguous(&mut write_fn, &mut written)?;
+            return Ok(written);
+        }
+
+        if buf.len() >= self.max_bytes {
+            while let Some((&k, _)) = self.pending.first_key_value() {
+                if k >= end {
+                    break;
+                }
+                let (off, data) = self.pending.pop_first().unwrap();
+                self.buffered_bytes = self.buffered_bytes.saturating_sub(data.len());
+                self.emit(off, &data, &mut write_fn, &mut written)?;
+            }
+            self.emit(offset, buf, &mut write_fn, &mut written)?;
+            self.drain_contiguous(&mut write_fn, &mut written)?;
+            return Ok(written);
+        }
+
+        // Exact-range segment retry in buffer: replace in place without forcing a VDL jump.
+        if self
+            .pending
+            .get(&offset)
+            .is_some_and(|existing| existing.len() == buf.len())
+        {
+            self.pending.insert(offset, buf.to_vec());
+            return Ok(written);
+        }
+
+        self.flush_overlapping_before(offset, end, &mut write_fn, &mut written)?;
+        if offset <= self.frontier {
+            self.emit(offset, buf, &mut write_fn, &mut written)?;
+            self.drain_contiguous(&mut write_fn, &mut written)?;
+            return Ok(written);
+        }
+
+        self.buffered_bytes = self.buffered_bytes.saturating_add(buf.len());
+        self.pending.insert(offset, buf.to_vec());
+
+        while self.buffered_bytes > self.max_bytes {
+            let Some((off, data)) = self.pending.pop_first() else {
+                self.buffered_bytes = 0;
+                break;
+            };
+            self.buffered_bytes = self.buffered_bytes.saturating_sub(data.len());
+            self.emit(off, &data, &mut write_fn, &mut written)?;
+            self.drain_contiguous(&mut write_fn, &mut written)?;
+        }
+        Ok(written)
+    }
+
+    pub(crate) fn flush_all<F>(&mut self, mut write_fn: F) -> Result<Vec<(u64, usize)>, StorageError>
+    where
+        F: FnMut(u64, &[u8]) -> Result<(), StorageError>,
+    {
+        let mut written = Vec::with_capacity(self.pending.len());
+        while let Some((off, data)) = self.pending.pop_first() {
+            self.buffered_bytes = self.buffered_bytes.saturating_sub(data.len());
+            self.emit(off, &data, &mut write_fn, &mut written)?;
+        }
+        Ok(written)
+    }
+}
+
 /// Positional file sink rooted inside a `cap_std::fs::Dir` capability handle.
 pub struct LocalFileSink {
     file: File,
@@ -75,10 +368,11 @@ pub struct LocalFileSink {
     root_dir: cap_std::fs::Dir,
     root_path: PathBuf,
     durability: DurabilityMode,
+    reorder: Option<Mutex<SequentialWriteReorderBuffer>>,
 }
 
-impl FileSink for LocalFileSink {
-    fn write_at(&self, mut offset: u64, mut buf: &[u8]) -> Result<(), StorageError> {
+impl LocalFileSink {
+    fn write_raw_at(&self, mut offset: u64, mut buf: &[u8]) -> Result<(), StorageError> {
         while !buf.is_empty() {
             #[cfg(unix)]
             let n = {
@@ -113,7 +407,44 @@ impl FileSink for LocalFileSink {
         Ok(())
     }
 
+    fn sync_file_handle(&self) -> Result<(), StorageError> {
+        match self.durability {
+            DurabilityMode::Fast => Ok(()),
+            DurabilityMode::Safe => {
+                self.file.sync_data()?;
+                Ok(())
+            }
+            DurabilityMode::Paranoid => {
+                self.file.sync_all()?;
+                #[cfg(target_os = "macos")]
+                {
+                    use std::os::unix::io::AsRawFd;
+                    // SAFETY: Calling fcntl with F_FULLFSYNC on an open valid file descriptor is safe.
+                    let _ = unsafe { libc::fcntl(self.file.as_raw_fd(), libc::F_FULLFSYNC) };
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+impl FileSink for LocalFileSink {
+    fn write_at(&self, offset: u64, buf: &[u8]) -> Result<(), StorageError> {
+        let _ = self.write_at_tracked(offset, buf)?;
+        Ok(())
+    }
+
+    fn write_at_tracked(&self, offset: u64, buf: &[u8]) -> Result<Vec<(u64, usize)>, StorageError> {
+        if let Some(ref reorder) = self.reorder {
+            let mut guard = reorder.lock().unwrap_or_else(|e| e.into_inner());
+            return guard.write_at(offset, buf, |off, data| self.write_raw_at(off, data));
+        }
+        self.write_raw_at(offset, buf)?;
+        Ok(vec![(offset, buf.len())])
+    }
+
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<usize, StorageError> {
+        let _ = self.flush_buffered_tracked()?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::FileExt;
@@ -135,24 +466,23 @@ impl FileSink for LocalFileSink {
         }
     }
 
-    fn sync_data(&self) -> Result<(), StorageError> {
-        match self.durability {
-            DurabilityMode::Fast => Ok(()),
-            DurabilityMode::Safe => {
-                self.file.sync_data()?;
-                Ok(())
-            }
-            DurabilityMode::Paranoid => {
-                self.file.sync_all()?;
-                #[cfg(target_os = "macos")]
-                {
-                    use std::os::unix::io::AsRawFd;
-                    // SAFETY: Calling fcntl with F_FULLFSYNC on an open valid file descriptor is safe.
-                    let _ = unsafe { libc::fcntl(self.file.as_raw_fd(), libc::F_FULLFSYNC) };
-                }
-                Ok(())
+    fn flush_buffered_tracked(&self) -> Result<Vec<(u64, usize)>, StorageError> {
+        if let Some(ref reorder) = self.reorder {
+            let mut guard = reorder.lock().unwrap_or_else(|e| e.into_inner());
+            if !guard.pending.is_empty() {
+                return guard.flush_all(|off, data| self.write_raw_at(off, data));
             }
         }
+        Ok(Vec::new())
+    }
+
+    fn sync_committed_data(&self) -> Result<(), StorageError> {
+        self.sync_file_handle()
+    }
+
+    fn sync_data(&self) -> Result<(), StorageError> {
+        let _ = self.flush_buffered_tracked()?;
+        self.sync_file_handle()
     }
 
     fn finalize(
@@ -160,7 +490,8 @@ impl FileSink for LocalFileSink {
         mtime_ns: Option<i64>,
         untrusted_quarantine: bool,
     ) -> Result<PathBuf, StorageError> {
-        // 1. Sync data per durability mode
+        // 1. Drain any buffered segments and sync data per durability mode
+        let _ = self.flush_buffered_tracked()?;
         if self.durability != DurabilityMode::Fast {
             self.file.sync_data()?;
         }
@@ -252,6 +583,9 @@ impl FileSink for LocalFileSink {
     }
 
     fn abort(self: Box<Self>, keep_partial: bool) -> Result<(), StorageError> {
+        if keep_partial {
+            let _ = self.flush_buffered_tracked();
+        }
         drop(self.file);
         if !keep_partial {
             let _ = self.root_dir.remove_file(&self.part_path);
@@ -651,10 +985,21 @@ impl LocalDirStorageProvider {
 
         if !resume && size > 0 {
             // Attempt OS-level preallocation with fallback to set_len (§7.6)
-            if fs2::FileExt::allocate(&std_file, size).is_err() {
+            if preallocate_file(&std_file, size).is_err() {
                 let _ = std_file.set_len(size);
             }
         }
+
+        #[cfg(windows)]
+        let reorder = if !resume && size > WINDOWS_REORDER_MIN_FILE_SIZE {
+            Some(Mutex::new(SequentialWriteReorderBuffer::new(
+                WINDOWS_REORDER_MAX_BYTES,
+            )))
+        } else {
+            None
+        };
+        #[cfg(not(windows))]
+        let reorder = None;
 
         let sink = LocalFileSink {
             file: std_file,
@@ -663,6 +1008,7 @@ impl LocalDirStorageProvider {
             root_dir: self.root_dir.try_clone()?,
             root_path: self.root_path.clone(),
             durability,
+            reorder,
         };
 
         Ok(Box::new(sink))
@@ -893,5 +1239,161 @@ mod tests {
         sink_fin.finalize(None, false).unwrap();
         assert_eq!(std::fs::read(&target_file).unwrap(), b"verified-v4");
         assert!(!part_file.exists());
+    }
+}
+
+#[cfg(test)]
+mod prealloc_and_reorder_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn test_preallocate_file_sets_exact_len_and_allows_positional_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prealloc.pbpart");
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&path)
+            .unwrap();
+        let target_len = 2 * 1024 * 1024;
+        preallocate_file(&file, target_len).unwrap();
+        assert_eq!(file.metadata().unwrap().len(), target_len);
+    }
+
+    #[test]
+    fn test_reorder_buffer_drains_out_of_order_writes_strictly_sequentially() {
+        fn push(
+            writes: &mut Vec<(u64, Vec<u8>)>,
+            off: u64,
+            data: &[u8],
+        ) -> Result<(), StorageError> {
+            writes.push((off, data.to_vec()));
+            Ok(())
+        }
+
+        let mut buf = SequentialWriteReorderBuffer::new(64);
+        let mut writes: Vec<(u64, Vec<u8>)> = Vec::new();
+
+        // Segments 3, 1, 2 arrive before 0
+        assert!(buf.write_at(24, &[3u8; 8], |o, d| push(&mut writes, o, d)).unwrap().is_empty());
+        assert!(buf.write_at(8, &[1u8; 8], |o, d| push(&mut writes, o, d)).unwrap().is_empty());
+        assert!(buf.write_at(16, &[2u8; 8], |o, d| push(&mut writes, o, d)).unwrap().is_empty());
+        assert!(writes.is_empty(), "No out-of-order writes should jump ahead of VDL=0");
+        assert_eq!(buf.buffered_bytes, 24);
+
+        // Segment 0 arrives -> drains 0, 8, 16, 24 in strict ascending order
+        let emitted = buf.write_at(0, &[0u8; 8], |o, d| push(&mut writes, o, d)).unwrap();
+        assert_eq!(emitted, vec![(0, 8), (8, 8), (16, 8), (24, 8)]);
+        let offsets: Vec<u64> = writes.iter().map(|(o, _)| *o).collect();
+        assert_eq!(offsets, vec![0, 8, 16, 24]);
+        assert_eq!(buf.frontier, 32);
+        assert_eq!(buf.buffered_bytes, 0);
+        assert!(buf.pending.is_empty());
+    }
+
+    #[test]
+    fn test_reorder_buffer_enforces_hard_cap_by_evicting_lowest_offset() {
+        let mut buf = SequentialWriteReorderBuffer::new(16);
+        let mut writes: Vec<u64> = Vec::new();
+
+        // Buffer 8..16 and 16..24 (16 bytes total == cap)
+        assert!(buf.write_at(8, &[1u8; 8], |o, _| { writes.push(o); Ok(()) }).unwrap().is_empty());
+        assert!(buf.write_at(16, &[2u8; 8], |o, _| { writes.push(o); Ok(()) }).unwrap().is_empty());
+        assert!(writes.is_empty());
+
+        // Adding 24..32 exceeds cap (24 > 16) -> evicts lowest (8) and cascades contiguous 16 & 24!
+        let emitted = buf.write_at(24, &[3u8; 8], |o, _| { writes.push(o); Ok(()) }).unwrap();
+        assert_eq!(emitted, vec![(8, 8), (16, 8), (24, 8)]);
+        assert_eq!(writes, vec![8, 16, 24]);
+        assert!(buf.buffered_bytes <= 16);
+        assert!(buf.pending.is_empty());
+    }
+
+    #[test]
+    fn test_reorder_buffer_preserves_last_writer_wins_on_overlaps_and_retries() {
+        fn apply_to(disk: &mut [u8], off: u64, data: &[u8]) -> Result<(), StorageError> {
+            let start = off as usize;
+            disk[start..start + data.len()].copy_from_slice(data);
+            Ok(())
+        }
+
+        let mut disk = vec![0u8; 32];
+        let mut buf = SequentialWriteReorderBuffer::new(64);
+
+        // Initial segment at 8..16, then exact-length retry overwrites it in RAM
+        assert!(buf.write_at(8, &[1u8; 8], |o, d| apply_to(&mut disk, o, d)).unwrap().is_empty());
+        assert!(buf.write_at(8, &[9u8; 8], |o, d| apply_to(&mut disk, o, d)).unwrap().is_empty());
+        assert_eq!(disk, vec![0u8; 32]);
+
+        // Partial overlap at 10..12 must overwrite bytes 10..12 while preserving 8..10 and 12..16
+        let _ = buf.write_at(10, &[7u8; 2], |o, d| apply_to(&mut disk, o, d)).unwrap();
+        let _ = buf.write_at(0, &[5u8; 8], |o, d| apply_to(&mut disk, o, d)).unwrap();
+        let _ = buf.flush_all(|o, d| apply_to(&mut disk, o, d)).unwrap();
+
+        assert_eq!(&disk[0..8], &[5u8; 8]);
+        assert_eq!(&disk[8..10], &[9u8; 2]);
+        assert_eq!(&disk[10..12], &[7u8; 2]);
+        assert_eq!(&disk[12..16], &[9u8; 4]);
+    }
+
+    #[test]
+    fn test_local_file_sink_reorder_concurrent_writes_read_and_finalize() {
+        let dir = tempfile::tempdir().unwrap();
+        let cap_dir = cap_std::fs::Dir::open_ambient_dir(dir.path(), cap_std::ambient_authority()).unwrap();
+        let part_path = PathBuf::from("big.bin.pbpart");
+        let final_path = PathBuf::from("big.bin");
+
+        let mut open_opts = cap_std::fs::OpenOptions::new();
+        open_opts.read(true).write(true).create(true).truncate(true);
+        let std_file = cap_dir.open_with(&part_path, &open_opts).unwrap().into_std();
+        let total_size = 16 * 1024u64;
+        preallocate_file(&std_file, total_size).unwrap();
+
+        let sink = Arc::new(LocalFileSink {
+            file: std_file,
+            part_path,
+            final_path: final_path.clone(),
+            root_dir: cap_dir.try_clone().unwrap(),
+            root_path: dir.path().to_path_buf(),
+            durability: DurabilityMode::Fast,
+            reorder: Some(Mutex::new(SequentialWriteReorderBuffer::new(4096))),
+        });
+
+        // Write 16 chunks of 1 KiB concurrently in reverse/shuffled order from 4 threads
+        let mut handles = Vec::new();
+        for t in 0..4usize {
+            let s = Arc::clone(&sink);
+            handles.push(std::thread::spawn(move || {
+                for step in (0..4usize).rev() {
+                    let idx = step * 4 + t;
+                    let payload = vec![(idx as u8).wrapping_add(1); 1024];
+                    s.write_at((idx as u64) * 1024, &payload).unwrap();
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+
+        // sync_committed_data must succeed without error; read_at must auto-flush any buffered tail
+        sink.sync_committed_data().unwrap();
+        let mut verify = vec![0u8; 1024];
+        for idx in 0..16usize {
+            let n = sink.read_at((idx as u64) * 1024, &mut verify).unwrap();
+            assert_eq!(n, 1024);
+            assert!(verify.iter().all(|&b| b == (idx as u8).wrapping_add(1)));
+        }
+
+        let owned = Arc::try_unwrap(sink).ok().expect("unique sink");
+        let out_path = Box::new(owned).finalize(None, false).unwrap();
+        let bytes = std::fs::read(&out_path).unwrap();
+        assert_eq!(bytes.len(), total_size as usize);
+        for idx in 0..16usize {
+            let slice = &bytes[idx * 1024..(idx + 1) * 1024];
+            assert!(slice.iter().all(|&b| b == (idx as u8).wrapping_add(1)));
+        }
     }
 }

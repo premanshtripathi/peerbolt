@@ -337,10 +337,9 @@ impl StorageProvider for ScopedStorageProvider {
                 // SAFETY: Temporarily wrap `opened.fd` to preallocate, then release ownership
                 // back to `RawFdFileSink` via `into_raw_fd()` without closing.
                 let file = unsafe { File::from_raw_fd(opened.fd) };
-                let _ = fs2::FileExt::allocate(&file, size);
-                let set_res = file.set_len(size);
+                let alloc_res = crate::sink::preallocate_file(&file, size);
                 let raw_fd = file.into_raw_fd();
-                if let Err(io_err) = set_res {
+                if let Err(io_err) = alloc_res {
                     // Close the FD cleanly on failure.
                     let _ = unsafe { File::from_raw_fd(raw_fd) };
                     return Err(StorageError::Io(io_err));

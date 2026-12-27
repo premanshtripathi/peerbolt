@@ -1147,16 +1147,37 @@ class PeerBoltPlatformChannel {
     }
   }
 
-  /// Requests native platform to unwrap an encrypted identity key hex string.
-  static Future<String?> unwrapIdentityKey(String wrappedHex) async {
+  /// Requests native platform to unwrap an encrypted identity key hex string,
+  /// preserving native error codes (e.g. `KEYWRAP_TAG_MISMATCH`) for recovery UI.
+  static Future<({String? keyHex, String? errorCode, String? errorMessage})>
+      unwrapIdentityKeyDetailed(String wrappedHex) async {
     try {
       final res = await _channel.invokeMethod<String>(
         'unwrapIdentityKey',
         {'wrappedHex': wrappedHex},
       );
-      return res;
+      return (keyHex: res, errorCode: null, errorMessage: null);
+    } on PlatformException catch (e) {
+      return (keyHex: null, errorCode: e.code, errorMessage: e.message);
+    } catch (e) {
+      return (keyHex: null, errorCode: 'KEYUNWRAP_ERROR', errorMessage: e.toString());
+    }
+  }
+
+  /// Requests native platform to unwrap an encrypted identity key hex string.
+  static Future<String?> unwrapIdentityKey(String wrappedHex) async {
+    final res = await unwrapIdentityKeyDetailed(wrappedHex);
+    return res.keyHex;
+  }
+
+  /// Deletes the Android Keystore wrapping key alias during an explicit user-confirmed reset.
+  static Future<bool> deleteIdentityKeyWrapKey() async {
+    if (!Platform.isAndroid) return true;
+    try {
+      final res = await _channel.invokeMethod<bool>('deleteIdentityKeyWrapKey');
+      return res ?? false;
     } catch (_) {
-      return null;
+      return false;
     }
   }
 }

@@ -2070,6 +2070,31 @@ class AppLocalizationsHi extends AppLocalizations {
   String get startupRetryAction => 'पुनः प्रयास करें';
 
   @override
+  String get startupKeyringMismatchHelp =>
+      'इस डिवाइस की सहेजी गई पहचान कुंजी अब OS के सुरक्षित कीस्टोर से मेल नहीं खाती (जैसे रीइंस्टॉल, बैकअप रीस्टोर या कुंजी रीसेट के बाद)। पुनः प्रयास से यह ठीक नहीं होगी — नई कुंजी बनाने के लिए \'डिवाइस पहचान रीसेट करें\' पर टैप करें। डाउनलोड की गई फ़ाइलें, इतिहास और सेटिंग्स सुरक्षित रहेंगी, लेकिन पेयर किए गए डिवाइस दोबारा पेयर करने होंगे।';
+
+  @override
+  String get startupKeyringAuthHelp =>
+      'अपने डिवाइस को PIN, पासवर्ड, पैटर्न या फ़िंगरप्रिंट से अनलॉक करें, फिर पुनः प्रयास करें।';
+
+  @override
+  String get startupKeyringVersionHelp =>
+      'इस डिवाइस की सहेजी गई पहचान कुंजी इस ऐप संस्करण से नए फ़ॉर्मेट में है। PeerBolt अपडेट करें और पुनः प्रयास करें।';
+
+  @override
+  String get startupResetIdentityAction => 'डिवाइस पहचान रीसेट करें';
+
+  @override
+  String get startupResetIdentityDialogTitle => 'डिवाइस पहचान रीसेट करें?';
+
+  @override
+  String get startupResetIdentityDialogBody =>
+      'PeerBolt अपठनीय पहचान कुंजी फ़ाइल हटाकर नई क्रिप्टोग्राफ़िक पहचान बनाएगा। आपकी प्राप्त फ़ाइलें, ट्रांसफ़र इतिहास और सेटिंग्स सुरक्षित रहेंगी, लेकिन पहले से पेयर किए गए डिवाइस दोबारा सत्यापन या पेयरिंग मांगेंगे।';
+
+  @override
+  String get startupResetIdentityConfirm => 'पहचान रीसेट करें';
+
+  @override
   String get errTrustedOnlyTitle => 'केवल विश्वस्त मोड द्वारा रोका गया';
 
   @override

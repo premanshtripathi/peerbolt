@@ -71,9 +71,7 @@ class _PeerBoltAppState extends ConsumerState<PeerBoltApp>
     });
   }
 
-  Future<void> _bootEngine() async {
-    if (_bootInFlight) return;
-    _bootInFlight = true;
+  Future<void> _bootEngineInner() async {
     if (mounted) {
       ref.read(engineStartupErrorProvider.notifier).state = null;
     }
@@ -95,7 +93,37 @@ class _PeerBoltAppState extends ConsumerState<PeerBoltApp>
         }());
       }
     } catch (e) {
-      debugPrint('PeerBolt engine startup failed: $e');
+      final keyWrapCode = ref.read(engineServiceProvider).lastKeyWrapErrorCode;
+      final detail = (keyWrapCode != null &&
+              keyWrapCode.isNotEmpty &&
+              !e.toString().toUpperCase().contains(keyWrapCode.toUpperCase()))
+          ? '$e [$keyWrapCode]'
+          : e.toString();
+      debugPrint('PeerBolt engine startup failed: $detail');
+      if (mounted) {
+        ref.read(engineStartupErrorProvider.notifier).state = detail;
+      }
+    }
+  }
+
+  Future<void> _bootEngine() async {
+    if (_bootInFlight) return;
+    _bootInFlight = true;
+    try {
+      await _bootEngineInner();
+    } finally {
+      _bootInFlight = false;
+    }
+  }
+
+  Future<void> _resetIdentityAndBoot() async {
+    if (_bootInFlight) return;
+    _bootInFlight = true;
+    try {
+      await ref.read(engineServiceProvider).resetDeviceIdentity();
+      await _bootEngineInner();
+    } catch (e) {
+      debugPrint('PeerBolt resetDeviceIdentity failed: $e');
       if (mounted) {
         ref.read(engineStartupErrorProvider.notifier).state = e.toString();
       }
@@ -163,6 +191,7 @@ class _PeerBoltAppState extends ConsumerState<PeerBoltApp>
           ? EngineStartupErrorScreen(
               errorMessage: startupError,
               onRetry: () => unawaited(_bootEngine()),
+              onResetIdentity: () => unawaited(_resetIdentityAndBoot()),
             )
           : const MainNavigationShell(),
     );
@@ -172,11 +201,13 @@ class _PeerBoltAppState extends ConsumerState<PeerBoltApp>
 class EngineStartupErrorScreen extends StatelessWidget {
   final String errorMessage;
   final VoidCallback onRetry;
+  final VoidCallback? onResetIdentity;
 
   const EngineStartupErrorScreen({
     super.key,
     required this.errorMessage,
     required this.onRetry,
+    this.onResetIdentity,
   });
 
   bool get _isKeyringError {
@@ -184,26 +215,45 @@ class EngineStartupErrorScreen extends StatelessWidget {
     return upper.contains('IDENTITY_KEYWRAP_REQUIRED') ||
         upper.contains('KEYWRAP') ||
         upper.contains('KEYRING') ||
-        upper.contains('KEYCHAIN');
+        upper.contains('KEYCHAIN') ||
+        upper.contains('KEYUNWRAP_ERROR');
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final upper = errorMessage.toUpperCase();
     final isKeyring = _isKeyringError;
+    final isUnsupportedVersion = upper.contains('KEYWRAP_UNSUPPORTED_VERSION');
+    final isAuthRequired = upper.contains('KEYWRAP_AUTH_REQUIRED');
+    final isMismatch = upper.contains('KEYWRAP_KEY_MISSING') ||
+        upper.contains('KEYWRAP_KEY_INVALIDATED') ||
+        upper.contains('KEYWRAP_TAG_MISMATCH') ||
+        upper.contains('INVALID_BLOB');
+    final canResetIdentity = isKeyring &&
+        !isUnsupportedVersion &&
+        !isAuthRequired &&
+        onResetIdentity != null &&
+        (isMismatch || upper.contains('KEYUNWRAP_ERROR') || Platform.isAndroid);
     final helpText = !isKeyring
         ? errorMessage
-        : Platform.isLinux
-            ? l10n.startupKeyringHelpLinux
-            : Platform.isMacOS
-                ? l10n.startupKeyringHelpMacOS
-                : l10n.startupKeyringHelpGeneric;
+        : isUnsupportedVersion
+            ? l10n.startupKeyringVersionHelp
+            : isAuthRequired
+                ? l10n.startupKeyringAuthHelp
+                : isMismatch
+                    ? l10n.startupKeyringMismatchHelp
+                    : Platform.isLinux
+                        ? l10n.startupKeyringHelpLinux
+                        : Platform.isMacOS
+                            ? l10n.startupKeyringHelpMacOS
+                            : l10n.startupKeyringHelpGeneric;
     return Scaffold(
       body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 460),
-          child: Padding(
-            padding: const EdgeInsets.all(24),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460),
             child: Card(
               child: Padding(
                 padding: const EdgeInsets.all(24),
@@ -242,10 +292,54 @@ class EngineStartupErrorScreen extends StatelessWidget {
                       ),
                     ],
                     const SizedBox(height: 20),
-                    FilledButton.icon(
-                      onPressed: onRetry,
-                      icon: const Icon(Icons.refresh_rounded),
-                      label: Text(l10n.startupRetryAction),
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      spacing: 12,
+                      runSpacing: 10,
+                      children: [
+                        FilledButton.icon(
+                          onPressed: onRetry,
+                          icon: const Icon(Icons.refresh_rounded),
+                          label: Text(l10n.startupRetryAction),
+                        ),
+                        if (canResetIdentity)
+                          OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: Theme.of(context).colorScheme.error,
+                              side: BorderSide(
+                                color: Theme.of(context).colorScheme.error.withValues(alpha: 0.6),
+                              ),
+                            ),
+                            onPressed: () async {
+                              final confirmed = await showDialog<bool>(
+                                context: context,
+                                builder: (dialogCtx) => AlertDialog(
+                                  title: Text(l10n.startupResetIdentityDialogTitle),
+                                  content: Text(l10n.startupResetIdentityDialogBody),
+                                  actions: [
+                                    TextButton(
+                                      onPressed: () => Navigator.pop(dialogCtx, false),
+                                      child: Text(l10n.actionCancel),
+                                    ),
+                                    FilledButton(
+                                      style: FilledButton.styleFrom(
+                                        backgroundColor: Theme.of(dialogCtx).colorScheme.error,
+                                        foregroundColor: Theme.of(dialogCtx).colorScheme.onError,
+                                      ),
+                                      onPressed: () => Navigator.pop(dialogCtx, true),
+                                      child: Text(l10n.startupResetIdentityConfirm),
+                                    ),
+                                  ],
+                                ),
+                              );
+                              if (confirmed == true) {
+                                onResetIdentity!();
+                              }
+                            },
+                            icon: const Icon(Icons.restart_alt_rounded),
+                            label: Text(l10n.startupResetIdentityAction),
+                          ),
+                      ],
                     ),
                   ],
                 ),

@@ -3370,6 +3370,48 @@ abstract class AppLocalizations {
   /// **'Retry'**
   String get startupRetryAction;
 
+  /// No description provided for @startupKeyringMismatchHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'This device\'s saved identity key no longer matches the OS secure keystore (for example after a reinstall, restore, or key reset). Tapping Retry won\'t recover it — tap Reset Device Identity to create a new key. Downloaded files, history, and settings stay intact, but paired devices will need to re-pair.'**
+  String get startupKeyringMismatchHelp;
+
+  /// No description provided for @startupKeyringAuthHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Unlock your device with your PIN, password, pattern, or fingerprint, then tap Retry.'**
+  String get startupKeyringAuthHelp;
+
+  /// No description provided for @startupKeyringVersionHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'This device\'s saved identity key uses a newer format than this app version supports. Update PeerBolt and tap Retry.'**
+  String get startupKeyringVersionHelp;
+
+  /// No description provided for @startupResetIdentityAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset Device Identity'**
+  String get startupResetIdentityAction;
+
+  /// No description provided for @startupResetIdentityDialogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset device identity?'**
+  String get startupResetIdentityDialogTitle;
+
+  /// No description provided for @startupResetIdentityDialogBody.
+  ///
+  /// In en, this message translates to:
+  /// **'PeerBolt will delete the unreadable identity key file and generate a new cryptographic identity. Your received files, transfer history, and settings will stay intact, but previously paired devices will ask you to re-verify or re-pair.'**
+  String get startupResetIdentityDialogBody;
+
+  /// No description provided for @startupResetIdentityConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset Identity'**
+  String get startupResetIdentityConfirm;
+
   /// No description provided for @errTrustedOnlyTitle.
   ///
   /// In en, this message translates to:

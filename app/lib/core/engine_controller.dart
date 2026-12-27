@@ -1502,6 +1502,8 @@ class PeerBoltEngineService {
       _dataDir.isNotEmpty && File('$_dataDir/identity.key.wrapped').existsSync();
   bool get hasPlaintextIdentityKeyFile =>
       _dataDir.isNotEmpty && File('$_dataDir/identity.key').existsSync();
+  String? _lastKeyWrapErrorCode;
+  String? get lastKeyWrapErrorCode => _lastKeyWrapErrorCode;
   FfiCoreError? get lastError => _lastError;
   bool get hasActiveTransfers => _activeTransferSessions.isNotEmpty;
   Map<int, TransferRecord> get completedRecordsBySession =>
@@ -1671,10 +1673,12 @@ class PeerBoltEngineService {
     try {
       await Directory(_dataDir).create(recursive: true);
 
+      _lastKeyWrapErrorCode = null;
       if (await wrappedFile.exists()) {
         final rawWrapped = await wrappedFile.readAsString();
         final parsed = PersistedFormats.decodeWrappedIdentityFile(rawWrapped);
         if (parsed.unsupportedVersion) {
+          _lastKeyWrapErrorCode = 'KEYWRAP_UNSUPPORTED_VERSION';
           debugPrint(
             'Unsupported identity.key.wrapped schemaVersion ${parsed.detectedVersion}; refusing to overwrite.',
           );
@@ -1682,7 +1686,9 @@ class PeerBoltEngineService {
         }
         final wrappedPayload = parsed.payload;
         if (wrappedPayload != null && wrappedPayload.isNotEmpty) {
-          final unwrapped = await PeerBoltPlatformChannel.unwrapIdentityKey(wrappedPayload);
+          final unwrapRes =
+              await PeerBoltPlatformChannel.unwrapIdentityKeyDetailed(wrappedPayload);
+          final unwrapped = unwrapRes.keyHex;
           if (unwrapped != null && unwrapped.trim().length == 64) {
             if (parsed.migratedFromLegacy) {
               try {
@@ -1699,8 +1705,13 @@ class PeerBoltEngineService {
             }
             return unwrapped.trim().toLowerCase();
           }
+          _lastKeyWrapErrorCode = (unwrapRes.errorCode != null && unwrapRes.errorCode!.isNotEmpty)
+              ? unwrapRes.errorCode
+              : 'KEYUNWRAP_ERROR';
           debugPrint(
-            'Existing identity.key.wrapped could not be unwrapped by OS keyring; refusing to overwrite or downgrade to plaintext.',
+            'Existing identity.key.wrapped could not be unwrapped by OS keyring '
+            '($_lastKeyWrapErrorCode: ${unwrapRes.errorMessage}); '
+            'refusing to overwrite or downgrade to plaintext.',
           );
           return null;
         }
@@ -1746,6 +1757,35 @@ class PeerBoltEngineService {
       debugPrint('Hardware KeyWrap startup warning: $e');
       return null;
     }
+  }
+
+  /// Explicitly resets this device's wrapped identity key and Android Keystore alias
+  /// after user confirmation, preserving downloads, transfer history, and settings.
+  Future<void> resetDeviceIdentity() async {
+    if (_dataDir.isEmpty) {
+      try {
+        final support = await getApplicationSupportDirectory();
+        _dataDir = support.path;
+      } catch (_) {
+        _dataDir = Directory.systemTemp.path;
+      }
+    }
+    if (Platform.isAndroid) {
+      final deleted = await PeerBoltPlatformChannel.deleteIdentityKeyWrapKey();
+      if (!deleted) {
+        throw StateError(
+          'Could not remove the existing Android Keystore key (KEYWRAP_DELETE_ERROR)',
+        );
+      }
+    }
+    for (final name in const ['identity.key.wrapped', 'identity.key']) {
+      final file = File('$_dataDir/$name');
+      if (await file.exists()) {
+        await file.delete();
+      }
+    }
+    _identityKeyHex = null;
+    _lastKeyWrapErrorCode = null;
   }
 
   Future<String?> _resolveLocalOsVersion() async {

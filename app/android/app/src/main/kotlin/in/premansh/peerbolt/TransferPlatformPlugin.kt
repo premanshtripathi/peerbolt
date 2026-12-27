@@ -434,20 +434,26 @@ class TransferPlatformPlugin :
                     unwrapIdentityKeyInternal(wrappedHex, result)
                 }
             }
+            "deleteIdentityKeyWrapKey" -> {
+                deleteIdentityKeyWrapKeyInternal(result)
+            }
             else -> result.notImplemented()
         }
     }
 
     // MARK: - Android Keystore AES-256-GCM KeyWrap (§5.1)
 
-    private fun getOrCreateKeyStoreKey(): SecretKey {
+    private fun getExistingKeyStoreKey(): SecretKey? {
         val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
-        if (keyStore.containsAlias(KEYWRAP_ALIAS)) {
-            val entry = keyStore.getEntry(KEYWRAP_ALIAS, null) as? KeyStore.SecretKeyEntry
-            if (entry != null) {
-                return entry.secretKey
-            }
+        if (!keyStore.containsAlias(KEYWRAP_ALIAS)) {
+            return null
         }
+        val entry = keyStore.getEntry(KEYWRAP_ALIAS, null) as? KeyStore.SecretKeyEntry
+        return entry?.secretKey
+    }
+
+    private fun getOrCreateKeyStoreKey(): SecretKey {
+        getExistingKeyStoreKey()?.let { return it }
 
         val purposes = KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
         val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
@@ -508,7 +514,15 @@ class TransferPlatformPlugin :
                 result.error("INVALID_BLOB", "Blob too small for AES-GCM", null)
                 return
             }
-            val key = getOrCreateKeyStoreKey()
+            val key = getExistingKeyStoreKey()
+            if (key == null) {
+                result.error(
+                    "KEYWRAP_KEY_MISSING",
+                    "Android Keystore wrapping key '$KEYWRAP_ALIAS' is missing",
+                    null,
+                )
+                return
+            }
             val iv = blob.copyOfRange(0, 12)
             val ciphertext = blob.copyOfRange(12, blob.size)
 
@@ -518,8 +532,30 @@ class TransferPlatformPlugin :
             val rawKey = cipher.doFinal(ciphertext)
 
             result.success(bytesToHex(rawKey))
+        } catch (e: android.security.keystore.KeyPermanentlyInvalidatedException) {
+            result.error("KEYWRAP_KEY_INVALIDATED", e.message ?: "Keystore key invalidated", null)
+        } catch (e: android.security.keystore.UserNotAuthenticatedException) {
+            result.error("KEYWRAP_AUTH_REQUIRED", e.message ?: "Device unlock required", null)
+        } catch (e: javax.crypto.AEADBadTagException) {
+            result.error(
+                "KEYWRAP_TAG_MISMATCH",
+                e.message ?: "Wrapped identity key does not match Android Keystore key",
+                null,
+            )
         } catch (e: Exception) {
             result.error("KEYUNWRAP_ERROR", e.message, null)
+        }
+    }
+
+    private fun deleteIdentityKeyWrapKeyInternal(result: Result) {
+        try {
+            val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+            if (keyStore.containsAlias(KEYWRAP_ALIAS)) {
+                keyStore.deleteEntry(KEYWRAP_ALIAS)
+            }
+            result.success(true)
+        } catch (e: Exception) {
+            result.error("KEYWRAP_DELETE_ERROR", e.message, null)
         }
     }
 

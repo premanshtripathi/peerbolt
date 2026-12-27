@@ -47,6 +47,38 @@ fn is_local_self_endpoint(addrs: &[SocketAddr], peer_port: u16, own_port: u16) -
     false
 }
 
+/// Collects per-interface `(source_ipv4, broadcast_targets)` pairs so multi-homed hosts
+/// (Wi-Fi + direct Ethernet / Thunderbolt Bridge / USB) transmit UDP beacons on every
+/// active adapter instead of only the OS default-route interface.
+fn collect_udp_beacon_targets(
+    ifaces: &[crate::interfaces::NetworkInterface],
+) -> Vec<(Ipv4Addr, Vec<Ipv4Addr>)> {
+    let mut order: Vec<Ipv4Addr> = Vec::new();
+    let mut targets_by_ip: HashMap<Ipv4Addr, Vec<Ipv4Addr>> = HashMap::new();
+    for iface in ifaces {
+        for v4 in &iface.ipv4 {
+            if v4.addr.is_loopback() || v4.addr.is_unspecified() {
+                continue;
+            }
+            let entry = targets_by_ip.entry(v4.addr).or_insert_with(|| {
+                order.push(v4.addr);
+                Vec::new()
+            });
+            let directed = crate::interfaces::calculate_broadcast(v4.addr, v4.prefix_len);
+            if !directed.is_loopback() && !directed.is_unspecified() && !entry.contains(&directed) {
+                entry.push(directed);
+            }
+            if !entry.contains(&Ipv4Addr::BROADCAST) {
+                entry.push(Ipv4Addr::BROADCAST);
+            }
+        }
+    }
+    order
+        .into_iter()
+        .filter_map(|ip| targets_by_ip.remove(&ip).map(|t| (ip, t)))
+        .collect()
+}
+
 /// Encodes binary data into RFC 4648 Base32 without padding (§4.3).
 pub fn encode_base32(data: &[u8]) -> String {
     let mut out = String::new();
@@ -720,7 +752,7 @@ impl DiscoveryEngine {
             let config_clone = config.clone();
 
             tokio::spawn(async move {
-                // Sender socket (only bound when advertising is enabled)
+                // Fallback sender socket + per-interface sockets for multi-homed broadcast egress
                 let send_socket = if config_clone.advertise {
                     match UdpSocket::bind("0.0.0.0:0").await {
                         Ok(s) => {
@@ -735,6 +767,7 @@ impl DiscoveryEngine {
                 } else {
                     None
                 };
+                let mut iface_send_sockets: HashMap<Ipv4Addr, UdpSocket> = HashMap::new();
 
                 // Receiver socket on 41318 with reuse options
                 let recv_socket = match create_udp_listener(BEACON_UDP_PORT) {
@@ -761,12 +794,12 @@ impl DiscoveryEngine {
 
                         // Periodic broadcast send
                         _ = beacon_interval.tick() => {
-                            if let Some(ref sock) = send_socket {
+                            if config_clone.advertise {
                                 let ifaces = scan_interfaces(&InterfaceFilterPolicy::default());
-                                let bcast_addrs: Vec<Ipv4Addr> = ifaces
-                                    .iter()
-                                    .flat_map(|i| i.broadcast_addresses())
-                                    .collect();
+                                let per_iface = collect_udp_beacon_targets(&ifaces);
+                                let active_ips: HashSet<Ipv4Addr> =
+                                    per_iface.iter().map(|(ip, _)| *ip).collect();
+                                iface_send_sockets.retain(|ip, _| active_ips.contains(ip));
 
                                 let flags = BeaconFlags::from_bits(
                                     BeaconFlags::LISTENING
@@ -797,12 +830,59 @@ impl DiscoveryEngine {
                                 };
 
                                 if let Ok(encoded) = beacon.encode() {
-                                    for bcast in bcast_addrs {
-                                        let target = SocketAddr::new(IpAddr::V4(bcast), BEACON_UDP_PORT);
-                                        let _ = sock.send_to(&encoded, target).await;
+                                    let mut sent_any = false;
+                                    let mut stale_bind_ips: Vec<Ipv4Addr> = Vec::new();
+                                    for (local_ip, targets) in &per_iface {
+                                        if !iface_send_sockets.contains_key(local_ip) {
+                                            if let Ok(sock) = UdpSocket::bind(SocketAddr::new(
+                                                IpAddr::V4(*local_ip),
+                                                0,
+                                            ))
+                                            .await
+                                            {
+                                                let _ = sock.set_broadcast(true);
+                                                iface_send_sockets.insert(*local_ip, sock);
+                                            }
+                                        }
+                                        if let Some(sock) = iface_send_sockets.get(local_ip) {
+                                            let mut iface_ok = false;
+                                            for &bcast in targets {
+                                                let target =
+                                                    SocketAddr::new(IpAddr::V4(bcast), BEACON_UDP_PORT);
+                                                if sock.send_to(&encoded, target).await.is_ok() {
+                                                    iface_ok = true;
+                                                    sent_any = true;
+                                                }
+                                            }
+                                            if !iface_ok {
+                                                stale_bind_ips.push(*local_ip);
+                                            }
+                                        } else if let Some(ref fallback) = send_socket {
+                                            for &bcast in targets {
+                                                let target =
+                                                    SocketAddr::new(IpAddr::V4(bcast), BEACON_UDP_PORT);
+                                                if fallback.send_to(&encoded, target).await.is_ok() {
+                                                    sent_any = true;
+                                                }
+                                            }
+                                        }
                                     }
-                                    // Also send to limited broadcast
-                                    let _ = sock.send_to(&encoded, SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), BEACON_UDP_PORT)).await;
+                                    for ip in stale_bind_ips {
+                                        iface_send_sockets.remove(&ip);
+                                    }
+                                    if !sent_any {
+                                        if let Some(ref fallback) = send_socket {
+                                            let _ = fallback
+                                                .send_to(
+                                                    &encoded,
+                                                    SocketAddr::new(
+                                                        IpAddr::V4(Ipv4Addr::BROADCAST),
+                                                        BEACON_UDP_PORT,
+                                                    ),
+                                                )
+                                                .await;
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1300,5 +1380,71 @@ mod tests {
         assert_eq!(table.find_token_by_prefix(prefix), Some(token));
         assert!(table.remove(&token).is_some());
         assert!(table.all_peers().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod multi_iface_beacon_tests {
+    use super::*;
+    use crate::interfaces::{Ipv4NetInfo, NetworkInterface};
+
+    fn make_iface(name: &str, ip: Ipv4Addr, prefix_len: u8) -> NetworkInterface {
+        let mask_u32 = if prefix_len == 0 {
+            0
+        } else {
+            !((1u32 << (32 - prefix_len)) - 1)
+        };
+        let bcast = crate::interfaces::calculate_broadcast(ip, prefix_len);
+        NetworkInterface {
+            index: 1,
+            name: name.to_string(),
+            friendly_name: None,
+            description: None,
+            if_type: "Ethernet".to_string(),
+            is_up: true,
+            is_loopback: false,
+            ipv4: vec![Ipv4NetInfo {
+                addr: ip,
+                prefix_len,
+                netmask: Ipv4Addr::from(mask_u32),
+                broadcast: bcast,
+            }],
+            ipv6: vec![],
+            transmit_speed_bps: Some(1_000_000_000),
+            receive_speed_bps: Some(1_000_000_000),
+        }
+    }
+
+    #[test]
+    fn test_collect_udp_beacon_targets_multi_homed_and_apipa() {
+        let ifaces = vec![
+            make_iface("wlan0", Ipv4Addr::new(192, 168, 1, 20), 24),
+            make_iface("eth0", Ipv4Addr::new(169, 254, 12, 34), 16),
+            make_iface("thunderbolt0", Ipv4Addr::new(169, 254, 88, 9), 16),
+            make_iface("lo", Ipv4Addr::LOCALHOST, 8),
+        ];
+        let targets = collect_udp_beacon_targets(&ifaces);
+        assert_eq!(targets.len(), 3);
+        assert_eq!(
+            targets[0],
+            (
+                Ipv4Addr::new(192, 168, 1, 20),
+                vec![Ipv4Addr::new(192, 168, 1, 255), Ipv4Addr::BROADCAST]
+            )
+        );
+        assert_eq!(
+            targets[1],
+            (
+                Ipv4Addr::new(169, 254, 12, 34),
+                vec![Ipv4Addr::new(169, 254, 255, 255), Ipv4Addr::BROADCAST]
+            )
+        );
+        assert_eq!(
+            targets[2],
+            (
+                Ipv4Addr::new(169, 254, 88, 9),
+                vec![Ipv4Addr::new(169, 254, 255, 255), Ipv4Addr::BROADCAST]
+            )
+        );
     }
 }

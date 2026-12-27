@@ -488,6 +488,9 @@ class PeerBoltEngineService {
     unawaited(Isolate.run(() => PbFfiBindings().sweepClipboardPending(maxAgeSecs: 900))
         .catchError((_) => 0));
     _ifaceWatchTimer?.cancel();
+    _ifaceReconcileTimer?.cancel();
+    _ifaceReconcileTimer = null;
+    _pendingReconfirmPeerIds.clear();
     _ifaceScanInFlight = false;
     _lastDiscoveryEpoch = DateTime.now().millisecondsSinceEpoch ~/ 600000;
     _emptyPeerTicks = 0;
@@ -539,6 +542,9 @@ class PeerBoltEngineService {
     _visibilityRevertTimer = null;
     _ifaceWatchTimer?.cancel();
     _ifaceWatchTimer = null;
+    _ifaceReconcileTimer?.cancel();
+    _ifaceReconcileTimer = null;
+    _pendingReconfirmPeerIds.clear();
     if (_initialized) {
       _bindings.engineDispose();
       _initialized = false;
@@ -780,6 +786,8 @@ class PeerBoltEngineService {
   Timer? _androidThermalTimer;
   Timer? _clipboardSweepTimer;
   Timer? _ifaceWatchTimer;
+  Timer? _ifaceReconcileTimer;
+  final Set<String> _pendingReconfirmPeerIds = <String>{};
   bool _ifaceScanInFlight = false;
   List<FfiInterfaceInfo> _cachedInterfaces = const <FfiInterfaceInfo>[];
   String _lastWatchedIfaceSig = '';
@@ -2269,6 +2277,7 @@ class PeerBoltEngineService {
     }).map((e) => e.key).toList();
     for (final k in staleKeys) {
       _peersById.remove(k);
+      _pendingReconfirmPeerIds.remove(k);
     }
     if (peer.isTrusted && peer.addresses.isNotEmpty) {
       final cacheKey = (peer.trustedPeerIdHex != null && peer.trustedPeerIdHex!.isNotEmpty)
@@ -2282,6 +2291,7 @@ class PeerBoltEngineService {
     }
     final prev = _peersById[peer.peerIdHex];
     _peersById[peer.peerIdHex] = peer;
+    _pendingReconfirmPeerIds.remove(peer.peerIdHex);
     if (peer.isTrusted || (prev != null && prev.isTrusted)) {
       _syncDesktopTray();
     }
@@ -2294,6 +2304,7 @@ class PeerBoltEngineService {
     } else if (event is PeerUpdatedEvent) {
       _cacheDiscoveredPeer(event.peer);
     } else if (event is PeerLostEvent) {
+      _pendingReconfirmPeerIds.remove(event.peerIdHex);
       final removed = _peersById.remove(event.peerIdHex);
       if (removed != null && removed.isTrusted) {
         _syncDesktopTray();
@@ -3592,16 +3603,55 @@ class PeerBoltEngineService {
         _lastDiscoveryEpoch = epoch;
         _emptyPeerTicks = 0;
         if (ifaceChanged) {
-          final staleIds = _peersById.keys.toList();
-          _peersById.clear();
-          _peersByAddr.clear();
-          _peersByName.clear();
-          for (final id in staleIds) {
-            if (!_engineEventsController.isClosed) {
-              _engineEventsController.add(PeerLostEvent(id));
+          _ifaceReconcileTimer?.cancel();
+          _ifaceReconcileTimer = null;
+          if (sig.isEmpty) {
+            _pendingReconfirmPeerIds.clear();
+            final staleIds = _peersById.keys.toList();
+            _peersById.clear();
+            _peersByAddr.clear();
+            _peersByName.clear();
+            for (final id in staleIds) {
+              if (!_engineEventsController.isClosed) {
+                _engineEventsController.add(PeerLostEvent(id));
+              }
             }
+            _syncDesktopTray();
+            _syncAndroidTrustedPeers();
+          } else if (_peersById.isNotEmpty) {
+            // Keep visible peers on screen while discovery rebinds across the new/updated
+            // adapter (e.g. direct Ethernet or Thunderbolt APIPA settling), then evict only
+            // peers that fail to re-announce within 6 seconds.
+            _pendingReconfirmPeerIds
+              ..clear()
+              ..addAll(_peersById.keys);
+            final expectedEpoch = _engineEpoch;
+            _ifaceReconcileTimer = Timer(const Duration(seconds: 6), () {
+              if (!_initialized || _engineEpoch != expectedEpoch) return;
+              final unconfirmed = _pendingReconfirmPeerIds.toList();
+              _pendingReconfirmPeerIds.clear();
+              var removedTrusted = false;
+              var removedAny = false;
+              for (final id in unconfirmed) {
+                final removed = _peersById.remove(id);
+                if (removed != null) {
+                  removedAny = true;
+                  if (removed.isTrusted) removedTrusted = true;
+                  _peersByAddr.removeWhere((_, p) => p.peerIdHex == id);
+                  _peersByName.removeWhere((_, p) => p.peerIdHex == id);
+                  if (!_engineEventsController.isClosed) {
+                    _engineEventsController.add(PeerLostEvent(id));
+                  }
+                }
+              }
+              if (removedTrusted) {
+                _syncDesktopTray();
+              }
+              if (removedAny) {
+                _syncAndroidTrustedPeers();
+              }
+            });
           }
-          _syncDesktopTray();
         }
         if (sig.isNotEmpty) {
           try {

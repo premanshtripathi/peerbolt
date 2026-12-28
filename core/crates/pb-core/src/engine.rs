@@ -597,6 +597,8 @@ pub struct PeerProbeResult {
 const EXT_LINK_TEST_DATA: u8 = 0xE1;
 /// Extension frame signaling end-of-burst and returning confirmed receive totals (#41c / B10).
 const EXT_LINK_TEST_DONE: u8 = 0xE2;
+/// Safety byte ceiling for a single memory-only link speed test (64 GiB; covers 10s @ >40 Gbps).
+const LINK_TEST_MAX_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 
 /// Result of an authenticated, zero-disk-I/O memory-only link speed test (#41c / B10).
 #[derive(Clone, Debug)]
@@ -1031,7 +1033,8 @@ impl EngineInner {
                     let mut rx_bytes: u64 = 0;
                     let mut first_rx: Option<Instant> = None;
                     let deadline = Instant::now() + Duration::from_secs(15);
-                    let max_bytes: u64 = 4 * 1024 * 1024 * 1024;
+                    let max_bytes: u64 = LINK_TEST_MAX_BYTES.saturating_add(16 * 1024 * 1024);
+                    let mut ack_sent = false;
 
                     while Instant::now() < deadline && rx_bytes < max_bytes {
                         let rem = deadline.saturating_duration_since(Instant::now());
@@ -1059,12 +1062,27 @@ impl EngineInner {
                                         len: 16,
                                     };
                                     let _ = framed.send_frame(&ack_hdr, &ack).await;
+                                    ack_sent = true;
                                     break;
                                 }
                                 _ => {}
                             },
                             _ => break,
                         }
+                    }
+                    if !ack_sent && rx_bytes >= max_bytes {
+                        let rx_ms = first_rx.map_or(1u64, |s| s.elapsed().as_millis().max(1) as u64);
+                        let mut ack = [0u8; 16];
+                        ack[..8].copy_from_slice(&rx_bytes.to_be_bytes());
+                        ack[8..16].copy_from_slice(&rx_ms.to_be_bytes());
+                        let ack_hdr = pb_proto::frame::FrameHeader {
+                            ty: pb_proto::frame::FrameType::Extension(EXT_LINK_TEST_DONE),
+                            flags: pb_proto::frame::FrameFlags::empty(),
+                            unit_id: 0,
+                            offset: rx_bytes,
+                            len: 16,
+                        };
+                        let _ = framed.send_frame(&ack_hdr, &ack).await;
                     }
                     return;
                 }
@@ -2170,7 +2188,7 @@ impl PeerboltEngine {
         loop {
             framed.send_frame(&data_hdr, &chunk).await?;
             sent_bytes = sent_bytes.saturating_add(chunk.len() as u64);
-            if start.elapsed() >= test_duration {
+            if start.elapsed() >= test_duration || sent_bytes >= LINK_TEST_MAX_BYTES {
                 break;
             }
         }

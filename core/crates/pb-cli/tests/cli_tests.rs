@@ -390,3 +390,100 @@ fn test_cli_send_recv_with_qr_uri_even_on_same_host() {
         );
     }
 }
+
+#[test]
+fn test_bench_isolated_b1_b7_json_and_compare() {
+    let bin = env!("CARGO_BIN_EXE_peerbolt");
+    let tmp = tempfile::tempdir().unwrap();
+    let bench_dir = tmp.path().join("corpus_root");
+    let report_json = tmp.path().join("report_a.json");
+    let compare_md = tmp.path().join("compare.md");
+
+    let prep = Command::new(bin)
+        .args([
+            "bench",
+            "prepare",
+            "--dir",
+            bench_dir.to_str().unwrap(),
+            "--profile",
+            "quick",
+            "--large-mb",
+            "16",
+            "--small-count",
+            "40",
+            "--resume-mb",
+            "16",
+        ])
+        .output()
+        .expect("Failed to execute peerbolt bench prepare");
+    assert!(
+        prep.status.success(),
+        "bench prepare failed:\nSTDOUT:\n{}\nSTDERR:\n{}",
+        String::from_utf8_lossy(&prep.stdout),
+        String::from_utf8_lossy(&prep.stderr)
+    );
+
+    let run = Command::new(bin)
+        .args([
+            "bench",
+            "run",
+            "--dir",
+            bench_dir.to_str().unwrap(),
+            "--profile",
+            "quick",
+            "--stages",
+            "b1,b2,b3,b4,b5,b6,b7",
+            "--connections",
+            "2",
+            "--durability",
+            "safe",
+            "--cooldown-secs",
+            "0",
+            "--label",
+            "TestHost",
+            "--json",
+            report_json.to_str().unwrap(),
+        ])
+        .output()
+        .expect("Failed to execute peerbolt bench run");
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        run.status.success(),
+        "bench run B1-B7 failed:\nSTDOUT:\n{stdout}\nSTDERR:\n{stderr}"
+    );
+    for expected in [
+        "[B1] RAM / Memory-Only Engine Ceiling",
+        "[B2] Micro-benchmark",
+        "[B3] Large-File Transfer",
+        "[B4] Small-File Pack Transfer",
+        "[B5] Mixed Dual-Lane Corpus",
+        "[B6] Structured JSON E2E Transfer",
+        "[B7] Preallocated 50% Resume Handoff",
+        "Saved JSON benchmark report:",
+    ] {
+        assert!(stdout.contains(expected), "Missing '{expected}' in:\n{stdout}");
+    }
+    assert!(report_json.exists(), "Expected JSON report file to be created");
+
+    let cmp = Command::new(bin)
+        .args([
+            "bench",
+            "compare",
+            report_json.to_str().unwrap(),
+            "--markdown",
+            compare_md.to_str().unwrap(),
+        ])
+        .output()
+        .expect("Failed to execute peerbolt bench compare");
+    let cmp_out = String::from_utf8_lossy(&cmp.stdout);
+    assert!(
+        cmp.status.success(),
+        "bench compare failed:\nSTDOUT:\n{cmp_out}\nSTDERR:\n{}",
+        String::from_utf8_lossy(&cmp.stderr)
+    );
+    assert!(cmp_out.contains("TestHost"));
+    assert!(cmp_out.contains("B1b Full Pipeline RAM Ceiling"));
+    assert!(cmp_out.contains("B7 Resume 50% (Effective)"));
+    assert!(compare_md.exists());
+}

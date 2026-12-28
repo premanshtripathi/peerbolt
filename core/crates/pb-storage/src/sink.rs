@@ -1260,7 +1260,17 @@ mod prealloc_and_reorder_tests {
             .unwrap();
         let target_len = 2 * 1024 * 1024;
         preallocate_file(&file, target_len).unwrap();
-        assert_eq!(file.metadata().unwrap().len(), target_len);
+        let meta = file.metadata().unwrap();
+        assert_eq!(meta.len(), target_len);
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let allocated = meta.blocks().saturating_mul(512);
+            assert!(
+                allocated >= target_len,
+                "expected physical block preallocation >= {target_len}, got {allocated}"
+            );
+        }
     }
 
     #[test]
@@ -1395,5 +1405,53 @@ mod prealloc_and_reorder_tests {
             let slice = &bytes[idx * 1024..(idx + 1) * 1024];
             assert!(slice.iter().all(|&b| b == (idx as u8).wrapping_add(1)));
         }
+    }
+
+    #[test]
+    fn test_local_file_sink_reorder_abort_keep_partial_flushes_buffered_tail() {
+        let dir = tempfile::tempdir().unwrap();
+        let cap_dir =
+            cap_std::fs::Dir::open_ambient_dir(dir.path(), cap_std::ambient_authority()).unwrap();
+
+        // keep_partial = true must flush out-of-order buffered bytes before closing
+        let part_keep = PathBuf::from("keep.bin.pbpart");
+        let mut open_opts = cap_std::fs::OpenOptions::new();
+        open_opts.read(true).write(true).create(true).truncate(true);
+        let f_keep = cap_dir.open_with(&part_keep, &open_opts).unwrap().into_std();
+        preallocate_file(&f_keep, 8192).unwrap();
+
+        let sink_keep = Box::new(LocalFileSink {
+            file: f_keep,
+            part_path: part_keep.clone(),
+            final_path: PathBuf::from("keep.bin"),
+            root_dir: cap_dir.try_clone().unwrap(),
+            root_path: dir.path().to_path_buf(),
+            durability: DurabilityMode::Safe,
+            reorder: Some(Mutex::new(SequentialWriteReorderBuffer::new(4096))),
+        });
+        // Write only offset 4096 (ahead of VDL=0), so it stays buffered in RAM until abort(true)
+        let tracked = sink_keep.write_at_tracked(4096, &[0x5Au8; 1024]).unwrap();
+        assert!(tracked.is_empty());
+        sink_keep.abort(true).unwrap();
+
+        let on_disk = std::fs::read(dir.path().join(&part_keep)).unwrap();
+        assert_eq!(&on_disk[4096..5120], &[0x5Au8; 1024]);
+
+        // keep_partial = false must delete .pbpart cleanly
+        let part_drop = PathBuf::from("drop.bin.pbpart");
+        let f_drop = cap_dir.open_with(&part_drop, &open_opts).unwrap().into_std();
+        preallocate_file(&f_drop, 8192).unwrap();
+        let sink_drop = Box::new(LocalFileSink {
+            file: f_drop,
+            part_path: part_drop.clone(),
+            final_path: PathBuf::from("drop.bin"),
+            root_dir: cap_dir,
+            root_path: dir.path().to_path_buf(),
+            durability: DurabilityMode::Safe,
+            reorder: Some(Mutex::new(SequentialWriteReorderBuffer::new(4096))),
+        });
+        let _ = sink_drop.write_at_tracked(4096, &[0xAAu8; 1024]).unwrap();
+        sink_drop.abort(false).unwrap();
+        assert!(!dir.path().join(&part_drop).exists());
     }
 }

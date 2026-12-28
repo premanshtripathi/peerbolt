@@ -571,6 +571,24 @@ async fn recv_frame_with_liveness<S: AsyncRead + AsyncWrite + Unpin + Send>(
 struct SenderSharedState {
     corrupted_once: HashSet<(u32, u32)>,
     completed_segments: HashMap<u32, BTreeMap<u32, [u8; 32]>>,
+    /// Files whose segments are all committed and awaiting `FILE_END` -> `FILE_VERIFIED`.
+    /// Stored in shared state so surviving streams rescue verification if a stream drops.
+    pending_file_ends: BTreeMap<u32, u32>,
+    /// Files confirmed finalized by `FILE_VERIFIED`.
+    verified_files: HashSet<u32>,
+}
+
+/// Returns `true` only for recoverable single-stream transport drops.
+/// Fatal storage, integrity, space, protocol, or cancellation errors must abort the session
+/// immediately even when other data streams are still open.
+fn is_recoverable_stream_drop(err: &TransferError) -> bool {
+    matches!(
+        err,
+        TransferError::Io(_)
+            | TransferError::SessionEnded
+            | TransferError::Timeout
+            | TransferError::Wire(WireErrorCode::Io | WireErrorCode::Timeout)
+    )
 }
 
 /// Runs a sender session driver over control and data streams (§6.5–§6.12, §7.1).
@@ -682,6 +700,8 @@ where
     let shared_state = Arc::new(Mutex::new(SenderSharedState {
         corrupted_once: HashSet::new(),
         completed_segments: HashMap::new(),
+        pending_file_ends: BTreeMap::new(),
+        verified_files: HashSet::new(),
     }));
 
     let mut entries_by_id = HashMap::new();
@@ -1342,7 +1362,7 @@ where
                 if let Some(ref cb) = on_conns_changed {
                     cb(rem.clamp(1, u8::MAX as usize) as u8);
                 }
-                if rem > 0 {
+                if rem > 0 && is_recoverable_stream_drop(&e) {
                     // Surviving connection(s) will finish the remaining work seamlessly (§6.12)
                     Ok(())
                 } else {
@@ -1598,6 +1618,53 @@ where
 
     telemetry.set_state(SessionState::Verify);
 
+    // Rescue any files whose worker dropped between UnitCommit and FileVerified
+    // so SessionEnd can never succeed while a file remains unfinalized.
+    loop {
+        let next_pending = {
+            let st = shared_state.lock().await;
+            st.pending_file_ends
+                .iter()
+                .next()
+                .map(|(&fid, &tot)| (fid, tot))
+        };
+        let Some((file_id, total_segments)) = next_pending else {
+            break;
+        };
+
+        let mut verified = false;
+        let mut last_err: Option<TransferError> = None;
+        loop {
+            let stream_opt = retained_streams.lock().await.pop();
+            let Some(mut stream) = stream_opt else {
+                break;
+            };
+            match send_and_verify_file_end(
+                &mut stream,
+                file_id,
+                total_segments,
+                &shared_state,
+                &entries_by_id,
+                &telemetry,
+            )
+            .await
+            {
+                Ok(()) => {
+                    retained_streams.lock().await.push(stream);
+                    verified = true;
+                    break;
+                }
+                Err(e) if is_recoverable_stream_drop(&e) => {
+                    last_err = Some(e);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        if !verified {
+            return Err(last_err.unwrap_or(TransferError::SessionEnded));
+        }
+    }
+
     // 5. Clean session termination via SESSION_END (§6.4)
     let total_done_bytes = telemetry.bytes_done();
     let total_done_files = telemetry.files_done() as u64;
@@ -1689,7 +1756,10 @@ where
             let inserted = map.insert(ack.seg_index, ack.cv).is_none();
             if inserted {
                 telem.add_bytes(conn_id, ack.seg_len);
-                if map.len() as u32 == ack.total_segments {
+                if map.len() as u32 == ack.total_segments
+                    && !st.verified_files.contains(&ack.file_id)
+                {
+                    st.pending_file_ends.insert(ack.file_id, ack.total_segments);
                     ready_files.push((ack.file_id, ack.cv, ack.total_segments));
                 }
             }
@@ -1732,36 +1802,71 @@ where
         .await?;
     }
 
-    for (file_id, last_cv, total_segments) in ready_files.drain(..) {
-        let entry = entries.get(&file_id).unwrap();
-        let cvs: Vec<[u8; 32]> = {
-            let st = shared.lock().await;
-            let map = st.completed_segments.get(&file_id).unwrap();
-            map.values().copied().collect()
-        };
+    for (file_id, _last_cv, total_segments) in ready_files.drain(..) {
+        send_and_verify_file_end(data_stream, file_id, total_segments, shared, entries, telem)
+            .await?;
+    }
+    Ok(())
+}
 
-        let root = if total_segments <= 1 {
-            last_cv
-        } else {
-            reference_or_folded_root(entry.size, None, &cvs)?
-        };
-
-        let file_end_hdr = FrameHeader {
-            ty: FrameType::FileEnd,
-            flags: FrameFlags::empty(),
-            unit_id: file_id,
-            offset: entry.size,
-            len: 32,
-        };
-        data_stream.send_frame(&file_end_hdr, &root).await?;
-
-        let (ver_hdr, ver_pay) = recv_frame_with_liveness(data_stream).await?;
-        if ver_hdr.ty != FrameType::FileVerified || ver_pay.is_empty() {
-            return Err(TransferError::Wire(WireErrorCode::Protocol));
+async fn send_and_verify_file_end<S>(
+    data_stream: &mut FramedRecordStream<S>,
+    file_id: u32,
+    total_segments: u32,
+    shared: &Arc<Mutex<SenderSharedState>>,
+    entries: &HashMap<u32, Entry>,
+    telem: &TransferTelemetry,
+) -> Result<(), TransferError>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
+    let cvs: Vec<[u8; 32]> = {
+        let st = shared.lock().await;
+        if st.verified_files.contains(&file_id) {
+            return Ok(());
         }
-        if ver_pay[0] != 0 {
-            return Err(TransferError::Wire(WireErrorCode::HashMismatch));
-        }
+        let map = st
+            .completed_segments
+            .get(&file_id)
+            .ok_or(TransferError::Wire(WireErrorCode::Protocol))?;
+        map.values().copied().collect()
+    };
+
+    let entry = entries
+        .get(&file_id)
+        .ok_or(TransferError::Wire(WireErrorCode::Protocol))?;
+    let root = if entry.size == 0 {
+        *blake3::hash(&[]).as_bytes()
+    } else if total_segments <= 1 {
+        *cvs.first()
+            .ok_or(TransferError::Wire(WireErrorCode::Protocol))?
+    } else {
+        reference_or_folded_root(entry.size, None, &cvs)?
+    };
+
+    let file_end_hdr = FrameHeader {
+        ty: FrameType::FileEnd,
+        flags: FrameFlags::empty(),
+        unit_id: file_id,
+        offset: entry.size,
+        len: 32,
+    };
+    data_stream.send_frame(&file_end_hdr, &root).await?;
+
+    let (ver_hdr, ver_pay) = recv_frame_with_liveness(data_stream).await?;
+    if ver_hdr.ty != FrameType::FileVerified || ver_pay.is_empty() {
+        return Err(TransferError::Wire(WireErrorCode::Protocol));
+    }
+    if ver_pay[0] != 0 {
+        return Err(TransferError::Wire(WireErrorCode::HashMismatch));
+    }
+
+    let first_verify = {
+        let mut st = shared.lock().await;
+        st.pending_file_ends.remove(&file_id);
+        st.verified_files.insert(file_id)
+    };
+    if first_verify {
         telem.inc_files_done();
     }
     Ok(())
@@ -1833,6 +1938,7 @@ struct ReceiverSharedState {
     session_bytes_received: u64,
     declared_session_bytes: u64,
     completed_segments_count: usize,
+    duplicate_segment_retries: u32,
     committed_files: HashSet<u32>,
     committed_packs: HashSet<u32>,
     unflushed_bytes: usize,
@@ -2278,6 +2384,7 @@ where
         session_bytes_received: 0,
         declared_session_bytes: 0,
         completed_segments_count: 0,
+        duplicate_segment_retries: 0,
         committed_files: HashSet::new(),
         committed_packs: HashSet::new(),
         unflushed_bytes: 0,
@@ -2946,6 +3053,67 @@ where
                             let seg_index = (seg_offset / SEGMENT_LEN) as u32;
                             let seg_len = seg_bytes.len();
 
+                            // Idempotent SegmentEnd failover: if a dropped stream committed this segment
+                            // before the sender read UnitCommit, verify the retried bytes match the
+                            // committed CV, roll back duplicate FileChunk telemetry bytes, and re-ACK
+                            // without re-writing or failing with Limit (bounded to 128 retries/session).
+                            let existing_cv_opt = {
+                                let s = shared.lock().await;
+                                s.received_cvs
+                                    .get(&hdr.unit_id)
+                                    .and_then(|m| m.get(&seg_index))
+                                    .copied()
+                            };
+                            if let Some(existing_cv) = existing_cv_opt {
+                                let computed_cv = tokio::task::spawn_blocking(move || {
+                                    if total_segments <= 1 {
+                                        *blake3::hash(&seg_bytes).as_bytes()
+                                    } else {
+                                        pb_crypto::hash::segment_cv(seg_index as u64, &seg_bytes)
+                                    }
+                                })
+                                .await
+                                .map_err(|e| TransferError::Protocol(e.to_string()))?;
+
+                                telem.sub_bytes(conn_id, seg_len as u64);
+
+                                if computed_cv != expected_cv || computed_cv != existing_cv {
+                                    hash_retries_r.fetch_add(1, Ordering::Relaxed);
+                                    let nack_hdr = FrameHeader {
+                                        ty: FrameType::SegmentNack,
+                                        flags: FrameFlags::empty(),
+                                        unit_id: hdr.unit_id,
+                                        offset: seg_offset,
+                                        len: 1,
+                                    };
+                                    data_stream
+                                        .send_frame(
+                                            &nack_hdr,
+                                            &[WireErrorCode::HashMismatch.as_u8()],
+                                        )
+                                        .await?;
+                                    continue;
+                                }
+
+                                {
+                                    let mut s = shared.lock().await;
+                                    if s.duplicate_segment_retries >= 128 {
+                                        return Err(TransferError::Wire(WireErrorCode::Limit));
+                                    }
+                                    s.duplicate_segment_retries += 1;
+                                }
+
+                                let commit_hdr = FrameHeader {
+                                    ty: FrameType::UnitCommit,
+                                    flags: FrameFlags::empty(),
+                                    unit_id: hdr.unit_id,
+                                    offset: seg_offset,
+                                    len: 0,
+                                };
+                                data_stream.send_frame(&commit_hdr, &[]).await?;
+                                continue;
+                            }
+
                             // Grab sink handle before offloading BLAKE3 verification + pwrite together
                             // in one spawn_blocking task so Tokio async workers stay unblocked and
                             // L2/L3 cache remains warm between hash and write (#22).
@@ -3009,10 +3177,27 @@ where
 
                             let (count, force_flush, ready_seg_recs) = {
                                 let mut s = shared.lock().await;
-                                if s.received_cvs
+                                if let Some(&existing_cv) = s
+                                    .received_cvs
                                     .get(&hdr.unit_id)
-                                    .is_some_and(|m| m.contains_key(&seg_index))
+                                    .and_then(|m| m.get(&seg_index))
                                 {
+                                    if existing_cv == computed_cv
+                                        && s.duplicate_segment_retries < 128
+                                    {
+                                        s.duplicate_segment_retries += 1;
+                                        drop(s);
+                                        telem.sub_bytes(conn_id, seg_len as u64);
+                                        let commit_hdr = FrameHeader {
+                                            ty: FrameType::UnitCommit,
+                                            flags: FrameFlags::empty(),
+                                            unit_id: hdr.unit_id,
+                                            offset: seg_offset,
+                                            len: 0,
+                                        };
+                                        data_stream.send_frame(&commit_hdr, &[]).await?;
+                                        continue;
+                                    }
                                     return Err(TransferError::Wire(WireErrorCode::Limit));
                                 }
                                 let next_file_bytes = s
@@ -3126,6 +3311,20 @@ where
                                 .try_into()
                                 .map_err(|_| TransferError::Wire(WireErrorCode::Protocol))?;
 
+                            // Idempotent FileEnd: if a surviving stream retries FileEnd after a prior
+                            // stream dropped post-finalize, immediately acknowledge without re-finalizing.
+                            if shared.lock().await.committed_files.contains(&hdr.unit_id) {
+                                let ver_hdr = FrameHeader {
+                                    ty: FrameType::FileVerified,
+                                    flags: FrameFlags::empty(),
+                                    unit_id: hdr.unit_id,
+                                    offset: 0,
+                                    len: 1,
+                                };
+                                data_stream.send_frame(&ver_hdr, &[0]).await?;
+                                continue;
+                            }
+
                             // Flush pending segment commits before finalizing file
                             flush_group_commit_if_needed(&shared, &journal, durability, true)
                                 .await?;
@@ -3223,6 +3422,12 @@ where
                             .await
                             .map_err(|e| TransferError::Protocol(e.to_string()))??;
 
+                            {
+                                let mut s = shared.lock().await;
+                                s.committed_files.insert(hdr.unit_id);
+                            }
+                            telem.inc_files_done();
+
                             let ver_hdr = FrameHeader {
                                 ty: FrameType::FileVerified,
                                 flags: FrameFlags::empty(),
@@ -3231,12 +3436,6 @@ where
                                 len: 1,
                             };
                             data_stream.send_frame(&ver_hdr, &[0]).await?;
-
-                            {
-                                let mut s = shared.lock().await;
-                                s.committed_files.insert(hdr.unit_id);
-                            }
-                            telem.inc_files_done();
                         }
                         FrameType::PackBlock => {
                             let expected_pack_len = {
@@ -3456,12 +3655,6 @@ where
                                 offset: 0,
                                 len: 0,
                             };
-                            let t_commit = Instant::now();
-                            data_stream.send_frame(&commit_hdr, &[]).await?;
-                            telem
-                                .stage_timers()
-                                .add_commit_send_us(t_commit.elapsed().as_micros() as u64);
-
                             {
                                 let mut s = shared.lock().await;
                                 s.committed_packs.insert(hdr.unit_id);
@@ -3470,6 +3663,12 @@ where
                                     telem.inc_files_done();
                                 }
                             }
+
+                            let t_commit = Instant::now();
+                            data_stream.send_frame(&commit_hdr, &[]).await?;
+                            telem
+                                .stage_timers()
+                                .add_commit_send_us(t_commit.elapsed().as_micros() as u64);
                         }
                         _ => {}
                     }
@@ -3481,12 +3680,13 @@ where
                 let rem = active_workers
                     .fetch_sub(1, Ordering::SeqCst)
                     .saturating_sub(1);
-                if rem == 0 {
+                if rem == 0 || !is_recoverable_stream_drop(&e) {
                     let _ = worker_err_tx.send(e).await;
                 } else {
                     tracing::warn!(
-                        "Receiver data stream {} dropped; {} active data streams remaining",
+                        "Receiver data stream {} dropped ({}); {} active data streams remaining",
                         conn_id,
+                        e,
                         rem
                     );
                 }
@@ -3616,6 +3816,20 @@ where
     // Ensure all remaining journal records and touched sinks are flushed before replying SESSION_END
     telemetry.set_state(SessionState::Verify);
     flush_group_commit_if_needed(&shared, &journal, config.durability, true).await?;
+
+    // Strict completeness invariant: never reply SessionEnd if any created sink was not finalized.
+    {
+        let s = shared.lock().await;
+        for (&fid, sink_arc) in &s.sinks {
+            let unfinalized = !s.committed_files.contains(&fid)
+                || sink_arc.read().await.is_some();
+            if unfinalized {
+                return Err(TransferError::Protocol(format!(
+                    "SessionEnd arrived while file_id={fid} was not finalized"
+                )));
+            }
+        }
+    }
 
     let my_end = SessionEndPayload {
         files_transferred: final_files,

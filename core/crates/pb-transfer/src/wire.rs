@@ -159,7 +159,7 @@ where
     /// Receives a single L3 frame, skipping forward-compatible extension frames (`0xE0..=0xEF`).
     ///
     /// Returns `Ok(None)` cleanly on EOF before any frame header bytes arrive.
-    /// Rejects malformed headers, reserved non-zero fields, or unexpected EOF mid-frame with `WireErrorCode::Protocol`.
+    /// Rejects malformed headers or reserved non-zero fields with `WireErrorCode::Protocol`, and unexpected EOF mid-frame with `TransferError::Io(UnexpectedEof)`.
     pub async fn recv_frame(&mut self) -> Result<Option<(FrameHeader, Bytes)>, TransferError> {
         loop {
             match self.recv_frame_raw().await? {
@@ -236,7 +236,10 @@ where
                 if self.plaintext_buf.is_empty() && self.rx_wire_buf.is_empty() {
                     return Ok(None);
                 }
-                return Err(TransferError::Wire(WireErrorCode::Protocol));
+                return Err(TransferError::Io(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "Unexpected EOF mid-frame",
+                )));
             }
         }
     }

@@ -428,6 +428,64 @@ impl LocalFileSink {
     }
 }
 
+
+/// Retries `rename` on Windows when Defender/Indexer briefly holds `.pbpart` open
+/// with `ERROR_ACCESS_DENIED (5)`, `ERROR_SHARING_VIOLATION (32)`, or `ERROR_LOCK_VIOLATION (33)`.
+#[cfg(windows)]
+fn is_transient_win_lock(err: &std::io::Error) -> bool {
+    matches!(err.raw_os_error(), Some(5) | Some(32) | Some(33))
+}
+
+#[cfg(windows)]
+fn rename_in_root(
+    root_dir: &cap_std::fs::Dir,
+    from: &Path,
+    to: &Path,
+) -> std::io::Result<()> {
+    const BACKOFF_MS: [u64; 9] = [5, 10, 20, 40, 60, 100, 150, 200, 250];
+    let mut attempt = 0usize;
+    loop {
+        match root_dir.rename(from, root_dir, to) {
+            Ok(()) => return Ok(()),
+            Err(e) if is_transient_win_lock(&e) && attempt < BACKOFF_MS.len() => {
+                std::thread::sleep(std::time::Duration::from_millis(BACKOFF_MS[attempt]));
+                attempt += 1;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn rename_in_root(
+    root_dir: &cap_std::fs::Dir,
+    from: &Path,
+    to: &Path,
+) -> std::io::Result<()> {
+    root_dir.rename(from, root_dir, to)
+}
+
+#[cfg(windows)]
+fn remove_in_root(root_dir: &cap_std::fs::Dir, path: &Path) -> std::io::Result<()> {
+    const BACKOFF_MS: [u64; 6] = [5, 10, 20, 40, 80, 150];
+    let mut attempt = 0usize;
+    loop {
+        match root_dir.remove_file(path) {
+            Ok(()) => return Ok(()),
+            Err(e) if is_transient_win_lock(&e) && attempt < BACKOFF_MS.len() => {
+                std::thread::sleep(std::time::Duration::from_millis(BACKOFF_MS[attempt]));
+                attempt += 1;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn remove_in_root(root_dir: &cap_std::fs::Dir, path: &Path) -> std::io::Result<()> {
+    root_dir.remove_file(path)
+}
+
 impl FileSink for LocalFileSink {
     fn write_at(&self, offset: u64, buf: &[u8]) -> Result<(), StorageError> {
         let _ = self.write_at_tracked(offset, buf)?;
@@ -500,8 +558,7 @@ impl FileSink for LocalFileSink {
         drop(self.file);
 
         // 2. Atomic rename inside capability root: `<name>.part` -> `<name>`
-        self.root_dir
-            .rename(&self.part_path, &self.root_dir, &self.final_path)?;
+        rename_in_root(&self.root_dir, &self.part_path, &self.final_path)?;
 
         let full_final_path = self.root_path.join(&self.final_path);
 
@@ -588,7 +645,7 @@ impl FileSink for LocalFileSink {
         }
         drop(self.file);
         if !keep_partial {
-            let _ = self.root_dir.remove_file(&self.part_path);
+            let _ = remove_in_root(&self.root_dir, &self.part_path);
         }
         Ok(())
     }

@@ -2387,3 +2387,295 @@ async fn test_manifest_nospace_aborts_new_sinks_but_preserves_resumed_pbpart() {
         "oversized file .pbpart must never be allocated"
     );
 }
+
+#[tokio::test]
+async fn test_receiver_fatal_storage_error_never_swallowed_with_multiple_streams() {
+    use pb_proto::messages::FsCaps;
+    use pb_storage::{
+        FileMetadataLite, FileSink, LocalDirStorageProvider, SafeRelativePath, StorageError,
+        StorageProvider,
+    };
+
+    struct FailFinalizeOnceSink {
+        inner: Box<dyn FileSink>,
+        fail_finalize: bool,
+    }
+
+    impl FileSink for FailFinalizeOnceSink {
+        fn write_at(&self, offset: u64, buf: &[u8]) -> Result<(), StorageError> {
+            self.inner.write_at(offset, buf)
+        }
+        fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<usize, StorageError> {
+            self.inner.read_at(offset, buf)
+        }
+        fn sync_data(&self) -> Result<(), StorageError> {
+            self.inner.sync_data()
+        }
+        fn finalize(
+            self: Box<Self>,
+            mtime_ns: Option<i64>,
+            untrusted_quarantine: bool,
+        ) -> Result<std::path::PathBuf, StorageError> {
+            if self.fail_finalize {
+                return Err(StorageError::Io(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "simulated permanent finalize rename failure",
+                )));
+            }
+            self.inner.finalize(mtime_ns, untrusted_quarantine)
+        }
+        fn abort(self: Box<Self>, keep_partial: bool) -> Result<(), StorageError> {
+            self.inner.abort(keep_partial)
+        }
+    }
+
+    struct FailOneFileProvider {
+        inner: LocalDirStorageProvider,
+        target_name: String,
+    }
+
+    impl StorageProvider for FailOneFileProvider {
+        fn fs_caps(&self) -> FsCaps {
+            self.inner.fs_caps()
+        }
+        fn free_space(&self) -> Result<u64, StorageError> {
+            self.inner.free_space()
+        }
+        fn total_space(&self) -> Result<u64, StorageError> {
+            self.inner.total_space()
+        }
+        fn create_dir_all(&self, rel: &std::path::Path) -> Result<(), StorageError> {
+            self.inner.create_dir_all(rel)
+        }
+        fn reject_symlink_components(&self, rel: &std::path::Path) -> Result<(), StorageError> {
+            self.inner.reject_symlink_components(rel)
+        }
+        fn path_exists(&self, rel: &std::path::Path) -> bool {
+            self.inner.path_exists(rel)
+        }
+        fn file_metadata(&self, rel: &std::path::Path) -> std::io::Result<FileMetadataLite> {
+            self.inner.file_metadata(rel)
+        }
+        fn open_existing_file(&self, rel: &std::path::Path) -> std::io::Result<std::fs::File> {
+            self.inner.open_existing_file(rel)
+        }
+        fn create_sink(
+            &self,
+            safe_rel_path: &SafeRelativePath,
+            size: u64,
+            resume: bool,
+            durability: DurabilityMode,
+        ) -> Result<Box<dyn FileSink>, StorageError> {
+            let inner = self
+                .inner
+                .create_sink(safe_rel_path, size, resume, durability)?;
+            let should_fail = safe_rel_path
+                .as_path()
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n == self.target_name);
+            Ok(Box::new(FailFinalizeOnceSink {
+                inner,
+                fail_finalize: should_fail,
+            }))
+        }
+    }
+
+    let src_dir = tempfile::tempdir().unwrap();
+    let dst_dir = tempfile::tempdir().unwrap();
+    let j_dir = tempfile::tempdir().unwrap();
+
+    // Two 4 MiB non-pack files over 2 concurrent data streams; file_b fails finalize().
+    std::fs::write(src_dir.path().join("file_a.bin"), vec![0x11u8; 4 * 1024 * 1024]).unwrap();
+    std::fs::write(src_dir.path().join("file_b.bin"), vec![0x22u8; 4 * 1024 * 1024]).unwrap();
+
+    let scan = SourceScanner::scan(&[
+        src_dir.path().join("file_a.bin"),
+        src_dir.path().join("file_b.bin"),
+    ])
+    .unwrap();
+    let reader = Arc::new(SourceReader::new(&scan));
+    let provider = Arc::new(FailOneFileProvider {
+        inner: LocalDirStorageProvider::open(dst_dir.path()).unwrap(),
+        target_name: "file_b.bin".to_string(),
+    });
+    let journal = Arc::new(Mutex::new(
+        Journal::open_or_create(&j_dir.path().join("fatal_storage.journal")).unwrap(),
+    ));
+
+    let (c_send, c_recv) = create_stream_pair(1024 * 1024);
+    let (d1_s, d1_r) = create_stream_pair(1024 * 1024);
+    let (d2_s, d2_r) = create_stream_pair(1024 * 1024);
+    let peer_id = [0x44u8; 16];
+
+    let recv_task = tokio::spawn(run_receiver_session(
+        c_recv,
+        vec![d1_r, d2_r],
+        provider,
+        journal,
+        dst_dir.path().to_path_buf(),
+        peer_id,
+        Arc::new(TransferTelemetry::new()),
+        ReceiverConfig::default(),
+    ));
+    let send_task = tokio::spawn(run_sender_session(
+        c_send,
+        vec![d1_s, d2_s],
+        scan,
+        reader,
+        peer_id,
+        Arc::new(TransferTelemetry::new()),
+        SenderConfig::default(),
+    ));
+
+    let (_s_res, r_res) = tokio::join!(send_task, recv_task);
+    let recv_outcome = r_res.expect("receiver task should not panic");
+    assert!(
+        recv_outcome.is_err(),
+        "Receiver must fail the session on fatal StorageError even when another stream is active"
+    );
+}
+
+#[tokio::test]
+async fn test_file_end_survives_single_stream_drop_without_missing_file() {
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+    use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+
+    struct DropAfterBytes<S> {
+        inner: S,
+        written: usize,
+        limit: usize,
+    }
+
+    impl<S: AsyncRead + Unpin> AsyncRead for DropAfterBytes<S> {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            if self.written >= self.limit {
+                return Poll::Ready(Err(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionReset,
+                    "simulated stream drop around FileEnd",
+                )));
+            }
+            Pin::new(&mut self.inner).poll_read(cx, buf)
+        }
+    }
+
+    impl<S: AsyncWrite + Unpin> AsyncWrite for DropAfterBytes<S> {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<std::io::Result<usize>> {
+            if self.written >= self.limit {
+                return Poll::Ready(Err(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionReset,
+                    "simulated stream drop around FileEnd",
+                )));
+            }
+            let res = Pin::new(&mut self.inner).poll_write(cx, buf);
+            if let Poll::Ready(Ok(n)) = &res {
+                self.written += *n;
+            }
+            res
+        }
+        fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Pin::new(&mut self.inner).poll_flush(cx)
+        }
+        fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Pin::new(&mut self.inner).poll_shutdown(cx)
+        }
+    }
+
+    let src_dir = tempfile::tempdir().unwrap();
+    let dst_dir = tempfile::tempdir().unwrap();
+    let j_dir = tempfile::tempdir().unwrap();
+
+    // 4 files of 4 MiB each over 2 streams; stream 0 drops right after ~4 MiB + framing
+    // (the exact window around UnitCommit / FileEnd).
+    let mut paths = Vec::new();
+    for i in 0..4u8 {
+        let p = src_dir.path().join(format!("med_{i:02}.bin"));
+        std::fs::write(&p, vec![0x30u8 + i; 4 * 1024 * 1024]).unwrap();
+        paths.push(p);
+    }
+
+    let scan = SourceScanner::scan(&paths).unwrap();
+    let reader = Arc::new(SourceReader::new(&scan));
+    let provider = Arc::new(LocalDirStorageProvider::open(dst_dir.path()).unwrap());
+    let journal = Arc::new(Mutex::new(
+        Journal::open_or_create(&j_dir.path().join("drop_file_end.journal")).unwrap(),
+    ));
+
+    let (c_send_raw, c_recv) = create_stream_pair(1024 * 1024);
+    let (c_inner, c_sess) = c_send_raw.into_inner();
+    let c_send = FramedRecordStream::new(
+        DropAfterBytes {
+            inner: c_inner,
+            written: 0,
+            limit: usize::MAX,
+        },
+        c_sess,
+    );
+    let (d1_s_raw, d1_r) = create_stream_pair(1024 * 1024);
+    let (d2_s_raw, d2_r) = create_stream_pair(1024 * 1024);
+
+    // Wrap data streams in DropAfterBytes (stream 0 drops right around first file's FileEnd;
+    // stream 1 has effectively unlimited budget).
+    let (d1_inner, d1_sess) = d1_s_raw.into_inner();
+    let d1_s = FramedRecordStream::new(
+        DropAfterBytes {
+            inner: d1_inner,
+            written: 0,
+            limit: 4 * 1024 * 1024 + 8192,
+        },
+        d1_sess,
+    );
+    let (d2_inner, d2_sess) = d2_s_raw.into_inner();
+    let d2_s = FramedRecordStream::new(
+        DropAfterBytes {
+            inner: d2_inner,
+            written: 0,
+            limit: usize::MAX,
+        },
+        d2_sess,
+    );
+
+    let peer_id = [0x55u8; 16];
+    let recv_task = tokio::spawn(run_receiver_session(
+        c_recv,
+        vec![d1_r, d2_r],
+        provider,
+        journal,
+        dst_dir.path().to_path_buf(),
+        peer_id,
+        Arc::new(TransferTelemetry::new()),
+        ReceiverConfig::default(),
+    ));
+    let send_task = tokio::spawn(run_sender_session(
+        c_send,
+        vec![d1_s, d2_s],
+        scan,
+        reader,
+        peer_id,
+        Arc::new(TransferTelemetry::new()),
+        SenderConfig {
+            enable_compression: false,
+            link_speed_bps: 10_000_000_000,
+            ..SenderConfig::default()
+        },
+    ));
+
+    let (s_res, r_res) = tokio::join!(send_task, recv_task);
+    s_res.unwrap().expect("sender should survive stream 0 drop");
+    r_res.unwrap().expect("receiver should complete all 4 files");
+
+    for i in 0..4u8 {
+        let out = dst_dir.path().join(format!("med_{i:02}.bin"));
+        assert!(out.exists(), "missing finalized file {}", out.display());
+        assert_eq!(std::fs::metadata(&out).unwrap().len(), 4 * 1024 * 1024);
+    }
+}

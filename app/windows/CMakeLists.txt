@@ -111,3 +111,16 @@ install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
 # configures still succeed, while late Rust builds are picked up without touching CMakeLists.txt)
 set(PB_FFI_LIB "${CMAKE_CURRENT_SOURCE_DIR}/../../core/target/release/peerbolt_ffi.dll")
 install(FILES "${PB_FFI_LIB}" DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime OPTIONAL)
+
+# Bundle MSVC C++ runtime DLLs (vcruntime140*.dll, msvcp140.dll, etc.) so
+# both local and CI Release builds run on fresh Windows installs with zero
+# Visual C++ Redistributable prerequisites.
+set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP TRUE)
+set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_NO_WARNINGS TRUE)
+include(InstallRequiredSystemLibraries)
+if(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS)
+  install(FILES ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS}
+    DESTINATION "${CMAKE_INSTALL_PREFIX}"
+    CONFIGURATIONS Profile;Release
+    COMPONENT Runtime)
+endif()

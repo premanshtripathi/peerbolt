@@ -1,30 +1,189 @@
 name: PeerBolt Release Pipeline
 
+# Strictly manual: never triggers automatically on push, merge, or tag creation.
 on:
-  push:
-    tags:
-      - "v*"
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Dry-run tag label (does not create a GitHub Release on workflow_dispatch)"
-        required: false
+        description: "Release tag (e.g. v0.1.0-beta.1; required if Publish GitHub Release is checked)"
+        required: true
+        type: string
         default: "v0.0.1-dev-manual"
+      publish_release:
+        description: "Publish GitHub Release (leave unchecked for artifact-only dry run)"
+        required: false
+        type: boolean
+        default: false
+      prerelease:
+        description: "Mark GitHub Release as Pre-release"
+        required: false
+        type: boolean
+        default: true
+      distribution_channel:
+        description: "Compile-time DISTRIBUTION_CHANNEL"
+        required: false
+        type: choice
+        default: "github"
+        options:
+          - github
+          - direct
+          - play
+          - fdroid
+      build_android:
+        description: "Build Android ARM64 (APK + AAB)"
+        required: false
+        type: boolean
+        default: true
+      build_linux_x64:
+        description: "Build Linux x64 (DEB + RPM + AppImage + Tarball, GLIBC <= 2.35)"
+        required: false
+        type: boolean
+        default: true
+      build_linux_arm64:
+        description: "Build Linux ARM64 (DEB + RPM + AppImage + Tarball, GLIBC <= 2.35)"
+        required: false
+        type: boolean
+        default: true
+      build_windows_x64:
+        description: "Build Windows x64 (Inno Setup EXE + Portable Zip)"
+        required: false
+        type: boolean
+        default: true
+      build_windows_arm64:
+        description: "Build Windows ARM64 (Native Inno Setup EXE + Portable Zip)"
+        required: false
+        type: boolean
+        default: true
+      build_macos_universal:
+        description: "Build macOS Universal arm64+x86_64 (DMG + Zip)"
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ inputs.release_tag }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
+  NFPM_VERSION: "2.49.2"
 
 jobs:
+  validate:
+    name: Validate Manual Release Inputs
+    runs-on: ubuntu-24.04
+    outputs:
+      pkg_version: ${{ steps.check.outputs.pkg_version }}
+      win_numeric_version: ${{ steps.check.outputs.win_numeric_version }}
+      linux_matrix: ${{ steps.check.outputs.linux_matrix }}
+      windows_matrix: ${{ steps.check.outputs.windows_matrix }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Validate Target Selection, Tag Format & Dynamic Matrices
+        id: check
+        env:
+          HAS_ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_B64 != '' && secrets.ANDROID_KEY_PROPERTIES != '' }}
+          IN_TAG: ${{ inputs.release_tag }}
+          IN_PUBLISH: ${{ inputs.publish_release }}
+          IN_ANDROID: ${{ inputs.build_android }}
+          IN_LINUX_X64: ${{ inputs.build_linux_x64 }}
+          IN_LINUX_ARM64: ${{ inputs.build_linux_arm64 }}
+          IN_WIN_X64: ${{ inputs.build_windows_x64 }}
+          IN_WIN_ARM64: ${{ inputs.build_windows_arm64 }}
+          IN_MACOS: ${{ inputs.build_macos_universal }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, re, sys
+
+          def flag(name: str) -> bool:
+              return os.environ.get(name, "").lower() == "true"
+
+          selected = sum([
+              flag("IN_ANDROID"),
+              flag("IN_LINUX_X64"),
+              flag("IN_LINUX_ARM64"),
+              flag("IN_WIN_X64"),
+              flag("IN_WIN_ARM64"),
+              flag("IN_MACOS"),
+          ])
+          if selected == 0:
+              sys.exit("ERROR: Select at least one OS target to build.")
+
+          tag = os.environ["IN_TAG"].strip()
+          publish = flag("IN_PUBLISH")
+          if publish:
+              if not re.match(r"^v\d+\.\d+\.\d+([-.][0-9A-Za-z.]+)?$", tag):
+                  sys.exit(f"ERROR: release_tag '{tag}' must follow semver (e.g. v0.1.0 or v0.1.0-beta.1) when publish_release=true.")
+              if flag("IN_ANDROID") and not flag("HAS_ANDROID_KEYSTORE"):
+                  sys.exit("ERROR: Publishing an Android release requires ANDROID_KEYSTORE_B64 and ANDROID_KEY_PROPERTIES secrets.")
+
+          pkg_ver = tag[1:] if tag.startswith("v") else tag
+          if not re.match(r"^\d+\.\d+\.\d+", pkg_ver):
+              pub = pathlib.Path("app/pubspec.yaml").read_text(encoding="utf-8")
+              m = re.search(r"^version:\s*([^\s+]+)", pub, re.MULTILINE)
+              pkg_ver = m.group(1) if m else "0.0.1-dev"
+          m_num = re.match(r"^(\d+\.\d+\.\d+)", pkg_ver)
+          num_ver = f"{m_num.group(1)}.0" if m_num else "0.0.1.0"
+
+          linux_matrix = []
+          if flag("IN_LINUX_X64"):
+              linux_matrix.append({
+                  "arch": "x64",
+                  "runner": "ubuntu-24.04",
+                  "pkg_arch": "amd64",
+                  "nfpm_arch": "x86_64",
+                  "appimage_arch": "x86_64",
+                  "elf_machine": "0x003E",
+                  "rustflags": "",
+              })
+          if flag("IN_LINUX_ARM64"):
+              linux_matrix.append({
+                  "arch": "arm64",
+                  "runner": "ubuntu-24.04-arm",
+                  "pkg_arch": "arm64",
+                  "nfpm_arch": "arm64",
+                  "appimage_arch": "aarch64",
+                  "elf_machine": "0x00B7",
+                  "rustflags": "-C link-arg=-Wl,-z,max-page-size=16384",
+              })
+
+          windows_matrix = []
+          if flag("IN_WIN_X64"):
+              windows_matrix.append({
+                  "arch": "x64",
+                  "runner": "windows-latest",
+                  "rust_target": "x86_64-pc-windows-msvc",
+                  "inno_arch": "x64compatible",
+                  "pe_machine": "0x8664",
+              })
+          if flag("IN_WIN_ARM64"):
+              windows_matrix.append({
+                  "arch": "arm64",
+                  "runner": "windows-11-vs2026-arm",
+                  "rust_target": "aarch64-pc-windows-msvc",
+                  "inno_arch": "arm64",
+                  "pe_machine": "0xAA64",
+              })
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"pkg_version={pkg_ver}\n")
+              out.write(f"win_numeric_version={num_ver}\n")
+              out.write(f"linux_matrix={json.dumps(linux_matrix)}\n")
+              out.write(f"windows_matrix={json.dumps(windows_matrix)}\n")
+
+          print(f"Validated: tag={tag} pkg_version={pkg_ver} win_numeric={num_ver} targets={selected} publish={publish}")
+          PY
+
   build-android:
-    name: Build Android arm64-v8a APK
-    runs-on: ubuntu-22.04
+    name: Build Android arm64-v8a (APK + AAB)
+    needs: [validate]
+    if: ${{ inputs.build_android }}
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -62,12 +221,17 @@ jobs:
         working-directory: core
         run: |
           mkdir -p ../app/android/app/src/main/jniLibs/arm64-v8a
-          cargo ndk -t arm64-v8a -P 26 -o ../app/android/app/src/main/jniLibs build --release -p pb-ffi
+          EXTRA_CARGO_FLAGS=""
+          if [[ "${{ inputs.distribution_channel }}" == "fdroid" ]]; then
+            EXTRA_CARGO_FLAGS="--features disable-telemetry"
+          fi
+          cargo ndk -t arm64-v8a -P 26 -o ../app/android/app/src/main/jniLibs \
+            build --release -p pb-ffi ${EXTRA_CARGO_FLAGS}
 
       - name: Verify Android 16 KB ELF Page-Alignment
         run: bash tools/check_16kb_alignment.sh app/android/app/src/main/jniLibs/arm64-v8a/libpeerbolt_ffi.so
 
-      - name: Configure Optional Android Release Signing
+      - name: Configure Android Release Signing
         env:
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
           ANDROID_KEY_PROPERTIES: ${{ secrets.ANDROID_KEY_PROPERTIES }}
@@ -76,8 +240,8 @@ jobs:
             echo "${ANDROID_KEYSTORE_B64}" | base64 -d > app/android/app/upload-keystore.jks
             printf '%s\n' "${ANDROID_KEY_PROPERTIES}" > app/android/key.properties
             echo "ORG_GRADLE_PROJECT_requireReleaseSigning=true" >> "${GITHUB_ENV}"
-          elif [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
-            echo "ERROR: Tagged release requires ANDROID_KEYSTORE_B64 and ANDROID_KEY_PROPERTIES secrets (refusing debug fallback)." >&2
+          elif [[ "${{ inputs.publish_release }}" == "true" ]]; then
+            echo "ERROR: Publishing requires ANDROID_KEYSTORE_B64 and ANDROID_KEY_PROPERTIES secrets." >&2
             exit 1
           fi
 
@@ -91,12 +255,21 @@ jobs:
             exit 1
           fi
 
-      - name: Build Standardized Pure-FOSS Android APK & Play AAB (arm64-v8a)
+      - name: Build Android APK & Play AAB (arm64-v8a)
         working-directory: app
+        env:
+          UPDATES_PUBKEY: ${{ vars.UPDATES_MANIFEST_PUBKEY_HEX }}
         run: |
+          DART_DEFINES=(--dart-define=DISTRIBUTION_CHANNEL=${{ inputs.distribution_channel }})
+          if [[ -n "${UPDATES_PUBKEY:-}" ]]; then
+            DART_DEFINES+=(--dart-define=UPDATES_MANIFEST_PUBKEY_HEX=${UPDATES_PUBKEY})
+          fi
+          if [[ "${{ inputs.distribution_channel }}" == "fdroid" ]]; then
+            DART_DEFINES+=(--dart-define=DISABLE_TELEMETRY=true --dart-define=DISABLE_UPDATE_CHECK=true)
+          fi
           flutter pub get
-          flutter build apk --release --target-platform android-arm64
-          flutter build appbundle --release --target-platform android-arm64
+          flutter build apk --release --target-platform android-arm64 "${DART_DEFINES[@]}"
+          flutter build appbundle --release --target-platform android-arm64 "${DART_DEFINES[@]}"
 
       - name: Stage Artifacts
         run: |
@@ -114,77 +287,171 @@ jobs:
           if-no-files-found: error
 
   build-linux:
-    name: Build Portable Linux x64 (Ubuntu 22.04 / GLIBC <= 2.35)
-    runs-on: ubuntu-22.04
+    name: Build Linux ${{ matrix.arch }} (DEB + RPM + AppImage + Tarball, GLIBC <= 2.35)
+    needs: [validate]
+    if: ${{ inputs.build_linux_x64 || inputs.build_linux_arm64 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.validate.outputs.linux_matrix) }}
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: ubuntu:22.04
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Install Linux GTK Build Dependencies
+      - name: Install Ubuntu 22.04 Build & GTK3 Dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev \
-            libstdc++-12-dev binutils
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates curl git unzip xz-utils zip file python3 \
+            build-essential clang cmake ninja-build pkg-config \
+            libgtk-3-dev liblzma-dev libstdc++-12-dev libglu1-mesa binutils
 
-      - name: Setup Rust Toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Install Rust Stable Toolchain
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
-      - name: Setup Flutter
+      - name: Setup Flutter (x64 via flutter-action)
+        if: ${{ matrix.arch == 'x64' }}
         uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
 
-      - name: Build Linux Release FFI & CLI
+      - name: Setup Flutter (arm64 native git clone)
+        if: ${{ matrix.arch == 'arm64' }}
+        run: |
+          git clone --depth 1 -b stable https://github.com/flutter/flutter.git /opt/flutter
+          git config --global --add safe.directory /opt/flutter
+          echo "/opt/flutter/bin" >> "$GITHUB_PATH"
+          /opt/flutter/bin/flutter config --no-analytics --enable-linux-desktop
+          /opt/flutter/bin/flutter precache --linux
+          /opt/flutter/bin/flutter --version
+
+      - name: Build Linux ${{ matrix.arch }} Release FFI & CLI
         working-directory: core
+        env:
+          RUSTFLAGS: ${{ matrix.rustflags }}
         run: cargo build --release -p pb-ffi -p pb-cli
 
-      - name: Verify Linux 16 KB Alignment & GLIBC <= 2.35 Ceiling
+      - name: Build Flutter Linux ${{ matrix.arch }} Release Bundle
+        working-directory: app
+        env:
+          UPDATES_PUBKEY: ${{ vars.UPDATES_MANIFEST_PUBKEY_HEX }}
+        run: |
+          DART_DEFINES=(--dart-define=DISTRIBUTION_CHANNEL=${{ inputs.distribution_channel }})
+          if [[ -n "${UPDATES_PUBKEY:-}" ]]; then
+            DART_DEFINES+=(--dart-define=UPDATES_MANIFEST_PUBKEY_HEX=${UPDATES_PUBKEY})
+          fi
+          flutter pub get
+          flutter build linux --release "${DART_DEFINES[@]}"
+
+      - name: Verify ELF Architecture, 16 KB Alignment & GLIBC <= 2.35 Ceiling
         run: |
           bash tools/check_16kb_alignment.sh core/target/release/libpeerbolt_ffi.so
-          python3 - <<'GLIBC_CHECK_PY'
-          import re, subprocess, sys
-          for bin_path in ["core/target/release/libpeerbolt_ffi.so", "core/target/release/peerbolt"]:
+          if [[ "${{ matrix.arch }}" == "arm64" ]]; then
+            bash tools/check_16kb_alignment.sh core/target/release/peerbolt
+          fi
+          python3 - <<'ELF_CHECK_PY'
+          import re, struct, subprocess, sys
+
+          arch = "${{ matrix.arch }}"
+          expected_machine = int("${{ matrix.elf_machine }}", 16)
+          bins = [
+              "core/target/release/libpeerbolt_ffi.so",
+              "core/target/release/peerbolt",
+              f"app/build/linux/{arch}/release/bundle/peerbolt",
+          ]
+          for bin_path in bins:
+              with open(bin_path, "rb") as f:
+                  hdr = f.read(20)
+              if hdr[:4] != b"\x7fELF":
+                  sys.exit(f"FAIL: {bin_path} is not an ELF binary")
+              e_machine = struct.unpack_from("<H", hdr, 18)[0]
               out = subprocess.check_output(["objdump", "-T", bin_path], text=True)
               vers = [tuple(int(x) for x in m.split(".")) for m in re.findall(r"GLIBC_(\d+\.\d+)", out)]
               max_v = max(vers) if vers else (0, 0)
-              print(f"{bin_path}: max GLIBC = {max_v[0]}.{max_v[1]}")
+              print(f"{bin_path}: e_machine=0x{e_machine:04X}, max GLIBC={max_v[0]}.{max_v[1]}")
+              if e_machine != expected_machine:
+                  sys.exit(f"FAIL: {bin_path} e_machine 0x{e_machine:04X} != expected 0x{expected_machine:04X}")
               if max_v > (2, 35):
                   sys.exit(f"FAIL: {bin_path} requires GLIBC_{max_v[0]}.{max_v[1]} > 2.35")
-          GLIBC_CHECK_PY
+          ELF_CHECK_PY
 
-      - name: Build Flutter Linux Release Bundle
-        working-directory: app
+      - name: Package DEB, RPM, AppImage & Portable Tarball
+        env:
+          PKG_ARCH: ${{ matrix.pkg_arch }}
+          PKG_VERSION: ${{ needs.validate.outputs.pkg_version }}
         run: |
-          flutter pub get
-          flutter build linux --release
+          ARCH_SHORT="${{ matrix.arch }}"
+          BUNDLE_DIR="app/build/linux/${ARCH_SHORT}/release/bundle"
+          STAGE="release-artifacts/peerbolt-linux-${ARCH_SHORT}"
 
-      - name: Package Portable Linux Tarball
-        run: |
-          mkdir -p release-artifacts/peerbolt-linux-x64/packaging
-          cp -a app/build/linux/x64/release/bundle/. release-artifacts/peerbolt-linux-x64/
-          cp core/target/release/libpeerbolt_ffi.so release-artifacts/peerbolt-linux-x64/lib/
-          cp core/target/release/peerbolt release-artifacts/peerbolt-linux-x64/peerbolt
-          cp -a tools/packaging/linux/. release-artifacts/peerbolt-linux-x64/packaging/
-          tar -C release-artifacts -czf release-artifacts/peerbolt-linux-x64.tar.gz peerbolt-linux-x64
+          mkdir -p "$STAGE/packaging"
+          cp -a "$BUNDLE_DIR/." "$STAGE/"
+          cp -f core/target/release/libpeerbolt_ffi.so "$STAGE/lib/"
+          cp -f core/target/release/peerbolt "$STAGE/peerbolt-cli"
+          chmod +x "$STAGE/peerbolt" "$STAGE/peerbolt-cli"
+          chmod -R go-w "$STAGE"
+          cp -f tools/packaging/linux/in.premansh.peerbolt.desktop \
+                tools/packaging/linux/ufw-peerbolt \
+                tools/packaging/linux/firewalld-peerbolt.xml \
+                "$STAGE/packaging/"
 
-      - name: Upload Linux Artifact
+          # 1. Portable tarball
+          tar -C release-artifacts -czf "release-artifacts/peerbolt-linux-${ARCH_SHORT}.tar.gz" "peerbolt-linux-${ARCH_SHORT}"
+
+          # 2. Single-file AppImage
+          bash tools/packaging/linux/build_appimage.sh \
+            "$BUNDLE_DIR" \
+            core/target/release/peerbolt \
+            "release-artifacts/peerbolt-linux-${ARCH_SHORT}.AppImage" \
+            "${{ matrix.appimage_arch }}"
+
+          # 3. Native .deb and .rpm via nFPM
+          curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_${{ matrix.nfpm_arch }}.tar.gz" \
+            | tar -xz -C /usr/local/bin nfpm
+          STAGE_DIR="$STAGE" python3 -c 'import os, pathlib; pathlib.Path("/tmp/nfpm-rendered.yaml").write_text(os.path.expandvars(pathlib.Path("tools/packaging/linux/nfpm.yaml").read_text(encoding="utf-8")), encoding="utf-8")'
+          nfpm package --config /tmp/nfpm-rendered.yaml \
+            --packager deb --target "release-artifacts/peerbolt-linux-${ARCH_SHORT}.deb"
+          nfpm package --config /tmp/nfpm-rendered.yaml \
+            --packager rpm --target "release-artifacts/peerbolt-linux-${ARCH_SHORT}.rpm"
+          rm -f /tmp/nfpm-rendered.yaml
+
+          ls -lh "release-artifacts/peerbolt-linux-${ARCH_SHORT}."*
+
+      - name: Upload Linux ${{ matrix.arch }} Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: artifact-linux-x64
-          path: release-artifacts/peerbolt-linux-x64.tar.gz
+          name: artifact-linux-${{ matrix.arch }}
+          path: |
+            release-artifacts/peerbolt-linux-${{ matrix.arch }}.deb
+            release-artifacts/peerbolt-linux-${{ matrix.arch }}.rpm
+            release-artifacts/peerbolt-linux-${{ matrix.arch }}.AppImage
+            release-artifacts/peerbolt-linux-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
 
   build-windows:
-    name: Build Windows x64 Portable Zip
-    runs-on: windows-latest
+    name: Build Windows ${{ matrix.arch }} (Inno Setup EXE + Portable Zip)
+    needs: [validate]
+    if: ${{ inputs.build_windows_x64 || inputs.build_windows_arm64 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.validate.outputs.windows_matrix) }}
+    runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Setup Rust Toolchain
+      - name: Setup Rust Toolchain (${{ matrix.rust_target }})
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -192,47 +459,111 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Build Windows Release FFI & CLI
+      - name: Build Windows ${{ matrix.arch }} Release FFI & CLI
         working-directory: core
-        run: cargo build --release -p pb-ffi -p pb-cli
-
-      - name: Build Flutter Windows Release
-        working-directory: app
-        run: |
-          flutter pub get
-          flutter build windows --release
-
-      - name: Package Windows Portable Zip
         shell: pwsh
         run: |
-          $stage = "release-artifacts\peerbolt-windows-x64"
-          New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          Copy-Item -Recurse -Force "app\build\windows\x64\runner\Release\*" $stage
-          Copy-Item -Force "core\target\release\peerbolt_ffi.dll" $stage
-          Copy-Item -Force "core\target\release\peerbolt.exe" (Join-Path $stage "peerbolt-cli.exe")
-          Copy-Item -Force "tools\packaging\windows\setup_firewall.bat" $stage
-          foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")) {
-            $sysDll = Join-Path $env:SystemRoot "System32\$dll"
-            if (Test-Path $sysDll) { Copy-Item -Force $sysDll $stage }
-          }
-          Compress-Archive -Path "$stage\*" -DestinationPath "release-artifacts\peerbolt-windows-x64.zip" -Force
+          cargo build --release --target ${{ matrix.rust_target }} -p pb-ffi -p pb-cli
+          New-Item -ItemType Directory -Force -Path "target\release" | Out-Null
+          Copy-Item -Force "target\${{ matrix.rust_target }}\release\peerbolt_ffi.dll" "target\release\peerbolt_ffi.dll"
+          Copy-Item -Force "target\${{ matrix.rust_target }}\release\peerbolt.exe" "target\release\peerbolt.exe"
 
-      - name: Upload Windows Artifact
+      - name: Build Flutter Windows ${{ matrix.arch }} Release
+        working-directory: app
+        shell: pwsh
+        env:
+          UPDATES_PUBKEY: ${{ vars.UPDATES_MANIFEST_PUBKEY_HEX }}
+        run: |
+          $defines = @("--dart-define=DISTRIBUTION_CHANNEL=${{ inputs.distribution_channel }}")
+          if (-not [string]::IsNullOrWhiteSpace($env:UPDATES_PUBKEY)) {
+            $defines += "--dart-define=UPDATES_MANIFEST_PUBKEY_HEX=$env:UPDATES_PUBKEY"
+          }
+          flutter pub get
+          flutter build windows --release @defines
+
+      - name: Verify PE Architecture & Package Zip + Inno Setup Installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $arch = "${{ matrix.arch }}"
+          $releaseDir = "app\build\windows\$arch\runner\Release"
+          if (-not (Test-Path "$releaseDir\peerbolt.exe")) {
+            throw "Expected Flutter output at $releaseDir\peerbolt.exe not found."
+          }
+
+          $expectedMachine = [Convert]::ToUInt16("${{ matrix.pe_machine }}", 16)
+          foreach ($bin in @("$releaseDir\peerbolt.exe", "core\target\${{ matrix.rust_target }}\release\peerbolt_ffi.dll", "core\target\${{ matrix.rust_target }}\release\peerbolt.exe")) {
+            $bytes = [System.IO.File]::ReadAllBytes($bin)
+            $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
+            $machine = [BitConverter]::ToUInt16($bytes, $peOffset + 4)
+            Write-Host ("{0}: PE machine = 0x{1:X4}" -f $bin, $machine)
+            if ($machine -ne $expectedMachine) {
+              throw "Architecture mismatch in $bin: got 0x$($machine.ToString('X4')), expected ${{ matrix.pe_machine }}"
+            }
+          }
+
+          $stage = "release-artifacts\peerbolt-windows-$arch"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item -Recurse -Force "$releaseDir\*" $stage
+          Copy-Item -Force "core\target\${{ matrix.rust_target }}\release\peerbolt_ffi.dll" $stage
+          Copy-Item -Force "core\target\${{ matrix.rust_target }}\release\peerbolt.exe" (Join-Path $stage "peerbolt-cli.exe")
+          Copy-Item -Force "tools\packaging\windows\setup_firewall.bat" $stage
+
+          foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")) {
+            if (-not (Test-Path (Join-Path $stage $dll))) {
+              $sysDll = Join-Path $env:SystemRoot "System32\$dll"
+              if (Test-Path $sysDll) { Copy-Item -Force $sysDll $stage }
+            }
+          }
+
+          Compress-Archive -Path $stage -DestinationPath "release-artifacts\peerbolt-windows-$arch.zip" -CompressionLevel Optimal -Force
+
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue)?.Source
+          if (-not $iscc) {
+            foreach ($cand in @(
+              "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+              "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
+            )) {
+              if (Test-Path $cand) { $iscc = $cand; break }
+            }
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+
+          & $iscc `
+            "/DAppVersion=${{ needs.validate.outputs.pkg_version }}" `
+            "/DAppNumericVersion=${{ needs.validate.outputs.win_numeric_version }}" `
+            "/DArchMode=${{ matrix.inno_arch }}" `
+            "/DSourceDir=$(Resolve-Path $stage)" `
+            "/DOutputDir=$(Resolve-Path 'release-artifacts')" `
+            "/DOutputBaseName=peerbolt-windows-$arch-setup" `
+            "tools\packaging\windows\peerbolt.iss"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+
+      - name: Upload Windows ${{ matrix.arch }} Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: artifact-windows-x64
-          path: release-artifacts/peerbolt-windows-x64.zip
+          name: artifact-windows-${{ matrix.arch }}
+          path: |
+            release-artifacts/peerbolt-windows-${{ matrix.arch }}-setup.exe
+            release-artifacts/peerbolt-windows-${{ matrix.arch }}.zip
           if-no-files-found: error
 
   build-macos:
-    name: Build macOS Apple Silicon (arm64) Zip
+    name: Build macOS Universal arm64+x86_64 (DMG + Zip)
+    needs: [validate]
+    if: ${{ inputs.build_macos_universal }}
     runs-on: macos-latest
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Setup Rust Toolchain
+      - name: Setup Rust Toolchain (Apple Silicon + Intel)
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -240,37 +571,50 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Build macOS Release FFI & CLI
+      - name: Build Universal Rust FFI & CLI (arm64 + x86_64)
         working-directory: core
-        run: cargo build --release -p pb-ffi -p pb-cli
+        run: |
+          cargo build --release --target aarch64-apple-darwin -p pb-ffi -p pb-cli
+          cargo build --release --target x86_64-apple-darwin -p pb-ffi -p pb-cli
 
       - name: Build Flutter macOS Release
         working-directory: app
+        env:
+          UPDATES_PUBKEY: ${{ vars.UPDATES_MANIFEST_PUBKEY_HEX }}
         run: |
+          DART_DEFINES=(--dart-define=DISTRIBUTION_CHANNEL=${{ inputs.distribution_channel }})
+          if [[ -n "${UPDATES_PUBKEY:-}" ]]; then
+            DART_DEFINES+=(--dart-define=UPDATES_MANIFEST_PUBKEY_HEX=${UPDATES_PUBKEY})
+          fi
           flutter pub get
-          flutter build macos --release
+          flutter build macos --release "${DART_DEFINES[@]}"
 
-      - name: Embed libpeerbolt_ffi.dylib, Ad-Hoc Sign & Archive via ditto
+      - name: Embed Universal dylib & CLI, Sign & Package DMG + Zip
+        env:
+          APPLE_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
-          APP_BUNDLE="app/build/macos/Build/Products/Release/PeerBolt.app"
-          mkdir -p "${APP_BUNDLE}/Contents/Frameworks" release-artifacts
-          cp core/target/release/libpeerbolt_ffi.dylib "${APP_BUNDLE}/Contents/Frameworks/libpeerbolt_ffi.dylib"
-          /usr/bin/install_name_tool -id "@rpath/libpeerbolt_ffi.dylib" "${APP_BUNDLE}/Contents/Frameworks/libpeerbolt_ffi.dylib"
-          codesign --force --deep --sign - --entitlements app/macos/Runner/Release.entitlements "${APP_BUNDLE}"
-          codesign --verify --deep --strict "${APP_BUNDLE}"
-          ditto -c -k --sequesterRsrc --keepParent "${APP_BUNDLE}" release-artifacts/peerbolt-macos-arm64.zip
+          bash tools/packaging/macos/build_dmg.sh \
+            app/build/macos/Build/Products/Release/PeerBolt.app \
+            release-artifacts \
+            universal
 
-      - name: Upload macOS Artifact
+      - name: Upload macOS Universal Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: artifact-macos-arm64
-          path: release-artifacts/peerbolt-macos-arm64.zip
+          name: artifact-macos-universal
+          path: |
+            release-artifacts/peerbolt-macos-universal.dmg
+            release-artifacts/peerbolt-macos-universal.zip
           if-no-files-found: error
 
   sbom-sign-and-release:
-    name: SBOM, Checksums, Signatures & GitHub Release
-    needs: [build-android, build-linux, build-windows, build-macos]
-    runs-on: ubuntu-latest
+    name: SBOM, Checksums, Signatures & Optional GitHub Release
+    needs: [validate, build-android, build-linux, build-windows, build-macos]
+    if: ${{ always() && needs.validate.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
       id-token: write
@@ -287,7 +631,7 @@ jobs:
       - name: Install Cosign (Keyless OIDC Signing)
         uses: sigstore/cosign-installer@v3
 
-      - name: Download Built Platform Artifacts
+      - name: Download Selected Platform Artifacts
         uses: actions/download-artifact@v4
         with:
           path: dist
@@ -341,18 +685,27 @@ jobs:
           print(f"Generated dist/peerbolt-flutter-sbom.cdx.json with {len(components)} Dart/Flutter packages.")
           FLUTTER_SBOM_PY
 
-      - name: Generate SHA256SUMS.txt
+      - name: Generate SHA256SUMS.txt (Dynamic for Selected Targets)
         working-directory: dist
         run: |
-          sha256sum \
-            peerbolt-android-arm64.apk \
-            peerbolt-android-arm64.aab \
-            peerbolt-linux-x64.tar.gz \
-            peerbolt-windows-x64.zip \
-            peerbolt-macos-arm64.zip \
-            peerbolt-rust-sbom.cdx.json \
-            peerbolt-flutter-sbom.cdx.json \
-            > SHA256SUMS.txt
+          shopt -s nullglob
+          FILES=(
+            peerbolt-*.apk
+            peerbolt-*.aab
+            peerbolt-*.deb
+            peerbolt-*.rpm
+            peerbolt-*.AppImage
+            peerbolt-*.tar.gz
+            peerbolt-*.exe
+            peerbolt-*.zip
+            peerbolt-*.dmg
+            peerbolt-*-sbom.cdx.json
+          )
+          if [[ "${#FILES[@]}" -eq 0 ]]; then
+            echo "ERROR: No release files found in dist/" >&2
+            exit 1
+          fi
+          sha256sum "${FILES[@]}" > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Sign SHA256SUMS.txt with Cosign (Keyless OIDC Bundle)
@@ -379,21 +732,15 @@ jobs:
       - name: Upload Complete Release Bundle Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: peerbolt-release-bundle
+          name: peerbolt-release-${{ inputs.release_tag }}
           path: dist/
 
-      - name: Publish GitHub Release (Tag Events Only)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish GitHub Release (Only When publish_release Is Checked)
+        if: ${{ inputs.publish_release }}
         uses: softprops/action-gh-release@v2
         with:
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          tag_name: ${{ inputs.release_tag }}
+          target_commitish: ${{ github.sha }}
+          prerelease: ${{ inputs.prerelease }}
           generate_release_notes: true
-          files: |
-            dist/peerbolt-android-arm64.apk
-            dist/peerbolt-android-arm64.aab
-            dist/peerbolt-linux-x64.tar.gz
-            dist/peerbolt-windows-x64.zip
-            dist/peerbolt-macos-arm64.zip
-            dist/peerbolt-rust-sbom.cdx.json
-            dist/peerbolt-flutter-sbom.cdx.json
-            dist/SHA256SUMS.txt*
+          files: dist/*

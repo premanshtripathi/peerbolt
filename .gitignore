@@ -67,3 +67,7 @@ app/android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java
 
 # Local reference directory
 /old/
+
+# Local benchmark outputs & packaging staging
+bench-results/
+release-artifacts/

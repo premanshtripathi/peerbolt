@@ -1,0 +1,61 @@
+# yaml-language-server: $schema=https://nfpm.goreleaser.com/schema.json
+name: peerbolt
+arch: ${PKG_ARCH}
+platform: linux
+version: ${PKG_VERSION}
+version_schema: semver
+section: net
+priority: optional
+maintainer: "Premansh Tripathi <premanshtripathi@gmail.com>"
+description: |
+  Encrypted, high-throughput local peer-to-peer file transfer.
+  Transfers files, folders, and clipboard drops directly over LAN, Wi-Fi,
+  or Ethernet with Noise AEAD encryption and BLAKE3 verification.
+vendor: "Premansh Tripathi"
+homepage: "https://peerbolt.premansh.in"
+license: "GPL-3.0-only"
+
+contents:
+  - src: ${STAGE_DIR}
+    dst: /opt/peerbolt
+    type: tree
+    file_info:
+      owner: root
+      group: root
+  - src: /opt/peerbolt/peerbolt
+    dst: /usr/bin/peerbolt
+    type: symlink
+  - src: /opt/peerbolt/peerbolt-cli
+    dst: /usr/bin/peerbolt-cli
+    type: symlink
+  - src: tools/packaging/linux/in.premansh.peerbolt.desktop
+    dst: /usr/share/applications/in.premansh.peerbolt.desktop
+    file_info:
+      mode: 0644
+  - src: app/linux/runner/resources/in.premansh.peerbolt.png
+    dst: /usr/share/icons/hicolor/256x256/apps/in.premansh.peerbolt.png
+    file_info:
+      mode: 0644
+  - src: app/linux/runner/resources/in.premansh.peerbolt.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/in.premansh.peerbolt.svg
+    file_info:
+      mode: 0644
+  - src: tools/packaging/linux/ufw-peerbolt
+    dst: /etc/ufw/applications.d/peerbolt
+    type: config|noreplace
+    packager: deb
+    file_info:
+      mode: 0644
+  - src: tools/packaging/linux/firewalld-peerbolt.xml
+    dst: /usr/lib/firewalld/services/peerbolt.xml
+    packager: rpm
+    file_info:
+      mode: 0644
+
+overrides:
+  deb:
+    depends:
+      - libgtk-3-0 | libgtk-3-0t64
+  rpm:
+    depends:
+      - gtk3

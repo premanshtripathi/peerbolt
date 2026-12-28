@@ -1424,3 +1424,312 @@ async fn test_end_to_end_scoped_storage_provider_zero_copy_transfer() {
     // Ensure .peerbolt.journal never leaked into the public MediaStore directory
     assert!(!dst_dir.path().join(".peerbolt.journal").exists());
 }
+
+struct QuotaOverrideStorageProvider {
+    inner: LocalDirStorageProvider,
+    free_bytes: std::sync::atomic::AtomicU64,
+    total_bytes: u64,
+}
+
+impl QuotaOverrideStorageProvider {
+    fn new(inner: LocalDirStorageProvider, free_bytes: u64, total_bytes: u64) -> Self {
+        Self {
+            inner,
+            free_bytes: std::sync::atomic::AtomicU64::new(free_bytes),
+            total_bytes,
+        }
+    }
+
+    fn set_free_bytes(&self, free_bytes: u64) {
+        self.free_bytes
+            .store(free_bytes, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl pb_storage::StorageProvider for QuotaOverrideStorageProvider {
+    fn fs_caps(&self) -> pb_proto::messages::FsCaps {
+        self.inner.fs_caps()
+    }
+
+    fn free_space(&self) -> Result<u64, pb_storage::StorageError> {
+        Ok(self.free_bytes.load(std::sync::atomic::Ordering::SeqCst))
+    }
+
+    fn total_space(&self) -> Result<u64, pb_storage::StorageError> {
+        Ok(self.total_bytes)
+    }
+
+    fn create_dir_all(&self, rel: &std::path::Path) -> Result<(), pb_storage::StorageError> {
+        self.inner.create_dir_all(rel)
+    }
+
+    fn reject_symlink_components(
+        &self,
+        rel: &std::path::Path,
+    ) -> Result<(), pb_storage::StorageError> {
+        self.inner.reject_symlink_components(rel)
+    }
+
+    fn path_exists(&self, rel: &std::path::Path) -> bool {
+        self.inner.path_exists(rel)
+    }
+
+    fn file_metadata(&self, rel: &std::path::Path) -> std::io::Result<pb_storage::FileMetadataLite> {
+        self.inner.file_metadata(rel)
+    }
+
+    fn open_existing_file(&self, rel: &std::path::Path) -> std::io::Result<std::fs::File> {
+        self.inner.open_existing_file(rel)
+    }
+
+    fn create_sink(
+        &self,
+        safe_rel_path: &pb_storage::SafeRelativePath,
+        size: u64,
+        resume: bool,
+        durability: DurabilityMode,
+    ) -> Result<Box<dyn pb_storage::FileSink>, pb_storage::StorageError> {
+        self.inner.create_sink(safe_rel_path, size, resume, durability)
+    }
+
+    fn supports_pack_boundary_sync(&self) -> bool {
+        self.inner.supports_pack_boundary_sync()
+    }
+
+    fn sync_pack_boundary(&self) -> Result<(), pb_storage::StorageError> {
+        self.inner.sync_pack_boundary()
+    }
+}
+
+#[tokio::test]
+async fn test_resume_preallocated_pbpart_succeeds_when_free_space_below_file_size() {
+    let src_temp = TempDir::new().unwrap();
+    let dst_temp = TempDir::new().unwrap();
+    let journal_temp = TempDir::new().unwrap();
+
+    // 24 MiB file = 3 x 8 MiB segments
+    let mib = 1024 * 1024u64;
+    let file_size = (24 * mib) as usize;
+    let mut payload = vec![0u8; file_size];
+    for (i, b) in payload.iter_mut().enumerate() {
+        *b = ((i * 31 + 17) & 0xFF) as u8;
+    }
+    let src_file = src_temp.path().join("huge_archive.bin");
+    std::fs::write(&src_file, &payload).unwrap();
+
+    let scan1 = SourceScanner::scan(&[src_file.clone()]).unwrap();
+    let reader1 = Arc::new(SourceReader::new(&scan1));
+    let local_prov = LocalDirStorageProvider::open(dst_temp.path()).unwrap();
+    // 1 GiB volume => 100 MiB safety margin. Start with 150 MiB free so attempt 1 passes.
+    let quota_prov = Arc::new(QuotaOverrideStorageProvider::new(
+        local_prov,
+        150 * mib,
+        1024 * mib,
+    ));
+    let journal_path = journal_temp.path().join("resume_space.journal");
+    let sender_peer_id = [0x91u8; 16];
+
+    // Attempt 1: commit 1 segment (8 MiB), leaving the full 24 MiB preallocated .pbpart on disk.
+    {
+        let journal = Arc::new(Mutex::new(Journal::open_or_create(&journal_path).unwrap()));
+        let (c_send, c_recv) = create_stream_pair(512 * 1024);
+        let (d_send, d_recv) = create_stream_pair(512 * 1024);
+        let recv_task = tokio::spawn(run_receiver_session(
+            c_recv,
+            vec![d_recv],
+            quota_prov.clone(),
+            journal,
+            dst_temp.path().to_path_buf(),
+            sender_peer_id,
+            Arc::new(TransferTelemetry::new()),
+            ReceiverConfig {
+                untrusted_quarantine: false,
+                collision_policy: pb_proto::messages::CollisionPolicy::AutoRename,
+                reserve_bytes: 0,
+                durability: DurabilityMode::Safe,
+                abort_after_committed_segments: Some(1),
+                offer_gate: None,
+            },
+        ));
+        let send_task = tokio::spawn(run_sender_session(
+            c_send,
+            vec![d_send],
+            scan1,
+            reader1,
+            sender_peer_id,
+            Arc::new(TransferTelemetry::new()),
+            SenderConfig::default(),
+        ));
+        let (_s_res, r_res) = tokio::join!(send_task, recv_task);
+        assert!(matches!(r_res.unwrap(), Err(pb_transfer::TransferError::Cancelled)));
+    }
+
+    assert!(dst_temp.path().join("huge_archive.bin.pbpart").exists());
+
+    // Attempt 2: simulate free space now strictly BELOW the 24 MiB file size (10 MiB free vs 24 MiB file + 100 MiB margin).
+    quota_prov.set_free_bytes(10 * mib);
+
+    let scan2 = SourceScanner::scan(&[src_file.clone()]).unwrap();
+    let reader2 = Arc::new(SourceReader::new(&scan2));
+    let journal2 = Arc::new(Mutex::new(Journal::open_or_create(&journal_path).unwrap()));
+    let (c_send, c_recv) = create_stream_pair(512 * 1024);
+    let (d_send, d_recv) = create_stream_pair(512 * 1024);
+
+    let recv_task = tokio::spawn(run_receiver_session(
+        c_recv,
+        vec![d_recv],
+        quota_prov.clone(),
+        journal2,
+        dst_temp.path().to_path_buf(),
+        sender_peer_id,
+        Arc::new(TransferTelemetry::new()),
+        ReceiverConfig {
+            untrusted_quarantine: false,
+            collision_policy: pb_proto::messages::CollisionPolicy::AutoRename,
+            reserve_bytes: 0,
+            durability: DurabilityMode::Safe,
+            abort_after_committed_segments: None,
+            offer_gate: None,
+        },
+    ));
+    let send_task = tokio::spawn(run_sender_session(
+        c_send,
+        vec![d_send],
+        scan2,
+        reader2,
+        sender_peer_id,
+        Arc::new(TransferTelemetry::new()),
+        SenderConfig::default(),
+    ));
+    let (s_res, r_res) = tokio::join!(send_task, recv_task);
+    let _s_out = s_res.unwrap().unwrap();
+    let r_out = r_res.unwrap().unwrap();
+    assert_eq!(r_out.files_transferred, 1);
+    assert!(r_out.resumed_bytes >= 8 * mib);
+
+    let received = std::fs::read(dst_temp.path().join("huge_archive.bin")).unwrap();
+    assert_eq!(received.len(), payload.len());
+    assert_eq!(blake3::hash(&received), blake3::hash(&payload));
+}
+
+#[tokio::test]
+async fn test_preflight_nospace_fast_fails_new_offer_and_propagates_manifest_nospace() {
+    let src_temp = TempDir::new().unwrap();
+    let dst_temp = TempDir::new().unwrap();
+    let journal_temp = TempDir::new().unwrap();
+
+    let mib = 1024 * 1024u64;
+    let src_file = src_temp.path().join("new_16mb.bin");
+    std::fs::write(&src_file, vec![0xABu8; (16 * mib) as usize]).unwrap();
+    let sender_peer_id = [0x92u8; 16];
+
+    // 1. Brand-new transfer (empty journal, AutoRename): fast-fails at OfferReply with NoSpace.
+    {
+        let scan = SourceScanner::scan(&[src_file.clone()]).unwrap();
+        let reader = Arc::new(SourceReader::new(&scan));
+        let quota_prov = Arc::new(QuotaOverrideStorageProvider::new(
+            LocalDirStorageProvider::open(dst_temp.path()).unwrap(),
+            50 * mib,
+            1024 * mib,
+        ));
+        let journal = Arc::new(Mutex::new(
+            Journal::open_or_create(&journal_temp.path().join("empty.journal")).unwrap(),
+        ));
+        let (c_send, c_recv) = create_stream_pair(256 * 1024);
+        let (d_send, d_recv) = create_stream_pair(256 * 1024);
+
+        let recv_task = tokio::spawn(run_receiver_session(
+            c_recv,
+            vec![d_recv],
+            quota_prov,
+            journal,
+            dst_temp.path().to_path_buf(),
+            sender_peer_id,
+            Arc::new(TransferTelemetry::new()),
+            ReceiverConfig {
+                untrusted_quarantine: false,
+                collision_policy: pb_proto::messages::CollisionPolicy::AutoRename,
+                reserve_bytes: 0,
+                durability: DurabilityMode::Safe,
+                abort_after_committed_segments: None,
+                offer_gate: None,
+            },
+        ));
+        let send_task = tokio::spawn(run_sender_session(
+            c_send,
+            vec![d_send],
+            scan,
+            reader,
+            sender_peer_id,
+            Arc::new(TransferTelemetry::new()),
+            SenderConfig::default(),
+        ));
+        let (s_res, r_res) = tokio::join!(send_task, recv_task);
+        assert!(matches!(
+            r_res.unwrap(),
+            Err(pb_transfer::TransferError::NoSpace { .. })
+        ));
+        assert!(matches!(
+            s_res.unwrap(),
+            Err(pb_transfer::TransferError::OfferRejected(Some(
+                pb_proto::WireErrorCode::NoSpace
+            )))
+        ));
+    }
+
+    // 2. Skip policy enters ManifestPage; non-existing 16 MiB file exceeds 50 MiB free (100 MiB margin),
+    //    so receiver sends FrameType::Error(NoSpace), sender gets Wire(NoSpace), and no .pbpart leaks.
+    {
+        let scan = SourceScanner::scan(&[src_file.clone()]).unwrap();
+        let reader = Arc::new(SourceReader::new(&scan));
+        let quota_prov = Arc::new(QuotaOverrideStorageProvider::new(
+            LocalDirStorageProvider::open(dst_temp.path()).unwrap(),
+            50 * mib,
+            1024 * mib,
+        ));
+        let journal = Arc::new(Mutex::new(
+            Journal::open_or_create(&journal_temp.path().join("skip.journal")).unwrap(),
+        ));
+        let (c_send, c_recv) = create_stream_pair(256 * 1024);
+        let (d_send, d_recv) = create_stream_pair(256 * 1024);
+
+        let recv_task = tokio::spawn(run_receiver_session(
+            c_recv,
+            vec![d_recv],
+            quota_prov,
+            journal,
+            dst_temp.path().to_path_buf(),
+            sender_peer_id,
+            Arc::new(TransferTelemetry::new()),
+            ReceiverConfig {
+                untrusted_quarantine: false,
+                collision_policy: pb_proto::messages::CollisionPolicy::Skip,
+                reserve_bytes: 0,
+                durability: DurabilityMode::Safe,
+                abort_after_committed_segments: None,
+                offer_gate: None,
+            },
+        ));
+        let send_task = tokio::spawn(run_sender_session(
+            c_send,
+            vec![d_send],
+            scan,
+            reader,
+            sender_peer_id,
+            Arc::new(TransferTelemetry::new()),
+            SenderConfig::default(),
+        ));
+        let (s_res, r_res) = tokio::join!(send_task, recv_task);
+        assert!(matches!(
+            r_res.unwrap(),
+            Err(pb_transfer::TransferError::NoSpace { .. })
+        ));
+        assert!(matches!(
+            s_res.unwrap(),
+            Err(pb_transfer::TransferError::Wire(
+                pb_proto::WireErrorCode::NoSpace
+            ))
+        ));
+        assert!(!dst_temp.path().join("new_16mb.bin.pbpart").exists());
+    }
+}

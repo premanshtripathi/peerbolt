@@ -698,12 +698,25 @@ where
             .send_cbor(FrameType::ManifestPage, page.page_no, 0, page)
             .await?;
 
-        let (ack_hdr, ack) = control_stream
-            .recv_cbor::<ManifestAckPayload>()
+        let (ack_hdr, ack_payload) = control_stream
+            .recv_frame()
             .await?
             .ok_or(TransferError::SessionEnded)?;
 
-        if ack_hdr.ty != FrameType::ManifestAck || ack.page_no != page.page_no {
+        if ack_hdr.ty == FrameType::Error {
+            if let Ok(err_pay) =
+                pb_proto::decode_cbor::<pb_proto::messages::ErrorPayload>(&ack_payload)
+            {
+                return Err(TransferError::Wire(err_pay.code));
+            }
+            return Err(TransferError::Wire(WireErrorCode::Protocol));
+        }
+
+        if ack_hdr.ty != FrameType::ManifestAck {
+            return Err(TransferError::Wire(WireErrorCode::Protocol));
+        }
+        let ack: ManifestAckPayload = pb_proto::decode_cbor(&ack_payload)?;
+        if ack.page_no != page.page_no {
             return Err(TransferError::Wire(WireErrorCode::Protocol));
         }
 
@@ -1780,6 +1793,33 @@ pub fn compute_preflight_required_bytes(
     bytes_est.saturating_add(safety_margin)
 }
 
+/// Returns the number of bytes already allocated on disk for a verified resumable `.pbpart` file.
+///
+/// Uses `st_blocks * 512` on Unix so sparse fallbacks (e.g. exFAT/FUSE without native `fallocate`)
+/// are credited only for blocks actually allocated rather than their logical EOF.
+fn allocated_disk_bytes(file: &std::fs::File, logical_size: u64) -> u64 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        file.metadata()
+            .map(|m| m.blocks().saturating_mul(512).min(logical_size))
+            .unwrap_or(0)
+    }
+    #[cfg(windows)]
+    {
+        // Windows `preallocate_file` uses `FileAllocationInfo` + `SetEndOfFile` without
+        // `FSCTL_SET_SPARSE`, so a verified `.pbpart` already holds full cluster allocation.
+        file.metadata()
+            .map(|m| m.len().min(logical_size))
+            .unwrap_or(0)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (file, logical_size);
+        0
+    }
+}
+
 type SharedSink = Arc<RwLock<Option<Box<dyn FileSink>>>>;
 
 struct ReceiverSharedState {
@@ -2165,7 +2205,17 @@ where
         total_space,
     );
     let safety_margin = required.saturating_sub(offer.summary.bytes_est);
-    if free_space < required {
+    // Only fast-fail at Offer time when there is zero possibility of crediting already-allocated
+    // `.pbpart` resumes or skipped files; otherwise enforce exact net-new bytes during Manifest.
+    let may_credit_existing_space = {
+        let j = journal.lock().await;
+        let st = j.state();
+        config.collision_policy == CollisionPolicy::Skip
+            || !st.completed_segments.is_empty()
+            || (config.collision_policy != CollisionPolicy::Overwrite
+                && !st.completed_files.is_empty())
+    };
+    if !may_credit_existing_space && free_space < required {
         let reply = OfferReply {
             accept: false,
             reject_reason: Some(WireErrorCode::NoSpace),
@@ -2246,6 +2296,8 @@ where
     let mut manifest_entries_seen = 0u64;
     let mut manifest_files_total = 0u32;
     let mut manifest_bytes_total = 0u64;
+    let mut manifest_additional_bytes = 0u64;
+    let mut newly_created_sink_ids: Vec<u32> = Vec::new();
     let offer_bytes_est = offer.summary.bytes_est;
     let offer_estimate_final = offer.summary.estimate_final;
 
@@ -2280,6 +2332,7 @@ where
             Box<dyn FileSink>,
             Vec<(u32, [u8; 32])>,
             u64,
+            bool,
         );
         struct ManifestPageBatchOut {
             resolver: CollisionResolver,
@@ -2287,6 +2340,7 @@ where
             entries_seen: u64,
             files_added: u32,
             manifest_bytes_total: u64,
+            additional_bytes_total: u64,
             accepted_bytes: u64,
             resumed_bytes: u64,
             recorded_entries: Vec<Entry>,
@@ -2303,17 +2357,19 @@ where
         let durability_cfg = config.durability;
         let entries_seen_start = manifest_entries_seen;
         let manifest_bytes_start = manifest_bytes_total;
+        let additional_bytes_start = manifest_additional_bytes;
 
-        let batch =
+        let batch_res =
             tokio::task::spawn_blocking(move || -> Result<ManifestPageBatchOut, TransferError> {
                 let mut dispositions = Vec::with_capacity(page_entries.len());
                 let mut recorded_entries = Vec::new();
                 let mut pack_meta = Vec::new();
-                let mut seg_sinks = Vec::new();
+                let mut seg_sinks: Vec<SegSinkPrep> = Vec::new();
                 let mut verified_dirs: HashSet<PathBuf> = HashSet::new();
                 let mut entries_seen = entries_seen_start;
                 let mut files_added = 0u32;
                 let mut running_manifest_bytes = manifest_bytes_start;
+                let mut running_additional_bytes = additional_bytes_start;
                 let mut accepted_bytes = 0u64;
                 let mut resumed_bytes = 0u64;
                 let journal_guard = journal_batch.blocking_lock();
@@ -2399,14 +2455,6 @@ where
                     if offer_estimate_final && running_manifest_bytes > offer_bytes_est {
                         return Err(TransferError::Wire(WireErrorCode::Limit));
                     }
-                    if !offer_estimate_final
-                        && running_manifest_bytes.saturating_add(safety_margin) > free_space
-                    {
-                        return Err(TransferError::NoSpace {
-                            required: running_manifest_bytes.saturating_add(safety_margin),
-                            free: free_space,
-                        });
-                    }
 
                     // Record manifest entry metadata even if skipped so mixed small-file packs stay offset-aligned
                     recorded_entries.push(entry.clone());
@@ -2477,6 +2525,24 @@ where
 
                     // Pack-lane small files are written and finalized atomically on PackEnd
                     if entry.lane == Lane::Pack {
+                        if entry.size > 0 {
+                            let next_additional = running_additional_bytes
+                                .checked_add(entry.size)
+                                .ok_or(TransferError::Wire(WireErrorCode::Limit))?;
+                            let req = next_additional.saturating_add(safety_margin);
+                            if req > free_space {
+                                for (_, _, _, s, _, _, was_resumed) in seg_sinks {
+                                    if !was_resumed {
+                                        let _ = s.abort(false);
+                                    }
+                                }
+                                return Err(TransferError::NoSpace {
+                                    required: req,
+                                    free: free_space,
+                                });
+                            }
+                            running_additional_bytes = next_additional;
+                        }
                         accepted_bytes = accepted_bytes.saturating_add(entry.size);
                         pack_meta.push((entry.id, resolved_path, file_key));
                         dispositions.push(PerEntryDisposition {
@@ -2490,6 +2556,7 @@ where
                     let mut resume_bitmap = None;
                     let mut resumed_cvs = Vec::new();
                     let mut file_resumed_bytes = 0u64;
+                    let mut resumed_allocated_bytes = 0u64;
 
                     // Check if .part file exists for resume strictly inside cap_std root (§6.11)
                     let mut part_os = resolved_path.as_path().as_os_str().to_os_string();
@@ -2501,6 +2568,7 @@ where
                             journal_guard.verify_resume_bitmap(&file_key, &part_file, entry.size)
                         {
                             is_resumed = true;
+                            resumed_allocated_bytes = allocated_disk_bytes(&part_file, entry.size);
                             if let Some(map) =
                                 journal_guard.state().completed_segments.get(&file_key)
                             {
@@ -2529,6 +2597,28 @@ where
                         }
                     }
 
+                    // Enforce net-new disk space before creating/preallocating a new sink.
+                    // Already-allocated resumable `.pbpart` bytes require zero extra space.
+                    let entry_additional = entry.size.saturating_sub(resumed_allocated_bytes);
+                    if entry_additional > 0 {
+                        let next_additional = running_additional_bytes
+                            .checked_add(entry_additional)
+                            .ok_or(TransferError::Wire(WireErrorCode::Limit))?;
+                        let req = next_additional.saturating_add(safety_margin);
+                        if req > free_space {
+                            for (_, _, _, s, _, _, was_resumed) in seg_sinks {
+                                if !was_resumed {
+                                    let _ = s.abort(false);
+                                }
+                            }
+                            return Err(TransferError::NoSpace {
+                                required: req,
+                                free: free_space,
+                            });
+                        }
+                        running_additional_bytes = next_additional;
+                    }
+
                     let sink = prov_batch
                         .create_sink(&resolved_path, entry.size, is_resumed, durability_cfg)
                         .map_err(TransferError::Storage)?;
@@ -2542,6 +2632,7 @@ where
                         sink,
                         resumed_cvs,
                         file_resumed_bytes,
+                        is_resumed,
                     ));
 
                     if let Some(bitmap) = resume_bitmap {
@@ -2563,6 +2654,7 @@ where
                     entries_seen,
                     files_added,
                     manifest_bytes_total: running_manifest_bytes,
+                    additional_bytes_total: running_additional_bytes,
                     accepted_bytes,
                     resumed_bytes,
                     recorded_entries,
@@ -2571,13 +2663,49 @@ where
                 })
             })
             .await
-            .map_err(|e| TransferError::Protocol(e.to_string()))??;
+            .map_err(|e| TransferError::Protocol(e.to_string()))?;
+
+        let batch = match batch_res {
+            Ok(b) => b,
+            Err(TransferError::NoSpace { required, free }) => {
+                // Clean up only newly created sinks from earlier pages; keep resumable .pbpart files intact.
+                let sinks_to_abort: Vec<SharedSink> = {
+                    let mut s = shared.lock().await;
+                    newly_created_sink_ids
+                        .drain(..)
+                        .filter_map(|id| s.sinks.remove(&id))
+                        .collect()
+                };
+                if !sinks_to_abort.is_empty() {
+                    let _ = tokio::task::spawn_blocking(move || {
+                        for sink_arc in sinks_to_abort {
+                            if let Some(sink) = sink_arc.blocking_write().take() {
+                                let _ = sink.abort(false);
+                            }
+                        }
+                    })
+                    .await;
+                }
+                let err_pay = pb_proto::messages::ErrorPayload {
+                    code: WireErrorCode::NoSpace,
+                    detail: format!(
+                        "Insufficient free space: required {required} bytes, available {free} bytes"
+                    ),
+                };
+                let _ = control_stream
+                    .send_cbor(FrameType::Error, 0, 0, &err_pay)
+                    .await;
+                return Err(TransferError::NoSpace { required, free });
+            }
+            Err(e) => return Err(e),
+        };
 
         resolver = batch.resolver;
         let dispositions = batch.dispositions;
         manifest_entries_seen = batch.entries_seen;
         manifest_files_total = manifest_files_total.saturating_add(batch.files_added);
         manifest_bytes_total = batch.manifest_bytes_total;
+        manifest_additional_bytes = batch.additional_bytes_total;
         recv_resumed_bytes = recv_resumed_bytes.saturating_add(batch.resumed_bytes);
 
         // Commit the entire manifest page into shared receiver state under one lock
@@ -2594,9 +2722,19 @@ where
                 s.safe_paths.insert(eid, resolved_path);
                 s.file_keys.insert(eid, file_key);
             }
-            for (eid, resolved_path, file_key, sink, resumed_cvs, file_resumed_bytes) in
-                batch.seg_sinks
+            for (
+                eid,
+                resolved_path,
+                file_key,
+                sink,
+                resumed_cvs,
+                file_resumed_bytes,
+                was_resumed,
+            ) in batch.seg_sinks
             {
+                if !was_resumed {
+                    newly_created_sink_ids.push(eid);
+                }
                 s.safe_paths.insert(eid, resolved_path);
                 s.file_keys.insert(eid, file_key);
                 s.sinks.insert(eid, Arc::new(RwLock::new(Some(sink))));

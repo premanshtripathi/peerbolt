@@ -2,7 +2,7 @@
 
 **Product:** PeerBolt (`in.premansh.peerbolt`)  
 **Published URL:** `https://peerbolt.premansh.in/privacy`  
-**Last Updated:** 2026-12-18
+**Last Updated:** 2026-12-28
 
 PeerBolt is designed from the ground up as an **offline-first, serverless, peer-to-peer** file and clipboard sharing application.
 
@@ -22,7 +22,7 @@ To operate reliably, PeerBolt stores the following files locally in your device'
 
 | Local Artifact | Purpose & Retention |
 | :--- | :--- |
-| `identity.key.wrapped` (`PBI1`) | Your device's X25519 key pair, wrapped by OS secure storage (**Android Keystore**, **Windows DPAPI**, **macOS Keychain**, or **Linux Secret Service (`libsecret`)**). |
+| `identity.key.wrapped` (`PBI1`) | Your device's X25519 key pair, wrapped by OS secure storage (**Android Keystore** — explicitly excluded from Android cloud backups and device transfers — **Windows DPAPI**, **macOS Keychain**, or **Linux Secret Service (`libsecret`)**). |
 | `trust.bin` (`PBT1`), `trusted_addrs_v1.json` | Public key fingerprints, per-device auto-accept preferences, and cached last-known LAN addresses for devices you explicitly paired with. |
 | `settings.json`, `history.json` | Display name, language, onboarding state, receive folder (including the persistent Android SAF URI permission scoped strictly to the single folder you select), transfer preferences, and local transfer history. |
 | `.peerbolt.journal` (`PBJ1`) | Append-only binary hashes of completed transfer segments (stored in app-private storage on Android Scoped Storage builds, or inside the receive folder on desktop) so interrupted transfers resume cleanly. Deleted on clean transfer completion. |

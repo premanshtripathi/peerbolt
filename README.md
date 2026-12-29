@@ -30,14 +30,14 @@ flowchart LR
 
 ## Platform Support Matrix
 
-| Capability | Android (`arm64-v8a`) | Linux (`x86_64`) | Windows (`x86_64`) | macOS (`arm64`) |
+| Capability | Android (`arm64-v8a`) | Linux (`x86_64` / `arm64`) | Windows (`x86_64` / `arm64`) | macOS (Universal `arm64` + `x86_64`) |
 | :--- | :--- | :--- | :--- | :--- |
 | **OS Keywrap (Fail-Closed)** | Android Keystore | Secret Service (`libsecret`) | Windows DPAPI | Keychain Services |
 | **Zero-Copy Scoped Storage** | Android SAF (`Download/PeerBolt`) | `cap-std` + `pread`/`pwrite` | `cap-std` + positional I/O | `cap-std` + Sandbox bookmarks |
 | **Discovery** | UDP `PBB1` + mDNS + QR | UDP `PBB1` + mDNS + QR | UDP `PBB1` + mDNS + QR | UDP `PBB1` + mDNS + QR |
 | **Max Data Streams / Buffer** | 4 streams · 64 MiB | 8 streams · 256 MiB | 8 streams · 256 MiB | 8 streams · 256 MiB |
 | **Background / Desktop UX** | Foreground Service + QS Tile | GTK3 + Desktop Entry | Native Toast + Firewall Helper | App Bundle + Finder Reveal |
-| **Packager Compliance** | 16 KB ELF aligned · F-Droid ready | `GLIBC <= 2.35` portable tarball | Self-contained MSVC zip | Signed `.app` bundle |
+| **Packager Compliance** | 16 KB ELF aligned · APK/AAB · F-Droid ready | `GLIBC <= 2.35` `.deb` / `.rpm` / `.AppImage` / `.tar.gz` | Inno Setup `.exe` + self-contained MSVC `.zip` | Universal `.dmg` + `.zip` |
 
 ---
 
@@ -60,12 +60,12 @@ flowchart LR
 ### 1. Build & Test from Source
 
 ```bash
-# Build & verify the Rust workspace (264 tests) + release FFI library and CLI
+# Build & verify the Rust workspace (283 tests) + release FFI library and CLI
 cd core
 cargo test --workspace
 cargo build --release -p pb-ffi -p pb-cli
 
-# Analyze & test the Flutter client (160 tests; 424 total with Rust)
+# Analyze & test the Flutter client (174 tests; 457 total with Rust)
 cd ../app
 flutter pub get
 flutter gen-l10n
@@ -111,7 +111,7 @@ flutter test
 | `app/` | Cross-platform Flutter client (`lib/`, `test/`, `l10n/`) and native Kotlin/C++/Swift OS bridges |
 | `docs/` | Authoritative technical, protocol, security, build, CLI, and privacy documentation + `protocol.json` |
 | `fuzz/` | 5 additional `cargo-fuzz` (`libFuzzer`) targets (8 total with `core/fuzz/`) covering wire headers, CBOR control frames, paths, and journal replay |
-| `tools/` | 16 KB ELF alignment checker, perf bisector, icon generator, and Linux/Windows packaging & firewall helpers |
+| `tools/` | 16 KB ELF alignment checker, perf bisector, icon generator, and Linux/Windows/macOS packaging & firewall helpers |
 
 ---
 

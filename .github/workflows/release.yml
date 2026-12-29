@@ -164,7 +164,7 @@ jobs:
           if flag("IN_WIN_ARM64"):
               windows_matrix.append({
                   "arch": "arm64",
-                  "runner": "windows-11-vs2026-arm",
+                  "runner": "windows-11-arm",
                   "rust_target": "aarch64-pc-windows-msvc",
                   "inno_arch": "arm64",
                   "pe_machine": "0xAA64",

@@ -2005,7 +2005,7 @@ async fn flush_group_commit_if_needed(
                 return Ok(false);
             }
 
-            let mut sink_ids: HashSet<u32> = s.touched_sinks.drain().collect();
+            let mut sink_ids: HashSet<u32> = std::mem::take(&mut s.touched_sinks);
             for &(fid, _) in s.pending_seg_journal.keys() {
                 sink_ids.insert(fid);
             }
@@ -3143,14 +3143,18 @@ where
                                     .stage_timers()
                                     .add_hash_us(t_hash.elapsed().as_micros() as u64);
                                 if computed_cv != expected_cv {
-                                    return Ok::<Option<([u8; 32], Vec<(u64, usize)>)>, TransferError>(None);
+                                    return Ok::<
+                                        Option<([u8; 32], Vec<(u64, usize)>)>,
+                                        TransferError,
+                                    >(None);
                                 }
                                 let t_write = Instant::now();
                                 let guard = sink_arc.blocking_read();
                                 let sink = guard
                                     .as_ref()
                                     .ok_or(TransferError::Wire(WireErrorCode::Protocol))?;
-                                let written_ranges = sink.write_at_tracked(seg_offset, &seg_bytes)?;
+                                let written_ranges =
+                                    sink.write_at_tracked(seg_offset, &seg_bytes)?;
                                 telem_blk
                                     .stage_timers()
                                     .add_write_us(t_write.elapsed().as_micros() as u64);
@@ -3245,10 +3249,8 @@ where
                                     s.pending_seg_journal
                                         .insert((hdr.unit_id, seg_offset), seg_rec);
                                     if !written_ranges.is_empty() {
-                                        let set = s
-                                            .flushed_seg_offsets
-                                            .entry(hdr.unit_id)
-                                            .or_default();
+                                        let set =
+                                            s.flushed_seg_offsets.entry(hdr.unit_id).or_default();
                                         for (off, _len) in written_ranges {
                                             set.insert(off);
                                         }
@@ -3393,7 +3395,8 @@ where
                             {
                                 let mut s = shared.lock().await;
                                 s.flushed_seg_offsets.remove(&hdr.unit_id);
-                                s.pending_seg_journal.retain(|&(fid, _), _| fid != hdr.unit_id);
+                                s.pending_seg_journal
+                                    .retain(|&(fid, _), _| fid != hdr.unit_id);
                             }
 
                             // Finalize sink in spawn_blocking with durability fsync
@@ -3821,8 +3824,7 @@ where
     {
         let s = shared.lock().await;
         for (&fid, sink_arc) in &s.sinks {
-            let unfinalized = !s.committed_files.contains(&fid)
-                || sink_arc.read().await.is_some();
+            let unfinalized = !s.committed_files.contains(&fid) || sink_arc.read().await.is_some();
             if unfinalized {
                 return Err(TransferError::Protocol(format!(
                     "SessionEnd arrived while file_id={fid} was not finalized"

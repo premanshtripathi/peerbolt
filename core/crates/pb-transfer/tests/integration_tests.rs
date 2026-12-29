@@ -1474,7 +1474,10 @@ impl pb_storage::StorageProvider for QuotaOverrideStorageProvider {
         self.inner.path_exists(rel)
     }
 
-    fn file_metadata(&self, rel: &std::path::Path) -> std::io::Result<pb_storage::FileMetadataLite> {
+    fn file_metadata(
+        &self,
+        rel: &std::path::Path,
+    ) -> std::io::Result<pb_storage::FileMetadataLite> {
         self.inner.file_metadata(rel)
     }
 
@@ -1489,7 +1492,8 @@ impl pb_storage::StorageProvider for QuotaOverrideStorageProvider {
         resume: bool,
         durability: DurabilityMode,
     ) -> Result<Box<dyn pb_storage::FileSink>, pb_storage::StorageError> {
-        self.inner.create_sink(safe_rel_path, size, resume, durability)
+        self.inner
+            .create_sink(safe_rel_path, size, resume, durability)
     }
 
     fn supports_pack_boundary_sync(&self) -> bool {
@@ -1517,7 +1521,7 @@ async fn test_resume_preallocated_pbpart_succeeds_when_free_space_below_file_siz
     let src_file = src_temp.path().join("huge_archive.bin");
     std::fs::write(&src_file, &payload).unwrap();
 
-    let scan1 = SourceScanner::scan(&[src_file.clone()]).unwrap();
+    let scan1 = SourceScanner::scan(std::slice::from_ref(&src_file)).unwrap();
     let reader1 = Arc::new(SourceReader::new(&scan1));
     let local_prov = LocalDirStorageProvider::open(dst_temp.path()).unwrap();
     // 1 GiB volume => 100 MiB safety margin. Start with 150 MiB free so attempt 1 passes.
@@ -1561,7 +1565,10 @@ async fn test_resume_preallocated_pbpart_succeeds_when_free_space_below_file_siz
             SenderConfig::default(),
         ));
         let (_s_res, r_res) = tokio::join!(send_task, recv_task);
-        assert!(matches!(r_res.unwrap(), Err(pb_transfer::TransferError::Cancelled)));
+        assert!(matches!(
+            r_res.unwrap(),
+            Err(pb_transfer::TransferError::Cancelled)
+        ));
     }
 
     assert!(dst_temp.path().join("huge_archive.bin.pbpart").exists());
@@ -1569,7 +1576,7 @@ async fn test_resume_preallocated_pbpart_succeeds_when_free_space_below_file_siz
     // Attempt 2: simulate free space now strictly BELOW the 24 MiB file size (10 MiB free vs 24 MiB file + 100 MiB margin).
     quota_prov.set_free_bytes(10 * mib);
 
-    let scan2 = SourceScanner::scan(&[src_file.clone()]).unwrap();
+    let scan2 = SourceScanner::scan(std::slice::from_ref(&src_file)).unwrap();
     let reader2 = Arc::new(SourceReader::new(&scan2));
     let journal2 = Arc::new(Mutex::new(Journal::open_or_create(&journal_path).unwrap()));
     let (c_send, c_recv) = create_stream_pair(512 * 1024);
@@ -1625,7 +1632,7 @@ async fn test_preflight_nospace_fast_fails_new_offer_and_propagates_manifest_nos
 
     // 1. Brand-new transfer (empty journal, AutoRename): fast-fails at OfferReply with NoSpace.
     {
-        let scan = SourceScanner::scan(&[src_file.clone()]).unwrap();
+        let scan = SourceScanner::scan(std::slice::from_ref(&src_file)).unwrap();
         let reader = Arc::new(SourceReader::new(&scan));
         let quota_prov = Arc::new(QuotaOverrideStorageProvider::new(
             LocalDirStorageProvider::open(dst_temp.path()).unwrap(),
@@ -1680,7 +1687,7 @@ async fn test_preflight_nospace_fast_fails_new_offer_and_propagates_manifest_nos
     // 2. Skip policy enters ManifestPage; non-existing 16 MiB file exceeds 50 MiB free (100 MiB margin),
     //    so receiver sends FrameType::Error(NoSpace), sender gets Wire(NoSpace), and no .pbpart leaks.
     {
-        let scan = SourceScanner::scan(&[src_file.clone()]).unwrap();
+        let scan = SourceScanner::scan(std::slice::from_ref(&src_file)).unwrap();
         let reader = Arc::new(SourceReader::new(&scan));
         let quota_prov = Arc::new(QuotaOverrideStorageProvider::new(
             LocalDirStorageProvider::open(dst_temp.path()).unwrap(),
@@ -1856,7 +1863,10 @@ impl pb_storage::StorageProvider for ReorderingStorageProvider {
         self.inner.path_exists(rel)
     }
 
-    fn file_metadata(&self, rel: &std::path::Path) -> std::io::Result<pb_storage::FileMetadataLite> {
+    fn file_metadata(
+        &self,
+        rel: &std::path::Path,
+    ) -> std::io::Result<pb_storage::FileMetadataLite> {
         self.inner.file_metadata(rel)
     }
 
@@ -1916,7 +1926,7 @@ async fn test_deferred_seg_journal_with_reorder_buffer_crash_and_resume() {
     // Attempt 1: abort after 1 committed segment while that segment is held in the reorder buffer.
     // Forced flush must drain the buffer before journaling SegDone.
     {
-        let scan = SourceScanner::scan(&[src_file.clone()]).unwrap();
+        let scan = SourceScanner::scan(std::slice::from_ref(&src_file)).unwrap();
         let reader = Arc::new(SourceReader::new(&scan));
         let journal = Arc::new(Mutex::new(Journal::open_or_create(&journal_path).unwrap()));
         let (c_send, c_recv) = create_stream_pair(512 * 1024);
@@ -1950,7 +1960,10 @@ async fn test_deferred_seg_journal_with_reorder_buffer_crash_and_resume() {
             SenderConfig::default(),
         ));
         let (_s_res, r_res) = tokio::join!(send_task, recv_task);
-        assert!(matches!(r_res.unwrap(), Err(pb_transfer::TransferError::Cancelled)));
+        assert!(matches!(
+            r_res.unwrap(),
+            Err(pb_transfer::TransferError::Cancelled)
+        ));
     }
 
     assert!(
@@ -1964,7 +1977,7 @@ async fn test_deferred_seg_journal_with_reorder_buffer_crash_and_resume() {
 
     // Attempt 2: resume from journal + .pbpart with reorder buffer active and verify exact BLAKE3.
     {
-        let scan = SourceScanner::scan(&[src_file.clone()]).unwrap();
+        let scan = SourceScanner::scan(std::slice::from_ref(&src_file)).unwrap();
         let reader = Arc::new(SourceReader::new(&scan));
         let journal = Arc::new(Mutex::new(Journal::open_or_create(&journal_path).unwrap()));
         let (c_send, c_recv) = create_stream_pair(512 * 1024);
@@ -2042,7 +2055,7 @@ async fn test_resume_sparse_pbpart_credits_only_allocated_blocks() {
 
     // Attempt 1: commit 1 segment (8 MiB)
     {
-        let scan = SourceScanner::scan(&[src_file.clone()]).unwrap();
+        let scan = SourceScanner::scan(std::slice::from_ref(&src_file)).unwrap();
         let reader = Arc::new(SourceReader::new(&scan));
         let journal = Arc::new(Mutex::new(Journal::open_or_create(&journal_path).unwrap()));
         let (c_send, c_recv) = create_stream_pair(512 * 1024);
@@ -2074,7 +2087,10 @@ async fn test_resume_sparse_pbpart_credits_only_allocated_blocks() {
             SenderConfig::default(),
         ));
         let (_s_res, r_res) = tokio::join!(send_task, recv_task);
-        assert!(matches!(r_res.unwrap(), Err(pb_transfer::TransferError::Cancelled)));
+        assert!(matches!(
+            r_res.unwrap(),
+            Err(pb_transfer::TransferError::Cancelled)
+        ));
     }
 
     // Rewrite .pbpart as a true sparse file (simulating exFAT/FUSE set_len fallback):
@@ -2106,7 +2122,7 @@ async fn test_resume_sparse_pbpart_credits_only_allocated_blocks() {
     // 108 MiB free (100 MiB margin + 8 MiB): must REJECT because ~16 MiB unallocated tail needs ~116 MiB.
     quota_prov.set_free_bytes(108 * mib);
     {
-        let scan = SourceScanner::scan(&[src_file.clone()]).unwrap();
+        let scan = SourceScanner::scan(std::slice::from_ref(&src_file)).unwrap();
         let reader = Arc::new(SourceReader::new(&scan));
         let journal = Arc::new(Mutex::new(Journal::open_or_create(&journal_path).unwrap()));
         let (c_send, c_recv) = create_stream_pair(512 * 1024);
@@ -2148,14 +2164,17 @@ async fn test_resume_sparse_pbpart_credits_only_allocated_blocks() {
                 pb_proto::WireErrorCode::NoSpace
             ))
         ));
-        assert!(part_path.exists(), "resumable sparse .pbpart must remain intact");
+        assert!(
+            part_path.exists(),
+            "resumable sparse .pbpart must remain intact"
+        );
     }
 
     // 118 MiB free (still < full 24 MiB + 100 MiB margin = 124 MiB, but >= 16 MiB tail + 100 MiB margin):
     // must SUCCEED!
     quota_prov.set_free_bytes(118 * mib);
     {
-        let scan = SourceScanner::scan(&[src_file.clone()]).unwrap();
+        let scan = SourceScanner::scan(std::slice::from_ref(&src_file)).unwrap();
         let reader = Arc::new(SourceReader::new(&scan));
         let journal = Arc::new(Mutex::new(Journal::open_or_create(&journal_path).unwrap()));
         let (c_send, c_recv) = create_stream_pair(512 * 1024);
@@ -2289,7 +2308,7 @@ async fn test_manifest_nospace_aborts_new_sinks_but_preserves_resumed_pbpart() {
 
     // Attempt 1: create verified resumable 16 MiB preallocated 01_resumed.bin.pbpart
     {
-        let scan = SourceScanner::scan(&[f1.clone()]).unwrap();
+        let scan = SourceScanner::scan(std::slice::from_ref(&f1)).unwrap();
         let reader = Arc::new(SourceReader::new(&scan));
         let journal = Arc::new(Mutex::new(Journal::open_or_create(&journal_path).unwrap()));
         let (c_send, c_recv) = create_stream_pair(512 * 1024);
@@ -2321,7 +2340,10 @@ async fn test_manifest_nospace_aborts_new_sinks_but_preserves_resumed_pbpart() {
             SenderConfig::default(),
         ));
         let (_s_res, r_res) = tokio::join!(send_task, recv_task);
-        assert!(matches!(r_res.unwrap(), Err(pb_transfer::TransferError::Cancelled)));
+        assert!(matches!(
+            r_res.unwrap(),
+            Err(pb_transfer::TransferError::Cancelled)
+        ));
     }
     assert!(dst_temp.path().join("01_resumed.bin.pbpart").exists());
 
@@ -2486,8 +2508,16 @@ async fn test_receiver_fatal_storage_error_never_swallowed_with_multiple_streams
     let j_dir = tempfile::tempdir().unwrap();
 
     // Two 4 MiB non-pack files over 2 concurrent data streams; file_b fails finalize().
-    std::fs::write(src_dir.path().join("file_a.bin"), vec![0x11u8; 4 * 1024 * 1024]).unwrap();
-    std::fs::write(src_dir.path().join("file_b.bin"), vec![0x22u8; 4 * 1024 * 1024]).unwrap();
+    std::fs::write(
+        src_dir.path().join("file_a.bin"),
+        vec![0x11u8; 4 * 1024 * 1024],
+    )
+    .unwrap();
+    std::fs::write(
+        src_dir.path().join("file_b.bin"),
+        vec![0x22u8; 4 * 1024 * 1024],
+    )
+    .unwrap();
 
     let scan = SourceScanner::scan(&[
         src_dir.path().join("file_a.bin"),
@@ -2585,7 +2615,10 @@ async fn test_file_end_survives_single_stream_drop_without_missing_file() {
         fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
             Pin::new(&mut self.inner).poll_flush(cx)
         }
-        fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        fn poll_shutdown(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+        ) -> Poll<std::io::Result<()>> {
             Pin::new(&mut self.inner).poll_shutdown(cx)
         }
     }
@@ -2671,7 +2704,9 @@ async fn test_file_end_survives_single_stream_drop_without_missing_file() {
 
     let (s_res, r_res) = tokio::join!(send_task, recv_task);
     s_res.unwrap().expect("sender should survive stream 0 drop");
-    r_res.unwrap().expect("receiver should complete all 4 files");
+    r_res
+        .unwrap()
+        .expect("receiver should complete all 4 files");
 
     for i in 0..4u8 {
         let out = dst_dir.path().join(format!("med_{i:02}.bin"));

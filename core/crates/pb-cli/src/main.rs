@@ -246,7 +246,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 async fn async_main(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
-
     match cli.command {
         Commands::Send { target, paths, yes } => {
             cmd_send(target, paths, yes).await?;

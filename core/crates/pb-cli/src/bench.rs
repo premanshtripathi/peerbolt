@@ -26,15 +26,15 @@ use pb_net::race::CandidateAddr;
 use pb_net::LinkClass;
 use pb_proto::hello::CipherSuite;
 use pb_proto::messages::FsCaps;
+use pb_storage::source::SourceInput;
 use pb_storage::{
     FileMetadataLite, FileSink, Journal, LocalDirStorageProvider, SafeRelativePath, SourceReader,
     SourceScanner, StorageError, StorageProvider,
 };
-use pb_storage::source::SourceInput;
 use pb_testkit::corpus::{generate_large_file, generate_small_file_tree, verify_directories_match};
-use pb_transfer::{run_receiver_session, run_sender_session, ReceiverConfig, SenderConfig};
 use pb_transfer::wire::FramedRecordStream;
 use pb_transfer::TransferTelemetry;
+use pb_transfer::{run_receiver_session, run_sender_session, ReceiverConfig, SenderConfig};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Mutex;
@@ -81,7 +81,11 @@ impl CorpusSpec {
     ) -> Self {
         let is_full = profile.eq_ignore_ascii_case("full");
         Self {
-            profile: if is_full { "full".into() } else { "quick".into() },
+            profile: if is_full {
+                "full".into()
+            } else {
+                "quick".into()
+            },
             large_mib: large_mb.unwrap_or(if is_full { 2048 } else { 128 }),
             small_count: small_count.unwrap_or(if is_full { 5_000 } else { 500 }),
             mix_small: if is_full { 1_500 } else { 100 },
@@ -518,7 +522,10 @@ fn create_noise_record_pair(
     let (len3, dialer_outcome) = dialer.write_msg3(&msg3_payload, &mut msg3_buf)?;
     let listener_outcome = listener.read_msg3(&msg3_buf[..len3])?;
 
-    Ok((dialer_outcome.record_session, listener_outcome.record_session))
+    Ok((
+        dialer_outcome.record_session,
+        listener_outcome.record_session,
+    ))
 }
 
 async fn open_encrypted_tcp_pair(
@@ -939,9 +946,8 @@ fn bench_micro() -> Result<MicroBenchMetrics, Box<dyn std::error::Error>> {
     for h in handles {
         let _ = h.join();
     }
-    let blake3_mt_gb_s = (threads * mt_iters_per_thread * buf_size) as f64
-        / start_mt.elapsed().as_secs_f64()
-        / 1e9;
+    let blake3_mt_gb_s =
+        (threads * mt_iters_per_thread * buf_size) as f64 / start_mt.elapsed().as_secs_f64() / 1e9;
 
     let noise_default_gb_s = measure_noise_resolver_speed(
         CipherSuite::Aes256Gcm,
@@ -1418,9 +1424,7 @@ pub fn cmd_bench_clean(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn parse_durability_modes(
-    raw: &str,
-) -> Result<Vec<DurabilityMode>, Box<dyn std::error::Error>> {
+fn parse_durability_modes(raw: &str) -> Result<Vec<DurabilityMode>, Box<dyn std::error::Error>> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "safe" => Ok(vec![DurabilityMode::Safe]),
         "fast" => Ok(vec![DurabilityMode::Fast]),
@@ -1469,9 +1473,10 @@ pub async fn cmd_bench_run(opts: BenchRunOpts) -> Result<(), Box<dyn std::error:
     let cpu_threads = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(1);
-    let label = opts.label.clone().unwrap_or_else(|| {
-        format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
-    });
+    let label = opts
+        .label
+        .clone()
+        .unwrap_or_else(|| format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH));
     let conn_label = if opts.connections == 0 {
         "peak (4) + adaptive (0)".to_string()
     } else {
@@ -1488,10 +1493,7 @@ pub async fn cmd_bench_run(opts: BenchRunOpts) -> Result<(), Box<dyn std::error:
     };
 
     println!("============================================================");
-    println!(
-        "  PeerBolt Isolated Cross-OS Benchmark Suite ({})",
-        label
-    );
+    println!("  PeerBolt Isolated Cross-OS Benchmark Suite ({})", label);
     println!(
         "  OS: {}/{} | CPU Threads: {} | Profile: {}",
         std::env::consts::OS,
@@ -1518,9 +1520,7 @@ pub async fn cmd_bench_run(opts: BenchRunOpts) -> Result<(), Box<dyn std::error:
         let warmup_mib: usize = if is_full { 64 } else { 32 };
         let link_secs: u64 = if is_full { 3 } else { 1 };
         println!();
-        println!(
-            "[B1] RAM / Memory-Only Engine Ceiling (zero disk I/O, {ram_mib} MiB payload)..."
-        );
+        println!("[B1] RAM / Memory-Only Engine Ceiling (zero disk I/O, {ram_mib} MiB payload)...");
 
         let (link_bytes, link_elapsed) = run_b1_link_speed_test(link_secs, &run_scratch).await?;
         let link_mb_s = rate_mb_s(link_bytes, link_elapsed);
@@ -1634,7 +1634,11 @@ pub async fn cmd_bench_run(opts: BenchRunOpts) -> Result<(), Box<dyn std::error:
     if stage_enabled(stages, "b3") {
         let b3_path = corpus_root.join("b3_large").join("large_bench.dat");
         let large_bytes = std::fs::metadata(&b3_path)?.len();
-        let disk_peak_conns = if opts.connections == 0 { 4 } else { opts.connections.clamp(1, 16) };
+        let disk_peak_conns = if opts.connections == 0 {
+            4
+        } else {
+            opts.connections.clamp(1, 16)
+        };
         println!();
         println!(
             "[B3] Large-File Transfer ({:.0} MiB / {:.2} GB, strictly isolated)...",
@@ -1751,7 +1755,11 @@ pub async fn cmd_bench_run(opts: BenchRunOpts) -> Result<(), Box<dyn std::error:
     if stage_enabled(stages, "b4") {
         let b4_dir = corpus_root.join("b4_small");
         let (file_count, total_bytes) = count_files_and_bytes(&b4_dir);
-        let b4_conns = if opts.connections == 0 { 4 } else { opts.connections.clamp(1, 16) };
+        let b4_conns = if opts.connections == 0 {
+            4
+        } else {
+            opts.connections.clamp(1, 16)
+        };
         println!();
         println!(
             "[B4] Small-File Pack Transfer ({} files, {:.2} MB / {:.2} MiB)...",
@@ -1825,7 +1833,11 @@ pub async fn cmd_bench_run(opts: BenchRunOpts) -> Result<(), Box<dyn std::error:
     if stage_enabled(stages, "b5") {
         let b5_dir = corpus_root.join("b5_mixed");
         let (file_count, total_bytes) = count_files_and_bytes(&b5_dir);
-        let b5_conns = if opts.connections == 0 { 4 } else { opts.connections.clamp(1, 16) };
+        let b5_conns = if opts.connections == 0 {
+            4
+        } else {
+            opts.connections.clamp(1, 16)
+        };
         println!();
         println!(
             "[B5] Mixed Dual-Lane Corpus ({} files, {:.2} MB / {:.2} MiB)...",
@@ -1890,7 +1902,10 @@ pub async fn cmd_bench_run(opts: BenchRunOpts) -> Result<(), Box<dyn std::error:
                 }),
             );
         }
-        metrics.insert("b5_mixed_dual_lane".into(), serde_json::Value::Object(b5_map));
+        metrics.insert(
+            "b5_mixed_dual_lane".into(),
+            serde_json::Value::Object(b5_map),
+        );
     }
 
     // ------------------------------------------------------------------
@@ -1899,7 +1914,11 @@ pub async fn cmd_bench_run(opts: BenchRunOpts) -> Result<(), Box<dyn std::error:
     if stage_enabled(stages, "b6") {
         let b6_path = corpus_root.join("b6_zstd").join("telemetry_dump.json");
         let target_bytes = std::fs::metadata(&b6_path)?.len();
-        let b6_conns = if opts.connections == 0 { 4 } else { opts.connections.clamp(1, 16) };
+        let b6_conns = if opts.connections == 0 {
+            4
+        } else {
+            opts.connections.clamp(1, 16)
+        };
         let mode = *modes.last().unwrap_or(&DurabilityMode::Safe);
         println!();
         println!(
@@ -1991,7 +2010,11 @@ pub async fn cmd_bench_run(opts: BenchRunOpts) -> Result<(), Box<dyn std::error:
     if stage_enabled(stages, "b7") {
         let b7_path = corpus_root.join("b7_resume").join("resume_bench.dat");
         if b7_path.exists() {
-            let b7_conns = if opts.connections == 0 { 4 } else { opts.connections.clamp(1, 16) };
+            let b7_conns = if opts.connections == 0 {
+                4
+            } else {
+                opts.connections.clamp(1, 16)
+            };
             println!();
             println!(
                 "[B7] Preallocated 50% Resume Handoff (Safe mode, {:.0} MiB file, -c {b7_conns})...",
@@ -2140,26 +2163,98 @@ pub fn cmd_bench_compare(
     let rows: Vec<(&str, String, &str)> = vec![
         ("OS / Arch", "/os".into(), ""),
         ("CPU Threads", "/cpu_threads".into(), ""),
-        ("B1a Link Speed (RAM 1-stream)", "/metrics/b1a_link_speed_mb_s/mb_s".into(), " MB/s"),
-        ("B1b Full Pipeline RAM Ceiling", "/metrics/b1b_ram_pipeline/peak_mb_s".into(), " MB/s"),
-        ("B2 BLAKE3 (1-Thread)", "/metrics/b2_micro/blake3_1t_gb_s".into(), " GB/s"),
-        ("B2 BLAKE3 (Multi-Core)", "/metrics/b2_micro/blake3_mt_gb_s".into(), " GB/s"),
-        ("B2 Noise AES-256-GCM (Ring)", "/metrics/b2_micro/noise_ring_aes_gb_s".into(), " GB/s"),
-        ("B2 Noise ChaCha20 (Ring)", "/metrics/b2_micro/noise_ring_chacha_gb_s".into(), " GB/s"),
-        ("B2 Zstd Compress (L3)", "/metrics/b2_micro/zstd_comp_mb_s".into(), " MB/s"),
-        ("B2 Zstd Decompress", "/metrics/b2_micro/zstd_decomp_mb_s".into(), " MB/s"),
+        (
+            "B1a Link Speed (RAM 1-stream)",
+            "/metrics/b1a_link_speed_mb_s/mb_s".into(),
+            " MB/s",
+        ),
+        (
+            "B1b Full Pipeline RAM Ceiling",
+            "/metrics/b1b_ram_pipeline/peak_mb_s".into(),
+            " MB/s",
+        ),
+        (
+            "B2 BLAKE3 (1-Thread)",
+            "/metrics/b2_micro/blake3_1t_gb_s".into(),
+            " GB/s",
+        ),
+        (
+            "B2 BLAKE3 (Multi-Core)",
+            "/metrics/b2_micro/blake3_mt_gb_s".into(),
+            " GB/s",
+        ),
+        (
+            "B2 Noise AES-256-GCM (Ring)",
+            "/metrics/b2_micro/noise_ring_aes_gb_s".into(),
+            " GB/s",
+        ),
+        (
+            "B2 Noise ChaCha20 (Ring)",
+            "/metrics/b2_micro/noise_ring_chacha_gb_s".into(),
+            " GB/s",
+        ),
+        (
+            "B2 Zstd Compress (L3)",
+            "/metrics/b2_micro/zstd_comp_mb_s".into(),
+            " MB/s",
+        ),
+        (
+            "B2 Zstd Decompress",
+            "/metrics/b2_micro/zstd_decomp_mb_s".into(),
+            " MB/s",
+        ),
         ("B3 Large Disk (Fast Peak)", b3_fast_ptr, " MB/s"),
         ("B3 Large Disk (Safe Peak)", b3_safe_ptr, " MB/s"),
-        ("B3 Large Disk (Safe Adaptive)", "/metrics/b3_large_file/safe_adaptive/mb_s".into(), " MB/s"),
-        ("B4 Small Pack (Fast)", "/metrics/b4_small_pack/fast/files_per_sec".into(), " files/s"),
-        ("B4 Small Pack (Safe)", "/metrics/b4_small_pack/safe/files_per_sec".into(), " files/s"),
-        ("B5 Mixed Dual-Lane (Fast)", "/metrics/b5_mixed_dual_lane/fast/mb_s".into(), " MB/s"),
-        ("B5 Mixed Dual-Lane (Safe)", "/metrics/b5_mixed_dual_lane/safe/mb_s".into(), " MB/s"),
-        ("B6a JSON E2E (Auto-Bypass)", "/metrics/b6_json_e2e/auto_bypass_mb_s".into(), " MB/s"),
-        ("B6b JSON E2E (Zstd-Active)", "/metrics/b6_json_e2e/zstd_active_mb_s".into(), " MB/s"),
-        ("B6b JSON Wire Size", "/metrics/b6_json_e2e/zstd_active_wire_pct".into(), "%"),
-        ("B7 Resume 50% (Effective)", "/metrics/b7_resume_handoff/effective_mb_s".into(), " MB/s"),
-        ("B7 Resume 50% (Wire Tail)", "/metrics/b7_resume_handoff/remaining_wire_mb_s".into(), " MB/s"),
+        (
+            "B3 Large Disk (Safe Adaptive)",
+            "/metrics/b3_large_file/safe_adaptive/mb_s".into(),
+            " MB/s",
+        ),
+        (
+            "B4 Small Pack (Fast)",
+            "/metrics/b4_small_pack/fast/files_per_sec".into(),
+            " files/s",
+        ),
+        (
+            "B4 Small Pack (Safe)",
+            "/metrics/b4_small_pack/safe/files_per_sec".into(),
+            " files/s",
+        ),
+        (
+            "B5 Mixed Dual-Lane (Fast)",
+            "/metrics/b5_mixed_dual_lane/fast/mb_s".into(),
+            " MB/s",
+        ),
+        (
+            "B5 Mixed Dual-Lane (Safe)",
+            "/metrics/b5_mixed_dual_lane/safe/mb_s".into(),
+            " MB/s",
+        ),
+        (
+            "B6a JSON E2E (Auto-Bypass)",
+            "/metrics/b6_json_e2e/auto_bypass_mb_s".into(),
+            " MB/s",
+        ),
+        (
+            "B6b JSON E2E (Zstd-Active)",
+            "/metrics/b6_json_e2e/zstd_active_mb_s".into(),
+            " MB/s",
+        ),
+        (
+            "B6b JSON Wire Size",
+            "/metrics/b6_json_e2e/zstd_active_wire_pct".into(),
+            "%",
+        ),
+        (
+            "B7 Resume 50% (Effective)",
+            "/metrics/b7_resume_handoff/effective_mb_s".into(),
+            " MB/s",
+        ),
+        (
+            "B7 Resume 50% (Wire Tail)",
+            "/metrics/b7_resume_handoff/remaining_wire_mb_s".into(),
+            " MB/s",
+        ),
     ];
 
     let mut md = String::new();
@@ -2185,7 +2280,10 @@ pub fn cmd_bench_compare(
         md.push_str(&format!("| **{name}** |"));
         for (label, rep) in &reports {
             let cell = if *name == "OS / Arch" {
-                seen_os_row.get(label).cloned().unwrap_or_else(|| "—".into())
+                seen_os_row
+                    .get(label)
+                    .cloned()
+                    .unwrap_or_else(|| "—".into())
             } else {
                 extract_str(rep, ptr, suffix)
             };

@@ -134,7 +134,7 @@ pub(crate) fn preallocate_file(file: &File, size: u64) -> std::io::Result<()> {
                 return file.set_len(size);
             }
         }
-        return file.set_len(size);
+        file.set_len(size)
     }
 
     #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -160,7 +160,7 @@ pub(crate) fn preallocate_file(file: &File, size: u64) -> std::io::Result<()> {
         if file.metadata().map(|m| m.len() < size).unwrap_or(true) {
             file.set_len(size)?;
         }
-        return Ok(());
+        Ok(())
     }
 
     #[cfg(windows)]
@@ -168,7 +168,7 @@ pub(crate) fn preallocate_file(file: &File, size: u64) -> std::io::Result<()> {
         if fs2::FileExt::allocate(file, size).is_err() {
             file.set_len(size)?;
         }
-        return Ok(());
+        Ok(())
     }
 
     #[cfg(not(any(
@@ -347,7 +347,10 @@ impl SequentialWriteReorderBuffer {
         Ok(written)
     }
 
-    pub(crate) fn flush_all<F>(&mut self, mut write_fn: F) -> Result<Vec<(u64, usize)>, StorageError>
+    pub(crate) fn flush_all<F>(
+        &mut self,
+        mut write_fn: F,
+    ) -> Result<Vec<(u64, usize)>, StorageError>
     where
         F: FnMut(u64, &[u8]) -> Result<(), StorageError>,
     {
@@ -428,7 +431,6 @@ impl LocalFileSink {
     }
 }
 
-
 /// Retries `rename` on Windows when Defender/Indexer briefly holds `.pbpart` open
 /// with `ERROR_ACCESS_DENIED (5)`, `ERROR_SHARING_VIOLATION (32)`, or `ERROR_LOCK_VIOLATION (33)`.
 #[cfg(windows)]
@@ -437,11 +439,7 @@ fn is_transient_win_lock(err: &std::io::Error) -> bool {
 }
 
 #[cfg(windows)]
-fn rename_in_root(
-    root_dir: &cap_std::fs::Dir,
-    from: &Path,
-    to: &Path,
-) -> std::io::Result<()> {
+fn rename_in_root(root_dir: &cap_std::fs::Dir, from: &Path, to: &Path) -> std::io::Result<()> {
     const BACKOFF_MS: [u64; 9] = [5, 10, 20, 40, 60, 100, 150, 200, 250];
     let mut attempt = 0usize;
     loop {
@@ -457,11 +455,7 @@ fn rename_in_root(
 }
 
 #[cfg(not(windows))]
-fn rename_in_root(
-    root_dir: &cap_std::fs::Dir,
-    from: &Path,
-    to: &Path,
-) -> std::io::Result<()> {
+fn rename_in_root(root_dir: &cap_std::fs::Dir, from: &Path, to: &Path) -> std::io::Result<()> {
     root_dir.rename(from, root_dir, to)
 }
 
@@ -1345,14 +1339,28 @@ mod prealloc_and_reorder_tests {
         let mut writes: Vec<(u64, Vec<u8>)> = Vec::new();
 
         // Segments 3, 1, 2 arrive before 0
-        assert!(buf.write_at(24, &[3u8; 8], |o, d| push(&mut writes, o, d)).unwrap().is_empty());
-        assert!(buf.write_at(8, &[1u8; 8], |o, d| push(&mut writes, o, d)).unwrap().is_empty());
-        assert!(buf.write_at(16, &[2u8; 8], |o, d| push(&mut writes, o, d)).unwrap().is_empty());
-        assert!(writes.is_empty(), "No out-of-order writes should jump ahead of VDL=0");
+        assert!(buf
+            .write_at(24, &[3u8; 8], |o, d| push(&mut writes, o, d))
+            .unwrap()
+            .is_empty());
+        assert!(buf
+            .write_at(8, &[1u8; 8], |o, d| push(&mut writes, o, d))
+            .unwrap()
+            .is_empty());
+        assert!(buf
+            .write_at(16, &[2u8; 8], |o, d| push(&mut writes, o, d))
+            .unwrap()
+            .is_empty());
+        assert!(
+            writes.is_empty(),
+            "No out-of-order writes should jump ahead of VDL=0"
+        );
         assert_eq!(buf.buffered_bytes, 24);
 
         // Segment 0 arrives -> drains 0, 8, 16, 24 in strict ascending order
-        let emitted = buf.write_at(0, &[0u8; 8], |o, d| push(&mut writes, o, d)).unwrap();
+        let emitted = buf
+            .write_at(0, &[0u8; 8], |o, d| push(&mut writes, o, d))
+            .unwrap();
         assert_eq!(emitted, vec![(0, 8), (8, 8), (16, 8), (24, 8)]);
         let offsets: Vec<u64> = writes.iter().map(|(o, _)| *o).collect();
         assert_eq!(offsets, vec![0, 8, 16, 24]);
@@ -1367,12 +1375,29 @@ mod prealloc_and_reorder_tests {
         let mut writes: Vec<u64> = Vec::new();
 
         // Buffer 8..16 and 16..24 (16 bytes total == cap)
-        assert!(buf.write_at(8, &[1u8; 8], |o, _| { writes.push(o); Ok(()) }).unwrap().is_empty());
-        assert!(buf.write_at(16, &[2u8; 8], |o, _| { writes.push(o); Ok(()) }).unwrap().is_empty());
+        assert!(buf
+            .write_at(8, &[1u8; 8], |o, _| {
+                writes.push(o);
+                Ok(())
+            })
+            .unwrap()
+            .is_empty());
+        assert!(buf
+            .write_at(16, &[2u8; 8], |o, _| {
+                writes.push(o);
+                Ok(())
+            })
+            .unwrap()
+            .is_empty());
         assert!(writes.is_empty());
 
         // Adding 24..32 exceeds cap (24 > 16) -> evicts lowest (8) and cascades contiguous 16 & 24!
-        let emitted = buf.write_at(24, &[3u8; 8], |o, _| { writes.push(o); Ok(()) }).unwrap();
+        let emitted = buf
+            .write_at(24, &[3u8; 8], |o, _| {
+                writes.push(o);
+                Ok(())
+            })
+            .unwrap();
         assert_eq!(emitted, vec![(8, 8), (16, 8), (24, 8)]);
         assert_eq!(writes, vec![8, 16, 24]);
         assert!(buf.buffered_bytes <= 16);
@@ -1391,13 +1416,23 @@ mod prealloc_and_reorder_tests {
         let mut buf = SequentialWriteReorderBuffer::new(64);
 
         // Initial segment at 8..16, then exact-length retry overwrites it in RAM
-        assert!(buf.write_at(8, &[1u8; 8], |o, d| apply_to(&mut disk, o, d)).unwrap().is_empty());
-        assert!(buf.write_at(8, &[9u8; 8], |o, d| apply_to(&mut disk, o, d)).unwrap().is_empty());
+        assert!(buf
+            .write_at(8, &[1u8; 8], |o, d| apply_to(&mut disk, o, d))
+            .unwrap()
+            .is_empty());
+        assert!(buf
+            .write_at(8, &[9u8; 8], |o, d| apply_to(&mut disk, o, d))
+            .unwrap()
+            .is_empty());
         assert_eq!(disk, vec![0u8; 32]);
 
         // Partial overlap at 10..12 must overwrite bytes 10..12 while preserving 8..10 and 12..16
-        let _ = buf.write_at(10, &[7u8; 2], |o, d| apply_to(&mut disk, o, d)).unwrap();
-        let _ = buf.write_at(0, &[5u8; 8], |o, d| apply_to(&mut disk, o, d)).unwrap();
+        let _ = buf
+            .write_at(10, &[7u8; 2], |o, d| apply_to(&mut disk, o, d))
+            .unwrap();
+        let _ = buf
+            .write_at(0, &[5u8; 8], |o, d| apply_to(&mut disk, o, d))
+            .unwrap();
         let _ = buf.flush_all(|o, d| apply_to(&mut disk, o, d)).unwrap();
 
         assert_eq!(&disk[0..8], &[5u8; 8]);
@@ -1409,13 +1444,17 @@ mod prealloc_and_reorder_tests {
     #[test]
     fn test_local_file_sink_reorder_concurrent_writes_read_and_finalize() {
         let dir = tempfile::tempdir().unwrap();
-        let cap_dir = cap_std::fs::Dir::open_ambient_dir(dir.path(), cap_std::ambient_authority()).unwrap();
+        let cap_dir =
+            cap_std::fs::Dir::open_ambient_dir(dir.path(), cap_std::ambient_authority()).unwrap();
         let part_path = PathBuf::from("big.bin.pbpart");
         let final_path = PathBuf::from("big.bin");
 
         let mut open_opts = cap_std::fs::OpenOptions::new();
         open_opts.read(true).write(true).create(true).truncate(true);
-        let std_file = cap_dir.open_with(&part_path, &open_opts).unwrap().into_std();
+        let std_file = cap_dir
+            .open_with(&part_path, &open_opts)
+            .unwrap()
+            .into_std();
         let total_size = 16 * 1024u64;
         preallocate_file(&std_file, total_size).unwrap();
 
@@ -1474,7 +1513,10 @@ mod prealloc_and_reorder_tests {
         let part_keep = PathBuf::from("keep.bin.pbpart");
         let mut open_opts = cap_std::fs::OpenOptions::new();
         open_opts.read(true).write(true).create(true).truncate(true);
-        let f_keep = cap_dir.open_with(&part_keep, &open_opts).unwrap().into_std();
+        let f_keep = cap_dir
+            .open_with(&part_keep, &open_opts)
+            .unwrap()
+            .into_std();
         preallocate_file(&f_keep, 8192).unwrap();
 
         let sink_keep = Box::new(LocalFileSink {
@@ -1496,7 +1538,10 @@ mod prealloc_and_reorder_tests {
 
         // keep_partial = false must delete .pbpart cleanly
         let part_drop = PathBuf::from("drop.bin.pbpart");
-        let f_drop = cap_dir.open_with(&part_drop, &open_opts).unwrap().into_std();
+        let f_drop = cap_dir
+            .open_with(&part_drop, &open_opts)
+            .unwrap()
+            .into_std();
         preallocate_file(&f_drop, 8192).unwrap();
         let sink_drop = Box::new(LocalFileSink {
             file: f_drop,

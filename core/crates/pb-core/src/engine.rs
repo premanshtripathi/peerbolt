@@ -1071,7 +1071,8 @@ impl EngineInner {
                         }
                     }
                     if !ack_sent && rx_bytes >= max_bytes {
-                        let rx_ms = first_rx.map_or(1u64, |s| s.elapsed().as_millis().max(1) as u64);
+                        let rx_ms =
+                            first_rx.map_or(1u64, |s| s.elapsed().as_millis().max(1) as u64);
                         let mut ack = [0u8; 16];
                         ack[..8].copy_from_slice(&rx_bytes.to_be_bytes());
                         ack[8..16].copy_from_slice(&rx_ms.to_be_bytes());

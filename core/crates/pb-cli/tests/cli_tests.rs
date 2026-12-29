@@ -462,9 +462,15 @@ fn test_bench_isolated_b1_b7_json_and_compare() {
         "[B7] Preallocated 50% Resume Handoff",
         "Saved JSON benchmark report:",
     ] {
-        assert!(stdout.contains(expected), "Missing '{expected}' in:\n{stdout}");
+        assert!(
+            stdout.contains(expected),
+            "Missing '{expected}' in:\n{stdout}"
+        );
     }
-    assert!(report_json.exists(), "Expected JSON report file to be created");
+    assert!(
+        report_json.exists(),
+        "Expected JSON report file to be created"
+    );
 
     let cmp = Command::new(bin)
         .args([

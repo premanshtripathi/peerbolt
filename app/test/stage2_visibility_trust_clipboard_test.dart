@@ -179,6 +179,8 @@ void main() {
       expect(QuickTextHelper.isClipboardImageFilename('Clipboard_20261204.png'), isTrue);
       expect(QuickTextHelper.isClipboardImageFilename('photo.JPEG'), isTrue);
       expect(QuickTextHelper.isClipboardImageFilename('shot.webp'), isTrue);
+      expect(QuickTextHelper.isClipboardImageFilename('IMG_0001.HEIC'), isTrue);
+      expect(QuickTextHelper.isClipboardImageFilename('photo.heif'), isTrue);
       expect(QuickTextHelper.isClipboardImageFilename('note.pbnote.txt'), isFalse);
       expect(QuickTextHelper.isClipboardImageFilename('script.sh'), isFalse);
 

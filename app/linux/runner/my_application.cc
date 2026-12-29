@@ -10,12 +10,15 @@
 #include "flutter/generated_plugin_registrant.h"
 #include "../linux_platform_plugin.h"
 #include <cctype>
+#include <cerrno>
+#include <csignal>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <string>
+#include <sys/wait.h>
 #include <vector>
 
 static int g_sleep_inhibit_fd = -1;
@@ -82,8 +85,9 @@ static bool run_wl_paste_cmd(const std::vector<const char*>& argv_vec,
 
   GPid pid = 0;
   if (!g_spawn_async_with_pipes(
-          nullptr, argv.data(), nullptr, G_SPAWN_DO_NOT_REAP_CHILD, nullptr,
-          nullptr, &pid, nullptr, &stdout_fd, nullptr, &err)) {
+          nullptr, argv.data(), nullptr,
+          static_cast<GSpawnFlags>(G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_STDERR_TO_DEV_NULL),
+          nullptr, nullptr, &pid, nullptr, &stdout_fd, nullptr, &err)) {
     if (err != nullptr) g_error_free(err);
     return false;
   }
@@ -92,6 +96,7 @@ static bool run_wl_paste_cmd(const std::vector<const char*>& argv_vec,
   bool overflow = false;
   while (true) {
     ssize_t n = read(stdout_fd, buf, sizeof(buf));
+    if (n < 0 && errno == EINTR) continue;
     if (n <= 0) break;
     if (out.size() + static_cast<size_t>(n) > max_bytes) {
       overflow = true;
@@ -100,6 +105,8 @@ static bool run_wl_paste_cmd(const std::vector<const char*>& argv_vec,
     out.insert(out.end(), buf, buf + n);
   }
   close(stdout_fd);
+  int status = 0;
+  while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
   g_spawn_close_pid(pid);
   return !overflow;
 }
@@ -168,18 +175,27 @@ static FlValue* read_wayland_rich_clipboard() {
     }
   }
 
-  // 2. Copied PNG screenshot / image
-  if (has_type("image/png")) {
-    std::vector<uint8_t> img_raw;
-    if (run_wl_paste_cmd({wl_paste, "--type", "image/png"}, img_raw, kMaxClipboardImageBytes) &&
-        !img_raw.empty()) {
-      g_free(wl_paste);
-      std::string name = build_clipboard_image_name(".png");
-      fl_value_set_string_take(map, "kind", fl_value_new_string("image"));
-      fl_value_set_string_take(map, "mime", fl_value_new_string("image/png"));
-      fl_value_set_string_take(map, "name", fl_value_new_string(name.c_str()));
-      fl_value_set_string_take(map, "bytes", fl_value_new_uint8_list(img_raw.data(), img_raw.size()));
-      return map;
+  // 2. Copied screenshot / image (prefer image/png; fall back to jpeg/webp/bmp/gif)
+  const char* const img_mimes[][2] = {
+      {"image/png", ".png"},
+      {"image/jpeg", ".jpg"},
+      {"image/webp", ".webp"},
+      {"image/bmp", ".bmp"},
+      {"image/gif", ".gif"},
+  };
+  for (const auto& entry : img_mimes) {
+    if (has_type(entry[0])) {
+      std::vector<uint8_t> img_raw;
+      if (run_wl_paste_cmd({wl_paste, "--type", entry[0]}, img_raw, kMaxClipboardImageBytes) &&
+          !img_raw.empty()) {
+        g_free(wl_paste);
+        std::string name = build_clipboard_image_name(entry[1]);
+        fl_value_set_string_take(map, "kind", fl_value_new_string("image"));
+        fl_value_set_string_take(map, "mime", fl_value_new_string(entry[0]));
+        fl_value_set_string_take(map, "name", fl_value_new_string(name.c_str()));
+        fl_value_set_string_take(map, "bytes", fl_value_new_uint8_list(img_raw.data(), img_raw.size()));
+        return map;
+      }
     }
   }
 
@@ -487,105 +503,160 @@ void rebuild_tray_clipboard_submenu(FlValue* peers_list) {
   gtk_widget_show_all(GTK_WIDGET(g_tray_clipboard_submenu));
 }
 
-static const char* image_mime_for_path(const char* path) {
-  if (path == nullptr) return "image/png";
-  const char* dot = strrchr(path, '.');
-  if (dot == nullptr) return "image/png";
-  if (g_ascii_strcasecmp(dot, ".jpg") == 0 || g_ascii_strcasecmp(dot, ".jpeg") == 0) {
-    return "image/jpeg";
+static bool has_png_magic(const uint8_t* data, size_t len) {
+  static constexpr uint8_t kPngSig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+  return data != nullptr && len >= sizeof(kPngSig) &&
+         memcmp(data, kPngSig, sizeof(kPngSig)) == 0;
+}
+
+static bool write_all_fd(int fd, const uint8_t* data, size_t len) {
+  static bool sigpipe_ignored = false;
+  if (!sigpipe_ignored) {
+    std::signal(SIGPIPE, SIG_IGN);
+    sigpipe_ignored = true;
   }
-  if (g_ascii_strcasecmp(dot, ".webp") == 0) return "image/webp";
-  if (g_ascii_strcasecmp(dot, ".gif") == 0) return "image/gif";
-  if (g_ascii_strcasecmp(dot, ".bmp") == 0) return "image/bmp";
-  return "image/png";
+  size_t written = 0;
+  while (written < len) {
+    ssize_t n = write(fd, data + written, len - written);
+    if (n > 0) {
+      written += static_cast<size_t>(n);
+    } else if (n < 0 && errno == EINTR) {
+      continue;
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
+static bool spawn_wl_copy_payload(const char* mime, const uint8_t* data, size_t len) {
+  if (mime == nullptr || data == nullptr || len == 0) return false;
+  gchar* wl_copy = g_find_program_in_path("wl-copy");
+  if (wl_copy == nullptr) return false;
+  const gchar* argv[] = {wl_copy, "--type", mime, nullptr};
+  gint stdin_fd = -1;
+  GError* err = nullptr;
+  bool ok = false;
+  if (g_spawn_async_with_pipes(
+          nullptr, const_cast<gchar**>(argv), nullptr,
+          static_cast<GSpawnFlags>(G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL),
+          nullptr, nullptr, nullptr, &stdin_fd, nullptr, nullptr, &err)) {
+    ok = write_all_fd(stdin_fd, data, len);
+    close(stdin_fd);
+  }
+  if (err != nullptr) g_error_free(err);
+  g_free(wl_copy);
+  return ok;
+}
+
+static bool is_linux_window_active() {
+  return g_main_window != nullptr &&
+         gtk_widget_get_visible(GTK_WIDGET(g_main_window)) &&
+         gtk_window_is_active(g_main_window);
 }
 
 static bool write_linux_clipboard_image(const char* path) {
   if (path == nullptr || path[0] == '\0') return false;
   if (!g_file_test(path, G_FILE_TEST_IS_REGULAR)) return false;
 
-  bool ok = false;
+  constexpr size_t kMaxCopyImageBytes = 64 * 1024 * 1024;
   GError* pb_err = nullptr;
   GdkPixbuf* pixbuf = gdk_pixbuf_new_from_file(path, &pb_err);
   if (pb_err != nullptr) g_error_free(pb_err);
-  if (pixbuf != nullptr) {
+
+  const char* wayland = g_getenv("WAYLAND_DISPLAY");
+  const bool is_wayland = (wayland != nullptr && wayland[0] != '\0');
+  const bool window_active = is_linux_window_active();
+
+  // Single-writer policy to avoid duplicate clipboard history entries:
+  // - On X11 or when our GTK window is focused on Wayland, use GTK3 exclusively
+  //   (properly rejects text/plain probes so clipboard managers store a clean thumbnail).
+  // - When unfocused on Wayland (background auto-copy), use wl-copy exclusively
+  //   with PNG bytes (falling back to GTK3 only if wl-copy is unavailable).
+  if (!is_wayland || window_active) {
+    bool ok = false;
+    if (pixbuf != nullptr) {
+      GtkClipboard* cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+      if (cb != nullptr) {
+        gtk_clipboard_set_image(cb, pixbuf);
+        gtk_clipboard_store(cb);
+        ok = true;
+      }
+      g_object_unref(pixbuf);
+    }
+    return ok;
+  }
+
+  std::vector<uint8_t> png_bytes;
+  gchar* raw_file = nullptr;
+  gsize raw_len = 0;
+  if (g_file_get_contents(path, &raw_file, &raw_len, nullptr) &&
+      raw_file != nullptr && raw_len > 0 && raw_len <= kMaxCopyImageBytes &&
+      has_png_magic(reinterpret_cast<const uint8_t*>(raw_file), raw_len)) {
+    png_bytes.assign(
+        reinterpret_cast<const uint8_t*>(raw_file),
+        reinterpret_cast<const uint8_t*>(raw_file) + raw_len);
+  }
+  if (raw_file != nullptr) g_free(raw_file);
+
+  if (png_bytes.empty() && pixbuf != nullptr) {
+    gchar* enc_buf = nullptr;
+    gsize enc_len = 0;
+    GError* enc_err = nullptr;
+    if (gdk_pixbuf_save_to_buffer(pixbuf, &enc_buf, &enc_len, "png", &enc_err, nullptr) &&
+        enc_buf != nullptr && enc_len > 0 && enc_len <= kMaxCopyImageBytes) {
+      png_bytes.assign(
+          reinterpret_cast<const uint8_t*>(enc_buf),
+          reinterpret_cast<const uint8_t*>(enc_buf) + enc_len);
+    }
+    if (enc_err != nullptr) g_error_free(enc_err);
+    if (enc_buf != nullptr) g_free(enc_buf);
+  }
+
+  bool ok = false;
+  if (!png_bytes.empty()) {
+    ok = spawn_wl_copy_payload("image/png", png_bytes.data(), png_bytes.size());
+  }
+  if (!ok && pixbuf != nullptr) {
     GtkClipboard* cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
     if (cb != nullptr) {
       gtk_clipboard_set_image(cb, pixbuf);
       gtk_clipboard_store(cb);
-      ok = true;
-    }
-    g_object_unref(pixbuf);
-  }
-
-  const char* wayland = g_getenv("WAYLAND_DISPLAY");
-  if (wayland != nullptr && wayland[0] != '\0') {
-    gchar* wl_copy = g_find_program_in_path("wl-copy");
-    if (wl_copy != nullptr) {
-      gchar* contents = nullptr;
-      gsize len = 0;
-      if (g_file_get_contents(path, &contents, &len, nullptr) &&
-          contents != nullptr && len > 0 && len <= 64 * 1024 * 1024) {
-        const char* mime = image_mime_for_path(path);
-        const gchar* argv[] = {wl_copy, "--type", mime, nullptr};
-        gint stdin_fd = -1;
-        GError* err = nullptr;
-        if (g_spawn_async_with_pipes(nullptr, const_cast<gchar**>(argv), nullptr,
-                                     G_SPAWN_DEFAULT, nullptr, nullptr, nullptr,
-                                     &stdin_fd, nullptr, nullptr, &err)) {
-          gsize written = 0;
-          while (written < len) {
-            ssize_t n = write(stdin_fd, contents + written, len - written);
-            if (n <= 0) break;
-            written += static_cast<gsize>(n);
-          }
-          close(stdin_fd);
-          ok = (written == len) || ok;
-        }
-        if (err != nullptr) g_error_free(err);
-      }
-      g_free(contents);
-      g_free(wl_copy);
     }
   }
+  if (pixbuf != nullptr) g_object_unref(pixbuf);
   return ok;
 }
 
 static bool write_linux_clipboard_text(const char* text) {
   if (text == nullptr || text[0] == '\0') return false;
-  bool ok = false;
   const char* wayland = g_getenv("WAYLAND_DISPLAY");
-  if (wayland != nullptr && wayland[0] != '\0') {
-    gchar* wl_copy = g_find_program_in_path("wl-copy");
-    if (wl_copy != nullptr) {
-      const gchar* argv[] = {wl_copy, "--type", "text/plain;charset=utf-8", nullptr};
-      gint stdin_fd = -1;
-      GError* err = nullptr;
-      if (g_spawn_async_with_pipes(nullptr, const_cast<gchar**>(argv), nullptr,
-                                   G_SPAWN_DEFAULT, nullptr, nullptr, nullptr,
-                                   &stdin_fd, nullptr, nullptr, &err)) {
-        size_t len = strlen(text);
-        size_t written = 0;
-        while (written < len) {
-          ssize_t n = write(stdin_fd, text + written, len - written);
-          if (n <= 0) break;
-          written += static_cast<size_t>(n);
-        }
-        close(stdin_fd);
-        ok = (written == len);
-      } else if (err != nullptr) {
-        g_error_free(err);
-      }
-      g_free(wl_copy);
+  const bool is_wayland = (wayland != nullptr && wayland[0] != '\0');
+  const bool window_active = is_linux_window_active();
+
+  if (!is_wayland || window_active) {
+    GtkClipboard* cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+    if (cb != nullptr) {
+      gtk_clipboard_set_text(cb, text, -1);
+      gtk_clipboard_store(cb);
+      return true;
     }
+    return false;
   }
+
+  if (spawn_wl_copy_payload(
+          "text/plain;charset=utf-8",
+          reinterpret_cast<const uint8_t*>(text),
+          strlen(text))) {
+    return true;
+  }
+
   GtkClipboard* cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
   if (cb != nullptr) {
     gtk_clipboard_set_text(cb, text, -1);
     gtk_clipboard_store(cb);
-    if (wayland == nullptr || wayland[0] == '\0') ok = true;
   }
-  return ok;
+  return false;
 }
 
 struct LinuxNotifAction {

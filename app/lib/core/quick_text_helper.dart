@@ -93,6 +93,8 @@ class QuickTextHelper {
     '.webp',
     '.bmp',
     '.gif',
+    '.heic',
+    '.heif',
   };
 
   /// Returns true if a filename has a supported clipboard screenshot/image extension.

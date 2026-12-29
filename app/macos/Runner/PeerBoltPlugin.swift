@@ -483,8 +483,35 @@ public class PeerBoltPlugin: NSObject, FlutterPlugin, UNUserNotificationCenterDe
             intentIdentifiers: [],
             options: []
         )
+        let clipMediaCopyCat = UNNotificationCategory(
+            identifier: "pb_cat_clip_media_copy",
+            actions: [
+                UNNotificationAction(identifier: "copy_clip", title: "Copy", options: []),
+                UNNotificationAction(identifier: "save_clip", title: "Save", options: []),
+                UNNotificationAction(identifier: "open_clip", title: "Open", options: [])
+            ],
+            intentIdentifiers: [],
+            options: []
+        )
+        let clipMediaCopyOpenCat = UNNotificationCategory(
+            identifier: "pb_cat_clip_media_copy_open",
+            actions: [
+                UNNotificationAction(identifier: "copy_clip", title: "Copy", options: []),
+                UNNotificationAction(identifier: "open_clip", title: "Open", options: [])
+            ],
+            intentIdentifiers: [],
+            options: []
+        )
+        let clipMediaOpenCat = UNNotificationCategory(
+            identifier: "pb_cat_clip_media_open",
+            actions: [
+                UNNotificationAction(identifier: "open_clip", title: "Open", options: [])
+            ],
+            intentIdentifiers: [],
+            options: []
+        )
         UNUserNotificationCenter.current().setNotificationCategories([
-            offerCat, sasCat, copyCat, clipMediaCat
+            offerCat, sasCat, copyCat, clipMediaCat, clipMediaCopyCat, clipMediaCopyOpenCat, clipMediaOpenCat
         ])
     }
 
@@ -498,6 +525,12 @@ public class PeerBoltPlugin: NSObject, FlutterPlugin, UNUserNotificationCenterDe
             return "pb_cat_copy"
         case ["save_clip", "open_clip"]:
             return "pb_cat_clip_media"
+        case ["copy_clip", "save_clip", "open_clip"]:
+            return "pb_cat_clip_media_copy"
+        case ["copy_clip", "open_clip"]:
+            return "pb_cat_clip_media_copy_open"
+        case ["open_clip"]:
+            return "pb_cat_clip_media_open"
         default:
             return nil
         }
@@ -716,14 +749,33 @@ public class PeerBoltPlugin: NSObject, FlutterPlugin, UNUserNotificationCenterDe
         guard !path.isEmpty, FileManager.default.fileExists(atPath: path) else { return false }
         let url = URL(fileURLWithPath: path)
         guard let image = NSImage(contentsOf: url) else { return false }
+        let tiffData = image.tiffRepresentation
+        var pngData: Data? = nil
+        if let raw = try? Data(contentsOf: url),
+           raw.count >= 8,
+           raw.prefix(8) == Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
+            pngData = raw
+        } else if let tiff = tiffData,
+                  let rep = NSBitmapImageRep(data: tiff) {
+            pngData = rep.representation(using: .png, properties: [:])
+        }
+
         let pb = NSPasteboard.general
         pb.clearContents()
-        var wrote = pb.writeObjects([image])
-        if path.lowercased().hasSuffix(".png"), let data = try? Data(contentsOf: url) {
-            pb.setData(data, forType: .png)
-            wrote = true
+        let item = NSPasteboardItem()
+        var hasData = false
+        if let png = pngData, !png.isEmpty {
+            item.setData(png, forType: .png)
+            hasData = true
         }
-        return wrote
+        if let tiff = tiffData, !tiff.isEmpty {
+            item.setData(tiff, forType: .tiff)
+            hasData = true
+        }
+        if hasData {
+            return pb.writeObjects([item])
+        }
+        return pb.writeObjects([image])
     }
 
     private func readRichClipboardInternal() -> [String: Any] {
@@ -1011,6 +1063,13 @@ public class PeerBoltPlugin: NSObject, FlutterPlugin, UNUserNotificationCenterDe
                 domain: "PeerBoltKeychainMac",
                 code: Int(status),
                 userInfo: [NSLocalizedDescriptionKey: "Data Protection Keychain requires a signed Apple certificate"]
+            )
+        }
+        guard status == errSecItemNotFound else {
+            throw NSError(
+                domain: "PeerBoltKeychainMac",
+                code: Int(status),
+                userInfo: [NSLocalizedDescriptionKey: "SecItemCopyMatching failed: \(status)"]
             )
         }
 

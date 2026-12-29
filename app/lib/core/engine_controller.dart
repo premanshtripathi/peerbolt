@@ -930,8 +930,28 @@ class PeerBoltEngineService {
   final Set<int> _copiedClipboardImageSessions = <int>{};
 
   Future<bool> copyClipboardImageForSession(int session, String fallbackPath) async {
-    final targetPath = _savedClipboardPathsBySession[session] ?? fallbackPath;
-    if (targetPath.isEmpty || !await File(targetPath).exists()) return false;
+    final candidates = <String>[];
+    final saved = _savedClipboardPathsBySession[session];
+    if (saved != null && saved.isNotEmpty && !isAndroidScopedStorageUri(saved)) {
+      candidates.add(saved);
+    }
+    if (fallbackPath.isNotEmpty && !isAndroidScopedStorageUri(fallbackPath)) {
+      candidates.add(fallbackPath);
+    }
+    final mediaPath = _recentClipboardMedia[session]?.filePath;
+    if (mediaPath != null &&
+        mediaPath.isNotEmpty &&
+        !isAndroidScopedStorageUri(mediaPath)) {
+      candidates.add(mediaPath);
+    }
+    String? targetPath;
+    for (final c in candidates) {
+      if (await File(c).exists()) {
+        targetPath = c;
+        break;
+      }
+    }
+    if (targetPath == null) return false;
     final ok = await PeerBoltPlatformChannel.writeClipboardImage(targetPath);
     if (ok) {
       _copiedClipboardImageSessions.add(session);
@@ -1379,7 +1399,10 @@ class PeerBoltEngineService {
     if (session != null) {
       markClipboardSessionSaved(session, savedPath);
       final existingMedia = _recentClipboardMedia[session];
-      if (existingMedia != null) {
+      // On Android Scoped Storage, savedPath is a content:// URI; keep filePath
+      // pointing at the local staged file so Image.file previews and FileProvider
+      // clipboard copies remain valid until TTL expiry.
+      if (existingMedia != null && !isAndroidScopedStorageUri(savedPath)) {
         _recentClipboardMedia[session] = existingMedia.copyWith(filePath: savedPath);
         if (!_recentClipboardMediaController.isClosed) {
           _recentClipboardMediaController.add(
@@ -1387,12 +1410,12 @@ class PeerBoltEngineService {
           );
         }
       }
-      // If this clipboard image was already copied (auto-copied or manually copied),
-      // refresh the OS clipboard with the new permanent PeerBolt/ path BEFORE
-      // deleting the temporary cached file so Android FileProvider URIs stay valid.
+      // On Android, the clipboard holds a FileProvider content:// URI pointing to the
+      // backing file, so refresh it (or retain the staged copy on Scoped Storage) before
+      // deleting clipboard_pending/. Desktop clipboards already hold the image bytes in RAM.
       final shouldRefreshClipboard = _copiedClipboardImageSessions.contains(session) ||
           (existingMedia?.isImage == true && existingMedia?.autoCopied == true);
-      if (shouldRefreshClipboard) {
+      if (Platform.isAndroid && shouldRefreshClipboard) {
         if (isAndroidScopedStorageUri(savedPath)) {
           // Keep the app-private FileProvider backing file until TTL expiry so clipboard paste stays valid.
           keepStagedForClipboardUri = true;

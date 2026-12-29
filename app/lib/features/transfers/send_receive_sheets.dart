@@ -828,6 +828,12 @@ class _ReceivedClipboardMediaSheetState
   void initState() {
     super.initState();
     _copied = widget.media.autoCopied;
+    if (widget.media.isImage &&
+        widget.media.filePath.isNotEmpty &&
+        !widget.media.filePath.startsWith('content://') &&
+        !widget.media.filePath.startsWith('mediastore://')) {
+      FileImage(File(widget.media.filePath)).evict();
+    }
   }
 
   String? _resolveSavedPath() {
@@ -941,6 +947,11 @@ class _ReceivedClipboardMediaSheetState
     final savedPath = _resolveSavedPath();
     final isSaved = savedPath != null;
     final activePath = savedPath ?? media.filePath;
+    final localPath = (savedPath != null &&
+            !savedPath.startsWith('content://') &&
+            !savedPath.startsWith('mediastore://'))
+        ? savedPath
+        : media.filePath;
     final sizeLabel = formatTransferBytes(media.sizeBytes, unit: ref.watch(appSettingsProvider.select((s) => s.speedUnit)));
 
     return SafeArea(
@@ -1004,7 +1015,7 @@ class _ReceivedClipboardMediaSheetState
                   child: Container(
                     color: cs.surfaceContainerHighest.withValues(alpha: 0.5),
                     child: Image.file(
-                      File(activePath),
+                      File(localPath),
                       fit: BoxFit.contain,
                       errorBuilder: (_, __, ___) => Padding(
                         padding: const EdgeInsets.all(24),
@@ -1098,7 +1109,7 @@ class _ReceivedClipboardMediaSheetState
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      onPressed: _copying ? null : () => _handleCopyImage(activePath),
+                      onPressed: _copying ? null : () => _handleCopyImage(localPath),
                     ),
                   ),
                   const SizedBox(width: 8),

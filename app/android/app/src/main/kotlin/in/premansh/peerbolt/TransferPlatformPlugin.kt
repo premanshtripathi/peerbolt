@@ -2135,6 +2135,16 @@ class TransferPlatformPlugin :
                 }
             }
 
+            if (!name.substringAfterLast('/').contains('.')) {
+                val mime = ctx.contentResolver.getType(uri)
+                val ext = if (!mime.isNullOrBlank()) {
+                    MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+                } else null
+                if (!ext.isNullOrBlank()) {
+                    name = "$name.$ext"
+                }
+            }
+
             val statSize = st.st_size
             // Guard against broken virtual providers where fstat reports 0 bytes despite non-empty metadata
             if (statSize == 0L && queriedSize > 0L) {
@@ -2213,6 +2223,15 @@ class TransferPlatformPlugin :
                         val v = c.getLong(modIdx)
                         if (v > 0L) lastModifiedMs = v
                     }
+                }
+            }
+            if (!name.substringAfterLast('/').contains('.')) {
+                val mime = ctx.contentResolver.getType(uri)
+                val ext = if (!mime.isNullOrBlank()) {
+                    MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+                } else null
+                if (!ext.isNullOrBlank()) {
+                    name = "$name.$ext"
                 }
             }
             val dir = File(ctx.cacheDir, "pb_picker_fallback").apply { mkdirs() }

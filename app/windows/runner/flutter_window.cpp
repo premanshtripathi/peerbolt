@@ -271,14 +271,17 @@ static bool WriteWindowsClipboardImage(HWND hwnd, const std::string& utf8_path) 
           GlobalUnlock(h_dib);
 
           HGLOBAL h_png = nullptr;
-          if (utf8_path.size() >= 4) {
-            std::string tail = utf8_path.substr(utf8_path.size() - 4);
-            for (auto& c : tail) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
-            if (tail == ".png") {
-              std::ifstream ifs(wpath.c_str(), std::ios::binary | std::ios::ate);
-              if (ifs) {
-                auto sz = ifs.tellg();
-                if (sz > 0 && sz <= 64 * 1024 * 1024) {
+          {
+            std::ifstream ifs(wpath.c_str(), std::ios::binary | std::ios::ate);
+            if (ifs) {
+              auto sz = ifs.tellg();
+              if (sz >= 8 && sz <= 64 * 1024 * 1024) {
+                static constexpr unsigned char kPngSig[8] = {
+                    0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+                unsigned char hdr[8] = {0};
+                ifs.seekg(0, std::ios::beg);
+                ifs.read(reinterpret_cast<char*>(hdr), 8);
+                if (ifs && memcmp(hdr, kPngSig, 8) == 0) {
                   h_png = GlobalAlloc(GMEM_MOVEABLE, static_cast<size_t>(sz));
                   if (h_png) {
                     void* png_ptr = GlobalLock(h_png);
@@ -286,6 +289,10 @@ static bool WriteWindowsClipboardImage(HWND hwnd, const std::string& utf8_path) 
                       ifs.seekg(0, std::ios::beg);
                       ifs.read(static_cast<char*>(png_ptr), sz);
                       GlobalUnlock(h_png);
+                      if (!ifs) {
+                        GlobalFree(h_png);
+                        h_png = nullptr;
+                      }
                     } else {
                       GlobalFree(h_png);
                       h_png = nullptr;
@@ -296,7 +303,81 @@ static bool WriteWindowsClipboardImage(HWND hwnd, const std::string& utf8_path) 
             }
           }
 
-          if (OpenClipboard(hwnd)) {
+          // For non-PNG images (JPEG/WebP/BMP/GIF), encode to PNG in RAM via WIC
+          // so modern Chromium/Electron/Windows apps receive lossless PNG + CF_DIB.
+          if (!h_png && factory && converter) {
+            IStream* mem_stream = nullptr;
+            if (SUCCEEDED(CreateStreamOnHGlobal(nullptr, TRUE, &mem_stream)) && mem_stream) {
+              IWICBitmapEncoder* encoder = nullptr;
+              IWICBitmapFrameEncode* enc_frame = nullptr;
+              HRESULT ehr = factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder);
+              if (SUCCEEDED(ehr) && encoder) {
+                ehr = encoder->Initialize(mem_stream, WICBitmapEncoderNoCache);
+              }
+              if (SUCCEEDED(ehr) && encoder) {
+                ehr = encoder->CreateNewFrame(&enc_frame, nullptr);
+              }
+              if (SUCCEEDED(ehr) && enc_frame) {
+                ehr = enc_frame->Initialize(nullptr);
+              }
+              if (SUCCEEDED(ehr) && enc_frame) {
+                ehr = enc_frame->SetSize(width, height);
+              }
+              if (SUCCEEDED(ehr) && enc_frame) {
+                WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
+                ehr = enc_frame->SetPixelFormat(&fmt);
+              }
+              if (SUCCEEDED(ehr) && enc_frame) {
+                ehr = enc_frame->WritePixels(
+                    height, stride, static_cast<UINT>(pixel_bytes), top_down.data());
+              }
+              if (SUCCEEDED(ehr) && enc_frame) {
+                ehr = enc_frame->Commit();
+              }
+              if (SUCCEEDED(ehr) && encoder) {
+                ehr = encoder->Commit();
+              }
+              HGLOBAL stream_hmem = nullptr;
+              if (SUCCEEDED(ehr) &&
+                  SUCCEEDED(GetHGlobalFromStream(mem_stream, &stream_hmem)) &&
+                  stream_hmem) {
+                STATSTG stg{};
+                if (SUCCEEDED(mem_stream->Stat(&stg, STATFLAG_NONAME)) &&
+                    stg.cbSize.QuadPart > 0 &&
+                    stg.cbSize.QuadPart <= 64ULL * 1024ULL * 1024ULL) {
+                  SIZE_T png_sz = static_cast<SIZE_T>(stg.cbSize.QuadPart);
+                  void* src_png = GlobalLock(stream_hmem);
+                  if (src_png) {
+                    h_png = GlobalAlloc(GMEM_MOVEABLE, png_sz);
+                    if (h_png) {
+                      void* dst_png = GlobalLock(h_png);
+                      if (dst_png) {
+                        memcpy(dst_png, src_png, png_sz);
+                        GlobalUnlock(h_png);
+                      } else {
+                        GlobalFree(h_png);
+                        h_png = nullptr;
+                      }
+                    }
+                    GlobalUnlock(stream_hmem);
+                  }
+                }
+              }
+              if (enc_frame) enc_frame->Release();
+              if (encoder) encoder->Release();
+              mem_stream->Release();
+            }
+          }
+
+          bool opened = false;
+          for (int attempt = 0; attempt < 5; ++attempt) {
+            if (OpenClipboard(hwnd)) {
+              opened = true;
+              break;
+            }
+            Sleep(15);
+          }
+          if (opened) {
             EmptyClipboard();
             if (SetClipboardData(CF_DIB, h_dib) != nullptr) {
               h_dib = nullptr;

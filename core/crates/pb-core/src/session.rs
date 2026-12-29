@@ -1537,16 +1537,22 @@ pub async fn execute_session(
                                     (remote_peer_id, offer.offer_id),
                                     Instant::now() + Duration::from_secs(120),
                                 );
-                                let target_dest = if is_ephemeral_clipboard_cache_offer(
+                                let is_ephemeral_cache = is_ephemeral_clipboard_cache_offer(
                                     is_clipboard,
                                     &offer.summary.root_names,
-                                ) {
+                                );
+                                let target_dest = if is_ephemeral_cache {
                                     let _ = std::fs::create_dir_all(&clipboard_pending_dir);
                                     *effective_dest_slot.lock().unwrap() =
                                         clipboard_pending_dir.clone();
                                     Some(clipboard_pending_dir.clone())
                                 } else {
                                     None
+                                };
+                                let effective_collision_policy = if is_ephemeral_cache {
+                                    CollisionPolicy::Overwrite
+                                } else {
+                                    default_collision_policy
                                 };
                                 let auto_meta = serde_json::json!({
                                     "auto_accept": true,
@@ -1567,7 +1573,7 @@ pub async fn execute_session(
                                 return Ok(OfferDecision {
                                     accept: true,
                                     dest_dir: target_dest,
-                                    collision_policy: default_collision_policy,
+                                    collision_policy: effective_collision_policy,
                                     auto_accept_policy: Some(policy),
                                 });
                             }
@@ -1599,6 +1605,7 @@ pub async fn execute_session(
                                     {
                                         let _ = std::fs::create_dir_all(&clipboard_pending_dir);
                                         decision.dest_dir = Some(clipboard_pending_dir.clone());
+                                        decision.collision_policy = CollisionPolicy::Overwrite;
                                     }
                                     if let Some(ref custom_dest) = decision.dest_dir {
                                         *effective_dest_slot.lock().unwrap() = custom_dest.clone();

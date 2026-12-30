@@ -143,6 +143,7 @@ struct EngineInner {
     session_totals: SessionTotalsMap,
     session_telemetry_meta: SessionTelemetryMetaMap,
     accept_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    active_conn_tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     incoming_visibility: Arc<Mutex<IncomingVisibility>>,
     clipboard_pending_dir: Arc<Mutex<PathBuf>>,
 }
@@ -350,6 +351,7 @@ impl PeerboltEngine {
             session_totals: Arc::new(Mutex::new(HashMap::new())),
             session_telemetry_meta: Arc::new(Mutex::new(HashMap::new())),
             accept_task: Mutex::new(None),
+            active_conn_tasks: Mutex::new(Vec::new()),
             incoming_visibility: Arc::new(Mutex::new(IncomingVisibility::Everyone)),
             clipboard_pending_dir,
         });
@@ -375,12 +377,16 @@ impl PeerboltEngine {
 
         // 3. Zero-data-loss launch hygiene: remove orphan .peerbolt.journal ONLY when
         //    zero .part files exist anywhere in dest_dir (never auto-deletes user .part files).
+        //    Only runs when a journal file is present, and completes before sessions start.
         let hygiene_dest = inner.config.default_dest_dir.clone();
-        tokio::task::spawn_blocking(move || {
-            if hygiene_dest.is_dir() {
-                cleanup_orphan_journal_if_no_parts(&hygiene_dest);
-            }
-        });
+        if hygiene_dest.join(".peerbolt.journal").exists() {
+            let _ = tokio::task::spawn_blocking(move || {
+                if hygiene_dest.is_dir() {
+                    cleanup_orphan_journal_if_no_parts(&hygiene_dest);
+                }
+            })
+            .await;
+        }
 
         // 4. Periodic 15-minute TTL sweeper for untouched ephemeral clipboard_pending/ items.
         {
@@ -500,7 +506,7 @@ impl PeerboltEngine {
                 crate::session::tune_tcp_stream(&stream);
                 let inner_clone = Arc::clone(&inner);
                 // Wrap incoming connection task with panic containment (§3.5)
-                tokio::spawn(async move {
+                let conn_handle = tokio::spawn(async move {
                     let task = AssertUnwindSafe(async move {
                         inner_clone
                             .handle_incoming_connection(stream, remote_addr)
@@ -510,6 +516,9 @@ impl PeerboltEngine {
                         error!("Panic caught in accept handler: {:?}", panic_payload);
                     }
                 });
+                let mut tasks = inner.active_conn_tasks.lock().unwrap();
+                tasks.retain(|h| !h.is_finished());
+                tasks.push(conn_handle);
             }
         })
     }
@@ -2505,6 +2514,14 @@ impl PeerboltEngine {
         if let Some(h) = handle {
             let _ = tokio::time::timeout(Duration::from_secs(2), h).await;
         }
+        let conn_tasks = std::mem::take(&mut *self.inner.active_conn_tasks.lock().unwrap());
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        for mut h in conn_tasks {
+            let rem = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if rem.is_zero() || tokio::time::timeout(rem, &mut h).await.is_err() {
+                h.abort();
+            }
+        }
     }
 }
 
@@ -2562,11 +2579,12 @@ pub(crate) fn cleanup_orphan_journal_if_no_parts(dest_dir: &std::path::Path) {
     if pb_storage::is_scoped_storage_root(dest_dir) {
         return;
     }
+    let journal_path = dest_dir.join(".peerbolt.journal");
+    if !journal_path.exists() {
+        return;
+    }
     if !has_any_part_files_recursive(dest_dir, 0) {
-        let journal_path = dest_dir.join(".peerbolt.journal");
-        if journal_path.exists() {
-            let _ = std::fs::remove_file(&journal_path);
-        }
+        let _ = std::fs::remove_file(&journal_path);
     }
 }
 

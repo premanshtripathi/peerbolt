@@ -286,8 +286,8 @@ async fn test_crash_consistency_kill_loop_25_iterations() {
                                 done_sender = true;
                                 if done_receiver { break; }
                             }
-                            Ok(EngineEvent::SessionStateChanged { session, state: SessionState::Failed, .. }) if session == session_s => {
-                                panic!("Final convergence sender session failed unexpectedly");
+                            Ok(EngineEvent::SessionStateChanged { session, state: SessionState::Failed, detail }) if session == session_s => {
+                                panic!("Final convergence sender session {session} failed unexpectedly: detail={detail:?}");
                             }
                             _ => {}
                         }
@@ -304,8 +304,8 @@ async fn test_crash_consistency_kill_loop_25_iterations() {
                                 done_receiver = true;
                                 if done_sender { break; }
                             }
-                            Ok(EngineEvent::SessionStateChanged { state: SessionState::Failed, .. }) => {
-                                panic!("Final convergence receiver session failed unexpectedly");
+                            Ok(EngineEvent::SessionStateChanged { session, state: SessionState::Failed, detail }) => {
+                                panic!("Final convergence receiver session {session} failed unexpectedly: detail={detail:?}");
                             }
                             _ => {}
                         }

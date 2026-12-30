@@ -365,6 +365,9 @@ jobs:
           elif [[ -n "${STATS_ENDPOINT:-}" ]]; then
             DART_DEFINES+=(--dart-define=STATS_ENDPOINT_URL=${STATS_ENDPOINT})
           fi
+          if [[ -n "${FLUTTER_ROOT:-}" ]]; then
+            git config --global --add safe.directory "${FLUTTER_ROOT}"
+          fi
           flutter pub get
           flutter build linux --release "${DART_DEFINES[@]}"
 
@@ -680,7 +683,9 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install cargo-cyclonedx
-        uses: taiki-e/install-action@cargo-cyclonedx
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-cyclonedx
 
       - name: Install Cosign (Keyless OIDC Signing)
         uses: sigstore/cosign-installer@v3
@@ -693,8 +698,13 @@ jobs:
 
       - name: Generate CycloneDX SBOMs (Rust Workspace + Flutter/Dart)
         run: |
-          cargo cyclonedx --manifest-path core/Cargo.toml --format json --override-filename peerbolt-rust-sbom
-          RUST_SBOM="$(find core -maxdepth 1 -name 'peerbolt-rust-sbom*.json' | head -n 1)"
+          cargo cyclonedx --manifest-path core/Cargo.toml --format json --describe workspace --override-filename peerbolt-rust-sbom \
+            || cargo cyclonedx --manifest-path core/Cargo.toml --format json --describe workspace
+          RUST_SBOM="$(find core -maxdepth 3 \( -name 'peerbolt-rust-sbom*.json' -o -name '*.cdx.json' \) | head -n 1)"
+          if [[ -z "${RUST_SBOM}" ]]; then
+            echo "ERROR: cargo cyclonedx did not produce a JSON SBOM under core/" >&2
+            exit 1
+          fi
           cp "${RUST_SBOM}" dist/peerbolt-rust-sbom.cdx.json
 
           python3 - <<'FLUTTER_SBOM_PY'

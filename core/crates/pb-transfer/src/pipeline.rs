@@ -746,14 +746,19 @@ where
         // If resuming segments, pre-calculate their CVs in parallel with buffer reuse
         // so large resumed transfers start streaming quickly on Android and desktop.
         let mut resume_jobs: Vec<(u32, u32)> = Vec::new();
+        let mut resumed_segmented_files: Vec<(u32, u32)> = Vec::new();
         for disp in &ack.dispositions {
             if let EntryDisposition::Resume { ref bitmap } = disp.disposition {
                 if let Some(entry) = entries_by_id.get(&disp.entry_id) {
+                    if entry.kind != EntryKind::File || entry.lane != Lane::Segmented {
+                        continue;
+                    }
                     let total_segments = if entry.size == 0 {
                         0
                     } else {
                         entry.size.div_ceil(SEGMENT_LEN) as u32
                     };
+                    resumed_segmented_files.push((entry.id, total_segments));
                     for seg_idx in 0..total_segments {
                         if pb_storage::is_segment_complete(bitmap, seg_idx) {
                             resume_jobs.push((entry.id, seg_idx));
@@ -800,6 +805,24 @@ where
                         .entry(fid)
                         .or_default()
                         .insert(seg_idx, cv);
+                }
+            }
+        }
+        // Any segmented file whose segments are already 100% present on resume
+        // will enqueue zero UnitCommit work units, so queue FileEnd explicitly.
+        if !resumed_segmented_files.is_empty() {
+            let mut s = shared_state.lock().await;
+            for (fid, total_segments) in resumed_segmented_files {
+                let all_segments_done = if total_segments == 0 {
+                    s.completed_segments.entry(fid).or_default();
+                    true
+                } else {
+                    s.completed_segments
+                        .get(&fid)
+                        .is_some_and(|m| m.len() as u32 == total_segments)
+                };
+                if all_segments_done && !s.verified_files.contains(&fid) {
+                    s.pending_file_ends.insert(fid, total_segments);
                 }
             }
         }

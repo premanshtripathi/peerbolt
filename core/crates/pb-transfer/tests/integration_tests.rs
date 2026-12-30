@@ -2715,3 +2715,160 @@ async fn test_file_end_survives_single_stream_drop_without_missing_file() {
         assert_eq!(std::fs::metadata(&out).unwrap().len(), 4 * 1024 * 1024);
     }
 }
+
+#[tokio::test]
+async fn test_resume_100_percent_segments_before_file_end_finalizes_cleanly() {
+    let src_temp = TempDir::new().unwrap();
+    let dst_temp = TempDir::new().unwrap();
+    let journal_temp = TempDir::new().unwrap();
+
+    let src_dir = src_temp.path();
+    let dst_dir = dst_temp.path();
+
+    // 16 MiB file (exactly 2 segments of 8 MiB each)
+    let file_size: usize = 16 * 1024 * 1024;
+    let large_path = src_dir.join("resumed_full_16mb.dat");
+    let mut large_file = File::create(&large_path).unwrap();
+    let chunk = vec![0x5Au8; 1024 * 1024];
+    for _ in 0..16 {
+        large_file.write_all(&chunk).unwrap();
+    }
+    large_file.flush().unwrap();
+    drop(large_file);
+
+    let scan_result = SourceScanner::scan(&[src_dir.to_path_buf()]).unwrap();
+    let source_reader = Arc::new(SourceReader::new(&scan_result));
+    let journal_path = journal_temp.path().join("resume_100pct.journal");
+    let sender_peer_id = [0xABu8; 16];
+
+    // Session 1: Commit 100% of segments (2/2), then abort before FileEnd finalizes .pbpart
+    {
+        let storage_provider = Arc::new(LocalDirStorageProvider::open(dst_dir).unwrap());
+        let journal = Arc::new(Mutex::new(Journal::open_or_create(&journal_path).unwrap()));
+
+        let (c_send, c_recv) = create_stream_pair(1024 * 1024);
+        let (d_send1, d_recv1) = create_stream_pair(2 * 1024 * 1024);
+        let (d_send2, d_recv2) = create_stream_pair(2 * 1024 * 1024);
+
+        let receiver_cfg = ReceiverConfig {
+            untrusted_quarantine: false,
+            collision_policy: CollisionPolicy::Overwrite,
+            reserve_bytes: 10 * 1024 * 1024,
+            durability: DurabilityMode::Safe,
+            abort_after_committed_segments: Some(2),
+            offer_gate: None,
+        };
+        let sender_cfg = SenderConfig {
+            chunk_size: 512 * 1024,
+            link_speed_bps: 100_000_000,
+            compression_level: 1,
+            enable_compression: false,
+            corrupt_segment_once: None,
+            offer_id: None,
+            is_clipboard: false,
+        };
+
+        let receiver_task = tokio::spawn(run_receiver_session(
+            c_recv,
+            vec![d_recv1, d_recv2],
+            storage_provider,
+            journal,
+            dst_dir.to_path_buf(),
+            sender_peer_id,
+            Arc::new(TransferTelemetry::new()),
+            receiver_cfg,
+        ));
+        let sender_task = tokio::spawn(run_sender_session(
+            c_send,
+            vec![d_send1, d_send2],
+            scan_result.clone(),
+            source_reader.clone(),
+            sender_peer_id,
+            Arc::new(TransferTelemetry::new()),
+            sender_cfg,
+        ));
+
+        let (s_res, r_res) = tokio::join!(sender_task, receiver_task);
+        assert!(matches!(r_res.unwrap(), Err(TransferError::Cancelled)));
+        let _ = s_res;
+    }
+
+    let received_root = dst_dir.join(src_dir.file_name().unwrap());
+    let final_path = received_root.join("resumed_full_16mb.dat");
+    let part_path = received_root.join("resumed_full_16mb.dat.pbpart");
+    assert!(
+        part_path.exists(),
+        ".pbpart must remain unfinalized after Session 1 abort"
+    );
+    assert!(
+        !final_path.exists(),
+        "final file must not exist before FileEnd"
+    );
+
+    // Session 2: Resume with 100% of segments already committed in journal -> must send FileEnd & finalize
+    {
+        let storage_provider = Arc::new(LocalDirStorageProvider::open(dst_dir).unwrap());
+        let journal = Arc::new(Mutex::new(Journal::open_or_create(&journal_path).unwrap()));
+
+        let (c_send, c_recv) = create_stream_pair(1024 * 1024);
+        let (d_send1, d_recv1) = create_stream_pair(2 * 1024 * 1024);
+        let (d_send2, d_recv2) = create_stream_pair(2 * 1024 * 1024);
+
+        let receiver_cfg = ReceiverConfig {
+            untrusted_quarantine: false,
+            collision_policy: CollisionPolicy::Overwrite,
+            reserve_bytes: 10 * 1024 * 1024,
+            durability: DurabilityMode::Safe,
+            abort_after_committed_segments: None,
+            offer_gate: None,
+        };
+        let sender_cfg = SenderConfig {
+            chunk_size: 512 * 1024,
+            link_speed_bps: 100_000_000,
+            compression_level: 1,
+            enable_compression: false,
+            corrupt_segment_once: None,
+            offer_id: None,
+            is_clipboard: false,
+        };
+
+        let receiver_task = tokio::spawn(run_receiver_session(
+            c_recv,
+            vec![d_recv1, d_recv2],
+            storage_provider,
+            journal,
+            dst_dir.to_path_buf(),
+            sender_peer_id,
+            Arc::new(TransferTelemetry::new()),
+            receiver_cfg,
+        ));
+        let sender_task = tokio::spawn(run_sender_session(
+            c_send,
+            vec![d_send1, d_send2],
+            scan_result,
+            source_reader,
+            sender_peer_id,
+            Arc::new(TransferTelemetry::new()),
+            sender_cfg,
+        ));
+
+        let (s_res, r_res) = tokio::join!(sender_task, receiver_task);
+        let s_out = s_res
+            .unwrap()
+            .expect("sender must finalize 100%-resumed file cleanly");
+        let r_out = r_res
+            .unwrap()
+            .expect("receiver must finalize 100%-resumed file cleanly");
+        assert_eq!(s_out.resumed_bytes, file_size as u64);
+        assert_eq!(r_out.resumed_bytes, file_size as u64);
+    }
+
+    assert!(
+        !part_path.exists(),
+        ".pbpart must be renamed on finalization"
+    );
+    assert!(final_path.exists(), "finalized file must exist");
+    let received_bytes = std::fs::read(&final_path).unwrap();
+    assert_eq!(received_bytes.len(), file_size);
+    assert!(received_bytes.iter().all(|&b| b == 0x5A));
+}

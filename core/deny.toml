@@ -4,7 +4,11 @@
 [advisories]
 unmaintained = "workspace"
 yanked = "warn"
-ignore = []
+ignore = [
+    # curve25519-dalek 4.1.3 (via snow 0.9): nightly-only AVX-512 Edwards/Ristretto scalar mult bug.
+    # PeerBolt builds on stable Rust and uses X25519 only (unaffected).
+    { id = "RUSTSEC-2026-0620", reason = "Nightly-only AVX-512 Edwards/Ristretto backend; PeerBolt builds on stable Rust and uses X25519 via snow" },
+]
 
 [licenses]
 confidence-threshold = 0.8
@@ -17,6 +21,7 @@ allow = [
     "Unicode-3.0",
     "Zlib",
     "CC0-1.0",
+    "Apache-2.0 WITH LLVM-exception",
 ]
 # Workspace-local GPL-3.0-only crates only (third-party dependencies remain strictly permissive)
 exceptions = [

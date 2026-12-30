@@ -57,9 +57,9 @@ jobs:
       - name: Setup Rust Toolchain (for pb-ffi Dart tests)
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Build Host pb-ffi for Flutter FFI Tests
+      - name: Build Host pb-ffi & pb-cli for Flutter Tests
         working-directory: core
-        run: cargo build --release -p pb-ffi
+        run: cargo build --release -p pb-ffi -p pb-cli
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -83,6 +83,9 @@ jobs:
 
       - name: Android Kotlin Compile, Unit Tests & Zero-MANAGE_EXTERNAL_STORAGE Guard
         run: |
+          FLUTTER_ROOT="$(dirname "$(dirname "$(command -v flutter)")")"
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          printf 'sdk.dir=%s\nflutter.sdk=%s\n' "${SDK_ROOT}" "${FLUTTER_ROOT}" > app/android/local.properties
           (cd app/android && ./gradlew :app:compileReleaseKotlin :app:testDebugUnitTest :app:processDebugMainManifest)
           STD_MANIFEST="$(find app/build/app/intermediates -path '*debug*processDebugMainManifest*/AndroidManifest.xml' | head -n 1)"
           test -n "${STD_MANIFEST}" && test -f "${STD_MANIFEST}"

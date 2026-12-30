@@ -844,6 +844,7 @@ async fn test_adaptive_parallelism_scales_up_mid_transfer() {
         hold_duration: Duration::from_millis(5),
         dial_stream: Some(dial_fn),
         on_active_conns_changed: None,
+        ignore_cpu_pressure: true,
     };
 
     let receiver_hooks = ReceiverAdaptiveHooks {

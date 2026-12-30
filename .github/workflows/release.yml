@@ -249,6 +249,10 @@ jobs:
 
       - name: Verify Android Unit Tests & Zero-MANAGE_EXTERNAL_STORAGE Manifest
         run: |
+          (cd app && flutter pub get)
+          FLUTTER_ROOT="$(dirname "$(dirname "$(command -v flutter)")")"
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          printf 'sdk.dir=%s\nflutter.sdk=%s\n' "${SDK_ROOT}" "${FLUTTER_ROOT}" > app/android/local.properties
           (cd app/android && ./gradlew :app:testDebugUnitTest :app:processReleaseMainManifest)
           REL_MANIFEST="$(find app/build/app/intermediates -path '*release*processReleaseMainManifest*/AndroidManifest.xml' | head -n 1)"
           test -n "${REL_MANIFEST}" && test -f "${REL_MANIFEST}"

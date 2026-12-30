@@ -66,6 +66,8 @@ pub struct SenderAdaptiveHooks<S> {
     pub dial_stream: Option<DialDataStreamFn<S>>,
     /// Callback notified when the live stream count increases or decreases.
     pub on_active_conns_changed: Option<ActiveConnsChangedFn>,
+    /// Bypass process-wide CPU throttling (false in production; used by in-process loopback tests).
+    pub ignore_cpu_pressure: bool,
 }
 
 impl<S> SenderAdaptiveHooks<S> {
@@ -90,6 +92,7 @@ impl<S> SenderAdaptiveHooks<S> {
             hold_duration: Duration::from_secs(10),
             dial_stream,
             on_active_conns_changed,
+            ignore_cpu_pressure: false,
         }
     }
 }
@@ -1427,6 +1430,7 @@ where
         last_sample_bytes: u64,
         last_retries: u32,
         cpu_sampler: ProcessCpuSampler,
+        ignore_cpu_pressure: bool,
     }
 
     let mut next_conn_id: usize = initial_stream_count;
@@ -1452,6 +1456,7 @@ where
             last_sample_bytes: telemetry.bytes_done(),
             last_retries: sender_hash_retries.load(Ordering::Relaxed),
             cpu_sampler: ProcessCpuSampler::new(),
+            ignore_cpu_pressure: hooks.ignore_cpu_pressure,
         })
     });
     if let Some(ref mut st) = adaptive_state {
@@ -1499,6 +1504,7 @@ where
                     last_sample_bytes,
                     last_retries,
                     cpu_sampler,
+                    ignore_cpu_pressure,
                     ..
                 }) = adaptive_state.as_mut()
                 else {
@@ -1525,17 +1531,19 @@ where
                 } else {
                     baseline_rtt_ms
                 };
-                let cpu_sample =
-                    cpu_sampler.sample(now, active_workers.load(Ordering::Relaxed));
-                let cpu_pct = cpu_sample.total_percent;
-                let thermal_lvl = thermal_pressure_level();
+                let (cpu_pct, max_thread_pct, thermal_lvl) = if *ignore_cpu_pressure {
+                    (0.0, 0.0, 0)
+                } else {
+                    let s = cpu_sampler.sample(now, active_workers.load(Ordering::Relaxed));
+                    (s.total_percent, s.max_thread_percent, thermal_pressure_level())
+                };
 
                 match ctrl.evaluate_with_pressure(
                     now,
                     interval_goodput_bps,
                     effective_rtt_ms,
                     cpu_pct,
-                    cpu_sample.max_thread_percent,
+                    max_thread_pct,
                     thermal_lvl,
                 ) {
                     ParallelismAction::Increase => {

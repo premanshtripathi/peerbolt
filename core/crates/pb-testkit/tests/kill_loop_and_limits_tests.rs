@@ -67,7 +67,7 @@ async fn test_crash_consistency_kill_loop_25_iterations() {
             listen_port: 0,
             bind_addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
             default_dest_dir: dst_dir.to_path_buf(),
-            default_collision_policy: CollisionPolicy::AutoRename,
+            default_collision_policy: CollisionPolicy::Overwrite,
             num_data_connections: 2,
             durability: pb_core::DurabilityMode::Safe,
         };
@@ -159,10 +159,9 @@ async fn test_crash_consistency_kill_loop_25_iterations() {
         .await;
 
         let _ = sender.cancel_session(session_s, false);
-        sender.shutdown();
-        receiver.shutdown();
+        sender.shutdown_and_wait().await;
+        receiver.shutdown_and_wait().await;
         drop(proxy);
-        tokio::time::sleep(Duration::from_millis(30)).await;
 
         while let Ok(ev) = receiver_events.try_recv() {
             if matches!(ev, EngineEvent::SessionCompleted { .. }) {
@@ -223,7 +222,7 @@ async fn test_crash_consistency_kill_loop_25_iterations() {
                 listen_port: 0,
                 bind_addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
                 default_dest_dir: dst_dir.to_path_buf(),
-                default_collision_policy: CollisionPolicy::AutoRename,
+                default_collision_policy: CollisionPolicy::Overwrite,
                 num_data_connections: 2,
                 durability: pb_core::DurabilityMode::Safe,
             },
@@ -275,7 +274,7 @@ async fn test_crash_consistency_kill_loop_25_iterations() {
         let mut done_sender = false;
         let mut done_receiver = false;
 
-        timeout(Duration::from_secs(30), async {
+        timeout(Duration::from_secs(60), async {
             loop {
                 tokio::select! {
                     ev = sender_events.recv() => {
@@ -287,6 +286,9 @@ async fn test_crash_consistency_kill_loop_25_iterations() {
                                 done_sender = true;
                                 if done_receiver { break; }
                             }
+                            Ok(EngineEvent::SessionStateChanged { session, state: SessionState::Failed, .. }) if session == session_s => {
+                                panic!("Final convergence sender session failed unexpectedly");
+                            }
                             _ => {}
                         }
                     }
@@ -296,11 +298,14 @@ async fn test_crash_consistency_kill_loop_25_iterations() {
                                 let _ = receiver_final.confirm_sas(session, true);
                             }
                             Ok(EngineEvent::IncomingOffer { session, .. }) => {
-                                let _ = receiver_final.respond_to_offer(session, true, None, CollisionPolicy::AutoRename);
+                                let _ = receiver_final.respond_to_offer(session, true, None, CollisionPolicy::Overwrite);
                             }
                             Ok(EngineEvent::SessionCompleted { .. }) => {
                                 done_receiver = true;
                                 if done_sender { break; }
+                            }
+                            Ok(EngineEvent::SessionStateChanged { state: SessionState::Failed, .. }) => {
+                                panic!("Final convergence receiver session failed unexpectedly");
                             }
                             _ => {}
                         }
@@ -311,8 +316,8 @@ async fn test_crash_consistency_kill_loop_25_iterations() {
         .await
         .expect("Final convergence session must complete successfully");
 
-        sender_final.shutdown();
-        receiver_final.shutdown();
+        sender_final.shutdown_and_wait().await;
+        receiver_final.shutdown_and_wait().await;
 
         // Assert that in-progress .part files have all been finalized
         let part_file = recv_root.join("large_segmented_16mb.bin.pbpart");

@@ -648,7 +648,7 @@ class PeerBoltEngineService {
     }
     return cleanSaved;
   }
-  static const String localAppVersion = '0.0.1-dev';
+  static const String localAppVersion = BrandConfig.appVersion;
   String? _identityKeyHex;
   String? _localOsVersion;
   String _activeDeviceName = 'PeerBolt Device';

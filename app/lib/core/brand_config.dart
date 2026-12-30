@@ -8,7 +8,7 @@
 /// (`github.com/peerbolt/peerbolt`) stay clean and centrally managed.
 class BrandConfig {
   static const String appName = 'PeerBolt';
-  static const String appVersion = '0.0.1-dev';
+  static const String appVersion = '0.1.0';
 
   /// Distribution channel (`github`, `play`, `fdroid`, `direct`).
   static const String distributionChannel = String.fromEnvironment(

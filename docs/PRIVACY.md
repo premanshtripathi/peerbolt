@@ -40,7 +40,7 @@ To operate reliably, PeerBolt stores the following files locally in your device'
 ## 3. Optional Static Update Check (`updates.json`)
 
 * Standard builds include a lightweight, read-only check against a static Ed25519-signed `updates.json` manifest hosted over HTTPS (`autoUpdateCheckEnabled`, toggleable in **Settings**).
-* The update check sends **no user ID, device ID, file data, or telemetry payload**—it performs a plain conditional HTTPS `GET` (`ETag`/`304`, 12-hour cooldown, redirects disabled) and compares version strings locally on your device.
+* The update check sends **no user ID, device ID, file data, or telemetry payload**—it performs a plain conditional HTTPS `GET` (`ETag`/`304`, 12-hour cooldown, automatic redirects disabled with bounded 2-hop public-HTTPS validation) and compares version strings locally on your device.
 * **Zero-Network / Packager Builds:** Disabling automatic update checks in Settings or compiling with `--dart-define=DISABLE_UPDATE_CHECK=true` (used by F-Droid and Flatpak builds; see [`docs/BUILD_AND_DEV.md`](BUILD_AND_DEV.md)) removes update-check networking completely.
 
 ---

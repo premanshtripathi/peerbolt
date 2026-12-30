@@ -4,10 +4,10 @@
 ;   arm64: ISCC.exe /DAppVersion="0.1.0" /DAppNumericVersion="0.1.0.0" /DArchMode="arm64"         /DOutputBaseName="peerbolt-windows-arm64-setup" ...
 
 #ifndef AppVersion
-  #define AppVersion "0.0.1-dev"
+  #define AppVersion "0.1.0"
 #endif
 #ifndef AppNumericVersion
-  #define AppNumericVersion "0.0.1.0"
+  #define AppNumericVersion "0.1.0.0"
 #endif
 #ifndef ArchMode
   #define ArchMode "x64compatible"

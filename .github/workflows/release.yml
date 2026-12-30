@@ -8,7 +8,7 @@ on:
         description: "Release tag (e.g. v0.1.0-beta.1; required if Publish GitHub Release is checked)"
         required: true
         type: string
-        default: "v0.0.1-dev-manual"
+        default: "v0.1.0"
       publish_release:
         description: "Publish GitHub Release (leave unchecked for artifact-only dry run)"
         required: false
@@ -18,7 +18,7 @@ on:
         description: "Mark GitHub Release as Pre-release"
         required: false
         type: boolean
-        default: true
+        default: false
       distribution_channel:
         description: "Compile-time DISTRIBUTION_CHANNEL"
         required: false
@@ -126,9 +126,9 @@ jobs:
           if not re.match(r"^\d+\.\d+\.\d+", pkg_ver):
               pub = pathlib.Path("app/pubspec.yaml").read_text(encoding="utf-8")
               m = re.search(r"^version:\s*([^\s+]+)", pub, re.MULTILINE)
-              pkg_ver = m.group(1) if m else "0.0.1-dev"
+              pkg_ver = m.group(1) if m else "0.1.0"
           m_num = re.match(r"^(\d+\.\d+\.\d+)", pkg_ver)
-          num_ver = f"{m_num.group(1)}.0" if m_num else "0.0.1.0"
+          num_ver = f"{m_num.group(1)}.0" if m_num else "0.1.0.0"
 
           linux_matrix = []
           if flag("IN_LINUX_X64"):
@@ -259,6 +259,7 @@ jobs:
         working-directory: app
         env:
           UPDATES_PUBKEY: ${{ vars.UPDATES_MANIFEST_PUBKEY_HEX }}
+          STATS_ENDPOINT: ${{ vars.STATS_ENDPOINT_URL }}
         run: |
           DART_DEFINES=(--dart-define=DISTRIBUTION_CHANNEL=${{ inputs.distribution_channel }})
           if [[ -n "${UPDATES_PUBKEY:-}" ]]; then
@@ -266,6 +267,8 @@ jobs:
           fi
           if [[ "${{ inputs.distribution_channel }}" == "fdroid" ]]; then
             DART_DEFINES+=(--dart-define=DISABLE_TELEMETRY=true --dart-define=DISABLE_UPDATE_CHECK=true)
+          elif [[ -n "${STATS_ENDPOINT:-}" ]]; then
+            DART_DEFINES+=(--dart-define=STATS_ENDPOINT_URL=${STATS_ENDPOINT})
           fi
           flutter pub get
           flutter build apk --release --target-platform android-arm64 "${DART_DEFINES[@]}"
@@ -342,10 +345,16 @@ jobs:
         working-directory: app
         env:
           UPDATES_PUBKEY: ${{ vars.UPDATES_MANIFEST_PUBKEY_HEX }}
+          STATS_ENDPOINT: ${{ vars.STATS_ENDPOINT_URL }}
         run: |
           DART_DEFINES=(--dart-define=DISTRIBUTION_CHANNEL=${{ inputs.distribution_channel }})
           if [[ -n "${UPDATES_PUBKEY:-}" ]]; then
             DART_DEFINES+=(--dart-define=UPDATES_MANIFEST_PUBKEY_HEX=${UPDATES_PUBKEY})
+          fi
+          if [[ "${{ inputs.distribution_channel }}" == "fdroid" ]]; then
+            DART_DEFINES+=(--dart-define=DISABLE_TELEMETRY=true --dart-define=DISABLE_UPDATE_CHECK=true)
+          elif [[ -n "${STATS_ENDPOINT:-}" ]]; then
+            DART_DEFINES+=(--dart-define=STATS_ENDPOINT_URL=${STATS_ENDPOINT})
           fi
           flutter pub get
           flutter build linux --release "${DART_DEFINES[@]}"
@@ -473,10 +482,17 @@ jobs:
         shell: pwsh
         env:
           UPDATES_PUBKEY: ${{ vars.UPDATES_MANIFEST_PUBKEY_HEX }}
+          STATS_ENDPOINT: ${{ vars.STATS_ENDPOINT_URL }}
         run: |
           $defines = @("--dart-define=DISTRIBUTION_CHANNEL=${{ inputs.distribution_channel }}")
           if (-not [string]::IsNullOrWhiteSpace($env:UPDATES_PUBKEY)) {
             $defines += "--dart-define=UPDATES_MANIFEST_PUBKEY_HEX=$env:UPDATES_PUBKEY"
+          }
+          if ("${{ inputs.distribution_channel }}" -eq "fdroid") {
+            $defines += "--dart-define=DISABLE_TELEMETRY=true"
+            $defines += "--dart-define=DISABLE_UPDATE_CHECK=true"
+          } elseif (-not [string]::IsNullOrWhiteSpace($env:STATS_ENDPOINT)) {
+            $defines += "--dart-define=STATS_ENDPOINT_URL=$env:STATS_ENDPOINT"
           }
           flutter pub get
           flutter build windows --release @defines
@@ -581,10 +597,16 @@ jobs:
         working-directory: app
         env:
           UPDATES_PUBKEY: ${{ vars.UPDATES_MANIFEST_PUBKEY_HEX }}
+          STATS_ENDPOINT: ${{ vars.STATS_ENDPOINT_URL }}
         run: |
           DART_DEFINES=(--dart-define=DISTRIBUTION_CHANNEL=${{ inputs.distribution_channel }})
           if [[ -n "${UPDATES_PUBKEY:-}" ]]; then
             DART_DEFINES+=(--dart-define=UPDATES_MANIFEST_PUBKEY_HEX=${UPDATES_PUBKEY})
+          fi
+          if [[ "${{ inputs.distribution_channel }}" == "fdroid" ]]; then
+            DART_DEFINES+=(--dart-define=DISABLE_TELEMETRY=true --dart-define=DISABLE_UPDATE_CHECK=true)
+          elif [[ -n "${STATS_ENDPOINT:-}" ]]; then
+            DART_DEFINES+=(--dart-define=STATS_ENDPOINT_URL=${STATS_ENDPOINT})
           fi
           flutter pub get
           flutter build macos --release "${DART_DEFINES[@]}"

@@ -1146,7 +1146,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
               icon: const Icon(Icons.open_in_new, size: 16),
               label: Text(ctx.l10n.mainOpenDownloads),
               onPressed: () {
-                unawaited(PeerBoltPlatformChannel.openUrl(BrandConfig.downloadsUrl));
+                unawaited(PeerBoltPlatformChannel.openUrl(ref.read(engineServiceProvider).effectiveDownloadsUrl));
                 Navigator.of(ctx).pop();
               },
             ),
@@ -1184,7 +1184,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
     }
     final msg = result.status == UpdateCheckStatus.upToDate
         ? 'This device is already on the latest version (v${result.currentVersion}). Please update the other device.'
-        : (result.errorDetail ?? 'Update check unavailable offline — update the older device from ${BrandConfig.downloadsUrl}.');
+        : (result.errorDetail ?? 'Update check unavailable offline — update the older device from ${ref.read(engineServiceProvider).effectiveDownloadsUrl}.');
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 

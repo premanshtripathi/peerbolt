@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Premansh Tripathi
+// SPDX-License-Identifier: GPL-3.0-only
+
 /// Localization translation / wire error transfer object (§9.3, §10.4).
 class FfiCoreError {
   final String code;

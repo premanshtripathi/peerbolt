@@ -262,7 +262,7 @@ class _SettingsDiagnosticsScreenState
         actions: [
           TextButton(
             onPressed: () {
-              unawaited(PeerBoltPlatformChannel.openUrl(BrandConfig.privacyPolicyUrl));
+              unawaited(PeerBoltPlatformChannel.openUrl(ref.read(engineServiceProvider).effectivePrivacyPolicyUrl));
               Navigator.of(ctx).pop();
             },
             child: Text(ctx.l10n.settingsOpenWebPolicy),
@@ -431,7 +431,7 @@ class _SettingsDiagnosticsScreenState
     final appInfo = report['app'] is Map ? report['app'] as Map : const {};
     final envInfo = report['environment'] is Map ? report['environment'] as Map : const {};
     final issueUrl = DiagnosticsExporter.buildGitHubIssueUrl(
-      baseIssueUrl: BrandConfig.issueTrackerUrl,
+      baseIssueUrl: engine.effectiveIssueTrackerUrl,
       appName: BrandConfig.appName,
       appVersion: (appInfo['version'] as String?) ?? BrandConfig.appVersion,
       platform: Platform.operatingSystem,
@@ -446,7 +446,7 @@ class _SettingsDiagnosticsScreenState
         content: Text(
           opened
               ? 'Sanitized diagnostics copied — paste into the opened GitHub issue.'
-              : 'Sanitized diagnostics copied. Open ${BrandConfig.issueTrackerUrl} to report.',
+              : 'Sanitized diagnostics copied. Open ${engine.effectiveIssueTrackerUrl} to report.',
         ),
       ),
     );
@@ -1111,7 +1111,10 @@ class _SettingsDiagnosticsScreenState
                 style: const TextStyle(fontSize: 12),
               ),
               trailing: const Icon(Icons.chevron_right),
-              onTap: () => showShareAppLinkDialog(context),
+              onTap: () => showShareAppLinkDialog(
+                context,
+                downloadsUrl: ref.read(engineServiceProvider).effectiveDownloadsUrl,
+              ),
             ),
           ),
           Card(
@@ -1326,20 +1329,25 @@ void showAppLicensesPage(BuildContext context) {
 }
 
 /// Shows a scannable QR dialog pointing to the public downloads page (#42 / F5).
-Future<void> showShareAppLinkDialog(BuildContext context) {
+Future<void> showShareAppLinkDialog(
+  BuildContext context, {
+  String? downloadsUrl,
+}) {
   return showDialog<void>(
     context: context,
-    builder: (_) => const ShareAppLinkDialog(),
+    builder: (_) => ShareAppLinkDialog(downloadsUrl: downloadsUrl),
   );
 }
 
 /// Scannable QR modal for inviting another device to install PeerBolt (#42 / F5).
 class ShareAppLinkDialog extends StatelessWidget {
-  const ShareAppLinkDialog({super.key});
+  final String? downloadsUrl;
+
+  const ShareAppLinkDialog({super.key, this.downloadsUrl});
 
   @override
   Widget build(BuildContext context) {
-    final url = BrandConfig.downloadsUrl;
+    final url = downloadsUrl ?? BrandConfig.downloadsUrl;
     return AlertDialog(
       title: Text(context.l10n.shareAppDialogTitle(BrandConfig.appName)),
       content: SizedBox(

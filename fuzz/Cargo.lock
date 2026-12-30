@@ -341,16 +341,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "28dea519a9695b9977216879a3ebfddf92f1c08c05d984f8996aecd6ecdc811d"
 
 [[package]]
-name = "filetime"
-version = "0.2.30"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e1255e7a9f1902190d4c10a75f2f7f495d3d3ce13e9ba26e6c48683a0f4dbed7"
-dependencies = [
- "cfg-if",
- "libc",
-]
-
-[[package]]
 name = "find-msvc-tools"
 version = "0.1.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -514,13 +504,14 @@ checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
 
 [[package]]
 name = "pb-crypto"
-version = "0.0.1-dev"
+version = "0.1.0"
 dependencies = [
  "blake3",
  "ciborium",
  "data-encoding",
  "pb-proto",
  "rand",
+ "ring",
  "serde",
  "snow",
  "subtle",
@@ -530,7 +521,7 @@ dependencies = [
 
 [[package]]
 name = "pb-proto"
-version = "0.0.1-dev"
+version = "0.1.0"
 dependencies = [
  "ciborium",
  "serde",
@@ -539,12 +530,11 @@ dependencies = [
 
 [[package]]
 name = "pb-storage"
-version = "0.0.1-dev"
+version = "0.1.0"
 dependencies = [
  "blake3",
  "cap-std",
  "crc32c",
- "filetime",
  "fs2",
  "libc",
  "pb-crypto",

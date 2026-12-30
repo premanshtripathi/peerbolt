@@ -563,10 +563,18 @@ impl FileSink for LocalFileSink {
 
         // 3. Set modification timestamp
         if let Some(ns) = mtime_ns {
-            let secs = ns / 1_000_000_000;
-            let nsecs = (ns % 1_000_000_000).unsigned_abs() as u32;
-            let ft = filetime::FileTime::from_unix_time(secs, nsecs);
-            let _ = filetime::set_file_times(&fs_final_path, ft, ft);
+            let sys_time = if ns >= 0 {
+                std::time::UNIX_EPOCH.checked_add(std::time::Duration::from_nanos(ns as u64))
+            } else {
+                std::time::UNIX_EPOCH
+                    .checked_sub(std::time::Duration::from_nanos(ns.unsigned_abs()))
+            };
+            if let Some(ts) = sys_time {
+                let times = std::fs::FileTimes::new().set_accessed(ts).set_modified(ts);
+                if let Ok(file) = std::fs::OpenOptions::new().write(true).open(&fs_final_path) {
+                    let _ = file.set_times(times);
+                }
+            }
         }
 
         // 4. OS quarantine tagging for untrusted senders (§7.8)

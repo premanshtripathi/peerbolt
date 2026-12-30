@@ -10,7 +10,6 @@ pb-crypto = { path = "../pb-crypto" }
 blake3 = "1.8"
 crc32c = "0.6"
 cap-std = "3.4"
-filetime = "0.2"
 unicode-normalization = "0.1"
 fs2 = "0.4"
 serde = { version = "1.0", features = ["derive"] }

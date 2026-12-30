@@ -22,21 +22,29 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - dir: core
+          - fuzz_dir: fuzz
+            corpus_dir: core/fuzz/corpus
             target: fuzz_zstd_decompress
-          - dir: core
+          - fuzz_dir: fuzz
+            corpus_dir: core/fuzz/corpus
             target: fuzz_noise_handshake
-          - dir: core
+          - fuzz_dir: fuzz
+            corpus_dir: core/fuzz/corpus
             target: fuzz_manifest_cbor
-          - dir: .
+          - fuzz_dir: ../fuzz
+            corpus_dir: fuzz/corpus
             target: fuzz_hello_beacon
-          - dir: .
+          - fuzz_dir: ../fuzz
+            corpus_dir: fuzz/corpus
             target: fuzz_frame_header
-          - dir: .
+          - fuzz_dir: ../fuzz
+            corpus_dir: fuzz/corpus
             target: fuzz_control_cbor
-          - dir: .
+          - fuzz_dir: ../fuzz
+            corpus_dir: fuzz/corpus
             target: fuzz_path_sanitizer
-          - dir: .
+          - fuzz_dir: ../fuzz
+            corpus_dir: fuzz/corpus
             target: fuzz_journal_replay
     steps:
       - name: Checkout Code
@@ -63,13 +71,13 @@ jobs:
       - name: Restore Fuzz Corpus Cache
         uses: actions/cache@v5
         with:
-          path: ${{ matrix.dir }}/fuzz/corpus/${{ matrix.target }}
+          path: ${{ matrix.corpus_dir }}/${{ matrix.target }}
           key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
           restore-keys: |
             fuzz-corpus-${{ matrix.target }}-
 
       - name: Run cargo fuzz
-        working-directory: ${{ matrix.dir }}
+        working-directory: core
         run: |
           DURATION="${{ github.event.inputs.max_total_time || '120' }}"
-          cargo +nightly fuzz run "${{ matrix.target }}" -- -max_total_time="${DURATION}" -rss_limit_mb=2048
+          cargo +nightly fuzz run --fuzz-dir "${{ matrix.fuzz_dir }}" "${{ matrix.target }}" -- -max_total_time="${DURATION}" -rss_limit_mb=2048

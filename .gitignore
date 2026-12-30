@@ -11,6 +11,7 @@ app/android/app/src/main/jniLibs/
 improvement-suggestions.md
 dist/
 fuzz/target/
+core/fuzz/target/
 
 # Auto-generated desktop Flutter plugin registrants
 app/linux/flutter/generated_plugin_registrant.cc

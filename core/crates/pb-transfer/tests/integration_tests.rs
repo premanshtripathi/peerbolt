@@ -1756,9 +1756,9 @@ impl DelayedReorderFileSink {
         let mut guard = self.pending.lock().unwrap();
         let mut written = Vec::with_capacity(guard.len());
         while let Some((off, data)) = guard.pop_first() {
-            self.inner.write_at(off, &data)?;
-            written.push((off, data.len()));
+            written.extend(self.inner.write_at_tracked(off, &data)?);
         }
+        written.extend(self.inner.flush_buffered_tracked()?);
         Ok(written)
     }
 }
@@ -1783,8 +1783,7 @@ impl pb_storage::FileSink for DelayedReorderFileSink {
         }
         let mut written = Vec::with_capacity(guard.len());
         while let Some((off, data)) = guard.pop_first() {
-            self.inner.write_at(off, &data)?;
-            written.push((off, data.len()));
+            written.extend(self.inner.write_at_tracked(off, &data)?);
         }
         Ok(written)
     }

@@ -2027,7 +2027,7 @@ async fn flush_group_commit_if_needed(
                 .map_err(|e| TransferError::Protocol(e.to_string()))??;
         }
 
-        let (touched_sink_entries, mut records) = {
+        let (touched_sink_entries, mut records, pending_keys_before_flush) = {
             let mut s = shared.lock().await;
             if s.unflushed_bytes == 0
                 && s.pending_records.is_empty()
@@ -2037,7 +2037,9 @@ async fn flush_group_commit_if_needed(
             }
 
             let mut sink_ids: HashSet<u32> = std::mem::take(&mut s.touched_sinks);
-            for &(fid, _) in s.pending_seg_journal.keys() {
+            let pending_keys_before_flush: Vec<(u32, u64)> =
+                s.pending_seg_journal.keys().copied().collect();
+            for &(fid, _) in &pending_keys_before_flush {
                 sink_ids.insert(fid);
             }
             let touched_sink_entries: Vec<(u32, SharedSink)> = sink_ids
@@ -2047,12 +2049,13 @@ async fn flush_group_commit_if_needed(
             let records = std::mem::take(&mut s.pending_records);
             s.unflushed_bytes = 0;
             s.last_flush = Instant::now();
-            (touched_sink_entries, records)
+            (touched_sink_entries, records, pending_keys_before_flush)
         };
 
         // 1. Drain all buffered writes to OS page cache (even in Fast mode) and sync data before journaling.
-        let flushed_ranges = tokio::task::spawn_blocking(move || {
+        let (flushed_ranges, flushed_sink_ids) = tokio::task::spawn_blocking(move || {
             let mut flushed: Vec<(u32, u64)> = Vec::new();
+            let mut flushed_sinks: HashSet<u32> = HashSet::new();
             for (fid, sink_arc) in touched_sink_entries {
                 let guard = sink_arc.blocking_read();
                 if let Some(ref sink) = *guard {
@@ -2062,19 +2065,29 @@ async fn flush_group_commit_if_needed(
                     if durability != DurabilityMode::Fast {
                         sink.sync_committed_data()?;
                     }
+                    flushed_sinks.insert(fid);
                 }
             }
-            Ok::<_, TransferError>(flushed)
+            Ok::<_, TransferError>((flushed, flushed_sinks))
         })
         .await
         .map_err(|e| TransferError::Protocol(e.to_string()))??;
 
-        if !flushed_ranges.is_empty() {
+        if !flushed_ranges.is_empty() || !pending_keys_before_flush.is_empty() {
             let mut s = shared.lock().await;
             let mut affected_files: HashSet<u32> = HashSet::new();
             for (fid, off) in flushed_ranges {
                 s.flushed_seg_offsets.entry(fid).or_default().insert(off);
                 affected_files.insert(fid);
+            }
+            // Any segment already in pending_seg_journal before flush_buffered_tracked() ran
+            // is guaranteed written to the OS (and synced if !Fast) even if a concurrent
+            // worker drained the reorder buffer milliseconds earlier.
+            for (fid, off) in pending_keys_before_flush {
+                if flushed_sink_ids.contains(&fid) {
+                    s.flushed_seg_offsets.entry(fid).or_default().insert(off);
+                    affected_files.insert(fid);
+                }
             }
             for fid in affected_files {
                 records.extend(s.drain_ready_seg_records(fid));

@@ -82,7 +82,7 @@ jobs:
       windows_matrix: ${{ steps.check.outputs.windows_matrix }}
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Validate Target Selection, Tag Format & Dynamic Matrices
         id: check
@@ -186,10 +186,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -200,7 +200,9 @@ jobs:
           targets: aarch64-linux-android
 
       - name: Install cargo-ndk
-        uses: taiki-e/install-action@cargo-ndk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -281,7 +283,7 @@ jobs:
           cp app/build/app/outputs/bundle/release/app-release.aab release-artifacts/peerbolt-android-arm64.aab
 
       - name: Upload Android Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: artifact-android-arm64
           path: |
@@ -302,7 +304,7 @@ jobs:
       image: ubuntu:22.04
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Install Ubuntu 22.04 Build & GTK3 Dependencies
         run: |
@@ -434,7 +436,7 @@ jobs:
           ls -lh "release-artifacts/peerbolt-linux-${ARCH_SHORT}."*
 
       - name: Upload Linux ${{ matrix.arch }} Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: artifact-linux-${{ matrix.arch }}
           path: |
@@ -455,7 +457,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Rust Toolchain (${{ matrix.rust_target }})
         uses: dtolnay/rust-toolchain@stable
@@ -559,7 +561,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
 
       - name: Upload Windows ${{ matrix.arch }} Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: artifact-windows-${{ matrix.arch }}
           path: |
@@ -574,7 +576,7 @@ jobs:
     runs-on: macos-latest
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Rust Toolchain (Apple Silicon + Intel)
         uses: dtolnay/rust-toolchain@stable
@@ -624,7 +626,7 @@ jobs:
             universal
 
       - name: Upload macOS Universal Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: artifact-macos-universal
           path: |
@@ -642,7 +644,7 @@ jobs:
       id-token: write
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Rust Toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -654,7 +656,7 @@ jobs:
         uses: sigstore/cosign-installer@v3
 
       - name: Download Selected Platform Artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           path: dist
           merge-multiple: true
@@ -752,7 +754,7 @@ jobs:
           rm -f /tmp/minisign.key
 
       - name: Upload Complete Release Bundle Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: peerbolt-release-${{ inputs.release_tag }}
           path: dist/

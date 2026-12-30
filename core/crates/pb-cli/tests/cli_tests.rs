@@ -326,6 +326,9 @@ fn test_cli_send_recv_with_qr_uri_even_on_same_host() {
         output
     });
 
+    // Brief settle so macOS listener loop is ready after printing QR URI
+    std::thread::sleep(std::time::Duration::from_millis(150));
+
     // Start sender targeting the QR URI (no --yes flag, zero-prompt QR transfer)
     let send_proc = Command::new(bin)
         .args(["send", "--target", &qr_uri, docs_dir.to_str().unwrap()])

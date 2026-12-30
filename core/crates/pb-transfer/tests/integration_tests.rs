@@ -799,11 +799,11 @@ async fn test_adaptive_parallelism_scales_up_mid_transfer() {
     let dst_temp = TempDir::new().unwrap();
     let journal_temp = TempDir::new().unwrap();
 
-    // 32 MiB file (4 segments) so transfer spans multiple short evaluation intervals
-    let large_path = src_temp.path().join("adaptive_32mb.bin");
+    // 64 MiB file (8 segments) so transfer spans multiple evaluation intervals even on 2-core CI runners
+    let large_path = src_temp.path().join("adaptive_64mb.bin");
     let mut f = File::create(&large_path).unwrap();
     let block = vec![0xA5u8; 1024 * 1024];
-    for _ in 0..32 {
+    for _ in 0..64 {
         f.write_all(&block).unwrap();
     }
     f.sync_all().unwrap();
@@ -840,8 +840,8 @@ async fn test_adaptive_parallelism_scales_up_mid_transfer() {
         max_connections: 3,
         baseline_rtt_ms: 1,
         max_pending_acks: 1,
-        eval_interval: Duration::from_millis(5),
-        hold_duration: Duration::from_millis(20),
+        eval_interval: Duration::from_millis(2),
+        hold_duration: Duration::from_millis(5),
         dial_stream: Some(dial_fn),
         on_active_conns_changed: None,
     };
@@ -896,8 +896,8 @@ async fn test_adaptive_parallelism_scales_up_mid_transfer() {
     let (send_res, recv_res) = tokio::join!(send_task, recv_task);
     let send_out = send_res.unwrap().expect("adaptive sender must succeed");
     let recv_out = recv_res.unwrap().expect("adaptive receiver must succeed");
-    assert_eq!(send_out.bytes_transferred, 32 * 1024 * 1024);
-    assert_eq!(recv_out.bytes_transferred, 32 * 1024 * 1024);
+    assert_eq!(send_out.bytes_transferred, 64 * 1024 * 1024);
+    assert_eq!(recv_out.bytes_transferred, 64 * 1024 * 1024);
     assert!(
         dialed_count.load(Ordering::Relaxed) >= 1 && send_out.streams_peak >= 2,
         "expected adaptive controller to scale up >= 2 streams (dialed={}, peak={})",

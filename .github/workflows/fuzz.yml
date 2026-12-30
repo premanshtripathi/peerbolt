@@ -40,7 +40,7 @@ jobs:
             target: fuzz_journal_replay
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Nightly Rust Toolchain
         uses: dtolnay/rust-toolchain@nightly
@@ -49,7 +49,7 @@ jobs:
         uses: taiki-e/install-action@cargo-fuzz
 
       - name: Restore Fuzz Corpus Cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ${{ matrix.dir }}/fuzz/corpus/${{ matrix.target }}
           key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}

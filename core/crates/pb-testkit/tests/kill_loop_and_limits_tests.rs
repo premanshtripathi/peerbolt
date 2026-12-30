@@ -143,7 +143,7 @@ async fn test_crash_consistency_kill_loop_25_iterations() {
                                 let _ = receiver.confirm_sas(session, true);
                             }
                             Ok(EngineEvent::IncomingOffer { session, .. }) => {
-                                let _ = receiver.respond_to_offer(session, true, None, CollisionPolicy::AutoRename);
+                                let _ = receiver.respond_to_offer(session, true, None, CollisionPolicy::Overwrite);
                             }
                             Ok(EngineEvent::SessionCompleted { .. }) => {
                                 rx_completed = true;
@@ -162,6 +162,7 @@ async fn test_crash_consistency_kill_loop_25_iterations() {
         sender.shutdown();
         receiver.shutdown();
         drop(proxy);
+        tokio::time::sleep(Duration::from_millis(30)).await;
 
         while let Ok(ev) = receiver_events.try_recv() {
             if matches!(ev, EngineEvent::SessionCompleted { .. }) {

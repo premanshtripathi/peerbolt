@@ -55,21 +55,25 @@ min_fast = float(sys.argv[2])
 min_safe = float(sys.argv[3])
 min_small_fps = float(sys.argv[4])
 
-m_large = re.search(
-    r"End-to-End Large File Goodput.*?:\s*([0-9.]+)\s*MB/s\s*/\s*([0-9.]+)\s*MB/s",
+m_large_fast = re.search(
+    r"End-to-End Large File Goodput \(Fast[^)]*\):\s*([0-9.]+)\s*MB/s",
+    output,
+)
+m_large_safe = re.search(
+    r"End-to-End Large File Goodput \(Safe[^)]*\):\s*([0-9.]+)\s*MB/s",
     output,
 )
 m_small = re.search(
-    r"End-to-End Small File Pack Goodput.*?:\s*([0-9.]+)\s*MB/s,\s*([0-9.]+)\s*files/sec",
+    r"End-to-End Small File Pack Goodput \([^)]*Fast\):\s*([0-9.]+)\s*MB/s(?:\s*\([^)]*\))?,\s*([0-9.]+)\s*files/sec",
     output,
 )
 
-if not m_large or not m_small:
+if not m_large_fast or not m_large_safe or not m_small:
     print("[ERROR] Could not parse benchmark output.", file=sys.stderr)
     sys.exit(125)
 
-large_fast = float(m_large.group(1))
-large_safe = float(m_large.group(2))
+large_fast = float(m_large_fast.group(1))
+large_safe = float(m_large_safe.group(1))
 small_mbs = float(m_small.group(1))
 small_fps = float(m_small.group(2))
 

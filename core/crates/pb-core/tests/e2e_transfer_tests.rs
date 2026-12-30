@@ -1323,3 +1323,140 @@ async fn test_blocked_peer_rejected_immediately_under_everyone_visibility() {
     engine_a.shutdown();
     engine_b.shutdown();
 }
+
+#[tokio::test]
+async fn test_happy_eyeballs_loser_before_msg1_does_not_emit_failed_or_disrupt_transfer() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let src_dir = tempfile::tempdir().unwrap();
+    let dst_dir = tempfile::tempdir().unwrap();
+    let payload_path = src_dir.path().join("hello_race.bin");
+    let payload = vec![0x42u8; 256 * 1024];
+    std::fs::write(&payload_path, &payload).unwrap();
+
+    let recv_cfg = EngineConfig {
+        display_name: "Race Receiver".into(),
+        listen_port: 0,
+        bind_addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
+        default_dest_dir: dst_dir.path().to_path_buf(),
+        ..Default::default()
+    };
+    let receiver = PeerboltEngine::start(recv_cfg).await.unwrap();
+    let recv_port = receiver.local_port();
+    let qr = receiver.generate_pairing_qr(
+        "Peerbolt",
+        "psk",
+        pb_crypto::qr::WifiSecurity::Wpa2,
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
+        300,
+    );
+
+    let send_cfg = EngineConfig {
+        display_name: "Race Sender".into(),
+        listen_port: 0,
+        bind_addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
+        ..Default::default()
+    };
+    let sender = PeerboltEngine::start(send_cfg).await.unwrap();
+
+    let mut recv_events = receiver.subscribe_events();
+    let mut send_events = sender.subscribe_events();
+
+    // Simulate a losing Happy Eyeballs candidate: complete 64-byte Hello, then drop before Msg1.
+    let mut loser =
+        tokio::net::TcpStream::connect(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), recv_port))
+            .await
+            .unwrap();
+    let dialer_hello = pb_proto::hello::Hello {
+        proto_min: 1,
+        proto_max: 1,
+        role: pb_proto::hello::TransportRole::Dialer,
+        cipher_caps: pb_crypto::local_cipher_caps(),
+        feature_bits: pb_proto::hello::FEATURE_ZSTD,
+        intent: pb_proto::hello::HelloIntent::QrPair,
+        sas_commit: [0u8; 32],
+        hint: [0u8; 16],
+    };
+    loser.write_all(&dialer_hello.encode()).await.unwrap();
+    let mut listener_hello_buf = [0u8; pb_proto::limits::HELLO_LEN];
+    loser.read_exact(&mut listener_hello_buf).await.unwrap();
+    drop(loser);
+
+    let candidate = CandidateAddr {
+        local_if_index: None,
+        local_if_name: None,
+        local_addr: None,
+        remote_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), recv_port),
+        link_class: LinkClass::WiredEthernet1G,
+        est_bps: 1_000_000_000,
+    };
+    let _session = sender
+        .send_files(vec![candidate], vec![payload_path], Some(qr))
+        .await
+        .unwrap();
+
+    let recv_handle = tokio::spawn(async move {
+        let mut completed = false;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        while tokio::time::Instant::now() < deadline {
+            match tokio::time::timeout(Duration::from_secs(10), recv_events.recv()).await {
+                Ok(Ok(EngineEvent::IncomingOffer { session, .. })) => {
+                    receiver
+                        .respond_to_offer(session, true, None, CollisionPolicy::Overwrite)
+                        .unwrap();
+                }
+                Ok(Ok(EngineEvent::SessionStateChanged {
+                    state: pb_core::SessionState::Failed,
+                    detail,
+                    ..
+                })) => {
+                    panic!("Unexpected receiver SessionState::Failed from connect-race loser: {detail:?}");
+                }
+                Ok(Ok(EngineEvent::Error { message, .. })) => {
+                    panic!(
+                        "Unexpected receiver EngineEvent::Error from connect-race loser: {message}"
+                    );
+                }
+                Ok(Ok(EngineEvent::SessionCompleted { .. })) => {
+                    completed = true;
+                    break;
+                }
+                Ok(Ok(_)) => {}
+                _ => break,
+            }
+        }
+        receiver.shutdown_and_wait().await;
+        assert!(completed, "Receiver must complete transfer cleanly");
+    });
+
+    let send_handle = tokio::spawn(async move {
+        let mut completed = false;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        while tokio::time::Instant::now() < deadline {
+            match tokio::time::timeout(Duration::from_secs(10), send_events.recv()).await {
+                Ok(Ok(EngineEvent::SessionStateChanged {
+                    state: pb_core::SessionState::Failed,
+                    detail,
+                    ..
+                })) => {
+                    panic!("Unexpected sender SessionState::Failed: {detail:?}");
+                }
+                Ok(Ok(EngineEvent::SessionCompleted { .. })) => {
+                    completed = true;
+                    break;
+                }
+                Ok(Ok(_)) => {}
+                _ => break,
+            }
+        }
+        sender.shutdown_and_wait().await;
+        assert!(completed, "Sender must complete transfer cleanly");
+    });
+
+    let (r_res, s_res) = tokio::join!(recv_handle, send_handle);
+    r_res.unwrap();
+    s_res.unwrap();
+
+    let received = std::fs::read(dst_dir.path().join("hello_race.bin")).unwrap();
+    assert_eq!(received, payload);
+}

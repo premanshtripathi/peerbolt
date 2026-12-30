@@ -3872,6 +3872,7 @@ where
     control_stream
         .send_cbor(FrameType::SessionEnd, 0, 0, &my_end)
         .await?;
+    let _ = tokio::io::AsyncWriteExt::shutdown(control_stream.get_mut()).await;
 
     telemetry.set_state(SessionState::Finish);
 

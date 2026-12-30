@@ -343,16 +343,19 @@ fn test_cli_send_recv_with_qr_uri_even_on_same_host() {
         .expect("Failed to wait on send");
     let recv_status = recv_proc.wait().expect("Failed to wait on recv");
     let recv_output = recv_thread.join().expect("Recv thread panicked");
-    let _recv_err = recv_err_thread.join().expect("Recv err thread panicked");
+    let recv_err = recv_err_thread.join().expect("Recv err thread panicked");
 
     let send_stdout = String::from_utf8_lossy(&send_output.stdout);
     let send_stderr = String::from_utf8_lossy(&send_output.stderr);
 
     assert!(
         send_output.status.success(),
-        "Sender failed:\nSTDOUT:\n{}\nSTDERR:\n{}",
+        "Sender failed:\nSTDOUT:\n{}\nSTDERR:\n{}\nRECV STATUS: {:?}\nRECV STDOUT:\n{}\nRECV STDERR:\n{}",
         send_stdout,
-        send_stderr
+        send_stderr,
+        recv_status,
+        recv_output,
+        recv_err
     );
     assert!(recv_status.success(), "Receiver failed:\n{}", recv_output);
 

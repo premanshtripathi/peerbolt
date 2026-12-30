@@ -1106,13 +1106,6 @@ impl EngineInner {
                     return;
                 }
 
-                let session_handle = self.next_session_id.fetch_add(1, Ordering::SeqCst);
-                let (sas_tx, sas_rx) = oneshot::channel();
-                let (offer_tx, offer_rx) = oneshot::channel();
-                let session_cancel = self.cancel_token.child_token();
-                let telemetry = Arc::new(TransferTelemetry::new());
-                let session_state = Arc::new(Mutex::new(SessionState::Handshaking));
-
                 let pair_flag = if (dialer_hello.feature_bits & FEATURE_PAIR_ONLY) != 0 {
                     FEATURE_PAIR_ONLY
                 } else {
@@ -1144,6 +1137,33 @@ impl EngineInner {
                         return;
                     }
                 };
+
+                // Wait for the first byte of Noise Msg1 before promoting into a full session.
+                // Speculative Happy Eyeballs connect-race losers complete Hello and close
+                // without ever sending Msg1; dropping them quietly here prevents spurious
+                // SessionState::Failed / Auth events from disrupting the winning session.
+                let mut msg1_peek = [0u8; 1];
+                let got_msg1 = tokio::select! {
+                    biased;
+                    _ = self.cancel_token.cancelled() => return,
+                    res = tokio::time::timeout(WHOLE_HANDSHAKE_TIMEOUT, stream.peek(&mut msg1_peek)) => {
+                        matches!(res, Ok(Ok(n)) if n > 0)
+                    }
+                };
+                if !got_msg1 {
+                    debug!(
+                        "Peer {} closed or timed out before Noise Msg1 (connect-race loser)",
+                        remote_addr
+                    );
+                    return;
+                }
+
+                let session_handle = self.next_session_id.fetch_add(1, Ordering::SeqCst);
+                let (sas_tx, sas_rx) = oneshot::channel();
+                let (offer_tx, offer_rx) = oneshot::channel();
+                let session_cancel = self.cancel_token.child_token();
+                let telemetry = Arc::new(TransferTelemetry::new());
+                let session_state = Arc::new(Mutex::new(SessionState::Handshaking));
 
                 self.session_states
                     .lock()

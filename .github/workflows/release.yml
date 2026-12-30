@@ -139,7 +139,7 @@ jobs:
                   "nfpm_arch": "x86_64",
                   "appimage_arch": "x86_64",
                   "elf_machine": "0x003E",
-                  "rustflags": "",
+                  "rustflags": "-C link-arg=-Wl,-z,max-page-size=16384",
               })
           if flag("IN_LINUX_ARM64"):
               linux_matrix.append({

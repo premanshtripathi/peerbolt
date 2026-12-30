@@ -34,3 +34,5 @@ path = "fuzz_targets/fuzz_manifest_cbor.rs"
 test = false
 doc = false
 bench = false
+
+[workspace]

@@ -306,6 +306,9 @@ jobs:
     runs-on: ${{ matrix.runner }}
     container:
       image: ubuntu:22.04
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Checkout Code
         uses: actions/checkout@v5
@@ -315,7 +318,7 @@ jobs:
           export DEBIAN_FRONTEND=noninteractive
           apt-get update
           apt-get install -y --no-install-recommends \
-            ca-certificates curl git unzip xz-utils zip file python3 \
+            ca-certificates curl git jq unzip xz-utils zip file python3 \
             build-essential clang cmake ninja-build pkg-config \
             libgtk-3-dev liblzma-dev libstdc++-12-dev libglu1-mesa binutils
 
@@ -468,11 +471,25 @@ jobs:
         with:
           targets: ${{ matrix.rust_target }}
 
-      - name: Setup Flutter
+      - name: Setup Flutter (x64 via flutter-action)
+        if: ${{ matrix.arch == 'x64' }}
         uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
+
+      - name: Setup Flutter (arm64 native git clone)
+        if: ${{ matrix.arch == 'arm64' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          git clone --depth 1 -b stable https://github.com/flutter/flutter.git C:\flutter
+          git config --global --add safe.directory C:/flutter
+          Add-Content -Path $env:GITHUB_PATH -Value "C:\flutter\bin"
+          & "C:\flutter\bin\flutter.bat" config --no-analytics --enable-windows-desktop
+          & "C:\flutter\bin\flutter.bat" precache --windows
+          & "C:\flutter\bin\flutter.bat" --version
 
       - name: Build Windows ${{ matrix.arch }} Release FFI & CLI
         working-directory: core
@@ -520,7 +537,7 @@ jobs:
             $machine = [BitConverter]::ToUInt16($bytes, $peOffset + 4)
             Write-Host ("{0}: PE machine = 0x{1:X4}" -f $bin, $machine)
             if ($machine -ne $expectedMachine) {
-              throw "Architecture mismatch in $bin: got 0x$($machine.ToString('X4')), expected ${{ matrix.pe_machine }}"
+              throw "Architecture mismatch in ${bin}: got 0x$($machine.ToString('X4')), expected ${{ matrix.pe_machine }}"
             }
           }
 
@@ -551,8 +568,17 @@ jobs:
           }
           if (-not $iscc) {
             choco install innosetup -y --no-progress
-            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            $iscc = (Get-Command iscc -ErrorAction SilentlyContinue)?.Source
+            if (-not $iscc) {
+              foreach ($cand in @(
+                "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+                "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
+              )) {
+                if (Test-Path $cand) { $iscc = $cand; break }
+              }
+            }
           }
+          if (-not $iscc -or -not (Test-Path $iscc)) { throw "ISCC.exe not found after Inno Setup install" }
 
           & $iscc `
             "/DAppVersion=${{ needs.validate.outputs.pkg_version }}" `

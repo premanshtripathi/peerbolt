@@ -698,9 +698,12 @@ jobs:
 
       - name: Generate CycloneDX SBOMs (Rust Workspace + Flutter/Dart)
         run: |
-          cargo cyclonedx --manifest-path core/Cargo.toml --format json --describe workspace --override-filename peerbolt-rust-sbom \
-            || cargo cyclonedx --manifest-path core/Cargo.toml --format json --describe workspace
-          RUST_SBOM="$(find core -maxdepth 3 \( -name 'peerbolt-rust-sbom*.json' -o -name '*.cdx.json' \) | head -n 1)"
+          cargo cyclonedx --manifest-path core/Cargo.toml --format json --override-filename peerbolt-rust-sbom
+          if [[ -f core/crates/pb-ffi/peerbolt-rust-sbom.json ]]; then
+            RUST_SBOM="core/crates/pb-ffi/peerbolt-rust-sbom.json"
+          else
+            RUST_SBOM="$(find core -maxdepth 3 \( -name 'peerbolt-rust-sbom*.json' -o -name '*.cdx.json' \) | head -n 1)"
+          fi
           if [[ -z "${RUST_SBOM}" ]]; then
             echo "ERROR: cargo cyclonedx did not produce a JSON SBOM under core/" >&2
             exit 1

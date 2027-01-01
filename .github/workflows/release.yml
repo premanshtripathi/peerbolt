@@ -821,6 +821,85 @@ jobs:
           name: peerbolt-release-${{ inputs.release_tag }}
           path: dist/
 
+      - name: Generate User-Friendly Release Notes
+        if: ${{ inputs.publish_release }}
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          REPO_SLUG: ${{ github.repository }}
+        run: |
+          python3 - <<'NOTES_PY'
+          import os, pathlib
+
+          tag = os.environ["RELEASE_TAG"]
+          repo = os.environ["REPO_SLUG"]
+          base = f"https://github.com/{repo}/releases/download/{tag}"
+          dist = pathlib.Path("dist")
+
+          def link(fname: str, label: str | None = None) -> str | None:
+              fp = dist / fname
+              if not fp.exists():
+                  return None
+              mb = fp.stat().st_size / (1024 * 1024)
+              return f"[{label or fname}]({base}/{fname}) ({mb:.1f} MB)"
+
+          def plain_link(fname: str, label: str) -> str | None:
+              return f"[{label}]({base}/{fname})" if (dist / fname).exists() else None
+
+          quick = [
+              ("Windows (64-bit PC)", link("peerbolt-windows-x64-setup.exe"), "Standard Windows installer"),
+              ("macOS (Apple Silicon & Intel)", link("peerbolt-macos-universal.dmg"), "Universal DMG (`arm64` + `x86_64`)"),
+              ("Android (Phone / Tablet)", link("peerbolt-android-arm64.apk"), "Direct sideload APK (`arm64-v8a`, Android 8.0+)"),
+              ("Linux (Ubuntu / Debian)", link("peerbolt-linux-x64.deb"), "Native `.deb` package (`x64`)"),
+              ("Linux (Any Distro)", link("peerbolt-linux-x64.AppImage"), "Portable single-file AppImage (`x64`)"),
+          ]
+
+          other = [
+              ("Windows x64 (Portable)", [link("peerbolt-windows-x64.zip")], "No-install portable ZIP"),
+              ("Windows ARM64", [link("peerbolt-windows-arm64-setup.exe"), link("peerbolt-windows-arm64.zip", "Portable ZIP")], "Snapdragon / ARM64 Windows PCs"),
+              ("macOS (Archive)", [link("peerbolt-macos-universal.zip")], "Universal `.app` archive"),
+              ("Linux x64 (Fedora / Arch / Portable)", [link("peerbolt-linux-x64.rpm", "RPM"), link("peerbolt-linux-x64.tar.gz", "Tarball")], "Fedora/RHEL/openSUSE or manual extract"),
+              ("Linux ARM64", [link("peerbolt-linux-arm64.deb", "DEB"), link("peerbolt-linux-arm64.rpm", "RPM"), link("peerbolt-linux-arm64.AppImage", "AppImage"), link("peerbolt-linux-arm64.tar.gz", "Tarball")], "Raspberry Pi / ARM64 Linux"),
+              ("Android (Packagers Only)", [link("peerbolt-android-arm64.aab")], "Store bundle — use the `.apk` above to install directly"),
+              ("Verification & SBOMs", [plain_link("SHA256SUMS.txt", "SHA256SUMS.txt"), plain_link("SHA256SUMS.txt.sigstore.json", "Cosign Bundle"), plain_link("peerbolt-rust-sbom.cdx.json", "Rust SBOM"), plain_link("peerbolt-flutter-sbom.cdx.json", "Flutter SBOM")], "Integrity & supply-chain attestation"),
+          ]
+
+          lines = [
+              "## Quick Download (Recommended)",
+              "",
+              "Most users should grab the single installer for their device below (or visit [peerbolt.premansh.in/downloads](https://peerbolt.premansh.in/downloads) for step-by-step install guides & SHA-256 verification):",
+              "",
+              "| Platform | Recommended Download | Notes |",
+              "| --- | --- | --- |",
+          ]
+          for plat, item, note in quick:
+              if item:
+                  lines.append(f"| **{plat}** | {item} | {note} |")
+
+          other_rows = []
+          for plat, items, note in other:
+              present = [x for x in items if x]
+              if present:
+                  other_rows.append(f"| **{plat}** | {' · '.join(present)} | {note} |")
+
+          if other_rows:
+              lines += [
+                  "",
+                  "<details>",
+                  "<summary><strong>Other architectures, portable packages, RPM/tarballs &amp; verification files</strong></summary>",
+                  "",
+                  "| Platform / Type | File | Purpose |",
+                  "| --- | --- | --- |",
+                  *other_rows,
+                  "",
+                  "</details>",
+              ]
+
+          lines += ["", "---", ""]
+          pathlib.Path("/tmp/RELEASE_NOTES.md").write_text("
+".join(lines), encoding="utf-8")
+          print("Generated /tmp/RELEASE_NOTES.md")
+          NOTES_PY
+
       - name: Publish GitHub Release (Only When publish_release Is Checked)
         if: ${{ inputs.publish_release }}
         uses: softprops/action-gh-release@v2
@@ -828,5 +907,6 @@ jobs:
           tag_name: ${{ inputs.release_tag }}
           target_commitish: ${{ github.sha }}
           prerelease: ${{ inputs.prerelease }}
+          body_path: /tmp/RELEASE_NOTES.md
           generate_release_notes: true
           files: dist/*

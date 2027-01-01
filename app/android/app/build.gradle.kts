@@ -91,6 +91,10 @@ android {
 
     buildTypes {
         release {
+            ndk {
+                abiFilters.clear()
+                abiFilters.addAll(listOf("arm64-v8a"))
+            }
             signingConfig = if (hasReleaseKeystore) {
                 signingConfigs.getByName("release")
             } else {

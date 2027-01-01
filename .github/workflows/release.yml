@@ -280,6 +280,25 @@ jobs:
           flutter build apk --release --target-platform android-arm64 "${DART_DEFINES[@]}"
           flutter build appbundle --release --target-platform android-arm64 "${DART_DEFINES[@]}"
 
+      - name: Verify Android Single-ABI Packaging
+        run: |
+          python3 - <<'PYEOF'
+          import zipfile
+          checks = [
+              ("app/build/app/outputs/flutter-apk/app-release.apk", "lib/", "lib/arm64-v8a/"),
+              ("app/build/app/outputs/bundle/release/app-release.aab", "base/lib/", "base/lib/arm64-v8a/"),
+          ]
+          for path, root_prefix, allowed_prefix in checks:
+              with zipfile.ZipFile(path) as z:
+                  libs = sorted(n for n in z.namelist() if n.startswith(root_prefix) and n.endswith(".so"))
+              bad = [n for n in libs if not n.startswith(allowed_prefix)]
+              required = [allowed_prefix + name for name in ("libapp.so", "libflutter.so", "libpeerbolt_ffi.so")]
+              missing = [r for r in required if r not in libs]
+              assert not bad, f"{path} contains unexpected ABIs: {bad}"
+              assert not missing, f"{path} missing required libs: {missing}"
+              print(f"PASS: {path} -> {len(libs)} arm64-v8a libs only")
+          PYEOF
+
       - name: Stage Artifacts
         run: |
           mkdir -p release-artifacts
